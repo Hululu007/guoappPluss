@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_skin.dart';
 import 'motion.dart';
 
 abstract final class AppTheme {
@@ -45,72 +46,210 @@ abstract final class AppTheme {
     );
   }
 
+  /// 深色走「黑曜」皮肤，浅色走「米黄白」皮肤；品牌强调色仍取自用户选择的主题色。
+  static AppSkin skinFor(Brightness brightness, {bool pureBlack = false}) =>
+      brightness == Brightness.dark
+      ? AppSkin.obsidian(pureBlack: pureBlack)
+      : AppSkin.cream();
+
   static ThemeData build(
     Color seed,
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
   }) {
+    final skin = skinFor(brightness, pureBlack: pureBlack);
     final white = seed == Colors.white;
-    var seeded = ColorScheme.fromSeed(
+    final seeded = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
       dynamicSchemeVariant: white || seed == Colors.black
           ? DynamicSchemeVariant.monochrome
           : DynamicSchemeVariant.tonalSpot,
     );
-    if (white && brightness == Brightness.light) {
-      seeded = seeded.copyWith(surface: Colors.white);
-    }
-    final scheme = pureBlack && brightness == Brightness.dark
-        ? seeded.copyWith(
-            surface: Colors.black,
-            surfaceDim: Colors.black,
-            surfaceContainerLowest: Colors.black,
-            surfaceContainerLow: const Color(0xFF0B0B0B),
-            surfaceContainer: const Color(0xFF121212),
-            surfaceContainerHigh: const Color(0xFF1A1A1A),
-            surfaceContainerHighest: const Color(0xFF242424),
-          )
-        : seeded;
+    final scheme = seeded.copyWith(
+      surface: skin.background,
+      surfaceDim: skin.backgroundDeep,
+      surfaceBright: skin.cardStrong,
+      surfaceContainerLowest: skin.backgroundDeep,
+      surfaceContainerLow: skin.card,
+      surfaceContainer: skin.card,
+      surfaceContainerHigh: skin.cardStrong,
+      surfaceContainerHighest: skin.cardStrong,
+      onSurface: skin.primaryText,
+      onSurfaceVariant: skin.secondaryText,
+      outline: skin.tertiaryText,
+      outlineVariant: skin.divider,
+      secondaryContainer: skin.chipFill,
+      onSecondaryContainer: skin.chipText,
+      surfaceTint: Colors.transparent,
+    );
+
+    final radius = BorderRadius.circular(AppSkin.radiusCard);
     final theme = ThemeData(
       useMaterial3: true,
+      brightness: brightness,
       colorScheme: scheme,
       fontFamilyFallback: cjkFontFallback,
-      scaffoldBackgroundColor: scheme.surface,
+      scaffoldBackgroundColor: skin.background,
+      canvasColor: skin.background,
       pageTransitionsTheme: pageTransitions(television: television),
+      splashFactory: InkSparkle.splashFactory,
+      extensions: <ThemeExtension<dynamic>>[AppSkinTokens(skin)],
       appBarTheme: AppBarTheme(
-        backgroundColor: scheme.surface,
-        foregroundColor: scheme.onSurface,
+        backgroundColor: skin.background,
+        foregroundColor: skin.primaryText,
+        surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         centerTitle: false,
         systemOverlayStyle: systemBars(brightness),
       ),
       dividerTheme: DividerThemeData(
-        color: scheme.outlineVariant,
+        color: skin.divider,
         space: 1,
         thickness: 1,
       ),
+      cardTheme: CardThemeData(
+        color: skin.card,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        margin: EdgeInsets.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: radius,
+          side: BorderSide(color: skin.border),
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: skin.cardStrong,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSkin.radiusSheet),
+        ),
+        titleTextStyle: TextStyle(
+          fontSize: 22,
+          fontWeight: FontWeight.w700,
+          letterSpacing: -0.4,
+          color: skin.primaryText,
+        ),
+        contentTextStyle: TextStyle(
+          fontSize: 15,
+          height: 1.55,
+          color: skin.secondaryText,
+        ),
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: skin.cardStrong,
+        modalBackgroundColor: skin.cardStrong,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        showDragHandle: false,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(
+            top: Radius.circular(AppSkin.radiusSheet),
+          ),
+        ),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        backgroundColor: skin.cardStrong,
+        contentTextStyle: TextStyle(fontSize: 14, color: skin.primaryText),
+        elevation: 0,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSkin.radiusControl),
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+      sliderTheme: SliderThemeData(
+        trackHeight: 4,
+        activeTrackColor: scheme.primary,
+        inactiveTrackColor: skin.primaryText.withValues(alpha: 0.16),
+        thumbColor: Colors.white,
+        overlayColor: Colors.transparent,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 10),
+        overlayShape: SliderComponentShape.noOverlay,
+        trackShape: const RoundedRectSliderTrackShape(),
+        showValueIndicator: ShowValueIndicator.never,
+      ),
+      switchTheme: SwitchThemeData(
+        thumbColor: const WidgetStatePropertyAll(Colors.white),
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? skin.switchOn
+              : skin.chipFill,
+        ),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      ),
+      iconTheme: IconThemeData(color: skin.primaryText, size: 22),
+      listTileTheme: ListTileThemeData(
+        iconColor: skin.secondaryText,
+        textColor: skin.primaryText,
+      ),
     );
+
     final titled = theme.copyWith(
+      textTheme: _typography(theme.textTheme, skin),
       appBarTheme: theme.appBarTheme.copyWith(
-        titleTextStyle: theme.textTheme.titleLarge?.copyWith(
+        titleTextStyle: TextStyle(
           fontSize: 20,
           fontWeight: FontWeight.w700,
-          color: scheme.onSurface,
+          letterSpacing: -0.5,
+          color: skin.primaryText,
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
+        backgroundColor: Colors.transparent,
+        elevation: 0,
+        indicatorColor: Colors.transparent,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
-          return theme.textTheme.labelMedium?.copyWith(
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? scheme.onSurface : scheme.onSurfaceVariant,
+          return TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            color: selected ? skin.primaryText : skin.tertiaryText,
           );
         }),
       ),
     );
     return television ? _television(titled) : titled;
+  }
+
+  /// 排版纪律：靠字重和字距分层次，不靠字号突变。
+  static TextTheme _typography(TextTheme base, AppSkin skin) {
+    return base.copyWith(
+      displayLarge: base.displayLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -1.2,
+      ),
+      displayMedium: base.displayMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -1.0,
+      ),
+      headlineLarge: base.headlineLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.8,
+      ),
+      headlineMedium: base.headlineMedium?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.6,
+      ),
+      titleLarge: base.titleLarge?.copyWith(
+        fontWeight: FontWeight.w700,
+        letterSpacing: -0.6,
+      ),
+      titleMedium: base.titleMedium?.copyWith(
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.4,
+      ),
+      titleSmall: base.titleSmall?.copyWith(fontWeight: FontWeight.w600),
+      bodyLarge: base.bodyLarge?.copyWith(height: 1.55),
+      bodyMedium: base.bodyMedium?.copyWith(height: 1.5),
+      bodySmall: base.bodySmall?.copyWith(
+        height: 1.45,
+        color: skin.secondaryText,
+      ),
+      labelLarge: base.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+      labelMedium: base.labelMedium?.copyWith(color: skin.tertiaryText),
+    );
   }
 
   static ThemeData _television(ThemeData theme) {
