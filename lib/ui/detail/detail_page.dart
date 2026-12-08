@@ -899,10 +899,14 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// 播放准备幕布。
+  ///
+  /// 与播放页的 `PlaybackLoading` 使用同一套暗底与剧照，避免「灰幕 → 黑屏」
+  /// 两次等待之间出现颜色闪现；幕布本身不再做全屏实时模糊，低端机省一次每帧重绘。
   Widget _transition(Drama drama) {
-    final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
+    const shade = Color(0xFF05070A);
     return Scaffold(
+      backgroundColor: shade,
       extendBodyBehindAppBar: true,
       appBar: AppBar(backgroundColor: Colors.transparent),
       body: Stack(
@@ -910,12 +914,13 @@ class _DetailPageState extends State<DetailPage> {
         children: [
           CoverBackdrop(
             drama: drama,
-            sigma: 36,
-            opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-            overlay: LinearGradient(
+            sigma: 18,
+            opacity: 0.9,
+            overlay: const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [surface.withValues(alpha: .2), surface],
+              stops: [0, 0.55, 1],
+              colors: [Color(0x8C05070A), Color(0xD905070A), Color(0xFF05070A)],
             ),
           ),
           Center(
@@ -934,12 +939,24 @@ class _DetailPageState extends State<DetailPage> {
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    tr('正在准备播放…'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withValues(alpha: 0.55),
                     ),
                   ),
                   const SizedBox(height: 20),
                   const SizedBox.square(
                     dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
