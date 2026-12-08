@@ -11,6 +11,7 @@ import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
@@ -20,6 +21,7 @@ import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/pill_button.dart';
 import '../widgets/follow_button.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -104,10 +106,10 @@ const _phone = _Metrics(
   chipRadius: 8,
   chipText: 13,
   chipPadding: 14,
-  cell: 54,
-  cellRadius: 12,
-  cellText: 16,
-  cellGap: 10,
+  cell: 48,
+  cellRadius: 14,
+  cellText: 15,
+  cellGap: 8,
   columns: 5,
 );
 
@@ -652,7 +654,7 @@ class _DetailPageState extends State<DetailPage> {
               if (details.groupCount > 1)
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: m.chip + 2,
+                    height: m.chip + 6,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       padding: EdgeInsets.fromLTRB(20 + left, 2, 20 + right, 0),
@@ -687,15 +689,12 @@ class _DetailPageState extends State<DetailPage> {
                   spacing: 12,
                   children: [
                     if (_canDownload)
-                      FocusRing(
-                        radius: m.button / 2,
-                        child: IconButton.filledTonal(
-                          tooltip: tr('下载选集'),
-                          onPressed: _ready ? _download : null,
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(m.button),
-                          ),
-                          icon: const Icon(Icons.download_rounded),
+                      Semantics(
+                        button: true,
+                        label: tr('下载选集'),
+                        child: CircleAction(
+                          icon: Icons.download_rounded,
+                          onTap: _ready ? _download : null,
                         ),
                       ),
                     Expanded(child: _playButton(details, m)),
@@ -996,8 +995,9 @@ class _DetailPageState extends State<DetailPage> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: m.title,
-            fontWeight: FontWeight.w800,
-            height: 1.3,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            height: 1.26,
           ),
         ),
         TranslatedText(drama.title, maxLines: 3, style: sub(m.meta)),
@@ -1082,7 +1082,6 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget? _tags(Drama drama, _Metrics m) {
     if (drama.tags.isEmpty) return null;
-    final colors = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -1090,11 +1089,11 @@ class _DetailPageState extends State<DetailPage> {
         for (final tag in drama.tags.take(12))
           DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(6),
+              color: appSkinOf(context).chipFill,
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.fromLTRB(12, 5, 12, 6),
               child: TranslatedText(
                 tag,
                 builder: (translation) => Text(
@@ -1225,47 +1224,26 @@ class _DetailPageState extends State<DetailPage> {
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
         : tr('立即播放');
     return FocusRing(
-      radius: m.button / 2,
-      child: FilledButton.icon(
+      radius: 999,
+      child: PillButton(
         key: const ValueKey('detail-play'),
+        label: label,
+        icon: Icons.play_arrow_rounded,
+        expand: true,
         onPressed: _ready
             ? () => _play(details.resumeIndex, resume: true)
             : null,
-        style: FilledButton.styleFrom(
-          minimumSize: Size(0, m.button),
-          iconSize: m.buttonIcon,
-          textStyle: TextStyle(
-            fontSize: m.buttonText,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        icon: const Icon(Icons.play_arrow_rounded),
-        label: FadeSwitcher(
-          child: Text(
-            label,
-            key: ValueKey(label),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
       ),
     );
   }
 
   Widget _downloadButton(_Metrics m) => FocusRing(
-    radius: m.button / 2,
-    child: FilledButton.tonalIcon(
+    radius: 999,
+    child: PillButton(
+      label: tr('下载选集'),
+      icon: Icons.download_rounded,
+      style: PillStyle.secondary,
       onPressed: _ready ? _download : null,
-      style: FilledButton.styleFrom(
-        minimumSize: Size(0, m.button),
-        iconSize: m.buttonIcon - 2,
-        textStyle: TextStyle(
-          fontSize: m.buttonText - 1,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      icon: const Icon(Icons.download_rounded),
-      label: Text(tr('下载选集')),
     ),
   );
 
@@ -1369,7 +1347,7 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Expanded(
           child: SizedBox(
-            height: m.chip + 2,
+            height: m.chip + 6,
             child: ListView.separated(
               controller: _groupScroll,
               scrollDirection: Axis.horizontal,
@@ -1683,44 +1661,15 @@ class _GroupChip extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final m = metrics;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(m.chipRadius),
-    );
-    final padding = EdgeInsets.symmetric(horizontal: m.chipPadding);
-    final size = Size(0, m.chip);
-    return FocusRing(
-      radius: m.chipRadius,
-      child: selected
-          ? FilledButton.tonal(
-              onPressed: onPressed,
-              style: FilledButton.styleFrom(
-                shape: shape,
-                padding: padding,
-                minimumSize: size,
-                textStyle: TextStyle(
-                  fontSize: m.chipText,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              child: Text(label),
-            )
-          : OutlinedButton(
-              onPressed: onPressed,
-              style: OutlinedButton.styleFrom(
-                shape: shape,
-                padding: padding,
-                minimumSize: size,
-                foregroundColor: colors.onSurfaceVariant,
-                side: BorderSide(color: colors.outlineVariant),
-                textStyle: TextStyle(fontSize: m.chipText),
-              ),
-              child: Text(label),
-            ),
-    );
-  }
+  Widget build(BuildContext context) => FocusRing(
+    radius: metrics.chipRadius,
+    child: PillButton(
+      label: label,
+      dense: true,
+      style: selected ? PillStyle.chip : PillStyle.secondary,
+      onPressed: onPressed,
+    ),
+  );
 }
 
 class _EpisodeCell extends StatelessWidget {
@@ -1743,21 +1692,21 @@ class _EpisodeCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final skin = appSkinOf(context);
     final dark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(metrics.cellRadius);
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current
-          ? FontWeight.w800
+          ? FontWeight.w600
           : watched
           ? FontWeight.w400
-          : FontWeight.w600,
+          : FontWeight.w500,
       color: current
-          ? colors.onPrimaryContainer
+          ? skin.background
           : watched
-          ? colors.onSurfaceVariant
-          : colors.onSurface,
+          ? skin.tertiaryText
+          : skin.primaryText,
     );
     return FocusRing(
       radius: metrics.cellRadius,
@@ -1769,8 +1718,11 @@ class _EpisodeCell extends StatelessWidget {
         ].join(tr('，')),
         excludeSemantics: true,
         child: Material(
-          color: current ? colors.primaryContainer : colors.surfaceContainer,
-          borderRadius: radius,
+          color: current ? skin.primaryText : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: current ? BorderSide.none : BorderSide(color: skin.border),
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
