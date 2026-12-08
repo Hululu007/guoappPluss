@@ -61,7 +61,9 @@ func nativeReleasePrefix() string {
 	return project + "/releases/"
 }
 
-func nativeAppBuildSlug() string { return "guoapp" }
+var nativeAppSlug = "guoapp"
+
+func nativeAppBuildSlug() string { return nativeAppSlug }
 
 func nativeAppBuildNumber(version string) (int, bool) {
 	match := nativeAppVersionPattern.FindStringSubmatch(version)
