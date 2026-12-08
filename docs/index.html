@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>小果影视 · 安装包下载</title>
+<style>
+:root {
+  color-scheme: dark;
+  --ink: #05070a;
+  --ink-2: #0b0f14;
+  --card: rgba(255,255,255,.06);
+  --line: rgba(255,255,255,.10);
+  --text: #f4f5f7;
+  --muted: rgba(244,245,247,.58);
+  --muted-2: rgba(244,245,247,.36);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background:
+    radial-gradient(120% 60% at 50% 0%, rgba(64,120,255,.16), transparent 60%),
+    radial-gradient(90% 50% at 80% 10%, rgba(255,140,80,.10), transparent 60%),
+    var(--ink);
+  color: var(--text);
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+.wrap { max-width: 720px; margin: 0 auto; padding: 56px 20px 80px; }
+.hero-head { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: 12px; color: var(--muted); }
+.pulse { width: 6px; height: 6px; border-radius: 50%; background: #57d68a; box-shadow: 0 0 0 4px rgba(87,214,138,.16); }
+h1 { margin: 18px 0 4px; font-size: 46px; line-height: 1.05; letter-spacing: -1.2px; font-weight: 700; }
+.tagline { margin: 0; color: var(--muted); font-size: 15px; letter-spacing: .2px; }
+.version-row { display: flex; gap: 14px; align-items: baseline; margin-top: 22px; }
+.version-row strong { font-size: 22px; letter-spacing: -.4px; }
+.version-row span { color: var(--muted-2); font-size: 13px; }
+.notes { margin: 18px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.notes li { position: relative; padding-left: 14px; color: var(--muted); font-size: 13.5px; line-height: 1.55; }
+.notes li::before { content: ""; position: absolute; left: 0; top: 8px; width: 4px; height: 4px; border-radius: 50%; background: var(--muted-2); }
+.mirrors { margin-top: 26px; display: grid; gap: 10px; }
+.mirror { display: flex; flex-direction: column; gap: 2px; padding: 16px 20px; border-radius: 999px; background: #f4f5f7; color: #0a0d12; text-decoration: none; }
+.mirror-title { font-size: 15px; font-weight: 600; letter-spacing: -.2px; }
+.mirror-note { font-size: 12px; color: rgba(10,13,18,.55); }
+.digest { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 12px; }
+.digest summary { cursor: pointer; color: var(--muted-2); font-size: 12px; list-style: none; }
+.digest code { display: block; margin-top: 8px; word-break: break-all; color: var(--muted); font-size: 12px; }
+.group { margin-top: 34px; }
+h2 { font-size: 13px; letter-spacing: .6px; text-transform: uppercase; color: var(--muted-2); font-weight: 600; margin: 0 0 10px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; padding: 10px 14px; border-radius: 999px; background: var(--card); border: 1px solid var(--line); color: var(--text); text-decoration: none; font-size: 13px; }
+.chip em { font-style: normal; color: var(--muted-2); font-size: 11px; }
+.history { margin-top: 54px; }
+.hint { color: var(--muted-2); font-size: 12.5px; margin: 0 0 14px; }
+.row { display: flex; gap: 16px; justify-content: space-between; align-items: center; padding: 16px 0; border-top: 1px solid var(--line); }
+.row-title { font-size: 16px; font-weight: 600; letter-spacing: -.2px; }
+.row-note { margin-top: 4px; color: var(--muted); font-size: 12.5px; max-width: 460px; }
+.row-meta { margin-top: 6px; color: var(--muted-2); font-size: 11.5px; }
+.row-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.mini { padding: 9px 16px; border-radius: 999px; background: #f4f5f7; color: #0a0d12; font-size: 12.5px; font-weight: 600; text-decoration: none; }
+.mini.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.foot { margin-top: 48px; color: var(--muted-2); font-size: 12px; text-align: center; }
+@media (max-width: 520px) {
+  .wrap { padding: 40px 16px 64px; }
+  h1 { font-size: 36px; }
+  .row { flex-direction: column; align-items: flex-start; }
+}
+</style>
+</head>
+<body>
+<main class="wrap">
+
+<section class="hero">
+  <div class="hero-head">
+    <span class="pulse"></span>已同步最新版本
+  </div>
+  <h1>小果影视</h1>
+  <p class="tagline">短剧客户端 · 全平台安装包下载</p>
+  <div class="version-row">
+    <strong>小果影视 2.1.1+124</strong>
+    <span>41.7 MB</span>
+    <span>2026-12-08</span>
+  </div>
+  <ul class="notes"><li>详情页选集格收敛为一套皮肤：默认是透明底 + 1px 描边，当前集是白底反色，已看过降到 40% 字色；格子缩小到 48 高、圆角 14、间距 8，手机端一行 5 格，不再和下载页的「白底黑字」冲突。</li><li>详情页标题字重压到 700、字距 -0.4、行高 1.26，去掉 800 粗体的闷感。</li><li>标签改为圆角 999 的浅色胶囊（12 号字），替换原来的 6 圆角小方块。</li><li>播放与下载按钮统一到 PillButton：主按钮是整条白胶囊，下载在手机端收成 48 的灰玻璃圆形图标，不再用 tonal 实心块。</li><li>选集分组（01-50 之类）接上 PillButton 的 chip / 描边两态，容器高度补 6px 适配 36 高胶囊，避免裁切。</li></ul>
+  <div class="mirrors"><a class="mirror" href="https://gh-proxy.org/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk"><span class="mirror-title">gh-proxy 加速</span><span class="mirror-note">推荐，速度较快</span></a><a class="mirror" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk"><span class="mirror-title">GitHub 直连</span><span class="mirror-note">官方 Release 原始地址</span></a><a class="mirror" href="https://ghfast.top/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk"><span class="mirror-title">ghfast 加速</span><span class="mirror-note">备用加速线路</span></a><a class="mirror" href="https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk"><span class="mirror-title">ghproxy 备用</span><span class="mirror-note">较慢，最后兜底</span></a></div>
+  <details class="digest">
+    <summary>SHA-256 校验</summary>
+    <code>14E12D97B465ED08D64BEA5E73A778DEEEFC6AAD40552844DE88B74DA0BA2A2B</code>
+  </details>
+  <div class="group">
+    <h2>安卓手机 / 平板</h2>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk">安卓手机 · arm64（新机型）<em>41.7 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-armeabi-v7a.apk">安卓手机 · armeabi（旧机型）<em>49.5 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-x86_64.apk">模拟器 · x86_64<em>43.9 MB</em></a></div>
+  </div>
+  <div class="group">
+    <h2>安卓电视 / 盒子</h2>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-tv-2.1.1%2B124-arm64-v8a.apk">电视 · arm64（电视首选）<em>41.3 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-tv-2.1.1%2B124-armeabi-v7a.apk">电视 · armeabi（老电视）<em>49.1 MB</em></a></div>
+  </div>
+  <div class="group">
+    <h2>电脑与 iOS</h2>
+    <div class="chips"><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-windows-x64-setup.exe">Windows 安装包<em>62.1 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-windows-x64.zip">Windows 便携版<em>88.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-macos-universal.dmg">macOS 通用 DMG<em>84.8 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-linux-x86_64.AppImage">Linux AppImage<em>47.2 MB</em></a><a class="chip" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-ios-unsigned.ipa">iOS 未签名 IPA<em>52.4 MB</em></a></div>
+  </div>
+</section>
+
+
+<section class="history">
+  <h2>历史版本</h2>
+  <p class="hint">旧版本仅供回退，新设备建议安装上方最新版。</p>
+  
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.1</div>
+    <div class="row-note">详情页选集格收敛为一套皮肤：默认是透明底 + 1px 描边，当前集是白底反色，已看过降到 40% 字色；格子缩小到 48 高、圆角 14、间距 8，手机端一行 5 格，不再和下载页的「白底黑字」冲突。 · 详情页标题字重压到 700、字距 -0.4、行高 1.26，去掉 800 粗体的闷感。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.1-124/guoapp-2.1.1%2B124-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.1-124">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.1.0</div>
+    <div class="row-note">手机端首页 hero 改成全幅影像页：剧照满幅铺开、页脚渐隐到页面底色，标题压在图片下三分之一（27/700、字距 -0.6），元信息降为 14/500、62% 白，不再出现「海报自带剧名 + UI 大字」两层标题。 · 首页 hero 改为满幅贴边并去掉卡片描边，播放与详情收成「白胶囊 + 描边胶囊」两枚，进度条压成 3px 白色细线。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.1.0-123/guoapp-2.1.0%2B123-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.1.0-123">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.0.9</div>
+    <div class="row-note">新增电视专用安装包：手机版与电视版拆成两个 APK，电视版编译期固定走电视界面与焦点交互，手机版保留「界面模式」切换。 · 参考 fongmi 的预加载策略，下一集预加载加「累计 15 秒有效播放」闸门，点开就走、频繁切集时不再白耗流量和播放凭证。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.0.9-122/guoapp-2.0.9%2B122-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.0.9-122">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.0.8</div>
+    <div class="row-note">新增「黑曜 / 米黄白」两套皮肤：深色走墨黑底配暖灰卡片，浅色走米黄白配纯白卡片；品牌强调色仍沿用用户选择的主题色，切深浅色不影响任何业务设置。 · 主题层统一接管中性色、圆角、描边、滑块、开关、弹窗与底部面板；卡片圆角由 20 改为 24，加 1px 极浅描边，去掉投影。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.0.8-121/guoapp-2.0.8%2B121-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.0.8-121">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.0.7</div>
+    <div class="row-note">安装包内置红果站源（模块标识 `hongguo`，版本 1.0.11），首次启动自动写入数据目录，「发现」页开箱即可浏览红果的推荐、总热播榜、真人剧榜、漫剧榜与 AI 剧榜，无需再从模块商店安装。 · 内置模块随核心 `go:embed` 打包，全端（Android、Windows、iOS、macOS、Linux）一致；用户在「模块」页卸载过的红果不会自动装回，记录在 `modules/.bundled-removed.json`。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.0.7-120/guoapp-2.0.7%2B120-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.0.7-120">Release</a>
+  </div>
+</article>
+<article class="row">
+  <div class="row-main">
+    <div class="row-title">2.0.7</div>
+    <div class="row-note">站源模块新增接口第 2 版及双档动态域名机制（导航页发现背书与脚本注册），全版本补齐重定向逐跳白名单校验与公网直连防 SSRF，并在模块安装与详情页展示动态域名权限与当前生效域名。 · 隐藏 Windows 端无效的「后台播放」开关。</div>
+    <div class="row-meta">41.7 MB · 2026-12-08</div>
+  </div>
+  <div class="row-actions">
+    <a class="mini" href="https://github.com/jiaguoliang2022/guoapp/releases/download/app-v2.0.7-119/guoapp-2.0.7%2B119-arm64-v8a.apk">下载 APK</a>
+    <a class="mini ghost" href="https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.0.7-119">Release</a>
+  </div>
+</article>
+</section>
+
+<p class="foot">更新仓库 <a href="https://github.com/jiaguoliang2022/guoapp" style="color:inherit">jiaguoliang2022/guoapp</a></p>
+</main>
+</body>
+</html>
