@@ -27,7 +27,7 @@ env:
   MODULE_UPDATE_URL: ${{ vars.MODULE_UPDATE_URL }}
   MODULE_UPDATE_PUBLIC_KEY: ${{ vars.MODULE_UPDATE_PUBLIC_KEY }}
   PACKAGE_NAME: ${{ vars.PACKAGE_NAME }}
-  BUNDLED_MODULES: bundled-modules/hongguo
+  BUNDLED_MODULES: ''
   PYTHONUTF8: '1'
   PROJECT_URL: ${{ vars.PROJECT_URL }}
   TELEGRAM_GROUP_URL: ${{ vars.TELEGRAM_GROUP_URL }}
@@ -166,12 +166,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - &checkout-hongguo
-        uses: actions/checkout@v4
-        with:
-          repository: guoapp-modules/hongguo
-          ssh-key: ${{ secrets.HONGGUO_DEPLOY_KEY }}
-          path: bundled-modules/hongguo
       - &setup-python
         uses: actions/setup-python@v5
         with:
@@ -261,7 +255,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - *checkout-hongguo
       - *setup-go
       - *setup-python
       - *setup-flutter
@@ -300,7 +293,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - *checkout-hongguo
       - *setup-python
       - *setup-go
       - *setup-flutter
@@ -340,7 +332,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - *checkout-hongguo
       - *setup-python
       - *setup-go
       - *setup-flutter
@@ -380,7 +371,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
-      - *checkout-hongguo
       - *setup-python
       - *setup-go
       - *setup-flutter
