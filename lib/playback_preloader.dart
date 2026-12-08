@@ -6,6 +6,20 @@ import 'app_language.dart';
 import 'core_bridge.dart';
 import 'models.dart';
 
+typedef PreloadTarget = ({
+  Drama drama,
+  Episode episode,
+  int quality,
+  bool online,
+});
+
+typedef _Slot = ({PlaybackPlan plan, DateTime expires});
+
+/// 播放前的地址与片段预取。
+///
+/// 参考 fongmi 的预加载思路：真正看进去之后才值得准备下一批。
+/// 现在支持一次排多集（短剧可排 5 集、长剧只排 1 集），逐集串行解析，
+/// 已取到的放进带过期时间的槽位，切集时按集号直接命中，用完即释放。
 class PlaybackPreloader extends ChangeNotifier {
   PlaybackPreloader(
     this.repository, {
@@ -16,13 +30,18 @@ class PlaybackPreloader extends ChangeNotifier {
   final AppRepository repository;
   final DateTime Function() _now;
   final bool Function(String source)? isIncognito;
-  PlaybackPlan? _ready;
-  String? _identity;
+
+  /// 同时驻留的预载槽位上限，短剧按 5 集排，留 1 个余量给下一季首集。
+  static const int capacity = 6;
+
+  final Map<String, _Slot> _slots = {};
+  List<PreloadTarget> _queue = const [];
   Timer? _delay;
-  DateTime _expires = DateTime(2000), _retryAt = DateTime(2000);
+  DateTime _retryAt = DateTime(2000);
   int _generation = 0;
   bool _closed = false, loading = false;
   String error = '';
+
   void _record(String source, String message) {
     if (isIncognito?.call(source) == true) return;
     unawaited(
@@ -35,12 +54,27 @@ class PlaybackPreloader extends ChangeNotifier {
   void _release(PlaybackPlan plan) =>
       unawaited(repository.release(plan.session).catchError((Object _) {}));
 
-  bool get ready => _ready != null && _now().isBefore(_expires);
+  void _prune() {
+    _slots.removeWhere((_, slot) {
+      if (_now().isBefore(slot.expires)) return false;
+      _release(slot.plan);
+      return true;
+    });
+  }
+
+  bool get ready {
+    _prune();
+    return _slots.isNotEmpty;
+  }
 
   String get status {
-    if (_ready != null && _now().isBefore(_expires)) {
-      final bytes = _ready!.prefetchedBytes;
-      return _ready!.local
+    _prune();
+    final count = _slots.length;
+    if (count > 1) return tr('接下来 {0} 集已准备', [count]);
+    if (count == 1) {
+      final slot = _slots.values.first;
+      final bytes = slot.plan.prefetchedBytes;
+      return slot.plan.local
           ? tr('下一集已下载')
           : bytes > 0
           ? tr('下一集已准备 · 预取 {0} KB', [(bytes / 1024).ceil()])
@@ -53,41 +87,81 @@ class PlaybackPreloader extends ChangeNotifier {
   String _key(Drama drama, Episode episode, int quality, bool online) =>
       '${drama.id}\u0000${episode.number}\u0000$quality\u0000$online';
 
+  /// 排一批要预载的分集，重复调用会以新的顺序覆盖队列（已解析的槽位保留）。
+  void prepareMany(List<PreloadTarget> targets) {
+    if (_closed) return;
+    _prune();
+    final seen = <String>{};
+    final queue = <PreloadTarget>[];
+    for (final target in targets) {
+      final key = _key(
+        target.drama,
+        target.episode,
+        target.quality,
+        target.online,
+      );
+      if (seen.add(key) && !_slots.containsKey(key)) queue.add(target);
+    }
+    _queue = queue;
+    if (_queue.isEmpty) {
+      if (!loading && _delay == null) notifyListeners();
+      return;
+    }
+    _pump();
+  }
+
   void prepare(
     Drama drama,
     Episode episode, {
     int quality = 0,
     bool online = false,
-  }) {
-    if (_closed) return;
-    final identity = _key(drama, episode, quality, online);
-    if (_identity != identity) {
-      clear();
-      _identity = identity;
-    }
-    if (_ready != null && !_now().isBefore(_expires)) {
-      final expired = _ready!;
-      _ready = null;
-      _release(expired);
-    }
-    if (_ready != null ||
-        loading ||
-        _delay != null ||
-        _now().isBefore(_retryAt)) {
+  }) => prepareMany([
+    (drama: drama, episode: episode, quality: quality, online: online),
+  ]);
+
+  void _pump() {
+    if (_closed || loading || _delay != null || _queue.isEmpty) return;
+    if (!_now().isBefore(_retryAt)) {
+      _retryAt = DateTime(2000);
+    } else {
       return;
     }
+    final pending = _queue.where((target) {
+      final key = _key(
+        target.drama,
+        target.episode,
+        target.quality,
+        target.online,
+      );
+      return !_slots.containsKey(key);
+    }).toList();
+    if (pending.isEmpty) {
+      _queue = const [];
+      notifyListeners();
+      return;
+    }
+    _queue = pending;
+    final target = pending.first;
     final ticket = _generation;
     _delay = Timer(const Duration(milliseconds: 600), () async {
       _delay = null;
       loading = true;
-      _record(drama.source, 'preload start episode=${episode.number}');
+      _record(
+        target.drama.source,
+        'preload start episode=${target.episode.number}',
+      );
       notifyListeners();
       try {
+        if (_slots.length >= capacity) {
+          final oldest = _slots.keys.first;
+          final slot = _slots.remove(oldest);
+          if (slot != null) _release(slot.plan);
+        }
         final plan = await repository.preload(
-          drama,
-          episode,
-          quality: quality,
-          online: online,
+          target.drama,
+          target.episode,
+          quality: target.quality,
+          online: target.online,
         );
         if (_closed || ticket != _generation) {
           if (plan != null) await repository.release(plan.session);
@@ -107,19 +181,39 @@ class PlaybackPreloader extends ChangeNotifier {
           _release(plan);
           throw AppFailure(tr('下一集播放凭证即将过期'));
         }
-        _ready = plan;
-        _expires = expires;
+        _slots[_key(
+          target.drama,
+          target.episode,
+          target.quality,
+          target.online,
+        )] = (
+          plan: plan,
+          expires: expires,
+        );
+        _queue = [
+          for (final item in _queue)
+            if (_key(item.drama, item.episode, item.quality, item.online) !=
+                _key(
+                  target.drama,
+                  target.episode,
+                  target.quality,
+                  target.online,
+                ))
+              item,
+        ];
         error = '';
         _record(
-          drama.source,
-          'preload ready episode=${episode.number} prefetched_bytes=${plan.prefetchedBytes} local=${plan.local}',
+          target.drama.source,
+          'preload ready episode=${target.episode.number} '
+          'prefetched_bytes=${plan.prefetchedBytes} local=${plan.local} '
+          'queued=${_slots.length}',
         );
       } catch (failure) {
         if (_closed || ticket != _generation) return;
         error = failure.toString();
         _record(
-          drama.source,
-          'preload failed episode=${episode.number} error=$error',
+          target.drama.source,
+          'preload failed episode=${target.episode.number} error=$error',
         );
         final retryAt = failure is AppFailure ? failure.retryAt : null;
         final now = _now();
@@ -130,6 +224,7 @@ class PlaybackPreloader extends ChangeNotifier {
         if (!_closed && ticket == _generation) {
           loading = false;
           notifyListeners();
+          _pump();
         }
       }
     });
@@ -142,21 +237,25 @@ class PlaybackPreloader extends ChangeNotifier {
     int quality = 0,
     bool online = false,
   }) {
-    final result =
-        _identity == _key(drama, episode, quality, online) &&
-            _now().isBefore(_expires)
-        ? _ready
-        : null;
-    if (result != null) _ready = null;
-    clear();
-    return result;
+    _prune();
+    final key = _key(drama, episode, quality, online);
+    final slot = _slots.remove(key);
+    if (slot != null) {
+      _queue = [
+        for (final item in _queue)
+          if (_key(item.drama, item.episode, item.quality, item.online) != key)
+            item,
+      ];
+    }
+    return slot?.plan;
   }
 
   void pause() {
-    final changed = loading || _delay != null;
+    final changed = loading || _delay != null || _queue.isNotEmpty;
     _generation++;
     _delay?.cancel();
     _delay = null;
+    _queue = const [];
     if (loading) {
       unawaited(repository.cancelPreload().catchError((Object _) {}));
     }
@@ -166,12 +265,12 @@ class PlaybackPreloader extends ChangeNotifier {
 
   void clear() {
     pause();
-    final old = _ready;
-    _ready = null;
-    _identity = null;
+    for (final slot in _slots.values) {
+      _release(slot.plan);
+    }
+    _slots.clear();
     _retryAt = DateTime(2000);
     error = '';
-    if (old != null) _release(old);
     if (!_closed) notifyListeners();
   }
 

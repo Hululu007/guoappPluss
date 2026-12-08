@@ -344,6 +344,8 @@ class PlaybackSession extends ChangeNotifier {
   int _generation = 0;
   int? _openingVideoGeneration;
   String _preloadDecision = '';
+  DramaDetail? _nextSeasonDetail;
+  bool _nextSeasonLoading = false;
   int _watchedIndex = -1;
   Duration _watched = Duration.zero;
   DateTime? _watchedSince;
@@ -375,6 +377,7 @@ class PlaybackSession extends ChangeNotifier {
   PlaybackPlan? _plan;
   PlaybackPlan? _standbyPlan;
   int _standbyIndex = -1;
+  String _standbySeasonId = '';
   bool _standbyOpen = false;
   DateTime _standbyAt = DateTime(2000);
   PlaybackPlan? _queuedPlan;
@@ -708,9 +711,9 @@ class PlaybackSession extends ChangeNotifier {
         !_usable ||
         !_engaged ||
         store.locked ||
-        !hasNext) {
+        (!hasNext && detail.nextSeason == null)) {
       _tracePreload('ineligible');
-      _preloader.clear();
+      _preloader.pause();
       return;
     }
     final state = player.state;
@@ -722,7 +725,10 @@ class PlaybackSession extends ChangeNotifier {
       _watched = Duration.zero;
       _watchedSince = null;
     }
-    if (state.playing && !state.buffering && _playIntent && _openedIndex == _index) {
+    if (state.playing &&
+        !state.buffering &&
+        _playIntent &&
+        _openedIndex == _index) {
       _watchedSince ??= startWatch;
     } else if (_watchedSince != null) {
       _watched += startWatch.difference(_watchedSince!);
@@ -788,12 +794,81 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     _tracePreload('schedule');
-    _preloader.prepare(
-      detail.drama,
-      detail.episodes[_index + 1],
-      quality: _quality,
-      online: _online,
-    );
+    _schedulePreload(duration);
+  }
+
+  /// 按单集时长决定往前预载几集：
+  /// 短剧（≤15 分钟）一次排 5 集，中等（15–30 分钟）排 2 集，长剧（≥30 分钟）只排 1 集。
+  int _preloadDepth(int durationMs) {
+    final duration = Duration(milliseconds: durationMs);
+    if (duration >= const Duration(minutes: 30)) return 1;
+    if (duration >= const Duration(minutes: 15)) return 2;
+    return 5;
+  }
+
+  void _schedulePreload(int durationMs) {
+    final depth = _preloadDepth(durationMs);
+    final targets =
+        <({Drama drama, Episode episode, int quality, bool online})>[];
+    for (var step = 1; step <= depth; step++) {
+      final index = _index + step;
+      if (index < detail.episodes.length) {
+        targets.add((
+          drama: detail.drama,
+          episode: detail.episodes[index],
+          quality: _quality,
+          online: _online,
+        ));
+      }
+    }
+    final season = detail.nextSeason;
+    final remaining = detail.episodes.length - _index - 1;
+    if (season != null && remaining <= 2) {
+      unawaited(_warmNextSeason(season));
+      final cached = _nextSeasonDetail;
+      if (cached != null &&
+          cached.drama.id == season.drama.id &&
+          cached.episodes.isNotEmpty) {
+        targets.add((
+          drama: cached.drama,
+          episode: cached.episodes.first,
+          quality: _quality,
+          online: _online,
+        ));
+      }
+    }
+    if (targets.isEmpty) {
+      _preloader.pause();
+      return;
+    }
+    _preloader.prepareMany(targets);
+  }
+
+  /// 提前把下一季的分集表拉回来，本季播完时直接接上，不再等一次网络往返。
+  Future<void> _warmNextSeason(DramaSeason season) async {
+    if (_closed ||
+        _nextSeasonLoading ||
+        _nextSeasonDetail?.drama.id == season.drama.id) {
+      return;
+    }
+    _nextSeasonLoading = true;
+    try {
+      final next = await repository.detail(season.drama);
+      if (_closed || detail.nextSeason?.drama.id != season.drama.id) return;
+      if (next.episodes.isEmpty) return;
+      _nextSeasonDetail = DramaDetail(
+        repository.catalogUpdates.current(season.drama).merge(next.drama),
+        next.episodes,
+        warning: next.warning,
+        seasons: detail.seasons,
+      );
+      _diary('[Play] ${season.label}已提前准备好，共 ${next.episodes.length} 集');
+      _notify();
+    } catch (error) {
+      _diary('[Play] 提前准备${season.label}失败：${_diagnostic(error)}');
+    } finally {
+      _nextSeasonLoading = false;
+    }
   }
 
   void _tracePreload(String decision) {
@@ -871,6 +946,8 @@ class PlaybackSession extends ChangeNotifier {
         !seasons.any((season) => season.drama.id == detail.drama.id)) {
       return;
     }
+    _nextSeasonDetail = null;
+    _nextSeasonLoading = false;
     detail = DramaDetail(
       detail.drama,
       detail.episodes,
@@ -885,7 +962,13 @@ class PlaybackSession extends ChangeNotifier {
     final season = detail.nextSeason;
     if (season == null) return;
     _diary('[Play] 本季播完，切换到${season.label}');
-    await _switchSeason(season, resume: false);
+    await _switchSeason(
+      season,
+      resume: false,
+      preloaded: _nextSeasonDetail?.drama.id == season.drama.id
+          ? _nextSeasonDetail
+          : null,
+    );
   }
 
   Future<bool> playSeason(DramaSeason season) async {
@@ -894,16 +977,25 @@ class PlaybackSession extends ChangeNotifier {
     return _switchSeason(season, resume: true);
   }
 
-  Future<bool> _switchSeason(DramaSeason season, {required bool resume}) async {
+  Future<bool> _switchSeason(
+    DramaSeason season, {
+    required bool resume,
+    DramaDetail? preloaded,
+  }) async {
     if (_advancingSeason || !_usable) return false;
     _advancingSeason = true;
     final ticket = _generation;
-    _dropStandby();
-    _preloader.clear();
+    // 换季若已把下一季首集开进 standby 播放器，就别丢掉它。
+    final keepStandby =
+        _standbyOpen &&
+        _standbyIndex == 0 &&
+        _standbySeasonId == season.drama.id;
+    if (!keepStandby) _dropStandby();
+    if (preloaded == null) _preloader.clear();
     _notify();
     try {
       await saveProgress();
-      final next = await repository.detail(season.drama);
+      final next = preloaded ?? await repository.detail(season.drama);
       if (!_current(ticket) || !_foreground) return false;
       if (next.episodes.isEmpty) {
         throw AppFailure(tr('{0}暂时没有可播放的分集', [season.label]));
@@ -922,6 +1014,7 @@ class PlaybackSession extends ChangeNotifier {
         warning: next.warning,
         seasons: detail.seasons,
       );
+      _nextSeasonDetail = null;
       _openedIndex = -1;
       _index = index;
       _online = false;
@@ -1175,7 +1268,7 @@ class PlaybackSession extends ChangeNotifier {
             online: _online,
           )
         : null;
-    _preloader.clear();
+    _preloader.pause();
     final ticket = ++_generation;
     _seekSequence++;
     _seekWatchdog?.cancel();
@@ -1317,7 +1410,7 @@ class PlaybackSession extends ChangeNotifier {
     final previousPlan = _plan;
     final volume = previous.state.volume;
     unawaited(saveProgress());
-    _preloader.clear();
+    _preloader.pause();
     final ticket = ++_generation;
     _seekSequence++;
     _seekWatchdog?.cancel();
@@ -1362,8 +1455,10 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _prime() {
+    if (_closed || !_preloader.ready) return;
     final next = _index + 1;
-    if (_closed || !_preloader.ready || next >= detail.episodes.length) {
+    if (next >= detail.episodes.length) {
+      _primeNextSeason();
       return;
     }
     final queue = _queuePlayer;
@@ -1434,6 +1529,47 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     _standbyPlan = plan;
+    _standbySeasonId = detail.drama.id;
+    unawaited(_open(standby, plan));
+  }
+
+  /// 本季最后一集时，把下一季第 1 集直接开在 standby 播放器里，
+  /// 播完后 swap 即可，省掉换季时的整段黑屏等待。
+  void _primeNextSeason() {
+    final season = detail.nextSeason;
+    final cached = _nextSeasonDetail;
+    final standby = _standby;
+    final state = player.state;
+    if (!state.playing ||
+        state.buffering ||
+        state.duration <= Duration.zero ||
+        state.position < state.duration - const Duration(seconds: 90)) {
+      return;
+    }
+    if (season == null ||
+        cached == null ||
+        cached.drama.id != season.drama.id ||
+        cached.episodes.isEmpty ||
+        standby == null ||
+        _standbyIndex >= 0 ||
+        _queuePlayer != null ||
+        !ready ||
+        _openedIndex != _index) {
+      return;
+    }
+    _standbyIndex = 0;
+    final plan = _preloader.take(
+      cached.drama,
+      cached.episodes.first,
+      quality: _quality,
+      online: _online,
+    );
+    if (plan == null) {
+      _standbyIndex = -1;
+      return;
+    }
+    _standbyPlan = plan;
+    _standbySeasonId = season.drama.id;
     unawaited(_open(standby, plan));
   }
 
@@ -1469,7 +1605,7 @@ class PlaybackSession extends ChangeNotifier {
     _queuedPlan = null;
     _queuedIndex = -1;
     _queuedTag = '';
-    _preloader.clear();
+    _preloader.pause();
     ++_generation;
     _seekSequence++;
     _seekWatchdog?.cancel();
@@ -1530,6 +1666,7 @@ class PlaybackSession extends ChangeNotifier {
 
   void _dropStandby() {
     _cancelStandbyIdle();
+    _standbySeasonId = '';
     final plan = _standbyPlan;
     final opened = _standbyOpen || plan != null;
     _standbyPlan = null;
