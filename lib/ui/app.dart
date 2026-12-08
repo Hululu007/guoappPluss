@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_build.dart';
 import '../app_device.dart';
+import '../app_flavor.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
@@ -360,13 +361,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ),
     );
     _resetRoutes(store);
-    final formFactor = switch (store?.displayMode) {
-      'television' => FormFactor.television,
-      'phone' => FormFactor.phone,
-      'pad' => FormFactor.pad,
-      'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
-      _ => widget.television ? FormFactor.television : null,
-    };
+    final formFactor = isTelevisionFlavor
+        ? FormFactor.television
+        : switch (store?.displayMode) {
+            'television' => FormFactor.television,
+            'phone' => FormFactor.phone,
+            'pad' => FormFactor.pad,
+            'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
+            _ => widget.television ? FormFactor.television : null,
+          };
     final television = formFactor == FormFactor.television;
     if (television != _television) {
       unawaited(AppDevice.setTelevisionMode(television));

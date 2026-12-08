@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_flavor.dart';
 import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../local_store.dart';
@@ -264,8 +265,12 @@ class AppearanceSettings extends StatelessWidget {
           children: [
             SettingsTile(
               title: tr('界面模式'),
-              subtitle: displayModes[platformDisplayMode(store.displayMode)]!,
-              onTap: () async {
+              subtitle: isTelevisionFlavor
+                  ? tr('电视版固定使用电视界面')
+                  : displayModes[platformDisplayMode(store.displayMode)]!,
+              onTap: isTelevisionFlavor
+                  ? null
+                  : () async {
                 final selection = await showOptionDialog(
                   context,
                   title: tr('界面模式'),

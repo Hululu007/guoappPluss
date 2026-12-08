@@ -158,7 +158,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       PACKAGE_VERSION_SUFFIX: ${{ needs.prepare.outputs.suffix }}
       BUILD_CHANNEL: ${{ needs.prepare.outputs.channel }}

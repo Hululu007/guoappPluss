@@ -41,6 +41,20 @@ android {
         manifestPlaceholders["appBanner"] = "@drawable/tv_banner"
     }
 
+    // 电视版与手机版拆成两个安装包：同一套 Dart 代码，电视包编译期注入
+    // GUOAPP_FLAVOR=tv，固定走电视界面与电视端焦点交互。
+    flavorDimensions += "device"
+    productFlavors {
+        create("mobile") {
+            dimension = "device"
+            manifestPlaceholders["appLabel"] = "小果影视"
+        }
+        create("tv") {
+            dimension = "device"
+            manifestPlaceholders["appLabel"] = "小果影视TV"
+        }
+    }
+
     signingConfigs {
         if (hasReleaseKey) {
             create("release") {

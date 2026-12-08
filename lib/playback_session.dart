@@ -344,6 +344,9 @@ class PlaybackSession extends ChangeNotifier {
   int _generation = 0;
   int? _openingVideoGeneration;
   String _preloadDecision = '';
+  int _watchedIndex = -1;
+  Duration _watched = Duration.zero;
+  DateTime? _watchedSince;
   DateTime _queueRetryAt = DateTime(2000);
   int _seekSequence = 0;
   bool _loading = true;
@@ -711,6 +714,27 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final state = player.state;
+    // 参考 fongmi 的预加载闸门：只有真正稳定看过一段（累计 15 秒有效播放）才值得
+    // 去解析并预取下一集，避免点开就退、频繁切集时白耗流量与播放凭证。
+    final startWatch = DateTime.now();
+    if (_watchedIndex != _index) {
+      _watchedIndex = _index;
+      _watched = Duration.zero;
+      _watchedSince = null;
+    }
+    if (state.playing && !state.buffering && _playIntent && _openedIndex == _index) {
+      _watchedSince ??= startWatch;
+    } else if (_watchedSince != null) {
+      _watched += startWatch.difference(_watchedSince!);
+      _watchedSince = null;
+    }
+    final watched = _watchedSince == null
+        ? _watched
+        : _watched + startWatch.difference(_watchedSince!);
+    if (watched < const Duration(seconds: 15)) {
+      _tracePreload('warmup');
+      return;
+    }
     final duration = state.duration.inMilliseconds;
     final position = state.position.inMilliseconds;
     final ahead = state.buffer.inMilliseconds - position;
