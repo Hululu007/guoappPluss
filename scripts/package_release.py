@@ -518,7 +518,7 @@ if options.platform == 'android':
     for device in options.device or ['mobile']:
         for abi in options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64']:
             folder = root / 'build' / 'app' / 'outputs' / 'flutter-apk'
-            names = [f'app-{device}-{abi}-release.apk', f'app-{abi}-release.apk']
+            names = [f'app-{device}-{abi}-release.apk', f'app-{abi}-{device}-release.apk', f'app-{abi}-release.apk']
             source = next((folder / name for name in names if (folder / name).is_file()), None)
             if source is None:
                 raise SystemExit('缺少 APK：' + str(folder / names[0]))
