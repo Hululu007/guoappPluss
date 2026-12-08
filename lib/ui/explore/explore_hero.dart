@@ -10,6 +10,7 @@ import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/pill_button.dart';
 import '../widgets/translated_text.dart';
 
 const _shade = Color(0xFF161214);
@@ -156,7 +157,152 @@ class ExploreHero extends StatelessWidget {
     ),
   );
 
+  /// 手机端全幅影像页：剧照铺满，标题压在图片下方三分之一，页脚渐隐到页面底色。
+  Widget _phoneHero(BuildContext context, double k) {
+    final surface = Theme.of(context).colorScheme.surface;
+    final muted = Colors.white.withValues(alpha: 0.62);
+    final height = 456 * k;
+    return Semantics(
+      container: true,
+      label: kicker,
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            CoverBackdrop(
+              drama: drama,
+              sigma: 0,
+              opacity: 1,
+              overlay: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0, 0.40, 0.70, 1],
+                colors: [
+                  Colors.black.withValues(alpha: 0.10),
+                  Colors.black.withValues(alpha: 0.14),
+                  Colors.black.withValues(alpha: 0.58),
+                  surface,
+                ],
+              ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(20 * k, 0, 20 * k, 24 * k),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.end,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 9 * k,
+                children: [
+                  Text(
+                    kicker,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13 * k,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0.8,
+                      height: 1.2,
+                      color: muted,
+                    ),
+                  ),
+                  TranslatedText(
+                    drama.title,
+                    builder: (translation) => Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4 * k,
+                      children: [
+                        Text(
+                          drama.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 27 * k,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.6,
+                            height: 1.16,
+                            color: Colors.white,
+                          ),
+                        ),
+                        Text(
+                          translation,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13 * k,
+                            fontWeight: FontWeight.w500,
+                            height: 1.3,
+                            color: muted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    placeholder: Text(
+                      drama.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 27 * k,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.6,
+                        height: 1.16,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    meta,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14 * k,
+                      fontWeight: FontWeight.w500,
+                      height: 1.3,
+                      color: muted,
+                    ),
+                  ),
+                  if (progress case final progress?)
+                    Padding(
+                      padding: EdgeInsets.only(top: 2 * k),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(2),
+                        child: LinearProgressIndicator(
+                          value: progress.clamp(0.0, 1.0),
+                          minHeight: 3,
+                          color: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.22),
+                          stopIndicatorColor: Colors.transparent,
+                        ),
+                      ),
+                    ),
+                  SizedBox(height: 6 * k),
+                  Row(
+                    spacing: 10 * k,
+                    children: [
+                      PillButton(
+                        label: action,
+                        icon: Icons.play_arrow_rounded,
+                        onPressed: onPlay,
+                      ),
+                      PillButton(
+                        label: tr('详情'),
+                        style: PillStyle.secondary,
+                        onPressed: onDetail,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _hero(BuildContext context, _HeroMetrics metrics, double k) {
+    if (AppScope.formFactorOf(context) == FormFactor.phone) {
+      return _phoneHero(context, k);
+    }
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final muted = Colors.white.withValues(alpha: 0.78);

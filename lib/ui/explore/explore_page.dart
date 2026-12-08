@@ -484,7 +484,9 @@ class ExplorePageState extends State<ExplorePage> {
         ? const SizedBox(key: ValueKey('none'), width: double.infinity)
         : Padding(
             key: hero.key,
-            padding: EdgeInsets.fromLTRB(inset, phone ? 12 : 16, inset, 0),
+            padding: phone
+                ? EdgeInsets.zero
+                : EdgeInsets.fromLTRB(inset, 16, inset, 0),
             child: hero,
           );
     return LayoutBuilder(

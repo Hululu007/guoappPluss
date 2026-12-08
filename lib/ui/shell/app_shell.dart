@@ -21,6 +21,7 @@ import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../modules/module_install.dart';
 import '../widgets/bar_button.dart';
+import '../theme/app_skin.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -418,22 +419,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   if (!covered)
                     HideOnScroll(
                       alignment: Alignment.topCenter,
-                      child: NavigationBar(
-                        height: 72,
-                        selectedIndex: tabs.indexOf(_tab),
-                        onDestinationSelected: (index) => _tap(tabs[index]),
-                        destinations: [
+                      child: FloatingTabBar(
+                        names: [for (final tab in tabs) tab.name],
+                        labels: [for (final tab in tabs) tab.label],
+                        icons: [for (final tab in tabs) _badged(tab, Icon(tab.icon))],
+                        selectedIcons: [
                           for (final tab in tabs)
-                            NavigationDestination(
-                              key: ValueKey('nav-${tab.name}'),
-                              icon: _badged(tab, Icon(tab.icon)),
-                              selectedIcon: _badged(
-                                tab,
-                                Icon(tab.selectedIcon),
-                              ),
-                              label: tab.label,
-                            ),
+                            _badged(tab, Icon(tab.selectedIcon)),
                         ],
+                        selected: tabs.indexOf(_tab),
+                        onTap: (index) => _tap(tabs[index]),
                       ),
                     ),
                 ],
@@ -874,6 +869,92 @@ class _TelevisionTab extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 18),
             alignment: Alignment.center,
             child: Text(tab.label),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 手机端浮动胶囊导航：64 高、32 圆角、距底 12，选中态是白色药丸 + 反色文字。
+/// 全站只保留这一种底部导航形态，读写逻辑仍走 AppShell 的 _tab / _tap。
+class FloatingTabBar extends StatelessWidget {
+  const FloatingTabBar({
+    super.key,
+    required this.names,
+    required this.labels,
+    required this.icons,
+    required this.selectedIcons,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final List<String> names;
+  final List<String> labels;
+  final List<Widget> icons;
+  final List<Widget> selectedIcons;
+  final int selected;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final skin = appSkinOf(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: skin.card,
+          borderRadius: BorderRadius.circular(32),
+          border: Border.all(color: skin.border),
+        ),
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              for (var index = 0; index < labels.length; index++)
+                Expanded(child: _item(skin, index)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _item(AppSkin skin, int index) {
+    final active = index == selected;
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: Material(
+        color: active ? skin.primaryText : Colors.transparent,
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('nav-${names[index]}'),
+          onTap: () => onTap(index),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                IconTheme(
+                  data: IconThemeData(
+                    size: 22,
+                    color: active ? skin.background : skin.tertiaryText,
+                  ),
+                  child: active ? selectedIcons[index] : icons[index],
+                ),
+                if (active)
+                  Text(
+                    labels[index],
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: skin.background,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
