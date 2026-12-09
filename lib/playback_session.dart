@@ -709,12 +709,32 @@ class PlaybackSession extends ChangeNotifier {
   String _cacheKey(Drama drama, Episode episode) =>
       'ep:${drama.id}:${episode.id.isNotEmpty ? episode.id : episode.number}:$_quality';
 
-  Map<String, Object?> _mediaExtras(String tag, Drama drama, Episode episode) =>
-      {
-        'tag': tag,
-        'cacheKey': _cacheKey(drama, episode),
-        'preCache': store.playbackPreferences.preload,
-      };
+  Map<String, Object?> _mediaExtras(
+    String tag,
+    Drama drama,
+    Episode episode, {
+    PlaybackPlan? plan,
+  }) => {
+    'tag': tag,
+    'cacheKey': _cacheKey(drama, episode),
+    'preCache': store.playbackPreferences.preload,
+    if (plan != null && plan.subtitles.isNotEmpty)
+      'subtitles': [for (final subtitle in plan.subtitles) subtitle.toJson()],
+  };
+
+  Future<void> _applySubtitles(Player target, PlaybackPlan plan) async {
+    if (target.platform is AndroidExoPlayer || plan.subtitles.isEmpty) return;
+    final subtitle = plan.subtitles.first;
+    try {
+      await target.setSubtitleTrack(
+        SubtitleTrack.uri(
+          subtitle.url,
+          title: subtitle.title.isEmpty ? null : subtitle.title,
+          language: subtitle.language.isEmpty ? null : subtitle.language,
+        ),
+      );
+    } catch (_) {}
+  }
 
   void _syncPreload() {
     if (_closed) return;
@@ -1389,6 +1409,7 @@ class PlaybackSession extends ChangeNotifier {
               'ep:$index:${++_queueSequence}',
               detail.drama,
               detail.episodes[index],
+              plan: plan,
             ),
           ),
           play: startPlaying,
@@ -1396,6 +1417,7 @@ class PlaybackSession extends ChangeNotifier {
         if (!_current(ticket)) return;
         _openedIndex = index;
         _health.reset();
+        await _applySubtitles(player, plan);
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
@@ -1486,6 +1508,7 @@ class PlaybackSession extends ChangeNotifier {
       await _setRate(_rate);
       await stopping;
       await _selectAudio(next, true);
+      await _applySubtitles(next, plan);
       if (_current(ticket) && _foreground && _playIntent) await next.play();
     } catch (_) {
       if (_current(ticket)) _queueRecovery('open_exception');
@@ -1530,6 +1553,7 @@ class PlaybackSession extends ChangeNotifier {
                     tag: tag,
                     cacheKey: _cacheKey(detail.drama, detail.episodes[next]),
                     preCache: store.playbackPreferences.preload,
+                    subtitles: plan.subtitles,
                   ))
             .then((_) {
               if (queue is IOSMpvQueuePlayer && _queuedTag == tag) {
@@ -1673,6 +1697,7 @@ class PlaybackSession extends ChangeNotifier {
     _plan = plan;
     _acceptErrors = true;
     if (previousPlan != null) unawaited(_release(previousPlan.session));
+    unawaited(_applySubtitles(player, plan));
     danmaku.setPlan(plan);
     _notify();
     _syncDanmaku();
@@ -1709,11 +1734,16 @@ class PlaybackSession extends ChangeNotifier {
               ? {
                   'cacheKey': _cacheKey(drama, episode),
                   'preCache': store.playbackPreferences.preload,
+                  if (plan.subtitles.isNotEmpty)
+                    'subtitles': [
+                      for (final subtitle in plan.subtitles) subtitle.toJson(),
+                    ],
                 }
               : null,
         ),
         play: false,
       );
+      await _applySubtitles(standby, plan);
     } catch (_) {
       if (identical(_standbyPlan, plan)) _dropStandby();
       return;
@@ -1830,12 +1860,19 @@ class PlaybackSession extends ChangeNotifier {
             start: position > 0
                 ? Duration(milliseconds: (position * 1000).round())
                 : null,
+            extras: _mediaExtras(
+              'ep:$_index:${++_queueSequence}',
+              detail.drama,
+              detail.episodes[_index],
+              plan: plan,
+            ),
           ),
           play: _foreground && _playIntent,
         );
         if (!_current(ticket)) return;
         _openedIndex = _index;
         _health.reset();
+        await _applySubtitles(next, plan);
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
@@ -2013,10 +2050,12 @@ class PlaybackSession extends ChangeNotifier {
             'ep:$_index:${++_queueSequence}',
             detail.drama,
             detail.episodes[_index],
+            plan: plan,
           ),
         ),
         play: _foreground && _playIntent,
       );
+      await _applySubtitles(player, plan);
       _dropQueuedNext();
       _openedIndex = _index;
     } catch (_) {
@@ -2410,6 +2449,19 @@ class PlaybackSession extends ChangeNotifier {
         _effectivePosition(player.state.position).inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;
     if (position < .1) return;
+    final plan = _plan;
+    if (plan != null) {
+      unawaited(
+        repository
+            .reportPlaybackProgress(
+              plan,
+              position: position,
+              duration: duration,
+              paused: !_playIntent || player.state.completed,
+            )
+            .catchError((Object _) {}),
+      );
+    }
     final key = '${detail.drama.id}:$_openedIndex:$position:$duration';
     if (_savedProgressKey == key &&
         _saveWarning == null &&

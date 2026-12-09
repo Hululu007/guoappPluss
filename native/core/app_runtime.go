@@ -106,6 +106,7 @@ type nativeInput struct {
 	Version         string                  `json:"version"`
 	Since           string                  `json:"since"`
 	Account         json.RawMessage         `json:"account"`
+	Music           json.RawMessage         `json:"music"`
 	Device          string                  `json:"device"`
 	File            string                  `json:"file"`
 	URL             string                  `json:"url"`
@@ -523,6 +524,10 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.catvodSites(ctx, input.URL, input.Message)
 	case "prepareCatvod":
 		return engine.prepareCatvodSite(ctx, input.Account)
+	case "lxInit":
+		return engine.nativeLxInit(ctx, input.Music)
+	case "lxRequest":
+		return engine.nativeLxRequest(ctx, input.Music)
 	case "exportModule":
 		return engine.exportModule(input.Source)
 	case "exportModulePackage":

@@ -222,9 +222,15 @@ type catvodCallResult struct {
 	Error string          `json:"error"`
 }
 
-// callAsync 在 VM 线程上跑 Promise 泵：异步 fetch 在 goroutine 执行，
-// 完成回调与定时器都回到泵里执行，保证 goja 只被单线程触碰。
 func (p *jsProvider) callAsync(ctx context.Context, instance *jsInstance,
+	function string, result any, arguments ...any) error {
+	return pumpAsync(ctx, instance, function, result, arguments...)
+}
+
+// pumpAsync 在 VM 线程上跑 Promise 泵：异步 fetch 在 goroutine 执行，
+// 完成回调与定时器都回到泵里执行，保证 goja 只被单线程触碰。
+// catvod 爬虫与落雪音源共用。
+func pumpAsync(ctx context.Context, instance *jsInstance,
 	function string, result any, arguments ...any) error {
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
@@ -320,7 +326,7 @@ func (p *jsProvider) callAsync(ctx context.Context, instance *jsInstance,
 		}
 		if !progressed && len(runtime.semaphore) == 0 && len(runtime.timers) == 0 {
 			instance.broken = true
-			return errors.New("爬虫异步任务无进展（等待的 Promise 永不落定）")
+			return errors.New("脚本异步任务无进展（等待的 Promise 永不落定）")
 		}
 		select {
 		case completion := <-runtime.completions:

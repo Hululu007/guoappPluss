@@ -461,6 +461,38 @@ class CatalogPage {
   );
 }
 
+class ExternalSubtitle {
+  const ExternalSubtitle({
+    required this.url,
+    this.title = '',
+    this.language = '',
+    this.codec = '',
+    this.isDefault = false,
+  });
+  final String url;
+  final String title;
+  final String language;
+  final String codec;
+  final bool isDefault;
+
+  factory ExternalSubtitle.fromJson(Map<String, dynamic> json) =>
+      ExternalSubtitle(
+        url: json['url'] as String? ?? '',
+        title: json['title'] as String? ?? '',
+        language: json['language'] as String? ?? '',
+        codec: json['codec'] as String? ?? '',
+        isDefault: json['isDefault'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+    'url': url,
+    'title': title,
+    'language': language,
+    'codec': codec,
+    'isDefault': isDefault,
+  };
+}
+
 class PlaybackPlan {
   const PlaybackPlan({
     required this.url,
@@ -477,6 +509,7 @@ class PlaybackPlan {
     this.routeIndex = 0,
     this.routeCount = 1,
     this.local = false,
+    this.subtitles = const [],
   });
   final String url;
   final String decryptedUrl;
@@ -492,6 +525,7 @@ class PlaybackPlan {
   final int routeIndex;
   final int routeCount;
   final bool local;
+  final List<ExternalSubtitle> subtitles;
   bool get hasDanmaku => session.isNotEmpty && danmakuId.isNotEmpty;
   bool get hasAlternative => session.isNotEmpty && routeIndex + 1 < routeCount;
   String get decryptedOrRawUrl => decryptedUrl.isNotEmpty ? decryptedUrl : url;
@@ -515,6 +549,10 @@ class PlaybackPlan {
     routeCount: intValue(json['routeCount']) > 0
         ? intValue(json['routeCount'])
         : 1,
+    subtitles: [
+      for (final row in json['subtitles'] as List? ?? const [])
+        if (row is Map) ExternalSubtitle.fromJson(_jsonMap(row)),
+    ].where((subtitle) => subtitle.url.isNotEmpty).toList(),
   );
 }
 

@@ -19,9 +19,11 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -141,7 +143,8 @@ class ExoPlayerBridge(
                 val tag = call.argument<String>("tag")
                 val cacheKey = call.argument<String>("cacheKey")
                 val preCache = call.argument<Boolean>("preCache") != false
-                instance.open(url, headers, startMs, play, tag, cacheKey, preCache)
+                val subtitles = readSubtitles(call.argument<List<*>>("subtitles"))
+                instance.open(url, headers, startMs, play, tag, cacheKey, preCache, subtitles)
                 result.success(null)
             }
             "setNext" -> withInstance(call, result) { instance ->
@@ -153,7 +156,8 @@ class ExoPlayerBridge(
                     val tag = call.argument<String>("tag")
                     val cacheKey = call.argument<String>("cacheKey")
                     val preCache = call.argument<Boolean>("preCache") != false
-                    instance.setNext(url, headers, tag, cacheKey, preCache)
+                    val subtitles = readSubtitles(call.argument<List<*>>("subtitles"))
+                    instance.setNext(url, headers, tag, cacheKey, preCache, subtitles)
                 }
                 result.success(null)
             }
@@ -255,6 +259,22 @@ class ExoPlayerBridge(
         return headers
     }
 
+    private fun readSubtitles(raw: List<*>?): List<ExternalSubtitle> {
+        if (raw.isNullOrEmpty()) return emptyList()
+        return raw.mapNotNull { row ->
+            val map = row as? Map<*, *> ?: return@mapNotNull null
+            val url = map["url"]?.toString().orEmpty()
+            if (url.isEmpty()) return@mapNotNull null
+            ExternalSubtitle(
+                url = url,
+                title = map["title"]?.toString().orEmpty(),
+                language = map["language"]?.toString().orEmpty(),
+                codec = map["codec"]?.toString().orEmpty(),
+                isDefault = map["isDefault"] == true,
+            )
+        }
+    }
+
     internal fun attachSurface(playerId: Int, surface: Surface) {
         instances.get(playerId)?.attachSurface(surface)
     }
@@ -271,6 +291,14 @@ class ExoPlayerBridge(
         instances.clear()
     }
 }
+
+internal data class ExternalSubtitle(
+    val url: String,
+    val title: String,
+    val language: String,
+    val codec: String,
+    val isDefault: Boolean,
+)
 
 @OptIn(UnstableApi::class)
 private class ExoPlayerInstance(
@@ -439,6 +467,7 @@ private class ExoPlayerInstance(
         tag: String?,
         cacheKey: String? = null,
         preCache: Boolean = true,
+        subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed) return
         applyHeaders(headers)
@@ -457,7 +486,7 @@ private class ExoPlayerInstance(
         nextCacheKey = null
         preCacheEnabled = preCache
         releasePreCache()
-        val item = buildMediaItem(url, tag, cacheKey)
+        val item = buildMediaItem(url, tag, cacheKey, subtitles)
         player.setMediaItem(item, startMs)
         player.playWhenReady = play
         player.prepare()
@@ -482,6 +511,7 @@ private class ExoPlayerInstance(
         tag: String?,
         cacheKey: String? = null,
         preCache: Boolean = true,
+        subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed || player.mediaItemCount == 0) return
         applyHeaders(headers)
@@ -493,7 +523,7 @@ private class ExoPlayerInstance(
         while (player.mediaItemCount > nextIndex) {
             player.removeMediaItem(player.mediaItemCount - 1)
         }
-        player.addMediaItem(buildMediaItem(url, tag, cacheKey))
+        player.addMediaItem(buildMediaItem(url, tag, cacheKey, subtitles))
     }
 
     fun clearNext() {
@@ -667,7 +697,12 @@ private class ExoPlayerInstance(
         }
     }
 
-    private fun buildMediaItem(url: String, tag: String?, cacheKey: String? = null): MediaItem {
+    private fun buildMediaItem(
+        url: String,
+        tag: String?,
+        cacheKey: String? = null,
+        subtitles: List<ExternalSubtitle> = emptyList(),
+    ): MediaItem {
         val uri = if (url.startsWith("/")) Uri.fromFile(File(url)) else Uri.parse(url)
         val builder = MediaItem.Builder().setUri(uri)
         if (!tag.isNullOrEmpty()) {
@@ -677,6 +712,24 @@ private class ExoPlayerInstance(
         // 本地代理 URL，每次解析都不同，用 URL 作 key 整集缓存永远命中不了。
         if (!cacheKey.isNullOrEmpty()) {
             builder.setCustomCacheKey(cacheKey)
+        }
+        if (subtitles.isNotEmpty()) {
+            builder.setSubtitleConfigurations(
+                subtitles.mapIndexed { index, subtitle ->
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(subtitle.url))
+                        .setMimeType(subtitleMimeType(subtitle.codec, subtitle.url))
+                        .setLanguage(subtitle.language.ifEmpty { null })
+                        .setLabel(subtitle.title.ifEmpty { null })
+                        .setSelectionFlags(
+                            if (index == 0 || subtitle.isDefault) {
+                                C.SELECTION_FLAG_DEFAULT
+                            } else {
+                                0
+                            },
+                        )
+                        .build()
+                },
+            )
         }
         return builder.build()
     }
@@ -908,6 +961,27 @@ private class ExoPlayerInstance(
 
     override fun onVideoSizeChanged(videoSize: VideoSize) {
         emitVideoSize(videoSize)
+    }
+
+    private fun subtitleMimeType(codec: String, url: String): String {
+        val value = codec.lowercase().ifEmpty {
+            url.substringBefore('?').substringAfterLast('.', "").lowercase()
+        }
+        return when (value) {
+            "srt", "subrip" -> MimeTypes.APPLICATION_SUBRIP
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "vtt", "webvtt" -> MimeTypes.TEXT_VTT
+            "ttml", "xml" -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+    }
+
+    override fun onCues(cueGroup: CueGroup) {
+        if (disposed) return
+        val lines = cueGroup.cues.mapNotNull { cue ->
+            cue.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        emit(id, hashMapOf("type" to "subtitle", "lines" to lines))
     }
 
     override fun onTracksChanged(tracks: Tracks) {

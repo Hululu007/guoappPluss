@@ -20,6 +20,7 @@ import 'catalog_updates.dart';
 import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
+import 'emby.dart';
 import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
@@ -290,6 +291,19 @@ abstract class AppRepository {
   }) async => throw AppFailure(tr('当前环境不支持导入爬虫配置'));
   Future<SourceModule> prepareCatvod(CatvodSite site) async =>
       throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+
+  /// 落雪音源脚本：初始化并返回 {id, info, sources}。
+  Future<Map<String, dynamic>> lxInit(String script) async =>
+      throw AppFailure(tr('当前环境不支持落雪音源'));
+
+  /// 调用音源脚本解析 musicUrl/lyric/pic，返回脚本原始结果。
+  Future<Object?> lxRequest({
+    required String scriptId,
+    String script = '',
+    required String source,
+    required String action,
+    required Map<String, Object?> info,
+  }) async => throw AppFailure(tr('当前环境不支持落雪音源'));
   Future<String> installModule(String token) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
@@ -381,6 +395,22 @@ abstract class AppRepository {
     String command,
     Map<String, Object?> payload,
   ) async => throw AppFailure(tr('当前版本不支持登录此站源'));
+  Future<List<EmbyServer>> embyServers() async => const [];
+  Future<EmbyServer> addEmbyServer({
+    required String name,
+    required String address,
+    required String username,
+    required String password,
+    bool allowInsecure = false,
+  }) async => throw AppFailure(tr('当前环境不支持 Emby'));
+  Future<void> removeEmbyServer(String id) async =>
+      throw AppFailure(tr('当前环境不支持 Emby'));
+  Future<void> reportPlaybackProgress(
+    PlaybackPlan plan, {
+    required double position,
+    required double duration,
+    required bool paused,
+  }) async {}
   Future<String> installId() async => '';
   Future<SourceAccount> ensureGuestSourceAccount(String source) async =>
       sourceAccount(source);
@@ -414,6 +444,8 @@ class NativeRepository extends AppRepository {
   NativeRepository({this.background = false});
   final bool background;
   LocalStore? access;
+  final _emby = EmbyService();
+  List<SourceSite> _nativeSources = const [];
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
   final _activeReads = <String, int>{};
@@ -492,16 +524,22 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
     bool online = false,
-  }) async => PlaybackPlan.fromJson(
-    await _read('preload', {
-      'action': 'preload',
-      'drama': drama.toJson(),
-      'chapter': episode.raw,
-      'index': episode.number,
-      'quality': quality,
-      'force': online || access?.canDownload == false,
-    }),
-  );
+  }) async {
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      return _emby.resolve(drama, episode, quality: quality);
+    }
+    return PlaybackPlan.fromJson(
+      await _read('preload', {
+        'action': 'preload',
+        'drama': drama.toJson(),
+        'chapter': episode.raw,
+        'index': episode.number,
+        'quality': quality,
+        'force': online || access?.canDownload == false,
+      }),
+    );
+  }
 
   @override
   Future<DanmakuPage> danmaku(
@@ -542,6 +580,9 @@ class NativeRepository extends AppRepository {
     int quality = 0,
     double position = 0,
   }) async {
+    if (_emby.isEmbySource(drama.source)) {
+      throw AppFailure(tr('Emby 内容暂不支持投屏'));
+    }
     await _call({
       'action': 'cast',
       'command': 'play',
@@ -588,6 +629,9 @@ class NativeRepository extends AppRepository {
     bool force = false,
   }) async {
     _authorize(source, browse: true);
+    if (_emby.isEmbySource(source)) {
+      return _emby.recommendations(source, more: more, force: force);
+    }
     final result = await _read('recommendations-$source-$genre', {
       'action': 'recommendations',
       'source': source,
@@ -612,6 +656,9 @@ class NativeRepository extends AppRepository {
   @override
   Future<Drama> followCheck(Drama drama, {bool force = false}) async {
     _authorize(drama.source);
+    if (_emby.isEmbySource(drama.source)) {
+      return (await _emby.detail(drama)).drama;
+    }
     final result = await _call({
       'action': 'followCheck',
       'drama': drama.toJson(),
@@ -626,6 +673,7 @@ class NativeRepository extends AppRepository {
     bool force = false,
   }) async {
     _authorize(drama.source);
+    if (_emby.isEmbySource(drama.source)) return _emby.seasons(drama);
     final result = await _call({
       'action': 'followSeasons',
       'drama': drama.toJson(),
@@ -697,6 +745,7 @@ class NativeRepository extends AppRepository {
   @override
   Future<List<String>> suggestions(String source, String query) async {
     _authorize(source, browse: true);
+    if (_emby.isEmbySource(source)) return _emby.suggestions(source, query);
     final result = await _read('suggestions', {
       'action': 'suggestions',
       'source': source,
@@ -782,6 +831,8 @@ class NativeRepository extends AppRepository {
     await workLease('storage', 'start');
     try {
       final result = await _call({'action': 'deleteAllData'});
+      await _emby.clear();
+      _publishSources();
       notifyDownloadsChanged();
       return [
         for (final item in result['leftover'] as List? ?? const []) '$item',
@@ -1185,12 +1236,60 @@ class NativeRepository extends AppRepository {
   }
 
   void _installSources(Object? rows) {
-    SourceSite.install([
+    _nativeSources = [
       for (final row in rows as List? ?? const [])
         SourceSite.fromJson(Map<String, dynamic>.from(row as Map)),
-    ]);
+    ];
+    _publishSources();
+  }
+
+  void _publishSources() {
+    SourceSite.install([..._nativeSources, ..._emby.sites]);
     access?.sourcesChanged();
   }
+
+  @override
+  Future<List<EmbyServer>> embyServers() async => _emby.servers;
+
+  @override
+  Future<EmbyServer> addEmbyServer({
+    required String name,
+    required String address,
+    required String username,
+    required String password,
+    bool allowInsecure = false,
+  }) async {
+    _adminPermission();
+    final server = await _emby.addServer(
+      name: name,
+      address: address,
+      username: username,
+      password: password,
+      allowInsecure: allowInsecure,
+    );
+    _publishSources();
+    return server;
+  }
+
+  @override
+  Future<void> removeEmbyServer(String id) async {
+    _adminPermission();
+    await _emby.removeServer(id);
+    _publishSources();
+  }
+
+  @override
+  Future<void> reportPlaybackProgress(
+    PlaybackPlan plan, {
+    required double position,
+    required double duration,
+    required bool paused,
+  }) => _emby.reportProgress(
+    plan,
+    position: position,
+    duration: duration,
+    paused: paused,
+  );
 
   @override
   Future<List<SourceModule>> modules() async {
@@ -1254,6 +1353,36 @@ class NativeRepository extends AppRepository {
     return SourceModule.fromJson(
       await _call({'action': 'prepareCatvod', 'account': site.raw}),
     );
+  }
+
+  @override
+  Future<Map<String, dynamic>> lxInit(String script) async {
+    _adminPermission();
+    return _call({
+      'action': 'lxInit',
+      'music': {'script': script},
+    });
+  }
+
+  @override
+  Future<Object?> lxRequest({
+    required String scriptId,
+    String script = '',
+    required String source,
+    required String action,
+    required Map<String, Object?> info,
+  }) async {
+    final result = await _call({
+      'action': 'lxRequest',
+      'music': {
+        'scriptId': scriptId,
+        'script': script,
+        'source': source,
+        'action': action,
+        'info': info,
+      },
+    });
+    return result['result'];
   }
 
   @override
@@ -1366,6 +1495,7 @@ class NativeRepository extends AppRepository {
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _initialized = true;
+    await _emby.load(directory);
     _installSources(build['sources']);
     if (!background) {
       unawaited(BackgroundDownloads.prepare());
@@ -1380,6 +1510,10 @@ class NativeRepository extends AppRepository {
     String source, {
     bool force = false,
   }) async {
+    if (_emby.isEmbySource(source)) {
+      _authorize(source, browse: true);
+      return _emby.categories(source);
+    }
     final result = await _read('categories-$source', {
       'action': 'categories',
       'source': source,
@@ -1400,6 +1534,15 @@ class NativeRepository extends AppRepository {
     String lane = '',
     bool force = false,
   }) async {
+    if (_emby.isEmbySource(source)) {
+      _authorize(source, browse: true);
+      return _emby.catalog(
+        source,
+        page: page,
+        query: query,
+        category: category,
+      );
+    }
     final result = await _read(
       switch ((query.isEmpty, lane.isEmpty)) {
         (false, _) => 'catalog-$source-search',
@@ -1421,6 +1564,7 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<CatalogPage> cached(String source, {String category = ''}) async {
+    if (_emby.isEmbySource(source)) return CatalogPage(const []);
     final result = await _call({
       'action': 'cached',
       'source': source,
@@ -1503,6 +1647,16 @@ class NativeRepository extends AppRepository {
       }
     }
     final epoch = access?.profileEpoch;
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      final bytes = await _emby.coverBytes(drama);
+      if (epoch != access?.profileEpoch) {
+        throw AppFailure(tr('用户已切换，请重新操作'));
+      }
+      return CoverAsset.memory(
+        _rememberMemoryCover(key, Uint8List.fromList(bytes)),
+      );
+    }
     final result = await _call({
       'action': 'cover',
       'drama': drama.toJson(),
@@ -1553,12 +1707,22 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<DramaDetail> detail(Drama drama) async => DramaDetail.fromJson(
-    await _call({'action': 'detail', 'drama': drama.toJson()}),
-  );
+  Future<DramaDetail> detail(Drama drama) async {
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      return _emby.detail(drama);
+    }
+    return DramaDetail.fromJson(
+      await _call({'action': 'detail', 'drama': drama.toJson()}),
+    );
+  }
 
   @override
   Future<List<DramaSeason>> seasons(Drama drama) async {
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      return _emby.seasons(drama);
+    }
     final result = await _call({'action': 'seasons', 'drama': drama.toJson()});
     return [
       for (final row in result['items'] as List? ?? const [])
@@ -1571,25 +1735,37 @@ class NativeRepository extends AppRepository {
     Drama drama,
     Episode episode, {
     int quality = 0,
-  }) async => PlaybackPlan.fromJson(
-    await _call({
-      'action': 'resolve',
-      'drama': drama.toJson(),
-      'chapter': episode.raw,
-      'index': episode.number,
-      'quality': quality,
-      'sequence': ++_playbackSequence,
-    }),
-  );
+  }) async {
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      return _emby.resolve(drama, episode, quality: quality);
+    }
+    return PlaybackPlan.fromJson(
+      await _call({
+        'action': 'resolve',
+        'drama': drama.toJson(),
+        'chapter': episode.raw,
+        'index': episode.number,
+        'quality': quality,
+        'sequence': ++_playbackSequence,
+      }),
+    );
+  }
+
   @override
-  Future<PlaybackPlan> fallback(PlaybackPlan current) async =>
-      PlaybackPlan.fromJson(
-        await _call({
-          'action': 'fallback',
-          'session': current.session,
-          'sequence': ++_playbackSequence,
-        }),
-      );
+  Future<PlaybackPlan> fallback(PlaybackPlan current) async {
+    if (current.session.startsWith('emby:')) {
+      throw AppFailure(tr('Emby 播放失败，请重试或切换清晰度'));
+    }
+    return PlaybackPlan.fromJson(
+      await _call({
+        'action': 'fallback',
+        'session': current.session,
+        'sequence': ++_playbackSequence,
+      }),
+    );
+  }
+
   @override
   Future<void> cancelPlayback() async {
     await _call({'action': 'cancelPlayback', 'sequence': ++_playbackSequence});
@@ -1638,6 +1814,9 @@ class NativeRepository extends AppRepository {
     List<Episode> episodes, {
     int quality = 0,
   }) async {
+    if (_emby.isEmbySource(detail.drama.source)) {
+      throw AppFailure(tr('Emby 内容暂不支持下载'));
+    }
     _authorize(detail.drama.source, download: true);
     final epoch = access?.profileEpoch;
     await BackgroundDownloads.ensureStarted();
@@ -1660,6 +1839,9 @@ class NativeRepository extends AppRepository {
     List<Episode> episodes, {
     int quality = 0,
   }) async {
+    if (_emby.isEmbySource(detail.drama.source)) {
+      throw AppFailure(tr('Emby 内容暂不支持下载'));
+    }
     _authorize(detail.drama.source, download: true);
     final epoch = access?.profileEpoch;
     await BackgroundDownloads.ensureStarted();
@@ -1780,6 +1962,7 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<PlaybackPlan?> localPlayback(Drama drama, Episode episode) async {
+    if (_emby.isEmbySource(drama.source)) return null;
     final result = await _call({
       'action': 'localPlayback',
       'drama': drama.toJson(),
@@ -1794,21 +1977,31 @@ class NativeRepository extends AppRepository {
     Drama drama,
     Episode episode, {
     int quality = 0,
-  }) async => PlaybackPlan.fromJson(
-    await _call({
-      'action': 'resolve',
-      'drama': drama.toJson(),
-      'chapter': episode.raw,
-      'index': episode.number,
-      'quality': quality,
-      'force': true,
-      'sequence': ++_playbackSequence,
-    }),
-  );
+  }) async {
+    if (_emby.isEmbySource(drama.source)) {
+      _authorize(drama.source);
+      return _emby.resolve(drama, episode, quality: quality);
+    }
+    return PlaybackPlan.fromJson(
+      await _call({
+        'action': 'resolve',
+        'drama': drama.toJson(),
+        'chapter': episode.raw,
+        'index': episode.number,
+        'quality': quality,
+        'force': true,
+        'sequence': ++_playbackSequence,
+      }),
+    );
+  }
 
   @override
   Future<void> release(String session) async {
     if (session.isEmpty) {
+      return;
+    }
+    if (session.startsWith('emby:')) {
+      await _emby.release(session);
       return;
     }
     try {

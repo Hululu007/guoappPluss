@@ -13,6 +13,7 @@ import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
+import 'sync_code.dart' show SyncCodeConfig;
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
 
@@ -769,6 +770,11 @@ class LocalStore extends ChangeNotifier {
   bool get followNotifications => _backupFlag('followNotifications');
   bool get hongguoAutoUpdate => _backupFlag('hongguoAutoUpdate');
   bool get hongguoSync => _backupFlag('hongguoSync');
+
+  /// 全端免注册同步码配置（当前用户；不进备份/WebDAV）。
+  SyncCodeConfig get syncCodeConfig => locked
+      ? const SyncCodeConfig()
+      : SyncCodeConfig.fromJson(_userSettings['syncCode']);
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1084,6 +1090,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHongguoAutoUpdate(bool value) =>
       _setting('hongguoAutoUpdate', value);
   Future<void> setHongguoSync(bool value) => _setting('hongguoSync', value);
+  Future<void> setSyncCodeConfig(SyncCodeConfig value) =>
+      _userSetting('syncCode', value.toJson());
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>

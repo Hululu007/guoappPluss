@@ -104,6 +104,7 @@ class IOSMpvQueuePlayer extends NativePlayer implements SeamlessQueuePlayer {
     required String tag,
     String? cacheKey,
     bool preCache = true,
+    List<ExternalSubtitle> subtitles = const [],
   }) => _enqueue(url, headers: headers, tag: tag);
 
   static String _quote(String value) => '%${utf8.encode(value).length}%$value';

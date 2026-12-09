@@ -34,6 +34,7 @@ import 'lan_migrate_dialog.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
+import 'sync_code_dialog.dart';
 import 'webdav_card.dart';
 
 enum SettingsGroup {
@@ -969,6 +970,12 @@ class _BackupCardState extends State<_BackupCard> {
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => showLanMigrateDialog(context, store: widget.store),
+        ),
+        SettingsTile(
+          title: tr('全端同步码'),
+          subtitle: admin ? tr('无需注册，各设备输入同一同步码，记录、追剧与收藏双向同步') : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () => showSyncCodeDialog(context, store: widget.store),
         ),
       ],
     );

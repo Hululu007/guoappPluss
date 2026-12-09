@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import 'app_language.dart';
+import 'models.dart';
 
 abstract class SeamlessQueuePlayer {
   Stream<({String tag, bool auto})> get onQueueTransition;
@@ -14,6 +15,7 @@ abstract class SeamlessQueuePlayer {
     required String tag,
     String? cacheKey,
     bool preCache = true,
+    List<ExternalSubtitle> subtitles = const [],
   });
   Future<void> clearNextItem();
   Future<bool> advanceNextItem({bool play = true});
@@ -305,6 +307,13 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
           positionController.add(Duration.zero);
           _transitionController.add((tag: tag, auto: auto));
         }
+      case 'subtitle':
+        final lines = [
+          for (final line in event['lines'] as List? ?? const [])
+            if (line is String && line.isNotEmpty) line,
+        ];
+        state = state.copyWith(subtitle: lines);
+        subtitleController.add(lines);
       case 'error':
         final message = event['message'] as String? ?? tr('播放出错');
         errorController.add(message);
@@ -337,6 +346,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       'tag': tag,
       'cacheKey': media.extras?['cacheKey']?.toString(),
       'preCache': media.extras?['preCache'] != false,
+      'subtitles': media.extras?['subtitles'] ?? const [],
     });
   }
 
@@ -347,6 +357,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     required String tag,
     String? cacheKey,
     bool preCache = true,
+    List<ExternalSubtitle> subtitles = const [],
   }) async {
     final id = await _requireId();
     if (id == null) return;
@@ -357,6 +368,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       'tag': tag,
       'cacheKey': cacheKey,
       'preCache': preCache,
+      'subtitles': [for (final subtitle in subtitles) subtitle.toJson()],
     });
   }
 

@@ -18,6 +18,7 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'catvod_import.dart';
+import 'emby_server_dialog.dart';
 import 'lan_transfer_dialog.dart';
 import 'module_export.dart';
 import 'module_hotload.dart';
@@ -307,6 +308,13 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _importCatvod() async {
     final message = await showCatvodImportDialog(context, _repository, _store);
+    if (message == null || !mounted) return;
+    _show(message);
+    await _refresh();
+  }
+
+  Future<void> _manageEmby() async {
+    final message = await showEmbyServerDialog(context, _repository, _store);
     if (message == null || !mounted) return;
     _show(message);
     await _refresh();
@@ -838,6 +846,16 @@ class _ModulesPageState extends State<ModulesPage>
             subtitle: tr('粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫站点'),
             enabled: enabled,
             onTap: enabled ? _importCatvod : null,
+          ),
+        ],
+      ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            title: tr('添加 Emby 服务器'),
+            subtitle: tr('媒体库作为站源浏览、搜索和播放，进度回写 Emby'),
+            enabled: enabled,
+            onTap: enabled ? _manageEmby : null,
           ),
         ],
       ),

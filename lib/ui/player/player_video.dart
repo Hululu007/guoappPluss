@@ -98,7 +98,39 @@ class PlayerVideo extends StatelessWidget {
                 controller == null ||
                 !output.isFinite ||
                 output.isEmpty) {
-              return sized;
+              if (platform is! AndroidExoPlayer) return sized;
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  sized,
+                  StreamBuilder<List<String>>(
+                    stream: player.stream.subtitle,
+                    initialData: player.state.subtitle,
+                    builder: (context, snapshot) {
+                      final lines = snapshot.data ?? const <String>[];
+                      if (lines.isEmpty) return const SizedBox.shrink();
+                      return Positioned(
+                        left: 24,
+                        right: 24,
+                        bottom: 36,
+                        child: Text(
+                          lines.join('\n'),
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 20,
+                            height: 1.35,
+                            shadows: [
+                              Shadow(color: Colors.black, blurRadius: 6),
+                              Shadow(color: Colors.black, offset: Offset(1, 1)),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              );
             }
             return _OutputSize(
               controller: controller,
