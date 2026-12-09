@@ -50,15 +50,24 @@ android {
         create("mobile") {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果"
-            // Chaquopy 要求显式 abiFilters；与 scripts/build_android.py 的
-            // split-per-abi 目标一致（mobile 含 x86_64 模拟器包）。
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         }
         create("tv") {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果TV"
-            // 电视包不发 x86_64；armeabi-v7a 保 32 位老盒子（Python 3.11）。
-            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
+        }
+    }
+
+    // Chaquopy 按 splits 的 ABI 列表决定打包哪些 Python 运行时；
+    // ndk.abiFilters 与 splits abi filters 同时存在会被 AGP 判冲突，
+    // 故只用 splits（与 scripts/build_android.py 的 --split-per-abi 一致，
+    // tv 包由 --target-platform 收窄到 arm64-v8a/armeabi-v7a，
+    // armeabi-v7a 保 32 位老盒子，Python 3.11）。
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64")
+            isUniversalApk = false
         }
     }
 

@@ -695,7 +695,6 @@ const englishTexts = <String, String>{
   '正在结束投屏…': 'Stopping cast…',
   '正在连接「{0}」…': 'Connecting to "{0}"…',
   '投屏没有成功': 'Casting failed',
-  '正在播放': 'Playing',
   '电视正在加载…': 'TV is loading…',
   '已停止': 'Stopped',
   '结束投屏': 'Stop casting',

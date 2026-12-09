@@ -1553,7 +1553,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             : BorderSide.none,
       ),
       clipBehavior: Clip.antiAlias,
-      clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openEpisodes,
         child: Padding(
