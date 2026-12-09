@@ -427,7 +427,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         ),
       );
       _panelIndex = _session.index;
-      _panelTop = (row - _panelRows ~/ 2).clamp(0, maxTop);
+      _panelTop = (row - _panelRows ~/ 2).clamp(0, maxTop).toInt();
       _qualityIndex = math.max(0, _qualityValues.indexOf(_session.quality));
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -456,10 +456,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _session.switchLine(lines[index].id);
     setState(() {
       _lineIndex = index;
-      _panelIndex = _session.index.clamp(
-        0,
-        _session.detail.episodes.length - 1,
-      );
+      _panelIndex = _session.index
+          .clamp(0, _session.detail.episodes.length - 1)
+          .toInt();
     });
   }
 
@@ -481,10 +480,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           case 2:
             if (_qualityValues.isNotEmpty) {
               _pickQuality(
-                _qualityValues[_qualityIndex.clamp(
-                  0,
-                  _qualityValues.length - 1,
-                )],
+                _qualityValues[_qualityIndex
+                    .clamp(0, _qualityValues.length - 1)
+                    .toInt()],
               );
             }
           default:
@@ -654,7 +652,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         : key == LogicalKeyboardKey.arrowDown
         ? 1
         : 0;
-    final target = index < 0 ? 0 : (index + step).clamp(0, count - 1);
+    final target = index < 0 ? 0 : (index + step).clamp(0, count - 1).toInt();
     _options[target].requestFocus();
     return KeyEventResult.handled;
   }
@@ -1424,7 +1422,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                             .floor(),
                       );
                       _panelRows = visible;
-                      var top = _panelTop.clamp(0, math.max(0, rows - visible));
+                      var top = _panelTop
+                          .clamp(0, math.max(0, rows - visible))
+                          .toInt();
                       final focusRow = _panelIndex ~/ 2;
                       if (focusRow < top) top = focusRow;
                       if (focusRow >= top + visible) {

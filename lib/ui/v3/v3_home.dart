@@ -1565,19 +1565,18 @@ class _PosterCard extends StatelessWidget {
               ],
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          drama.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            height: 1.25,
-            color: V3.textPrimary,
+          const SizedBox(height: 8),
+          Text(
+            drama.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              height: 1.25,
+              color: V3.textPrimary,
+            ),
           ),
-        ),
           if (_sub.isNotEmpty) ...[
             const SizedBox(height: 2),
             Text(
