@@ -99,7 +99,11 @@ android {
                 storePassword = requireNotNull(releaseProperties.getProperty("storePassword"))
                 keyAlias = requireNotNull(releaseProperties.getProperty("keyAlias"))
                 keyPassword = requireNotNull(releaseProperties.getProperty("keyPassword"))
-                enableV1Signing = false
+                // V1 必须开启：CI 校验以 --min-sdk-version 21 验 V1+V2+V3
+                // 三签名齐全（上游 528ae30 关 V1 后未同步校验，导致
+                // apksigner 报 Missing META-INF/MANIFEST.MF）。且部分
+                // 老电视盒子/侧载安装器只认 V1，保留兼容。
+                enableV1Signing = true
                 enableV2Signing = true
                 enableV3Signing = true
             }
