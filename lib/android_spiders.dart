@@ -1,0 +1,1148 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/services.dart';
+
+import 'app_language.dart';
+import 'models.dart';
+import 'source_modules.dart';
+
+/// 安卓全套爬虫（FongMi Java jar / Python）：仅安卓支持。
+///
+/// JS（type3）与 type4 站点全端走 Go 核心；csp_* Java 爬虫与 .py
+/// Python 爬虫在安卓上由本服务下载校验 jar/脚本、持久化站点记录，
+/// 运行时经 MethodChannel `com.guoapp/spider` 交安卓原生通道
+/// （DexClassLoader / Chaquopy，另一路实现）执行五入口。
+/// 非安卓平台 prepare 直接报错说明跳过，不落任何数据。
+///
+/// 通道契约（与安卓侧约定，勿单方改）：
+/// - method `validate`：args 与 `call` 相同（method/args 可空），
+///   原生侧加载 jar/脚本并 init(ext) 成功即返回任意值，失败抛
+///   PlatformException（message 为可读原因）。
+/// - method `call`：args 为 {kind, siteId, className, jarPath,
+///   scriptPath, ext, method, args}，返回 JSON 字符串（爬虫原始
+///   返回值序列化）；method 取 homeContent/homeVideoContent/
+///   categoryContent/detailContent/searchContent/playerContent，
+///   args 分别为 [true]/[]/[tid, pg, true, extendMap]/[[id]]/
+///   [key, false, pg]/[flag, id, []]。ext 为 JSON 字符串透传
+///   （配置 ext 是字符串原样、是对象序列化），与 FongMi init 一致。
+class AndroidSpiderFailure implements Exception {
+  const AndroidSpiderFailure(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+const androidSpiderChannelName = 'com.guoapp/spider';
+const androidSpiderTokenPrefix = 'android-spider:';
+const androidSpiderJavaRuntime = 'catvod-java';
+const androidSpiderPythonRuntime = 'catvod-python';
+
+/// jar / 脚本 / 封面大小上限，防配置塞超大文件撑爆存储与内存。
+const androidSpiderJarMaxBytes = 64 << 20;
+const androidSpiderScriptMaxBytes = 4 << 20;
+const androidSpiderCoverMaxBytes = 8 << 20;
+
+/// 站点种类：'java'（csp_*）/ 'python'（.py）/ ''（非安卓爬虫）。
+/// 与 Go 核心 catvodSiteKind 对齐。
+String androidSpiderKindOf(Map<String, dynamic> raw) {
+  final api = '${raw['api'] ?? ''}'.trim();
+  if (api.startsWith('csp_')) return 'java';
+  final path = api.split('?').first.toLowerCase();
+  if (path.endsWith('.py')) return 'python';
+  return '';
+}
+
+/// 是否安卓爬虫站点（导入分流用，与平台无关）。
+bool isAndroidSpiderSite(Map<String, dynamic> raw) =>
+    androidSpiderKindOf(raw).isNotEmpty;
+
+/// 解析 spider/jar 字段："url;md5;hash" → (地址, 期望 md5)。
+/// md5 段缺失或非 32 位十六进制时返回空串（不校验，只按地址缓存）。
+({String url, String md5}) parseSpiderJarField(String value) {
+  final parts = value.split(';');
+  final url = parts.first.trim();
+  var digest = parts.length > 1 ? parts[1].trim().toLowerCase() : '';
+  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(digest)) digest = '';
+  return (url: url, md5: digest);
+}
+
+/// jar 缓存文件名：有 md5 用 md5（同 jar 多站共享一份），
+/// 无 md5 用地址 sha256 前 32 位。
+String spiderJarFileName(String url, String expectedMd5) {
+  final key = expectedMd5.isNotEmpty
+      ? expectedMd5
+      : sha256.convert(utf8.encode(url)).toString().substring(0, 32);
+  return '$key.jar';
+}
+
+/// 校验下载字节的 md5 与配置期望一致；期望为空不校验。
+/// 返回实际 md5（落盘记录与缓存键用），不一致抛错。
+String verifySpiderMd5(List<int> bytes, String expectedMd5) {
+  final actual = md5.convert(bytes).toString();
+  if (expectedMd5.isNotEmpty && actual != expectedMd5.toLowerCase()) {
+    throw AndroidSpiderFailure(tr('spider jar 校验失败：配置 md5 与下载文件不一致，已拒绝安装'));
+  }
+  return actual;
+}
+
+/// jar 必须是含 classes.dex 的 zip（安卓 DexClassLoader 要求）。
+/// 只扫中央目录签名与条目名，不解压。
+bool jarContainsClassesDex(List<int> bytes) {
+  // zip 本地文件头 PK\x03\x04，条目名紧跟其后；用 indexOf 跳跃扫描，
+  // 避免大 jar 逐字节遍历。
+  final data = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
+  var start = 0;
+  while (true) {
+    final i = data.indexOf(0x50, start);
+    if (i < 0 || i + 4 > data.length) return false;
+    start = i + 1;
+    if (data[i + 1] != 0x4b || data[i + 2] != 0x03 || data[i + 3] != 0x04) {
+      continue;
+    }
+    if (i + 30 > data.length) return false;
+    final nameLength = data[i + 26] | (data[i + 27] << 8);
+    if (nameLength == 0 || i + 30 + nameLength > data.length) continue;
+    final name = utf8.decode(
+      data.sublist(i + 30, i + 30 + nameLength),
+      allowMalformed: true,
+    );
+    if (name == 'classes.dex' || RegExp(r'^classes\d+\.dex$').hasMatch(name)) {
+      return true;
+    }
+  }
+}
+
+/// 站点 id：与 Go catvodModuleID 同规则（catvod-<key 归一>，≤32），
+/// 保证同一站点 JS/Java 形态切换时 id 不变、记录可延续。
+String androidSpiderSiteId(String siteKey) {
+  final buffer = StringBuffer('catvod-');
+  for (final char in siteKey.toLowerCase().split('')) {
+    final code = char.codeUnitAt(0);
+    final keep =
+        (code >= 0x61 && code <= 0x7a) ||
+        (code >= 0x30 && code <= 0x39) ||
+        char == '_' ||
+        char == '-';
+    buffer.write(keep ? char : '-');
+  }
+  var id = buffer.toString().replaceAll(RegExp(r'^-+|-+$'), '');
+  if (id.length > 32) id = id.substring(0, 32).replaceAll(RegExp(r'-+$'), '');
+  return id == 'catvod' ? 'catvod-site' : id;
+}
+
+/// ext 透传形态：字符串原样、对象/数组序列化、缺失为空串。
+/// FongMi init(extend) 永远收到字符串，与 Go shim 对齐。
+String spiderExtText(Object? ext) {
+  if (ext == null) return '';
+  if (ext is String) return ext;
+  return jsonEncode(ext);
+}
+
+/// 分类 id 里的筛选编码解码：基础分类~f~base64url(JSON)。
+/// 与 explore_feed 编码、catvod_shim catalogPage 解码对齐。
+({String tid, Map<String, String> extend}) decodeSpiderCategory(
+  String category,
+) {
+  final at = category.indexOf('~f~');
+  if (at < 0) return (tid: category, extend: const {});
+  var encoded = category.substring(at + 3);
+  encoded = encoded.padRight(
+    encoded.length + (4 - encoded.length % 4) % 4,
+    '=',
+  );
+  try {
+    final decoded = jsonDecode(utf8.decode(base64Url.decode(encoded)));
+    if (decoded is Map) {
+      return (
+        tid: category.substring(0, at),
+        extend: {
+          for (final entry in decoded.entries)
+            '${entry.key}': '${entry.value ?? ''}',
+        },
+      );
+    }
+  } catch (_) {}
+  return (tid: category.substring(0, at), extend: const {});
+}
+
+String _text(Object? value) => value == null ? '' : '$value';
+
+String _stripHtml(String text) =>
+    text.replaceAll(RegExp(r'<[^>]*>'), '').trim();
+
+/// vod → Drama，仿 catvod_shim.js __cvDrama：
+/// id 为 `<source>:<vod_id>`，字段逐项对应。
+Drama spiderDrama(String source, Map<String, dynamic> vod) {
+  final sourceId = _text(vod['vod_id']);
+  return Drama(
+    id: '$source:$sourceId',
+    source: source,
+    sourceId: sourceId,
+    title: _stripHtml(_text(vod['vod_name'])),
+    cover: _text(vod['vod_pic']),
+    badge: _text(vod['vod_remarks']),
+    category: _text(vod['vod_class']).isNotEmpty
+        ? _text(vod['vod_class'])
+        : _text(vod['type_name']),
+    description: _stripHtml(_text(vod['vod_content'])),
+    score: _text(vod['vod_score']),
+    onlineDate: _text(vod['vod_year']),
+    episodes: intValue(vod['vod_total']),
+  );
+}
+
+/// 爬虫分页结果 → CatalogPage，仿 catvod_shim.js __cvPageResult：
+/// 过滤无 id/无标题项；pagecount>0 按页码判 hasMore，
+/// 否则按本页条数是否达到 limit（缺省 20）。
+CatalogPage spiderPageResult(
+  String source,
+  Map<String, dynamic> result,
+  int pg,
+) {
+  final list = result['list'] is List ? result['list'] as List : const [];
+  final items = [
+    for (final row in list)
+      if (row is Map) spiderDrama(source, Map<String, dynamic>.from(row)),
+  ].where((item) => item.sourceId.isNotEmpty && item.title.isNotEmpty).toList();
+  final current = intValue(result['page']) > 0 ? intValue(result['page']) : pg;
+  final pageCount = intValue(result['pagecount']);
+  final limit = intValue(result['limit']) > 0 ? intValue(result['limit']) : 20;
+  return CatalogPage(
+    items,
+    hasMore: pageCount > 0 ? current < pageCount : list.length >= limit,
+    page: current,
+    fresh: true,
+  );
+}
+
+/// homeContent 结果 → 分类列表（含筛选组），仿 shim categories：
+/// class[] 的 type_id/type_name + filters[type_id] 的 key/name/value[{n,v}]。
+List<CatalogCategory> spiderCategories(Map<String, dynamic> result) {
+  final classes = result['class'] is List ? result['class'] as List : const [];
+  final allFilters = result['filters'] is Map
+      ? Map<String, dynamic>.from(result['filters'] as Map)
+      : const <String, dynamic>{};
+  final categories = <CatalogCategory>[];
+  for (final row in classes) {
+    if (row is! Map) continue;
+    final item = Map<String, dynamic>.from(row);
+    final id = _text(item['type_id']);
+    final name = _text(item['type_name']);
+    if (id.isEmpty || name.isEmpty) continue;
+    final groups = allFilters[id] is List ? allFilters[id] as List : const [];
+    final filters = <CategoryFilter>[];
+    for (final groupRow in groups) {
+      if (groupRow is! Map) continue;
+      final group = Map<String, dynamic>.from(groupRow);
+      final values = <CategoryFilterValue>[];
+      for (final valueRow in group['value'] as List? ?? const []) {
+        if (valueRow is! Map) continue;
+        final value = Map<String, dynamic>.from(valueRow);
+        final valueName = _text(value['n']);
+        if (valueName.isEmpty) continue;
+        values.add(CategoryFilterValue(valueName, _text(value['v'])));
+      }
+      final key = _text(group['key']);
+      if (key.isEmpty || values.isEmpty) continue;
+      filters.add(CategoryFilter(key, _text(group['name']), values));
+    }
+    categories.add(CatalogCategory(id, name, filters: filters));
+  }
+  return categories;
+}
+
+/// detailContent 结果 → DramaDetail（多线路 PlayLine），仿 shim detail：
+/// vod_play_from/vod_play_url 按 $$$ 分线路、# 分集、$ 分标题与播放 id，
+/// 播放 id 以 JSON {flag,id} 存进 Episode.raw['videoUrl']，resolve 时取出。
+DramaDetail spiderDetail(
+  String source,
+  String sourceId,
+  Map<String, dynamic> result,
+) {
+  final list = result['list'] is List ? result['list'] as List : const [];
+  if (list.isEmpty || list.first is! Map) {
+    final message = _text(result['msg']);
+    throw AndroidSpiderFailure(message.isEmpty ? tr('站源未返回详情') : message);
+  }
+  final vod = Map<String, dynamic>.from(list.first as Map);
+  var drama = spiderDrama(source, vod);
+  if (drama.sourceId.isEmpty) {
+    drama = Drama(
+      id: '$source:$sourceId',
+      source: source,
+      sourceId: sourceId,
+      title: drama.title,
+      cover: drama.cover,
+      badge: drama.badge,
+      category: drama.category,
+      description: drama.description,
+      score: drama.score,
+      onlineDate: drama.onlineDate,
+      episodes: drama.episodes,
+    );
+  }
+  final flags = _text(vod['vod_play_from']).split(r'$$$');
+  final rawLines = _text(vod['vod_play_url']).split(r'$$$');
+  final lines = <PlayLine>[];
+  for (var i = 0; i < rawLines.length; i++) {
+    if (rawLines[i].trim().isEmpty) continue;
+    final flag = i < flags.length ? flags[i].trim() : '';
+    final parts = rawLines[i]
+        .split('#')
+        .where((part) => part.trim().isNotEmpty)
+        .toList();
+    final episodes = <Episode>[];
+    for (var index = 0; index < parts.length; index++) {
+      final part = parts[index];
+      final at = part.indexOf(r'$');
+      final title = at < 0
+          ? tr('第{0}集', [index + 1])
+          : part.substring(0, at).trim();
+      final playId = at < 0 ? part.trim() : part.substring(at + 1).trim();
+      episodes.add(
+        Episode({
+          'id': '$source:${drama.sourceId}:$flag|$playId',
+          'title': title.isEmpty ? tr('第{0}集', [index + 1]) : title,
+          'videoUrl': jsonEncode({'flag': flag, 'id': playId}),
+          'currentEpisode': index + 1,
+        }, index + 1),
+      );
+    }
+    if (episodes.isEmpty) continue;
+    lines.add(
+      PlayLine(
+        id: flag.isEmpty ? 'line-${lines.length + 1}' : flag,
+        name: flag.isEmpty ? tr('线路{0}', [lines.length + 1]) : flag,
+        episodes: episodes,
+      ),
+    );
+  }
+  final episodes = lines.isEmpty ? const <Episode>[] : lines.first.episodes;
+  drama = Drama(
+    id: drama.id,
+    source: drama.source,
+    sourceId: drama.sourceId,
+    title: drama.title,
+    cover: drama.cover,
+    badge: drama.badge,
+    category: drama.category,
+    description: drama.description,
+    score: drama.score,
+    onlineDate: drama.onlineDate,
+    episodes: episodes.length,
+  );
+  return DramaDetail(
+    drama,
+    episodes,
+    playLines: lines.length > 1 ? lines : const [],
+    lineId: lines.isEmpty ? '' : lines.first.id,
+  );
+}
+
+/// playerContent 结果 → PlaybackPlan，仿 shim resolveMedia：
+/// parse=1 且非直链报错（需网页嗅探）；url 可能是 {values,position}
+/// 形态；header 透传（Referer/Cookie/User-Agent/Origin 及其余键）。
+PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
+  var url = result['url'];
+  if (url is Map) {
+    final values = url['values'] is List ? url['values'] as List : const [];
+    final position = intValue(url['position']);
+    final chosen = values.isEmpty
+        ? null
+        : values[position >= 0 && position < values.length ? position : 0];
+    url = chosen is Map ? (chosen['v'] ?? chosen['url'] ?? '') : '';
+  }
+  final address = _text(url);
+  if (intValue(result['parse']) == 1 &&
+      !RegExp(
+        r'\.(m3u8|mp4|mkv|flv|ts)(\?|$)',
+        caseSensitive: false,
+      ).hasMatch(address)) {
+    throw AndroidSpiderFailure(tr('该站源需要网页嗅探解析，糖果暂不支持'));
+  }
+  if (address.isEmpty) {
+    final message = _text(result['msg']);
+    throw AndroidSpiderFailure(message.isEmpty ? tr('站源未返回播放地址') : message);
+  }
+  final headers = <String, String>{};
+  if (result['header'] is Map) {
+    for (final entry in (result['header'] as Map).entries) {
+      final value = _text(entry.value);
+      if (value.isNotEmpty) headers['${entry.key}'] = value;
+    }
+  }
+  return PlaybackPlan(url: address, headers: headers);
+}
+
+/// 一个已装（或暂存待确认）的安卓爬虫站点记录，持久化到
+/// support/android-spiders.json，jar/脚本文件在 support/android-spiders/。
+class AndroidSpiderSite {
+  const AndroidSpiderSite({
+    required this.id,
+    required this.siteKey,
+    required this.name,
+    required this.kind,
+    required this.api,
+    this.ext,
+    this.searchable = 1,
+    this.quickSearch = 0,
+    this.filterable = 1,
+    this.playUrl = '',
+    this.categories = const [],
+    this.spider = '',
+    this.jar = '',
+    this.jarPath = '',
+    this.scriptPath = '',
+    this.configUrl = '',
+    this.updatedAt = '',
+  });
+
+  /// 站源 id（catvod-<key>），与 Go 模块 id 同规则。
+  final String id;
+  final String siteKey;
+  final String name;
+
+  /// 'java' 或 'python'。
+  final String kind;
+
+  /// Java 为 csp_类名，Python 为 .py 地址。
+  final String api;
+  final Object? ext;
+  final int searchable;
+  final int quickSearch;
+  final int filterable;
+  final String playUrl;
+  final List<String> categories;
+
+  /// 配置级 spider 字段原文（url;md5;hash），刷新比对用。
+  final String spider;
+
+  /// 站点自带 jar 字段原文，优先于 spider。
+  final String jar;
+
+  /// 已下载校验的 jar 本地绝对路径（Java）。
+  final String jarPath;
+
+  /// 已下载的 .py 本地绝对路径（Python）。
+  final String scriptPath;
+  final String configUrl;
+  final String updatedAt;
+
+  bool get isJava => kind == 'java';
+  String get runtime =>
+      isJava ? androidSpiderJavaRuntime : androidSpiderPythonRuntime;
+
+  /// 生效的 jar 字段（站点 jar 优先于配置 spider）。
+  String get jarField => jar.trim().isNotEmpty ? jar : spider;
+
+  SourceSite get site => SourceSite(
+    id,
+    name,
+    isJava
+        ? tr('FongMi Java 爬虫 · {0}', [api])
+        : tr('FongMi Python 爬虫 · {0}', [api]),
+    group: 'catvod-android',
+    groupLabel: tr('爬虫站源'),
+    pagedSearch: searchable != 0,
+    recommends: true,
+    vipPrompt: false,
+  );
+
+  SourceModule module({bool installed = true, String token = ''}) =>
+      SourceModule(
+        id: id,
+        name: name,
+        version: '1.0.0',
+        description: isJava
+            ? tr('FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。')
+            : tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
+        capabilities: [if (searchable != 0) 'search', 'recommendations'],
+        installed: installed,
+        previous: installed ? '1.0.0' : '',
+        token: token,
+        runtime: runtime,
+      );
+
+  AndroidSpiderSite copyWith({
+    String? name,
+    Object? ext,
+    int? searchable,
+    int? quickSearch,
+    int? filterable,
+    String? playUrl,
+    List<String>? categories,
+    String? spider,
+    String? jar,
+    String? jarPath,
+    String? scriptPath,
+    String? configUrl,
+    String? api,
+    String? updatedAt,
+  }) => AndroidSpiderSite(
+    id: id,
+    siteKey: siteKey,
+    name: name ?? this.name,
+    kind: kind,
+    api: api ?? this.api,
+    ext: ext ?? this.ext,
+    searchable: searchable ?? this.searchable,
+    quickSearch: quickSearch ?? this.quickSearch,
+    filterable: filterable ?? this.filterable,
+    playUrl: playUrl ?? this.playUrl,
+    categories: categories ?? this.categories,
+    spider: spider ?? this.spider,
+    jar: jar ?? this.jar,
+    jarPath: jarPath ?? this.jarPath,
+    scriptPath: scriptPath ?? this.scriptPath,
+    configUrl: configUrl ?? this.configUrl,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'siteKey': siteKey,
+    'name': name,
+    'kind': kind,
+    'api': api,
+    'ext': ext,
+    'searchable': searchable,
+    'quickSearch': quickSearch,
+    'filterable': filterable,
+    'playUrl': playUrl,
+    'categories': categories,
+    'spider': spider,
+    'jar': jar,
+    'jarPath': jarPath,
+    'scriptPath': scriptPath,
+    'configUrl': configUrl,
+    'updatedAt': updatedAt,
+  };
+
+  factory AndroidSpiderSite.fromJson(Map<String, dynamic> json) =>
+      AndroidSpiderSite(
+        id: _text(json['id']),
+        siteKey: _text(json['siteKey']),
+        name: _text(json['name']),
+        kind: _text(json['kind']),
+        api: _text(json['api']),
+        ext: json['ext'],
+        searchable: intValue(json['searchable']),
+        quickSearch: intValue(json['quickSearch']),
+        filterable: intValue(json['filterable']),
+        playUrl: _text(json['playUrl']),
+        categories: (json['categories'] as List? ?? const [])
+            .whereType<String>()
+            .toList(),
+        spider: _text(json['spider']),
+        jar: _text(json['jar']),
+        jarPath: _text(json['jarPath']),
+        scriptPath: _text(json['scriptPath']),
+        configUrl: _text(json['configUrl']),
+        updatedAt: _text(json['updatedAt']),
+      );
+}
+
+class AndroidSpiderService {
+  AndroidSpiderService({
+    MethodChannel? channel,
+    bool? android,
+    Future<List<int>> Function(String url, int maxBytes)? downloader,
+  }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
+       _android = android ?? Platform.isAndroid,
+       _downloader = downloader;
+
+  final MethodChannel _channel;
+  final bool _android;
+  final Future<List<int>> Function(String url, int maxBytes)? _downloader;
+
+  File? _file;
+  Directory? _directory;
+  List<AndroidSpiderSite> _sites = const [];
+
+  /// prepare 暂存待确认安装的站点，install(token) 后落盘。
+  final _pending = <String, AndroidSpiderSite>{};
+
+  bool get isAndroid => _android;
+  List<AndroidSpiderSite> get installed => List.unmodifiable(_sites);
+  List<SourceSite> get sites => [for (final site in _sites) site.site];
+  List<SourceModule> get modules => [for (final site in _sites) site.module()];
+  bool isAndroidSource(String source) =>
+      _sites.any((site) => site.id == source);
+
+  AndroidSpiderSite siteForSource(String source) {
+    final site = _sites.where((item) => item.id == source).firstOrNull;
+    if (site == null) {
+      throw AndroidSpiderFailure(tr('爬虫站源不存在或已被卸载'));
+    }
+    return site;
+  }
+
+  Future<void> load(Directory supportDirectory) async {
+    _file = File('${supportDirectory.path}/android-spiders.json');
+    _directory = Directory('${supportDirectory.path}/android-spiders');
+    try {
+      final file = _file!;
+      if (!await file.exists()) return;
+      final decoded = jsonDecode(await file.readAsString());
+      final rows = decoded is Map ? decoded['sites'] : decoded;
+      _sites = [
+        for (final row in rows as List? ?? const [])
+          if (row is Map)
+            AndroidSpiderSite.fromJson(Map<String, dynamic>.from(row)),
+      ].where((site) => site.id.isNotEmpty && site.kind.isNotEmpty).toList();
+    } catch (_) {
+      _sites = const [];
+    }
+  }
+
+  Future<void> _save() async {
+    final file = _file;
+    if (file == null) {
+      throw AndroidSpiderFailure(tr('安卓爬虫配置尚未初始化'));
+    }
+    await file.parent.create(recursive: true);
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsString(
+      jsonEncode({
+        'sites': [for (final site in _sites) site.toJson()],
+      }),
+      flush: true,
+    );
+    await temporary.rename(file.path);
+  }
+
+  /// 导入单个站点（raw 为 Go catvodSites 下发的站点 JSON）：
+  /// 下载 jar（按 md5/地址哈希缓存，校验 md5 与 classes.dex，
+  /// 上限 64MB）或 .py（上限 4MB），存 support/android-spiders/，
+  /// 经通道 validate 校验后暂存，返回带 token 的 SourceModule
+  /// 待用户确认 install。非安卓直接报错说明跳过。
+  Future<SourceModule> prepare(Map<String, dynamic> raw) async {
+    final kind = androidSpiderKindOf(raw);
+    if (kind.isEmpty) {
+      throw AndroidSpiderFailure(tr('不是 Java/Python 爬虫站点'));
+    }
+    if (!_android) {
+      throw AndroidSpiderFailure(
+        kind == 'java' ? tr('Java 爬虫仅安卓支持，本机跳过') : tr('Python 爬虫仅安卓支持，本机跳过'),
+      );
+    }
+    final site = await _download(raw, kind);
+    await _validate(site);
+    final token = '$androidSpiderTokenPrefix${site.id}';
+    _pending[token] = site;
+    final existing = _sites.any((item) => item.id == site.id);
+    return site.module(installed: existing, token: token);
+  }
+
+  /// 确认安装暂存站点：落盘注册（同 id 覆盖），返回站源 id。
+  Future<String> install(String token) async {
+    final site = _pending.remove(token);
+    if (site == null) {
+      throw AndroidSpiderFailure(tr('安装已过期，请重新导入该站点'));
+    }
+    _sites = [
+      for (final item in _sites)
+        if (item.id != site.id) item,
+      site,
+    ];
+    await _save();
+    await _pruneFiles();
+    return site.id;
+  }
+
+  Future<void> uninstall(String id) async {
+    _sites = [
+      for (final site in _sites)
+        if (site.id != id) site,
+    ];
+    _pending.removeWhere((_, site) => site.id == id);
+    await _save();
+    await _pruneFiles();
+  }
+
+  Future<void> clear() async {
+    _sites = const [];
+    _pending.clear();
+    final file = _file;
+    if (file != null && await file.exists()) await file.delete();
+    final directory = _directory;
+    if (directory != null && await directory.exists()) {
+      await directory.delete(recursive: true);
+    }
+  }
+
+  /// 删除不再被任何已装/暂存站点引用的 jar/脚本文件（共享 jar 保留）。
+  Future<void> _pruneFiles() async {
+    final directory = _directory;
+    if (directory == null || !await directory.exists()) return;
+    final referenced = <String>{
+      for (final site in [..._sites, ..._pending.values]) ...[
+        if (site.jarPath.isNotEmpty) site.jarPath,
+        if (site.scriptPath.isNotEmpty) site.scriptPath,
+      ],
+    };
+    try {
+      await for (final entry in directory.list()) {
+        if (entry is File && !referenced.contains(entry.path)) {
+          await entry.delete();
+        }
+      }
+    } catch (_) {}
+  }
+
+  Future<AndroidSpiderSite> _download(
+    Map<String, dynamic> raw,
+    String kind,
+  ) async {
+    final directory = _directory;
+    if (directory == null) {
+      throw AndroidSpiderFailure(tr('安卓爬虫配置尚未初始化'));
+    }
+    await directory.create(recursive: true);
+    final siteKey = _text(raw['key']);
+    final id = androidSpiderSiteId(siteKey);
+    var jarPath = '';
+    var scriptPath = '';
+    if (kind == 'java') {
+      final field = _text(raw['jar']).trim().isNotEmpty
+          ? _text(raw['jar'])
+          : _text(raw['spider']);
+      final parsed = parseSpiderJarField(field);
+      if (parsed.url.isEmpty) {
+        throw AndroidSpiderFailure(tr('Java 爬虫缺少 spider jar 地址，无法安装'));
+      }
+      jarPath = await _downloadJar(parsed.url, parsed.md5);
+    } else {
+      final url = _text(raw['api']).trim();
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          (uri.scheme != 'http' && uri.scheme != 'https') ||
+          uri.host.isEmpty) {
+        throw AndroidSpiderFailure(tr('Python 爬虫地址不是 http(s) 链接'));
+      }
+      final bytes = await _fetch(url, androidSpiderScriptMaxBytes);
+      final digest = sha256.convert(bytes).toString().substring(0, 32);
+      final file = File('${directory.path}/$id-$digest.py');
+      if (!await file.exists()) {
+        await file.writeAsBytes(bytes, flush: true);
+      }
+      scriptPath = file.path;
+    }
+    int flag(String key, int fallback) =>
+        raw[key] is num ? (raw[key] as num).toInt() : fallback;
+    return AndroidSpiderSite(
+      id: id,
+      siteKey: siteKey,
+      name: _text(raw['name']).isEmpty ? siteKey : _text(raw['name']),
+      kind: kind,
+      api: _text(raw['api']).trim(),
+      ext: raw['ext'],
+      // FongMi 缺省 searchable/filterable 为 1（与 JS 站点缺省不同）。
+      searchable: flag('searchable', 1),
+      quickSearch: flag('quickSearch', 0),
+      filterable: flag('filterable', 1),
+      playUrl: _text(raw['playUrl']),
+      categories: (raw['categories'] as List? ?? const [])
+          .whereType<String>()
+          .toList(),
+      spider: _text(raw['spider']),
+      jar: _text(raw['jar']),
+      jarPath: jarPath,
+      scriptPath: scriptPath,
+      configUrl: _text(raw['configUrl']),
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  Future<String> _downloadJar(String url, String expectedMd5) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw AndroidSpiderFailure(tr('spider jar 地址不是 http(s) 链接'));
+    }
+    final directory = _directory!;
+    final file = File(
+      '${directory.path}/${spiderJarFileName(url, expectedMd5)}',
+    );
+    if (await file.exists()) {
+      // 缓存命中仍验 md5/dex，防文件损坏或被篡改后继续执行。
+      final cached = await file.readAsBytes();
+      try {
+        verifySpiderMd5(cached, expectedMd5);
+        if (!jarContainsClassesDex(cached)) {
+          throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
+        }
+        return file.path;
+      } on AndroidSpiderFailure {
+        await file.delete();
+      }
+    }
+    final bytes = await _fetch(url, androidSpiderJarMaxBytes);
+    verifySpiderMd5(bytes, expectedMd5);
+    if (!jarContainsClassesDex(bytes)) {
+      throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
+    }
+    final temporary = File('${file.path}.tmp');
+    await temporary.writeAsBytes(bytes, flush: true);
+    await temporary.rename(file.path);
+    return file.path;
+  }
+
+  Future<List<int>> _fetch(String url, int maxBytes) async {
+    final downloader = _downloader;
+    if (downloader != null) {
+      final bytes = await downloader(url, maxBytes);
+      if (bytes.length > maxBytes) {
+        throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
+      }
+      return bytes;
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      request.headers.set(
+        HttpHeaders.userAgentHeader,
+        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 60),
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw AndroidSpiderFailure(tr('下载失败（HTTP {0}）', [response.statusCode]));
+      }
+      final builder = BytesBuilder(copy: false);
+      await for (final chunk in response.timeout(const Duration(seconds: 60))) {
+        builder.add(chunk);
+        if (builder.length > maxBytes) {
+          throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
+        }
+      }
+      return builder.takeBytes();
+    } on AndroidSpiderFailure {
+      rethrow;
+    } on TimeoutException {
+      throw AndroidSpiderFailure(tr('下载超时，请检查网络后重试'));
+    } on SocketException {
+      throw AndroidSpiderFailure(tr('无法连接下载地址，请检查网络'));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Map<String, Object?> _channelArgs(
+    AndroidSpiderSite site, {
+    String method = '',
+    List<Object?> args = const [],
+  }) => {
+    'kind': site.kind,
+    'siteId': site.id,
+    'className': site.isJava ? site.api : '',
+    'jarPath': site.jarPath,
+    'scriptPath': site.scriptPath,
+    'ext': spiderExtText(site.ext),
+    'method': method,
+    'args': args,
+  };
+
+  Future<void> _validate(AndroidSpiderSite site) async {
+    try {
+      await _channel.invokeMethod<Object?>('validate', _channelArgs(site));
+    } on PlatformException catch (failure) {
+      throw AndroidSpiderFailure(
+        failure.message?.isNotEmpty == true
+            ? failure.message!
+            : tr('爬虫校验失败，该站点无法加载'),
+      );
+    } on MissingPluginException {
+      throw AndroidSpiderFailure(tr('当前版本缺少安卓爬虫通道，无法安装该站点'));
+    }
+  }
+
+  /// 经通道调用爬虫五入口，返回解析后的 JSON 对象。
+  Future<Map<String, dynamic>> _call(
+    AndroidSpiderSite site,
+    String method,
+    List<Object?> args,
+  ) async {
+    final String? raw;
+    try {
+      raw = await _channel.invokeMethod<String>(
+        'call',
+        _channelArgs(site, method: method, args: args),
+      );
+    } on PlatformException catch (failure) {
+      throw AndroidSpiderFailure(
+        failure.message?.isNotEmpty == true
+            ? failure.message!
+            : tr('爬虫调用失败，请重试'),
+      );
+    } on MissingPluginException {
+      throw AndroidSpiderFailure(tr('当前版本缺少安卓爬虫通道'));
+    }
+    if (raw == null || raw.trim().isEmpty) return const {};
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      throw AndroidSpiderFailure(tr('爬虫返回了无法识别的数据'));
+    }
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    if (decoded is List) return {'list': decoded};
+    return const {};
+  }
+
+  Future<List<CatalogCategory>> categories(String source) async {
+    final site = siteForSource(source);
+    final result = await _call(site, 'homeContent', [true]);
+    return [CatalogCategory.all, ...spiderCategories(result)];
+  }
+
+  /// 目录：query 非空走 searchContent，否则 categoryContent；
+  /// category 里的 ~f~ 筛选编码解码为 extend 透传。
+  Future<CatalogPage> catalog(
+    String source, {
+    int page = 1,
+    String query = '',
+    String category = '',
+  }) async {
+    final site = siteForSource(source);
+    final pg = page < 1 ? 1 : page;
+    if (query.trim().isNotEmpty) {
+      final result = await _call(site, 'searchContent', [
+        query.trim(),
+        false,
+        '$pg',
+      ]);
+      return spiderPageResult(source, result, pg);
+    }
+    final decoded = decodeSpiderCategory(category);
+    final result = await _call(site, 'categoryContent', [
+      decoded.tid,
+      '$pg',
+      true,
+      decoded.extend,
+    ]);
+    return spiderPageResult(source, result, pg);
+  }
+
+  /// 推荐：优先 homeVideoContent，无列表时回退 homeContent 的 list。
+  /// 爬虫推荐无分页概念，more 时返回空页结束加载。
+  Future<CatalogPage> recommendations(
+    String source, {
+    bool more = false,
+    bool force = false,
+  }) async {
+    final site = siteForSource(source);
+    if (more) return CatalogPage(const [], fresh: true);
+    var result = await _call(site, 'homeVideoContent', const []);
+    var page = spiderPageResult(source, result, 1);
+    if (page.items.isEmpty) {
+      result = await _call(site, 'homeContent', [true]);
+      page = spiderPageResult(source, result, 1);
+    }
+    return CatalogPage(page.items, hasMore: false, fresh: true);
+  }
+
+  Future<List<String>> suggestions(String source, String query) async {
+    if (query.trim().isEmpty) return const [];
+    final page = await catalog(source, query: query.trim());
+    return page.items.map((item) => item.title).take(10).toList();
+  }
+
+  Future<DramaDetail> detail(Drama drama) async {
+    final site = siteForSource(drama.source);
+    final result = await _call(site, 'detailContent', [
+      [drama.sourceId],
+    ]);
+    return spiderDetail(drama.source, drama.sourceId, result);
+  }
+
+  Future<PlaybackPlan> resolve(Drama drama, Episode episode) async {
+    final site = siteForSource(drama.source);
+    var flag = '';
+    var playId = _text(episode.raw['videoUrl']);
+    try {
+      final parsed = jsonDecode(playId);
+      if (parsed is Map) {
+        flag = _text(parsed['flag']);
+        playId = _text(parsed['id']);
+      }
+    } catch (_) {}
+    final result = await _call(site, 'playerContent', [
+      flag,
+      playId,
+      const <String>[],
+    ]);
+    return spiderPlayback(result);
+  }
+
+  /// 封面直链下载（限大小）；非 http(s) 封面直接报错。
+  Future<List<int>> coverBytes(Drama drama) async {
+    siteForSource(drama.source);
+    final uri = Uri.tryParse(drama.cover);
+    if (uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      throw AndroidSpiderFailure(tr('海报暂不可用'));
+    }
+    return _fetch(drama.cover, androidSpiderCoverMaxBytes);
+  }
+
+  /// 刷新全部已装安卓爬虫：重拉订阅配置更新 ext/spider/jar 并
+  /// 重下载校验，失败保留旧版。force=false 时 24 小时内更新过的
+  /// 跳过（与 Go catvodRefresh 节流对齐）。返回与 Go 相同形态的
+  /// 结果行 {id,name,updated,skipped?,error?}。
+  Future<List<Map<String, dynamic>>> refresh({bool force = false}) async {
+    final results = <Map<String, dynamic>>[];
+    for (final site in List.of(_sites)) {
+      final result = <String, dynamic>{
+        'id': site.id,
+        'name': site.name,
+        'updated': false,
+      };
+      try {
+        final updated = await _refreshSite(site, force: force);
+        if (updated == null) {
+          result['skipped'] = true;
+        } else {
+          result['updated'] = updated;
+          result['name'] = siteForSource(site.id).name;
+        }
+      } catch (failure) {
+        result['error'] = '$failure';
+      }
+      results.add(result);
+    }
+    return results;
+  }
+
+  /// 返回是否实际更新；null 表示节流跳过。
+  Future<bool?> _refreshSite(
+    AndroidSpiderSite site, {
+    required bool force,
+  }) async {
+    if (!force) {
+      final updatedAt = DateTime.tryParse(site.updatedAt);
+      if (updatedAt != null &&
+          DateTime.now().toUtc().difference(updatedAt) <
+              const Duration(hours: 24)) {
+        return null;
+      }
+    }
+    if (site.configUrl.isEmpty) {
+      // 无订阅地址：只重下载校验现有 jar/脚本，确认仍可用。
+      final refreshed = await _download(_rawOf(site), site.kind);
+      await _validate(refreshed);
+      return _replace(site, refreshed);
+    }
+    final bytes = await _fetch(site.configUrl, 4 << 20);
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(bytes));
+    } catch (_) {
+      throw AndroidSpiderFailure(tr('订阅配置不是有效的 JSON，保留现有版本'));
+    }
+    if (decoded is! Map) {
+      throw AndroidSpiderFailure(tr('订阅配置不是有效的 JSON，保留现有版本'));
+    }
+    final config = Map<String, dynamic>.from(decoded);
+    final rows = config['sites'] is List ? config['sites'] as List : const [];
+    Map<String, dynamic>? matched;
+    for (final row in rows) {
+      if (row is Map && _text(row['key']) == site.siteKey) {
+        matched = Map<String, dynamic>.from(row);
+        break;
+      }
+    }
+    if (matched == null) {
+      throw AndroidSpiderFailure(tr('订阅配置里已没有该站点，保留现有版本'));
+    }
+    if (_text(matched['spider']).trim().isEmpty) {
+      matched['spider'] = _text(config['spider']);
+    }
+    matched['configUrl'] = site.configUrl;
+    final kind = androidSpiderKindOf(matched);
+    if (kind != site.kind) {
+      throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
+    }
+    _resolveRelative(matched, site.configUrl);
+    final refreshed = await _download(matched, kind);
+    await _validate(refreshed);
+    return _replace(site, refreshed);
+  }
+
+  Map<String, dynamic> _rawOf(AndroidSpiderSite site) => {
+    'key': site.siteKey,
+    'name': site.name,
+    'api': site.api,
+    'ext': site.ext,
+    'searchable': site.searchable,
+    'quickSearch': site.quickSearch,
+    'filterable': site.filterable,
+    'playUrl': site.playUrl,
+    'categories': site.categories,
+    'spider': site.spider,
+    'jar': site.jar,
+    'configUrl': site.configUrl,
+  };
+
+  /// 订阅配置里的相对地址（api/spider/jar/ext）按配置地址补全，
+  /// 与 Go classifyCatvodSite 行为对齐（Dart 刷新不经 Go 分类）。
+  void _resolveRelative(Map<String, dynamic> raw, String configUrl) {
+    final base = Uri.tryParse(configUrl);
+    if (base == null) return;
+    String resolve(String value) {
+      if (value.isEmpty || value.contains('://')) return value;
+      return base.resolve(value).toString();
+    }
+
+    raw['api'] = resolve(_text(raw['api']).trim());
+    for (final key in ['spider', 'jar']) {
+      final field = _text(raw[key]).trim();
+      if (field.isEmpty) continue;
+      final parsed = parseSpiderJarField(field);
+      final suffix = field.substring(parsed.url.length);
+      raw[key] = '${resolve(parsed.url)}$suffix';
+    }
+    final ext = raw['ext'];
+    if (ext is String &&
+        ext.isNotEmpty &&
+        !ext.contains('://') &&
+        !ext.startsWith('{') &&
+        !ext.startsWith('[')) {
+      raw['ext'] = base.resolve(ext).toString();
+    }
+  }
+
+  Future<bool> _replace(
+    AndroidSpiderSite previous,
+    AndroidSpiderSite refreshed,
+  ) async {
+    final changed =
+        refreshed.api != previous.api ||
+        spiderExtText(refreshed.ext) != spiderExtText(previous.ext) ||
+        refreshed.spider != previous.spider ||
+        refreshed.jar != previous.jar ||
+        refreshed.jarPath != previous.jarPath ||
+        refreshed.scriptPath != previous.scriptPath ||
+        refreshed.name != previous.name ||
+        refreshed.searchable != previous.searchable;
+    final stamped = refreshed.copyWith(
+      updatedAt: DateTime.now().toUtc().toIso8601String(),
+    );
+    _sites = [
+      for (final item in _sites)
+        if (item.id == previous.id) stamped else item,
+    ];
+    await _save();
+    await _pruneFiles();
+    return changed;
+  }
+}

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
@@ -9,7 +11,8 @@ import '../widgets/form_text_field.dart';
 import 'module_install.dart';
 
 /// 导入 FongMi/TVBox 配置：粘贴配置地址或 JSON，勾选站点安装。
-/// 只装 JS 爬虫（type 3）与 type4 JSON 接口站，其余置灰说明跳过原因。
+/// JS 爬虫与 type4 JSON 接口站全端可装；Java（csp_*）/ Python（.py）
+/// 爬虫仅安卓可装，非安卓置灰说明跳过；其余类型置灰说明原因。
 Future<String?> showCatvodImportDialog(
   BuildContext context,
   AppRepository repository,
@@ -126,9 +129,13 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             spacing: 12,
             children: [
               Text(
-                tr(
-                  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点，Java / Python / XML 等其他类型会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。',
-                ),
+                Platform.isAndroid
+                    ? tr(
+                        '粘贴 FongMi / TVBox 配置地址或配置 JSON，可安装其中的 JS、Java（csp_）、Python 爬虫与 type4 JSON 接口站点，XML 等其他类型会跳过。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅装信任来源；站点可访问任意公网网站，请只导入你信任的配置。内容源由你自行导入，应用不内置第三方站点。',
+                      )
+                    : tr(
+                        '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点；Java / Python 爬虫仅安卓支持，本机跳过，XML 等其他类型也会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。',
+                      ),
               ),
               FormTextField(
                 controller: _controller,
@@ -155,9 +162,13 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
                     title: Text(site.name),
                     subtitle: Text(
                       site.supported
-                          ? (site.type == 4
+                          ? (site.isJava
+                                ? '${tr('Java 爬虫（仅安卓）')} · ${site.api}'
+                                : site.isPython
+                                ? '${tr('Python 爬虫（仅安卓）')} · ${site.api}'
+                                : site.type == 4
                                 ? '${tr('type4 JSON 接口')} · ${site.api}'
-                                : site.api)
+                                : '${tr('JS 爬虫')} · ${site.api}')
                           : site.reason,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,

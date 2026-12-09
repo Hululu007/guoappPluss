@@ -1748,7 +1748,11 @@ class _ModuleDetails extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
-                tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
+                module.isAndroidSpider
+                    ? tr(
+                        '这是 FongMi Java/Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。',
+                      )
+                    : tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),

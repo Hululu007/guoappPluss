@@ -142,7 +142,7 @@ func TestCatvodType4ClassifyAndPrepare(t *testing.T) {
 		t.Fatalf("relative type4 site = %+v", sites[1])
 	}
 	for _, site := range sites[2:] {
-		if site.Supported || !strings.Contains(site.Reason, "仅支持 JS 与 type4") &&
+		if site.Supported || !strings.Contains(site.Reason, "暂不支持") &&
 			!strings.Contains(site.Reason, "type4 接口地址") {
 			t.Fatalf("应跳过并说明：%+v", site)
 		}

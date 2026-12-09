@@ -3,6 +3,8 @@ import java.util.Properties
 plugins {
     id("com.android.application")
     id("dev.flutter.flutter-gradle-plugin")
+    // Python 爬虫运行时，版本在 settings.gradle.kts 声明。
+    id("com.chaquo.python")
 }
 
 val appPackageName = System.getenv("PACKAGE_NAME")?.trim()?.takeIf { it.isNotEmpty() } ?: "com.guoapp.app"
@@ -48,10 +50,15 @@ android {
         create("mobile") {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果"
+            // Chaquopy 要求显式 abiFilters；与 scripts/build_android.py 的
+            // split-per-abi 目标一致（mobile 含 x86_64 模拟器包）。
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
         }
         create("tv") {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果TV"
+            // 电视包不发 x86_64；armeabi-v7a 保 32 位老盒子（Python 3.11）。
+            ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
 
@@ -98,10 +105,30 @@ kotlin {
 
 flutter { source = "../.." }
 
+// Python 爬虫（.py 站点脚本）：3.11 是最后一个支持 armeabi-v7a 的版本，
+// 32 位电视盒子靠它。构建机需要同小版本的 Python 3.11（buildPython），
+// CI 已在 android job 单独装 3.11。
+// 包体积：每个 ABI 的 split 包约 +12~18MB（解释器+标准库+requests/bs4），
+// 未实测，见交付汇报。
+chaquopy {
+    defaultConfig {
+        version = "3.11"
+        pip {
+            install("requests")
+            install("beautifulsoup4")
+        }
+    }
+}
+
 dependencies {
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
+    // Java 爬虫（csp_* jar）宿主 API 的底座：jar 运行时反射调用这些类，
+    // 版本取成熟稳定线，避免与 jar 编译期 API 面脱节。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("com.google.code.gson:gson:2.11.0")
+    implementation("org.jsoup:jsoup:1.18.1")
 }
 
 tasks.withType<JavaCompile>().configureEach {

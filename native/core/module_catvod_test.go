@@ -171,12 +171,14 @@ func TestCatvodConfigClassify(t *testing.T) {
 	base, _ := url.Parse("https://example.com/config.json")
 	sites := []catvodSite{
 		{Key: "js", Name: "JS站", Type: 3, API: "./spider.js"},
-		{Key: "jar", Name: "Jar站", Type: 3, API: "csp_Demo"},
+		{Key: "jar", Name: "Jar站", Type: 3, API: "csp_Demo",
+			Spider: "https://example.com/spider.jar;abc123"},
 		{Key: "py", Name: "Py站", Type: 3, API: "https://example.com/spider.py"},
 		{Key: "cms", Name: "CMS站", Type: 1, API: "https://example.com/api.php"},
 	}
+	// 非安卓：JS 可装，Java/Python 说明仅安卓跳过。
 	for index := range sites {
-		classifyCatvodSite(&sites[index], base)
+		classifyCatvodSiteFor(&sites[index], base, "linux")
 	}
 	if !sites[0].Supported || sites[0].API != "https://example.com/spider.js" {
 		t.Fatalf("js site = %+v", sites[0])
@@ -186,8 +188,101 @@ func TestCatvodConfigClassify(t *testing.T) {
 			t.Fatalf("应置灰：%+v", site)
 		}
 	}
+	if !strings.Contains(sites[1].Reason, "仅安卓") ||
+		!strings.Contains(sites[2].Reason, "仅安卓") {
+		t.Fatalf("Java/Python 应说明仅安卓：%+v %+v", sites[1], sites[2])
+	}
 	if id := catvodModuleID("My Site!"); id != "catvod-my-site" {
 		t.Fatalf("module id = %s", id)
+	}
+}
+
+func TestCatvodConfigClassifyAndroid(t *testing.T) {
+	base, _ := url.Parse("https://example.com/dir/config.json")
+	sites := []catvodSite{
+		{Key: "jar", Name: "Jar站", Type: 3, API: "csp_Demo",
+			Spider: "./spider.jar;abc123;deadbeef", Ext: json.RawMessage(`"./ext.json"`)},
+		{Key: "ownjar", Name: "自带Jar站", Type: 3, API: "csp_Own",
+			Jar: "https://cdn.example.com/own.jar;def456"},
+		{Key: "nojar", Name: "无Jar站", Type: 3, API: "csp_None"},
+		{Key: "py", Name: "Py站", Type: 3, API: "./spider.py"},
+		{Key: "pylocal", Name: "本地Py站", Type: 3, API: "spider.py"},
+		{Key: "js", Name: "JS站", Type: 3, API: "./spider.js"},
+		{Key: "cms4", Name: "type4站", Type: 4, API: "https://example.com/api.php"},
+	}
+	for index := range sites {
+		classifyCatvodSiteFor(&sites[index], base, "android")
+	}
+	// 配置级 spider 相对地址补全且保留 ;md5;hash 后缀，ext 同样补全。
+	if !sites[0].Supported ||
+		sites[0].Spider != "https://example.com/dir/spider.jar;abc123;deadbeef" ||
+		string(sites[0].Ext) != `"https://example.com/dir/ext.json"` {
+		t.Fatalf("android jar site = %+v ext %s", sites[0], sites[0].Ext)
+	}
+	if !sites[1].Supported {
+		t.Fatalf("站点自带 jar 应可装：%+v", sites[1])
+	}
+	if sites[2].Supported || !strings.Contains(sites[2].Reason, "spider jar") {
+		t.Fatalf("无 jar 应置灰说明：%+v", sites[2])
+	}
+	if !sites[3].Supported || sites[3].API != "https://example.com/dir/spider.py" {
+		t.Fatalf("android py site = %+v", sites[3])
+	}
+	if !sites[4].Supported {
+		t.Fatalf("有配置地址时相对 py 应补全可装：%+v", sites[4])
+	}
+	// 粘贴配置（无 base）时相对 .py 不是 http(s) 链接，置灰。
+	local := catvodSite{Key: "py", Type: 3, API: "spider.py"}
+	classifyCatvodSiteFor(&local, nil, "android")
+	if local.Supported || local.Reason == "" {
+		t.Fatalf("相对 py 应置灰：%+v", local)
+	}
+	if !sites[5].Supported || !sites[6].Supported {
+		t.Fatalf("JS/type4 安卓同样可装：%+v %+v", sites[5], sites[6])
+	}
+}
+
+func TestCatvodSitesSpiderDownfill(t *testing.T) {
+	engine := &nativeEngine{}
+	result, err := engine.catvodSites(context.Background(), "", `{
+		"spider": "https://example.com/spider.jar;abc123;deadbeef",
+		"sites": [
+			{"key": "a", "name": "甲站", "type": 3, "api": "csp_A"},
+			{"key": "b", "name": "乙站", "type": 3, "api": "csp_B",
+			 "spider": "https://example.com/other.jar;def456"},
+			{"key": "c", "name": "丙站", "type": 3,
+			 "api": "https://example.com/spider.js"}
+		]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sites, ok := result["sites"].([]catvodSite)
+	if !ok || len(sites) != 3 {
+		t.Fatalf("sites = %+v", result["sites"])
+	}
+	if sites[0].Spider != "https://example.com/spider.jar;abc123;deadbeef" {
+		t.Fatalf("顶层 spider 应下发：%+v", sites[0])
+	}
+	if sites[1].Spider != "https://example.com/other.jar;def456" {
+		t.Fatalf("站点自带 spider 不应被覆盖：%+v", sites[1])
+	}
+	if sites[2].Spider == "" {
+		t.Fatalf("JS 站点 raw 也应带 spider：%+v", sites[2])
+	}
+}
+
+func TestPrepareCatvodSiteRejectsAndroidKinds(t *testing.T) {
+	engine := &nativeEngine{}
+	for _, raw := range []string{
+		`{"key":"a","name":"甲站","type":3,"api":"csp_A",` +
+			`"spider":"https://example.com/spider.jar;abc123"}`,
+		`{"key":"b","name":"乙站","type":3,"api":"https://example.com/spider.py"}`,
+	} {
+		if _, err := engine.prepareCatvodSite(
+			context.Background(), json.RawMessage(raw)); err == nil ||
+			!strings.Contains(err.Error(), "安卓通道") {
+			t.Fatalf("Java/Python 误入 Go prepare 应报错走安卓通道：%v", err)
+		}
 	}
 }
 

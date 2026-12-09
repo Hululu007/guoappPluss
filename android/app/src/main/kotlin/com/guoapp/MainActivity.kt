@@ -82,6 +82,7 @@ class MainActivity : FlutterActivity() {
     private var deviceChannel: MethodChannel? = null
     private var updater: UpdaterBridge? = null
     private var followNotifications: FollowNotificationBridge? = null
+    private var spiderBridge: SpiderBridge? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -422,6 +423,8 @@ class MainActivity : FlutterActivity() {
             this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
+        spiderBridge?.dispose()
+        spiderBridge = SpiderBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(
@@ -821,6 +824,8 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         orientationListener?.disable()
         orientationListener = null
+        spiderBridge?.dispose()
+        spiderBridge = null
         textInput?.dispose()
         textInput = null
         mediaControls?.dispose()

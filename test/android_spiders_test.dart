@@ -1,0 +1,502 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:crypto/crypto.dart';
+import 'package:duanju_app/android_spiders.dart';
+import 'package:duanju_app/models.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+/// 构造只含条目名的最小 zip 本地文件头，供 classes.dex 检测用。
+List<int> fakeJar(List<String> entries) {
+  final bytes = <int>[];
+  for (final entry in entries) {
+    final name = utf8.encode(entry);
+    bytes.addAll([0x50, 0x4b, 0x03, 0x04]);
+    bytes.addAll(List.filled(22, 0));
+    bytes.addAll([name.length & 0xff, (name.length >> 8) & 0xff, 0, 0]);
+    bytes.addAll(name);
+    bytes.addAll([1, 2, 3, 4]);
+  }
+  return bytes;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('纯函数', () {
+    test('站点种类判定与 Go 对齐', () {
+      expect(androidSpiderKindOf({'api': 'csp_Demo'}), 'java');
+      expect(androidSpiderKindOf({'api': 'https://x.com/a.py?t=1'}), 'python');
+      expect(androidSpiderKindOf({'api': 'https://x.com/a.js'}), '');
+      expect(androidSpiderKindOf({'api': 'https://x.com/api.php'}), '');
+    });
+
+    test('spider 字段解析 url;md5;hash', () {
+      final parsed = parseSpiderJarField(
+        'https://x.com/spider.jar;ABCDEF0123456789ABCDEF0123456789;deadbeef',
+      );
+      expect(parsed.url, 'https://x.com/spider.jar');
+      expect(parsed.md5, 'abcdef0123456789abcdef0123456789');
+      expect(parseSpiderJarField('https://x.com/a.jar').md5, '');
+      expect(parseSpiderJarField('https://x.com/a.jar;notmd5').md5, '');
+      expect(
+        spiderJarFileName('https://x.com/a.jar', parsed.md5),
+        '${parsed.md5}.jar',
+      );
+      expect(
+        spiderJarFileName('https://x.com/a.jar', ''),
+        spiderJarFileName('https://x.com/a.jar', ''),
+      );
+    });
+
+    test('md5 校验：一致通过、不一致拒绝、空期望不校验', () {
+      final bytes = utf8.encode('jar-bytes');
+      final digest = md5.convert(bytes).toString();
+      expect(verifySpiderMd5(bytes, digest), digest);
+      expect(verifySpiderMd5(bytes, ''), digest);
+      expect(
+        () => verifySpiderMd5(bytes, '0' * 32),
+        throwsA(isA<AndroidSpiderFailure>()),
+      );
+    });
+
+    test('classes.dex 检测', () {
+      expect(jarContainsClassesDex(fakeJar(['classes.dex'])), isTrue);
+      expect(
+        jarContainsClassesDex(
+          fakeJar(['META-INF/MANIFEST.MF', 'classes2.dex']),
+        ),
+        isTrue,
+      );
+      expect(jarContainsClassesDex(fakeJar(['com/example/A.class'])), isFalse);
+      expect(jarContainsClassesDex(utf8.encode('not a zip')), isFalse);
+    });
+
+    test('站点 id 与 Go catvodModuleID 同规则', () {
+      expect(androidSpiderSiteId('My Site!'), 'catvod-my-site');
+      expect(androidSpiderSiteId(''), 'catvod-site');
+      expect(androidSpiderSiteId('a' * 40).length, lessThanOrEqualTo(32));
+    });
+
+    test('ext 透传形态', () {
+      expect(spiderExtText(null), '');
+      expect(spiderExtText('https://x.com/ext.json'), 'https://x.com/ext.json');
+      expect(spiderExtText({'a': 1}), '{"a":1}');
+    });
+
+    test('筛选编码 ~f~ 解码', () {
+      final encoded = base64Url
+          .encode(utf8.encode(jsonEncode({'area': 'cn', 'year': '2024'})))
+          .replaceAll('=', '');
+      final decoded = decodeSpiderCategory('movie~f~$encoded');
+      expect(decoded.tid, 'movie');
+      expect(decoded.extend, {'area': 'cn', 'year': '2024'});
+      expect(decodeSpiderCategory('movie').tid, 'movie');
+      expect(decodeSpiderCategory('movie').extend, isEmpty);
+      expect(decodeSpiderCategory('movie~f~!!!').extend, isEmpty);
+    });
+  });
+
+  group('vod 映射（仿 catvod_shim）', () {
+    test('drama/pageResult', () {
+      final page = spiderPageResult('catvod-demo', {
+        'list': [
+          {
+            'vod_id': 'v1',
+            'vod_name': '<b>演示剧</b>',
+            'vod_pic': 'https://x.com/p.jpg',
+            'vod_remarks': '更新至 2 集',
+            'vod_class': '电影',
+            'vod_content': '<p>简介</p>',
+            'vod_score': '8.5',
+            'vod_year': '2024',
+            'vod_total': 12,
+          },
+          {'vod_id': '', 'vod_name': '无 id'},
+          {'vod_id': 'v2', 'vod_name': ''},
+        ],
+        'page': 1,
+        'pagecount': 3,
+        'limit': 20,
+      }, 1);
+      expect(page.items, hasLength(1));
+      final drama = page.items.single;
+      expect(drama.id, 'catvod-demo:v1');
+      expect(drama.sourceId, 'v1');
+      expect(drama.title, '演示剧');
+      expect(drama.badge, '更新至 2 集');
+      expect(drama.category, '电影');
+      expect(drama.description, '简介');
+      expect(drama.episodes, 12);
+      expect(page.hasMore, isTrue);
+
+      // 无 pagecount 时按条数是否达到 limit 判 hasMore。
+      final last = spiderPageResult('s', {
+        'list': [
+          {'vod_id': 'a', 'vod_name': '甲'},
+        ],
+        'limit': 20,
+      }, 2);
+      expect(last.hasMore, isFalse);
+      expect(last.page, 2);
+    });
+
+    test('categories 含筛选组', () {
+      final categories = spiderCategories({
+        'class': [
+          {'type_id': 'movie', 'type_name': '电影'},
+          {'type_id': '', 'type_name': '坏分类'},
+        ],
+        'filters': {
+          'movie': [
+            {
+              'key': 'area',
+              'name': '地区',
+              'value': [
+                {'n': '全部', 'v': ''},
+                {'n': '大陆', 'v': 'cn'},
+              ],
+            },
+          ],
+        },
+      });
+      expect(categories, hasLength(1));
+      expect(categories.single.filters.single.key, 'area');
+      expect(categories.single.filters.single.values, hasLength(2));
+    });
+
+    test('detail 多线路与播放 id 编码', () {
+      final detail = spiderDetail('catvod-demo', 'v1', {
+        'list': [
+          {
+            'vod_id': 'v1',
+            'vod_name': '演示剧',
+            'vod_play_from': r'主要线$$$备用线',
+            'vod_play_url': r'第1集$play/1#第2集$play/2$$$第1集$play/b1',
+          },
+        ],
+      });
+      expect(detail.playLines, hasLength(2));
+      expect(detail.episodes, hasLength(2));
+      expect(detail.drama.episodes, 2);
+      expect(jsonDecode(detail.episodes.first.raw['videoUrl'] as String), {
+        'flag': '主要线',
+        'id': 'play/1',
+      });
+      expect(detail.playLines[1].name, '备用线');
+      expect(
+        () => spiderDetail('s', 'x', {'list': []}),
+        throwsA(isA<AndroidSpiderFailure>()),
+      );
+    });
+
+    test('playerContent：parse=1 非直链报错、header 透传、values 形态', () {
+      expect(
+        () => spiderPlayback({'parse': 1, 'url': 'https://x.com/watch/1'}),
+        throwsA(isA<AndroidSpiderFailure>()),
+      );
+      final plan = spiderPlayback({
+        'parse': 1,
+        'url': 'https://x.com/v.m3u8?token=1',
+        'header': {'Referer': 'https://x.com/', 'Cookie': 'a=b'},
+      });
+      expect(plan.url, 'https://x.com/v.m3u8?token=1');
+      expect(plan.headers['Referer'], 'https://x.com/');
+      expect(plan.headers['Cookie'], 'a=b');
+      final chosen = spiderPlayback({
+        'parse': 0,
+        'url': {
+          'values': [
+            {'v': 'https://x.com/1.mp4'},
+            {'v': 'https://x.com/2.mp4'},
+          ],
+          'position': 1,
+        },
+      });
+      expect(chosen.url, 'https://x.com/2.mp4');
+      expect(
+        () => spiderPlayback({'parse': 0, 'msg': '无源'}),
+        throwsA(
+          isA<AndroidSpiderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            '无源',
+          ),
+        ),
+      );
+    });
+  });
+
+  group('AndroidSpiderService', () {
+    late Directory support;
+    late List<MethodCall> calls;
+    late Map<String, Object?> responses;
+    late List<int> jar;
+    late String jarMd5;
+    late AndroidSpiderService service;
+
+    setUp(() async {
+      support = await Directory.systemTemp.createTemp('android-spiders-');
+      calls = [];
+      jar = fakeJar(['classes.dex']);
+      jarMd5 = md5.convert(jar).toString();
+      responses = {
+        'homeContent': jsonEncode({
+          'class': [
+            {'type_id': 'movie', 'type_name': '电影'},
+          ],
+          'list': [
+            {'vod_id': 'h1', 'vod_name': '首页剧'},
+          ],
+        }),
+        'homeVideoContent': jsonEncode({
+          'list': [
+            {'vod_id': 'r1', 'vod_name': '推荐剧'},
+          ],
+        }),
+        'categoryContent': jsonEncode({
+          'list': [
+            {'vod_id': 'c1', 'vod_name': '分类剧'},
+          ],
+          'page': 1,
+          'pagecount': 1,
+        }),
+        'searchContent': jsonEncode({
+          'list': [
+            {'vod_id': 's1', 'vod_name': '搜索剧'},
+          ],
+        }),
+        'detailContent': jsonEncode({
+          'list': [
+            {
+              'vod_id': 'c1',
+              'vod_name': '分类剧',
+              'vod_play_from': '线1',
+              'vod_play_url': r'第1集$play/1',
+            },
+          ],
+        }),
+        'playerContent': jsonEncode({
+          'parse': 0,
+          'url': 'https://x.com/v.m3u8',
+          'header': {'Referer': 'https://x.com/'},
+        }),
+      };
+      const channel = MethodChannel(androidSpiderChannelName);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            calls.add(call);
+            if (call.method == 'validate') return true;
+            final args = Map<Object?, Object?>.from(call.arguments as Map);
+            return responses[args['method']];
+          });
+      service = AndroidSpiderService(
+        channel: channel,
+        android: true,
+        downloader: (url, maxBytes) async {
+          if (url.endsWith('.jar')) return jar;
+          if (url.endsWith('.py')) return utf8.encode('# spider');
+          if (url.endsWith('config.json')) {
+            return utf8.encode(
+              jsonEncode({
+                'spider': 'https://x.com/spider.jar;$jarMd5',
+                'sites': [
+                  {
+                    'key': 'demo',
+                    'name': '演示站新版',
+                    'type': 3,
+                    'api': 'csp_Demo',
+                    'ext': {'token': 'new'},
+                    'searchable': 1,
+                  },
+                ],
+              }),
+            );
+          }
+          throw StateError('unexpected $url');
+        },
+      );
+      await service.load(support);
+    });
+
+    tearDown(() async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel(androidSpiderChannelName),
+            null,
+          );
+      await support.delete(recursive: true);
+    });
+
+    Map<String, dynamic> javaRaw() => {
+      'key': 'demo',
+      'name': '演示站',
+      'type': 3,
+      'api': 'csp_Demo',
+      'ext': {'token': 'old'},
+      'searchable': 1,
+      'spider': 'https://x.com/spider.jar;$jarMd5;deadbeef',
+      'configUrl': 'https://x.com/config.json',
+    };
+
+    test('prepare→install→内容调用→刷新→卸载全链', () async {
+      final module = await service.prepare(javaRaw());
+      expect(module.token, 'android-spider:catvod-demo');
+      expect(module.runtime, androidSpiderJavaRuntime);
+      expect(module.description, contains('仅装信任来源'));
+      expect(module.installed, isFalse);
+      // validate 契约 args。
+      final validate = calls.singleWhere((call) => call.method == 'validate');
+      final validateArgs = Map<Object?, Object?>.from(
+        validate.arguments as Map,
+      );
+      expect(validateArgs['kind'], 'java');
+      expect(validateArgs['siteId'], 'catvod-demo');
+      expect(validateArgs['className'], 'csp_Demo');
+      expect(validateArgs['jarPath'], endsWith('$jarMd5.jar'));
+      expect(validateArgs['ext'], '{"token":"old"}');
+
+      final id = await service.install(module.token);
+      expect(id, 'catvod-demo');
+      expect(service.isAndroidSource(id), isTrue);
+      expect(service.sites.single.pagedSearch, isTrue);
+      expect(service.sites.single.recommends, isTrue);
+      expect(service.modules.single.runtime, androidSpiderJavaRuntime);
+      expect(File('${support.path}/android-spiders.json').existsSync(), isTrue);
+
+      final categories = await service.categories(id);
+      expect(categories.first.id, '');
+      expect(categories[1].name, '电影');
+
+      final encoded = base64Url
+          .encode(utf8.encode(jsonEncode({'area': 'cn'})))
+          .replaceAll('=', '');
+      final catalog = await service.catalog(id, category: 'movie~f~$encoded');
+      expect(catalog.items.single.title, '分类剧');
+      final categoryCall = calls.lastWhere(
+        (call) => (call.arguments as Map)['method'] == 'categoryContent',
+      );
+      expect((categoryCall.arguments as Map)['args'], [
+        'movie',
+        '1',
+        true,
+        {'area': 'cn'},
+      ]);
+
+      final search = await service.catalog(id, query: '演示');
+      expect(search.items.single.title, '搜索剧');
+      expect(await service.suggestions(id, '演示'), ['搜索剧']);
+
+      final recommendations = await service.recommendations(id);
+      expect(recommendations.items.single.title, '推荐剧');
+      expect((await service.recommendations(id, more: true)).items, isEmpty);
+
+      final detail = await service.detail(catalog.items.single);
+      final plan = await service.resolve(detail.drama, detail.episodes.single);
+      expect(plan.url, 'https://x.com/v.m3u8');
+      expect(plan.headers['Referer'], 'https://x.com/');
+      final playerCall = calls.lastWhere(
+        (call) => (call.arguments as Map)['method'] == 'playerContent',
+      );
+      expect((playerCall.arguments as Map)['args'], ['线1', 'play/1', []]);
+
+      // 刷新：订阅配置 ext/name 变化 → updated，jar 缓存复用。
+      final refreshed = await service.refresh(force: true);
+      expect(refreshed.single['updated'], isTrue);
+      expect(service.installed.single.name, '演示站新版');
+      expect(service.installed.single.ext, {'token': 'new'});
+      // 节流：非 force 立即再刷跳过。
+      final throttled = await service.refresh();
+      expect(throttled.single['skipped'], isTrue);
+
+      await service.uninstall(id);
+      expect(service.isAndroidSource(id), isFalse);
+      expect(
+        File('${support.path}/android-spiders/$jarMd5.jar').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('Python 站点 prepare/install 与脚本落盘', () async {
+      final module = await service.prepare({
+        'key': 'py',
+        'name': 'Py站',
+        'type': 3,
+        'api': 'https://x.com/spider.py',
+      });
+      expect(module.runtime, androidSpiderPythonRuntime);
+      final validate = calls.singleWhere((call) => call.method == 'validate');
+      final args = Map<Object?, Object?>.from(validate.arguments as Map);
+      expect(args['kind'], 'python');
+      expect(args['scriptPath'], endsWith('.py'));
+      await service.install(module.token);
+      expect(service.sites.single.pagedSearch, isTrue);
+    });
+
+    test('md5 不一致与缺 dex 拒绝安装', () async {
+      final bad = javaRaw()
+        ..['spider'] = 'https://x.com/spider.jar;${'0' * 32}';
+      await expectLater(
+        service.prepare(bad),
+        throwsA(isA<AndroidSpiderFailure>()),
+      );
+      jar = fakeJar(['com/example/A.class']);
+      jarMd5 = md5.convert(jar).toString();
+      await expectLater(
+        service.prepare(javaRaw()),
+        throwsA(isA<AndroidSpiderFailure>()),
+      );
+    });
+
+    test('非安卓 prepare 说明跳过', () async {
+      final desktop = AndroidSpiderService(android: false);
+      await desktop.load(support);
+      await expectLater(
+        desktop.prepare(javaRaw()),
+        throwsA(
+          isA<AndroidSpiderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('仅安卓'),
+          ),
+        ),
+      );
+    });
+
+    test('clear 删除记录与文件', () async {
+      final module = await service.prepare(javaRaw());
+      await service.install(module.token);
+      await service.clear();
+      expect(service.installed, isEmpty);
+      expect(
+        File('${support.path}/android-spiders.json').existsSync(),
+        isFalse,
+      );
+      expect(
+        Directory('${support.path}/android-spiders').existsSync(),
+        isFalse,
+      );
+    });
+
+    test('持久化重载', () async {
+      final module = await service.prepare(javaRaw());
+      await service.install(module.token);
+      final reloaded = AndroidSpiderService(android: true);
+      await reloaded.load(support);
+      expect(reloaded.isAndroidSource('catvod-demo'), isTrue);
+      expect(reloaded.installed.single.jarPath, endsWith('$jarMd5.jar'));
+    });
+  });
+
+  test('Drama 构造 sanity（badge 承载 vod_remarks）', () {
+    const drama = Drama(
+      id: 's:1',
+      source: 's',
+      sourceId: '1',
+      title: '剧',
+      badge: '更新至 2 集',
+    );
+    expect(drama.badge, '更新至 2 集');
+  });
+}

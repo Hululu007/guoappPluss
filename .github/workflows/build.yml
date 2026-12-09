@@ -170,6 +170,12 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      # Chaquopy（Python 爬虫运行时）要求构建机 Python 与目标 3.11 同小版本，
+      # 否则 Gradle 配置期直接失败；只在 android job 覆盖，不影响其它平台脚本。
+      - name: Set up Python 3.11 (Chaquopy buildPython)
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
