@@ -17,12 +17,15 @@ import '../shell/app_shell.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
 import '../xiaozhi/xiaozhi_panel.dart';
+import 'focus_memory.dart';
+import 'squircle.dart';
+import 'v3_chips.dart';
 import 'v3_header.dart';
 import 'v3_tokens.dart';
 
-/// V3 首页（奈飞风 + ArcaneTV 的 TV 布局思路，不雷同任何一家）。
+/// V3 首页（深色柔美风 · 紫蓝渐变，借鉴 ArcaneTV 的 TV 布局思路）。
 ///
-/// 纯黑底；站源胶囊 + 搜索/小智 → 分类胶囊 → 整幅 Hero（渐变遮罩、
+/// 近黑深灰底 #111318；站源胶囊 + 搜索/小智 → 分类胶囊 → 整幅 Hero（渐变遮罩、
 /// 大标题、播放/片单）→ 继续观看（带进度）→ 热门剧（大数字排名）→
 /// 为你推荐 → 漫剧 / 真人剧等分类板块 → 追剧速递。
 /// 电视端左侧图标导航在 shell，首页 Hero 全幅、板块横版卡、焦点放大描边。
@@ -57,6 +60,14 @@ class V3HomeState extends State<V3Home> {
   int _recommendOffset = 0;
   int _recommendFillAt = -1;
   int _heroFocusCount = 0;
+
+  /// TV 背景联动：焦点停在哪张卡，页面背景就渐变成哪部剧的剧照
+  /// （ArcaneTV Backdrop 思路）；只重建背景层，不重建整页。
+  final _backdrop = ValueNotifier<Drama?>(null);
+  Timer? _backdropTimer;
+
+  /// 最近聚焦的行（焦点记忆还焦用）。
+  String? _lastRailScope;
   DateTime _heroHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
   static const _heroInterval = Duration(milliseconds: 5500);
@@ -72,6 +83,8 @@ class V3HomeState extends State<V3Home> {
     _sectionEpoch++;
     _sectionQueue.clear();
     _heroTimer?.cancel();
+    _backdropTimer?.cancel();
+    _backdrop.dispose();
     _pager.dispose();
     _scroll.dispose();
     _explore.dispose();
@@ -107,10 +120,35 @@ class V3HomeState extends State<V3Home> {
 
   void _open(Drama drama, {bool autoplay = false}) {
     _heroFocusCount = 0;
-    openPage(
+    final scope = _lastRailScope;
+    final future = openPage(
       context,
       (_) => DetailPage(store: widget.store, drama: drama, autoplay: autoplay),
     );
+    // 焦点记忆：从详情返回后还焦到打开它的那张卡，不回首页顶部。
+    if (scope != null &&
+        AppScope.formFactorOf(context) == FormFactor.television) {
+      unawaited(
+        future.then((_) {
+          if (!mounted) return;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted) TvFocusMemory.restore(scope);
+          });
+        }),
+      );
+    }
+  }
+
+  /// 卡片获焦：记焦点记忆（行+条目），TV 端防抖联动背景剧照。
+  void _cardFocused(String scope, Drama drama) {
+    _lastRailScope = scope;
+    TvFocusMemory.record(scope, drama.id);
+    if (AppScope.formFactorOf(context) != FormFactor.television) return;
+    if (_backdrop.value?.id == drama.id) return;
+    _backdropTimer?.cancel();
+    _backdropTimer = Timer(const Duration(milliseconds: 140), () {
+      if (mounted) _backdrop.value = drama;
+    });
   }
 
   void _toggleFavorite(Drama drama) {
@@ -323,199 +361,224 @@ class V3HomeState extends State<V3Home> {
 
         return Scaffold(
           backgroundColor: V3.bgPrimary,
-          body: RefreshIndicator(
-            color: V3.accentSolid,
-            backgroundColor: V3.bgSecondary,
-            onRefresh: _refreshAll,
-            child: CustomScrollView(
-              controller: _scroll,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (form != FormFactor.television)
-                  SliverToBoxAdapter(
-                    child: SafeArea(
-                      bottom: false,
-                      child: V3SourceHeader(
-                        inset: inset,
-                        onSearch: () =>
-                            openSearch(context, widget.store, source),
-                        sourceName: source.name,
-                        onSwitchSource: (anchor) =>
-                            pickSource(anchor, widget.store),
-                        onXiaozhi: () =>
-                            showXiaozhiPanel(context, store: widget.store),
-                      ),
-                    ),
-                  ),
-                if (_categoryTabs.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 16, 0, 0),
-                      child: _CategoryRow(
-                        tabs: _categoryTabs,
-                        inset: inset,
-                        television: form == FormFactor.television,
-                        onTap: (tab) => openPage(
-                          context,
-                          (_) => ExplorePage(
-                            store: widget.store,
-                            initialTabId: tab.id,
+          body: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (form == FormFactor.television)
+                _FocusBackdrop(backdrop: _backdrop),
+              RefreshIndicator(
+                color: V3.accentSolid,
+                backgroundColor: V3.bgSecondary,
+                onRefresh: _refreshAll,
+                child: CustomScrollView(
+                  controller: _scroll,
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
+                    if (form != FormFactor.television)
+                      SliverToBoxAdapter(
+                        child: SafeArea(
+                          bottom: false,
+                          child: V3SourceHeader(
+                            inset: inset,
+                            onSearch: () =>
+                                openSearch(context, widget.store, source),
+                            sourceName: source.name,
+                            onSwitchSource: (anchor) =>
+                                pickSource(anchor, widget.store),
+                            onXiaozhi: () =>
+                                showXiaozhiPanel(context, store: widget.store),
                           ),
                         ),
                       ),
-                    ),
-                  ),
-                SliverToBoxAdapter(
-                  child: Padding(
-                    // 整幅 Hero：贴边无圆角，奈飞式沉浸首屏。
-                    padding: EdgeInsets.only(
-                      top: form == FormFactor.television ? 14 : 16,
-                    ),
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxHeight: switch (form) {
-                          FormFactor.television =>
-                            MediaQuery.sizeOf(context).height * 0.56,
-                          FormFactor.window => 480,
-                          _ => double.infinity,
-                        },
-                      ),
-                      child: _HeroCard(
-                        form: form,
-                        items: hero,
-                        pager: _pager,
-                        index: _heroIndex,
-                        inset: inset,
-                        isFavorite: (drama) =>
-                            widget.store.isFavorite(drama.id),
-                        onPageChanged: (i) => setState(() => _heroIndex = i),
-                        onUserDrag: () => _heroHoldUntil = DateTime.now().add(
-                          const Duration(seconds: 9),
-                        ),
-                        onPlay: (drama) => _open(drama, autoplay: true),
-                        onDetail: _open,
-                        onToggleFavorite: _toggleFavorite,
-                        onFocusChanged: _heroFocusChanged,
-                      ),
-                    ),
-                  ),
-                ),
-                if (history.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
-                      child: _ContinueRail(
-                        entries: history,
-                        width: cardWidth,
-                        inset: inset,
-                        landscape: form == FormFactor.television,
-                        onOpen: (entry) => _open(entry.drama, autoplay: true),
-                      ),
-                    ),
-                  ),
-                if (rankItems.isNotEmpty && _rankTab != null)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                      child: _Rail(
-                        title: tr('今日热门'),
-                        onTitleTap: () => openPage(
-                          context,
-                          (_) => ExplorePage(
-                            store: widget.store,
-                            initialTabId: _rankTab!.id,
-                          ),
-                        ),
-                        items: rankItems,
-                        width: cardWidth,
-                        inset: inset,
-                        landscape: form == FormFactor.television,
-                        rankOf: (drama) => _explore.rankIn(_rankTab!, drama),
-                        bigRank: form != FormFactor.television,
-                        onOpen: _open,
-                      ),
-                    ),
-                  ),
-                if (recommend.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                      child: _Rail(
-                        title: tr('为你推荐'),
-                        actionLabel: tr('换一换'),
-                        actionIcon: Icons.refresh_rounded,
-                        onAction: recommendAll.length > recommend.length
-                            ? () => setState(
-                                () => _recommendOffset =
-                                    (_recommendOffset + 6) %
-                                    recommendAll.length,
-                              )
-                            : null,
-                        items: recommend,
-                        width: cardWidth,
-                        inset: inset,
-                        landscape: form == FormFactor.television,
-                        onOpen: _open,
-                      ),
-                    ),
-                  ),
-                for (final section in sections)
-                  if ((_sectionFeeds[section.tab.id]?.items ?? const <Drama>[])
-                      .isNotEmpty)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                        child: _Rail(
-                          title: section.title,
-                          onTitleTap: () => openPage(
-                            context,
-                            (_) => ExplorePage(
-                              store: widget.store,
-                              initialTabId: section.tab.id,
+                    if (_categoryTabs.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 16, 0, 0),
+                          child: _CategoryRow(
+                            tabs: _categoryTabs,
+                            inset: inset,
+                            television: form == FormFactor.television,
+                            onTap: (tab) => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: tab.id,
+                              ),
                             ),
                           ),
-                          items: _unique(_sectionFeeds[section.tab.id]!.items)
-                              .take(12)
-                              .toList(),
-                          width: cardWidth,
-                          inset: inset,
-                          landscape: form == FormFactor.television,
-                          onOpen: _open,
+                        ),
+                      ),
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        // 整幅 Hero：贴边沉浸首屏，底部渐隐融入底色。
+                        padding: EdgeInsets.only(
+                          top: form == FormFactor.television ? 14 : 16,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: switch (form) {
+                              FormFactor.television =>
+                                MediaQuery.sizeOf(context).height * 0.56,
+                              FormFactor.window => 480,
+                              _ => double.infinity,
+                            },
+                          ),
+                          child: _HeroCard(
+                            form: form,
+                            items: hero,
+                            pager: _pager,
+                            index: _heroIndex,
+                            inset: inset,
+                            isFavorite: (drama) =>
+                                widget.store.isFavorite(drama.id),
+                            onPageChanged: (i) {
+                              setState(() => _heroIndex = i);
+                              if (form == FormFactor.television &&
+                                  i < hero.length) {
+                                _backdrop.value = hero[i];
+                              }
+                            },
+                            onUserDrag: () => _heroHoldUntil = DateTime.now()
+                                .add(const Duration(seconds: 9)),
+                            onPlay: (drama) => _open(drama, autoplay: true),
+                            onDetail: _open,
+                            onToggleFavorite: _toggleFavorite,
+                            onFocusChanged: _heroFocusChanged,
+                          ),
                         ),
                       ),
                     ),
-                if (favorites.isNotEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                      child: _Rail(
-                        title: tr('追剧速递'),
-                        actionLabel: tr('全部'),
-                        onAction: () => openPage(
-                          context,
-                          (_) => ExplorePage(store: widget.store),
+                    if (history.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                          child: _ContinueRail(
+                            entries: history,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onOpen: (entry) =>
+                                _open(entry.drama, autoplay: true),
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('继续观看'), drama),
+                          ),
                         ),
-                        items: favorites,
-                        width: cardWidth,
-                        inset: inset,
-                        landscape: form == FormFactor.television,
-                        onOpen: _open,
+                      ),
+                    if (rankItems.isNotEmpty && _rankTab != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          child: _Rail(
+                            title: tr('今日热门'),
+                            onTitleTap: () => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: _rankTab!.id,
+                              ),
+                            ),
+                            items: rankItems,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('今日热门'), drama),
+                            rankOf: (drama) =>
+                                _explore.rankIn(_rankTab!, drama),
+                            bigRank: form != FormFactor.television,
+                            onOpen: _open,
+                          ),
+                        ),
+                      ),
+                    if (recommend.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          child: _Rail(
+                            title: tr('为你推荐'),
+                            actionLabel: tr('换一换'),
+                            actionIcon: Icons.refresh_rounded,
+                            onAction: recommendAll.length > recommend.length
+                                ? () => setState(
+                                    () => _recommendOffset =
+                                        (_recommendOffset + 6) %
+                                        recommendAll.length,
+                                  )
+                                : null,
+                            items: recommend,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('为你推荐'), drama),
+                            onOpen: _open,
+                          ),
+                        ),
+                      ),
+                    for (final section in sections)
+                      if ((_sectionFeeds[section.tab.id]?.items ??
+                              const <Drama>[])
+                          .isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                            child: _Rail(
+                              title: section.title,
+                              onTitleTap: () => openPage(
+                                context,
+                                (_) => ExplorePage(
+                                  store: widget.store,
+                                  initialTabId: section.tab.id,
+                                ),
+                              ),
+                              items: _unique(
+                                _sectionFeeds[section.tab.id]!.items,
+                              ).take(12).toList(),
+                              width: cardWidth,
+                              inset: inset,
+                              landscape: form == FormFactor.television,
+                              onCardFocus: (drama) =>
+                                  _cardFocused(section.title, drama),
+                              onOpen: _open,
+                            ),
+                          ),
+                        ),
+                    if (favorites.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          child: _Rail(
+                            title: tr('追剧速递'),
+                            actionLabel: tr('全部'),
+                            onAction: () => openPage(
+                              context,
+                              (_) => ExplorePage(store: widget.store),
+                            ),
+                            items: favorites,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('追剧速递'), drama),
+                            onOpen: _open,
+                          ),
+                        ),
+                      ),
+                    SliverToBoxAdapter(
+                      child: SizedBox(
+                        // 悬浮底栏高 68 + 上下 padding 20，再加安全区与间距，
+                        // 最后一排卡片副标题不被底栏遮住。
+                        height: form == FormFactor.phone
+                            ? 88 + 28 + MediaQuery.viewPaddingOf(context).bottom
+                            : form == FormFactor.television
+                            ? 48
+                            : 40,
                       ),
                     ),
-                  ),
-                SliverToBoxAdapter(
-                  child: SizedBox(
-                    // 悬浮底栏高 68 + 上下 padding 20，再加安全区与间距，
-                    // 最后一排卡片副标题不被底栏遮住。
-                    height: form == FormFactor.phone
-                        ? 88 + 28 + MediaQuery.viewPaddingOf(context).bottom
-                        : form == FormFactor.television
-                        ? 48
-                        : 40,
-                  ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         );
       },
@@ -535,6 +598,52 @@ class V3HomeState extends State<V3Home> {
     final at = offset % items.length;
     return [...items.sublist(at), ...items.sublist(0, at)];
   }
+}
+
+/// TV 焦点联动背景：焦点卡剧照全幅铺底 + 渐变压暗，
+/// 切换时交叉淡入。只监听 backdrop notifier，不拖整页重建；
+/// 解码宽度封顶，低端盒子不爆内存。
+class _FocusBackdrop extends StatelessWidget {
+  const _FocusBackdrop({required this.backdrop});
+  final ValueNotifier<Drama?> backdrop;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<Drama?>(
+    valueListenable: backdrop,
+    builder: (context, drama, _) => AnimatedSwitcher(
+      duration: V3.backdropFade,
+      switchInCurve: V3.ease,
+      switchOutCurve: V3.ease,
+      child: drama == null || drama.cover.isEmpty
+          ? const SizedBox.expand(key: ValueKey('backdrop-empty'))
+          : Stack(
+              key: ValueKey('backdrop-${drama.id}'),
+              fit: StackFit.expand,
+              children: [
+                CoverImage(
+                  drama: drama,
+                  repository: AppScope.of(context).repository,
+                  placeholder: const ColoredBox(color: V3.bgPrimary),
+                  alignment: const Alignment(0, -0.45),
+                  decodeWidth: 960,
+                ),
+                ColoredBox(
+                  color: V3.bgPrimary.withValues(alpha: V3.backdropScrimAlpha),
+                ),
+                const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0x66111318), V3.bgPrimary],
+                      stops: [0.3, 1],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    ),
+  );
 }
 
 /// 首页分类板块：一个分类 tab + 板块标题。
@@ -578,23 +687,13 @@ class _CategoryRow extends StatelessWidget {
         final tab = tabs[i];
         return V3Pressable(
           onTap: () => onTap(tab),
-          focusRadius: 999,
-          child: V3Glass(
-            radius: 999,
-            blur: 0,
-            color: Colors.white.withValues(alpha: 0.08),
-            child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: television ? 20 : 16),
-              child: Center(
-                child: Text(
-                  _categoryLabel(tab),
-                  style: TextStyle(
-                    fontSize: television ? 15 : 13.5,
-                    fontWeight: FontWeight.w600,
-                    color: V3.textPrimary,
-                  ),
-                ),
-              ),
+          focusRadius: V3.radiusChip,
+          child: Center(
+            child: V3Chip(
+              label: _categoryLabel(tab),
+              selected: false,
+              television: television,
+              showCheck: false,
             ),
           ),
         );
@@ -910,7 +1009,7 @@ class _HeroPage extends StatelessWidget {
                       iconSize: 23,
                       autofocus: autofocusPlay,
                       onFocusChanged: onFocusChanged,
-                      focusRadius: V3.radiusPill,
+                      focusRadius: V3.radiusButton,
                       revealOnly: true,
                     ),
                     const SizedBox(width: 14),
@@ -955,7 +1054,7 @@ class _HeroPage extends StatelessWidget {
   }
 
   /// 手机/平板/窗口整幅 Hero：渐变遮罩 + 大标题 + 元信息 +
-  /// 白色「播放」与深灰「片单」双按钮（奈飞式，但配色与排版为糖果自有）。
+  /// 紫蓝渐变「播放」与毛玻璃「片单」双按钮。
   Widget _cardPage(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
@@ -972,7 +1071,7 @@ class _HeroPage extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x66000000), Color(0x00000000), Color(0xFF000000)],
+            colors: [Color(0x66111318), Color(0x00111318), V3.bgPrimary],
             stops: [0, 0.35, 1],
           ),
         ),
@@ -1162,7 +1261,7 @@ class _RailHeader extends StatelessWidget {
 
 /// 海报横滑带；榜单带名次角标，卡片点击进详情。
 /// 电视端 [landscape] 时改 16:9 横版卡，其余形态保持竖版海报卡。
-class _Rail extends StatelessWidget {
+class _Rail extends StatefulWidget {
   const _Rail({
     required this.title,
     required this.items,
@@ -1176,12 +1275,14 @@ class _Rail extends StatelessWidget {
     this.rankOf,
     this.landscape = false,
     this.bigRank = false,
+    this.onCardFocus,
   });
   final String title;
   final List<Drama> items;
   final double width;
   final double inset;
   final void Function(Drama drama) onOpen;
+  final void Function(Drama drama)? onCardFocus;
   final String? actionLabel;
   final IconData? actionIcon;
   final VoidCallback? onAction;
@@ -1193,112 +1294,190 @@ class _Rail extends StatelessWidget {
   final bool bigRank;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _RailHeader(
-        title: title,
-        inset: inset,
-        actionLabel: actionLabel,
-        actionIcon: actionIcon,
-        onAction: onAction,
-        onTitleTap: onTitleTap,
-        television: landscape,
-      ),
-      const SizedBox(height: 14),
-      SizedBox(
-        height: landscape ? width * 9 / 16 : width * 1.5 + 52,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          // 电视焦点放大与光晕不被横滑视口裁掉。
-          clipBehavior: landscape ? Clip.none : Clip.hardEdge,
-          padding: EdgeInsets.only(right: inset),
-          itemCount: items.length,
-          separatorBuilder: (_, _) => SizedBox(width: landscape ? 18 : 14),
-          itemBuilder: (context, i) => landscape
-              ? _LandscapeCard(
-                  drama: items[i],
-                  width: width,
-                  rank: rankOf?.call(items[i]),
-                  onTap: () => onOpen(items[i]),
-                )
-              : _PosterCard(
-                  drama: items[i],
-                  width: width,
-                  rank: bigRank ? null : rankOf?.call(items[i]),
-                  bigRank: bigRank ? rankOf?.call(items[i]) : null,
-                  onTap: () => onOpen(items[i]),
-                ),
-        ),
-      ),
-    ],
+  State<_Rail> createState() => _RailState();
+}
+
+class _RailState extends State<_Rail> {
+  late final _scroll = ScrollController(
+    initialScrollOffset: TvFocusMemory.offsetOf(widget.title),
   );
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(
+      () => TvFocusMemory.recordOffset(widget.title, _scroll.offset),
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final title = widget.title;
+    final items = widget.items;
+    final width = widget.width;
+    final inset = widget.inset;
+    final landscape = widget.landscape;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _RailHeader(
+          title: title,
+          inset: inset,
+          actionLabel: widget.actionLabel,
+          actionIcon: widget.actionIcon,
+          onAction: widget.onAction,
+          onTitleTap: widget.onTitleTap,
+          television: landscape,
+        ),
+        const SizedBox(height: V3.railGap),
+        SizedBox(
+          height: landscape ? width * 9 / 16 : width * 1.5 + 52,
+          child: ListView.separated(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            // 电视焦点放大与光晕不被横滑视口裁掉。
+            clipBehavior: landscape ? Clip.none : Clip.hardEdge,
+            padding: EdgeInsets.only(right: inset),
+            itemCount: items.length,
+            separatorBuilder: (_, _) =>
+                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
+            itemBuilder: (context, i) => landscape
+                ? _LandscapeCard(
+                    drama: items[i],
+                    width: width,
+                    rank: widget.rankOf?.call(items[i]),
+                    onTap: () => widget.onOpen(items[i]),
+                    focusNode: TvFocusMemory.nodeFor(title, items[i].id),
+                    onFocusChanged: (focused) {
+                      if (focused) widget.onCardFocus?.call(items[i]);
+                    },
+                  )
+                : _PosterCard(
+                    drama: items[i],
+                    width: width,
+                    rank: widget.bigRank ? null : widget.rankOf?.call(items[i]),
+                    bigRank: widget.bigRank
+                        ? widget.rankOf?.call(items[i])
+                        : null,
+                    onTap: () => widget.onOpen(items[i]),
+                  ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 继续观看横滑带（全端）：数据来自 store.history，点击按进度续播，
 /// 卡片带进度条与「看到第N集」。电视横版卡，其余竖版海报卡。
-class _ContinueRail extends StatelessWidget {
+class _ContinueRail extends StatefulWidget {
   const _ContinueRail({
     required this.entries,
     required this.width,
     required this.inset,
     required this.onOpen,
     this.landscape = false,
+    this.onCardFocus,
   });
   final List<WatchEntry> entries;
   final double width;
   final double inset;
   final void Function(WatchEntry entry) onOpen;
   final bool landscape;
+  final void Function(Drama drama)? onCardFocus;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      _RailHeader(title: tr('继续观看'), inset: inset, television: landscape),
-      const SizedBox(height: 14),
-      SizedBox(
-        height: landscape ? width * 9 / 16 : width * 1.5 + 52,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          clipBehavior: landscape ? Clip.none : Clip.hardEdge,
-          padding: EdgeInsets.only(right: inset),
-          itemCount: entries.length,
-          separatorBuilder: (_, _) => SizedBox(width: landscape ? 18 : 14),
-          itemBuilder: (context, i) {
-            final entry = entries[i];
-            final total = entry.drama.episodes;
-            final progress = total > 0
-                ? entry.episode / total
-                : entry.duration > 0
-                ? entry.position / entry.duration
-                : 0.0;
-            final subtitle =
-                total > 0 && entry.episode >= total && entry.finished
-                ? tr('已看完')
-                : total > 0
-                ? tr('看到第 {0} 集 · 共 {1} 集', [entry.episode, total])
-                : tr('看到第 {0} 集', [entry.episode]);
-            return landscape
-                ? _LandscapeCard(
-                    drama: entry.drama,
-                    width: width,
-                    subtitle: subtitle,
-                    progress: progress.clamp(0.0, 1.0),
-                    onTap: () => onOpen(entry),
-                  )
-                : _PosterCard(
-                    drama: entry.drama,
-                    width: width,
-                    subtitle: subtitle,
-                    progress: progress.clamp(0.0, 1.0),
-                    onTap: () => onOpen(entry),
-                  );
-          },
-        ),
-      ),
-    ],
+  State<_ContinueRail> createState() => _ContinueRailState();
+}
+
+class _ContinueRailState extends State<_ContinueRail> {
+  late final _scroll = ScrollController(
+    initialScrollOffset: TvFocusMemory.offsetOf(tr('继续观看')),
   );
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(
+      () => TvFocusMemory.recordOffset(tr('继续观看'), _scroll.offset),
+    );
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entries = widget.entries;
+    final width = widget.width;
+    final inset = widget.inset;
+    final landscape = widget.landscape;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _RailHeader(title: tr('继续观看'), inset: inset, television: landscape),
+        const SizedBox(height: V3.railGap),
+        SizedBox(
+          height: landscape ? width * 9 / 16 : width * 1.5 + 52,
+          child: ListView.separated(
+            controller: _scroll,
+            scrollDirection: Axis.horizontal,
+            clipBehavior: landscape ? Clip.none : Clip.hardEdge,
+            padding: EdgeInsets.only(right: inset),
+            itemCount: entries.length,
+            separatorBuilder: (_, _) =>
+                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
+            itemBuilder: (context, i) {
+              final entry = entries[i];
+              final total = entry.drama.episodes;
+              final progress = total > 0
+                  ? entry.episode / total
+                  : entry.duration > 0
+                  ? entry.position / entry.duration
+                  : 0.0;
+              final subtitle =
+                  total > 0 && entry.episode >= total && entry.finished
+                  ? tr('已看完')
+                  : total > 0
+                  ? tr('看到第 {0} 集 · 共 {1} 集', [entry.episode, total])
+                  : tr('看到第 {0} 集', [entry.episode]);
+              return landscape
+                  ? _LandscapeCard(
+                      drama: entry.drama,
+                      width: width,
+                      subtitle: subtitle,
+                      progress: progress.clamp(0.0, 1.0),
+                      onTap: () => widget.onOpen(entry),
+                      focusNode: TvFocusMemory.nodeFor(
+                        tr('继续观看'),
+                        entry.drama.id,
+                      ),
+                      onFocusChanged: (focused) {
+                        if (focused) widget.onCardFocus?.call(entry.drama);
+                      },
+                    )
+                  : _PosterCard(
+                      drama: entry.drama,
+                      width: width,
+                      subtitle: subtitle,
+                      progress: progress.clamp(0.0, 1.0),
+                      onTap: () => widget.onOpen(entry),
+                    );
+            },
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 /// 电视端 16:9 横版卡：封面铺满，标题与副信息压在底部渐变上；
@@ -1311,6 +1490,8 @@ class _LandscapeCard extends StatelessWidget {
     this.rank,
     this.subtitle,
     this.progress,
+    this.focusNode,
+    this.onFocusChanged,
   });
   final Drama drama;
   final double width;
@@ -1318,6 +1499,8 @@ class _LandscapeCard extends StatelessWidget {
   final int? rank;
   final String? subtitle;
   final double? progress;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChanged;
 
   String get _sub {
     if (subtitle case final subtitle?) return subtitle;
@@ -1332,11 +1515,13 @@ class _LandscapeCard extends StatelessWidget {
   Widget build(BuildContext context) => V3Pressable(
     onTap: onTap,
     focusRadius: V3.radiusPoster,
+    focusNode: focusNode,
+    onFocusChanged: onFocusChanged,
     child: SizedBox(
       width: width,
       height: width * 9 / 16,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(V3.radiusPoster),
+      child: SquircleClip(
+        radius: V3.radiusPoster,
         child: Stack(
           fit: StackFit.expand,
           children: [
@@ -1476,12 +1661,17 @@ class _LandscapeCard extends StatelessWidget {
                 left: 0,
                 right: 0,
                 bottom: 0,
-                child: LinearProgressIndicator(
-                  value: progress,
-                  minHeight: 4,
-                  color: V3.accentSolid,
-                  backgroundColor: Colors.white.withValues(alpha: 0.24),
-                  stopIndicatorColor: Colors.transparent,
+                child: ShaderMask(
+                  shaderCallback: (bounds) =>
+                      V3.accentGradient.createShader(bounds),
+                  blendMode: BlendMode.srcIn,
+                  child: LinearProgressIndicator(
+                    value: progress,
+                    minHeight: 4,
+                    color: Colors.white,
+                    backgroundColor: Colors.white.withValues(alpha: 0.24),
+                    stopIndicatorColor: Colors.transparent,
+                  ),
                 ),
               ),
           ],
@@ -1573,12 +1763,17 @@ class _PosterCard extends StatelessWidget {
                     left: 0,
                     right: 0,
                     bottom: 0,
-                    child: LinearProgressIndicator(
-                      value: progress,
-                      minHeight: 3.5,
-                      color: V3.accentSolid,
-                      backgroundColor: Colors.white.withValues(alpha: 0.24),
-                      stopIndicatorColor: Colors.transparent,
+                    child: ShaderMask(
+                      shaderCallback: (bounds) =>
+                          V3.accentGradient.createShader(bounds),
+                      blendMode: BlendMode.srcIn,
+                      child: LinearProgressIndicator(
+                        value: progress,
+                        minHeight: 3.5,
+                        color: Colors.white,
+                        backgroundColor: Colors.white.withValues(alpha: 0.24),
+                        stopIndicatorColor: Colors.transparent,
+                      ),
                     ),
                   ),
                 if (rank case final rank?)
@@ -1692,11 +1887,13 @@ class _HeroButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => V3Pressable(
     onTap: onTap,
-    focusRadius: 6,
+    focusRadius: V3.radiusButton,
     child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: primary ? Colors.white : Colors.white.withValues(alpha: 0.22),
-        borderRadius: BorderRadius.circular(6),
+      decoration: ShapeDecoration(
+        gradient: primary ? V3.accentGradient : null,
+        color: primary ? null : Colors.white.withValues(alpha: 0.16),
+        shape: const SquircleBorder(radius: V3.radiusButton),
+        shadows: primary ? V3.glowShadow : null,
       ),
       child: SizedBox(
         height: 44,
@@ -1705,18 +1902,14 @@ class _HeroButton extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                icon,
-                size: 22,
-                color: primary ? Colors.black : Colors.white,
-              ),
+              Icon(icon, size: 22, color: Colors.white),
               const SizedBox(width: 6),
               Text(
                 label,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
-                  color: primary ? Colors.black : Colors.white,
+                  color: Colors.white,
                 ),
               ),
             ],
@@ -1759,10 +1952,10 @@ class _GradientPill extends StatelessWidget {
     onFocusChanged: onFocusChanged,
     revealOnly: revealOnly,
     child: DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         gradient: V3.accentGradient,
-        borderRadius: BorderRadius.circular(V3.radiusPill),
-        boxShadow: [
+        shape: const SquircleBorder(radius: V3.radiusButton),
+        shadows: [
           BoxShadow(
             color: V3.accentSolid.withValues(alpha: 0.42),
             blurRadius: 18,
@@ -1811,11 +2004,11 @@ class _GlassPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) => V3Pressable(
     onTap: onTap,
-    focusRadius: V3.radiusPill,
+    focusRadius: V3.radiusButton,
     onFocusChanged: onFocusChanged,
     revealOnly: true,
     child: V3Glass(
-      radius: V3.radiusPill,
+      radius: V3.radiusButton,
       color: Colors.white.withValues(alpha: 0.14),
       blur: 0,
       child: SizedBox(

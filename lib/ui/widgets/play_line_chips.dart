@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
+import '../v3/v3_chips.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 
@@ -35,7 +36,7 @@ class PlayLineChips extends StatelessWidget {
               color: V3.textSecondary,
             ),
           ),
-          const SizedBox(width: V3.sm),
+          const SizedBox(width: V3.chipGap),
         ],
         Expanded(
           child: SingleChildScrollView(
@@ -44,7 +45,7 @@ class PlayLineChips extends StatelessWidget {
               children: [
                 for (final line in lines) ...[
                   _chip(line),
-                  const SizedBox(width: V3.sm),
+                  const SizedBox(width: V3.chipGap),
                 ],
               ],
             ),
@@ -57,30 +58,11 @@ class PlayLineChips extends StatelessWidget {
   Widget _chip(PlayLine line) {
     final selected = line.id == currentId;
     return FocusRing(
-      radius: V3.radiusPill,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(V3.radiusPill),
+      radius: V3.radiusChip,
+      child: V3Chip(
+        label: line.name,
+        selected: selected,
         onTap: () => onSelected(line.id),
-        child: AnimatedContainer(
-          duration: V3.short,
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-          decoration: BoxDecoration(
-            gradient: selected ? V3.accentGradient : null,
-            color: selected ? null : V3.glass,
-            borderRadius: BorderRadius.circular(V3.radiusPill),
-            border: Border.all(
-              color: selected ? Colors.transparent : V3.borderDefault,
-            ),
-          ),
-          child: Text(
-            line.name,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? Colors.white : V3.textSecondary,
-            ),
-          ),
-        ),
       ),
     );
   }

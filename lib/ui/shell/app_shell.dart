@@ -15,6 +15,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
+import '../v3/squircle.dart';
 import '../v3/v3_home.dart';
 import '../v3/v3_tokens.dart';
 import '../explore/source_actions.dart';
@@ -551,7 +552,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
 
-  /// TV 左侧图标导航栏（奈飞/ArcaneTV 式窄栏，糖果自有配色）：
+  /// TV 左侧图标导航栏（ArcaneTV 式窄栏，深色柔美配色）：
   /// 图标 + 小字竖排，搜索/站源沉底，给内容区让出宽度。
   /// 整栏就是原顶栏的 _header 焦点作用域——栏内上下移动即切 tab
   /// （见 _followFocus），按右进内容，内容里按返回先回左栏
@@ -1283,7 +1284,7 @@ class FloatingTabBar extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
     child: V3Glass(
       radius: 34,
-      color: V3.bgSecondary.withValues(alpha: 0.85),
+      color: V3.glass,
       child: SizedBox(
         height: 68,
         child: Row(
@@ -1298,7 +1299,7 @@ class FloatingTabBar extends StatelessWidget {
 
   Widget _v3Item(int index) {
     final active = index == selected;
-    final color = active ? V3.accentSolid : V3.textTertiary;
+    final color = active ? Colors.white : V3.textTertiary;
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1306,23 +1307,37 @@ class FloatingTabBar extends StatelessWidget {
         onTap: () => onTap(index),
         splashColor: Colors.transparent,
         highlightColor: Colors.white.withValues(alpha: 0.05),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            IconTheme(
-              data: IconThemeData(size: 24, color: color),
-              child: active ? selectedIcons[index] : icons[index],
+        child: Center(
+          child: AnimatedContainer(
+            duration: V3.medium,
+            curve: V3.ease,
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+            decoration: ShapeDecoration(
+              // 选中态：紫蓝 135° 渐变胶囊 + 柔光。
+              gradient: active ? V3.accentGradient : null,
+              shape: const SquircleBorder(radius: V3.radiusChip),
+              shadows: active ? V3.glowShadow : null,
             ),
-            const SizedBox(height: 3),
-            Text(
-              labels[index],
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                color: color,
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                IconTheme(
+                  data: IconThemeData(size: 24, color: color),
+                  child: active ? selectedIcons[index] : icons[index],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  labels[index],
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                    color: color,
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

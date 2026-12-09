@@ -28,6 +28,7 @@ import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
+import '../v3/squircle.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/translated_text.dart';
 import 'season_strip.dart';
@@ -612,7 +613,7 @@ class _DetailPageState extends State<DetailPage> {
           height: height,
           child: CoverBackdrop(
             drama: drama,
-            // V3 奈飞式：剧照整幅清晰展示、渐隐到纯黑，不做大面积实时模糊；
+            // V3 深色柔美：剧照整幅清晰展示、渐隐到底色 #111318；
             // 经典模式保留弱化模糊背景。
             sigma: _v3 ? 0 : 36,
             opacity: _v3
@@ -641,7 +642,7 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  /// V3 详情信息层：奈飞式直接压在剧照渐变/纯黑上，不再套玻璃面板，
+  /// V3 详情信息层：直接压在剧照渐变/底色上，不再套玻璃面板，
   /// 少一层合成、转场更顺，信息层级靠字号与留白。
   Widget _glassWrap(Widget child) => child;
 
@@ -789,9 +790,8 @@ class _DetailPageState extends State<DetailPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
                 child: V3Glass(
-                  radius: 16,
-                  blur: 0,
-                  color: V3.bgSecondary.withValues(alpha: 0.92),
+                  radius: V3.radiusCard,
+                  color: V3.glass,
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Row(
@@ -1447,21 +1447,22 @@ class _DetailPageState extends State<DetailPage> {
         : tr('立即播放');
     if (_v3) {
       return FocusRing(
-        radius: 6,
+        radius: V3.radiusButton,
         child: Semantics(
           button: true,
           label: label,
           child: DecoratedBox(
-            decoration: BoxDecoration(
-              // 奈飞式白底黑字主按钮，纯黑底上最跳。
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(6),
+            decoration: const ShapeDecoration(
+              // 主按钮：紫蓝 135° 渐变 + 柔光，超椭圆大圆角。
+              gradient: V3.accentGradient,
+              shape: SquircleBorder(radius: V3.radiusButton),
+              shadows: V3.glowShadow,
             ),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
                 key: const ValueKey('detail-play'),
-                borderRadius: BorderRadius.circular(6),
+                customBorder: const SquircleBorder(radius: V3.radiusButton),
                 // 加载中点击不丢意图：记下来，剧集就绪自动开播。
                 onTap: _ready
                     ? () => _play(details.resumeIndex, resume: true)
@@ -1478,14 +1479,14 @@ class _DetailPageState extends State<DetailPage> {
                           dimension: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Colors.black,
+                            color: Colors.white,
                           ),
                         )
                       else
                         const Icon(
                           Icons.play_arrow_rounded,
                           size: 24,
-                          color: Colors.black,
+                          color: Colors.white,
                         ),
                       const SizedBox(width: 7),
                       Text(
@@ -1493,7 +1494,7 @@ class _DetailPageState extends State<DetailPage> {
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
-                          color: Colors.black,
+                          color: Colors.white,
                         ),
                       ),
                     ],

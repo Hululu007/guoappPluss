@@ -11,6 +11,7 @@ import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
+import '../v3/v3_chips.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
@@ -1568,46 +1569,19 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     );
   }
 
+  /// 片源/清晰度胶囊：统一 V3Chip（选中渐变+对勾，焦点白描边放大）。
   Widget _panelChip(
     String text, {
     required bool selected,
     required bool focused,
     VoidCallback? onTap,
-  }) {
-    final chip = AnimatedScale(
-      scale: focused ? 1.08 : 1,
-      duration: Motion.of(context, const Duration(milliseconds: 120)),
-      curve: Motion.enter,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? null : Colors.white.withValues(alpha: .08),
-          gradient: selected ? _gradient : null,
-          borderRadius: BorderRadius.circular(999),
-          border: focused ? Border.all(color: Colors.white, width: 2) : null,
-        ),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: selected
-                ? Colors.white
-                : Colors.white.withValues(alpha: .85),
-            fontSize: 15,
-            fontWeight: selected || focused ? FontWeight.w700 : FontWeight.w500,
-          ),
-        ),
-      ),
-    );
-    return onTap == null
-        ? chip
-        : Semantics(
-            label: text,
-            selected: selected,
-            button: true,
-            excludeSemantics: true,
-            child: GestureDetector(onTap: onTap, child: chip),
-          );
-  }
+  }) => V3Chip(
+    label: text,
+    selected: selected,
+    focused: focused,
+    television: true,
+    onTap: onTap,
+  );
 
   Widget _episodeCell(
     int index, {

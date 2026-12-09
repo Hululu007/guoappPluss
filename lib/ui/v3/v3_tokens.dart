@@ -3,49 +3,65 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
+import 'squircle.dart';
 
-/// V3 设计规范 Token 层。现行方向：奈飞式纯黑影院底 + 糖果紫蓝强调
-/// （借鉴奈飞板块密度与 ArcaneTV 的 TV 布局思路，不雷同任何一家）。
+/// V3 设计规范 Token 层（Jordan 定版）：深色柔美风 · 紫蓝渐变 · Material3。
+/// 底色近黑深灰 #111318，卡片 #1C1F26；强调紫 #8B5CF6→蓝 #3B82F6
+/// 135° 渐变用于主按钮/进度条/选中态；超椭圆大圆角、毛玻璃浮层、柔光。
+/// 结构：顶部 Hero 海报 + 继续观看/推荐横滑 rail，底部悬浮毛玻璃 Tab。
+/// 气质柔美浪漫（覆盖此前纯黑奈飞底色，板块结构保留）。
+/// 分层对齐 ArcaneTV 的令牌思路（NtColors/TvTypography/NtSpace/NtRadius/
+/// NtOpacity/MotionTokens）：颜色、字号、间距、圆角、透明度、动效全部
+/// 收在这里，组件只取令牌不写死数值；数值与配色为糖果自有。
 /// 不再跟随浅色/色板开关。
 /// 任何 V3 组件只能从这里取色、取圆角、取间距，不允许在组件里写死数值。
 abstract final class V3 {
   // ---- 颜色 ----
-  static const bgPrimary = Color(0xFF000000);
-  static const bgSecondary = Color(0xFF141414);
-  static const bgTertiary = Color(0xFF1F1F1F);
-  static const glass = Color(0xD9141414); // 85% 不透明，弱模糊或不模糊
-  static const textPrimary = Color(0xFFFFFFFF);
-  static const textSecondary = Color(0xFFB3B3B3);
-  static const textTertiary = Color(0xFF808080);
+  static const bgPrimary = Color(0xFF111318); // 近黑深灰底
+  static const bgCard = Color(0xFF1C1F26); // 卡片面
+  static const bgSecondary = bgCard;
+  static const bgTertiary = Color(0xFF262A33);
+  static const glass = Color(0xB81C1F26); // 毛玻璃浮层：卡片色 72% + 模糊
+  static const textPrimary = Color(0xFFF5F6FA);
+  static const textSecondary = Color(0xFFC7CAD1);
+  static const textTertiary = Color(0xFF8E939E);
   static const accentStart = Color(0xFF8B5CF6);
   static const accentEnd = Color(0xFF3B82F6);
   static const accentSolid = Color(0xFF8B5CF6);
-  static const borderDefault = Color(0xFF262626);
+  static const borderDefault = Color(0xFF2A2E38);
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
 
   /// 毛玻璃背景模糊强度（sigma）。低端机卡顿可下调。
-  static const glassBlur = 12.0;
+  static const glassBlur = 18.0;
 
+  /// 主渐变：紫→蓝 135°（左上→右下），主按钮/进度条/选中态统一用。
   static const accentGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
     colors: [accentStart, accentEnd],
   );
 
-  /// 海报 / Hero 底部压暗：黑 0% → 65%。
+  /// 柔光：主按钮/选中态的紫色光晕阴影。
+  static const glowShadow = [
+    BoxShadow(color: Color(0x598B5CF6), blurRadius: 24, offset: Offset(0, 8)),
+  ];
+
+  /// 海报 / Hero 底部压暗并融入底色 #111318，不再压到纯黑。
   static const scrim = LinearGradient(
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     stops: [0.35, 1],
-    colors: [Color(0x00000000), Color(0xA6000000)],
+    colors: [Color(0x00111318), Color(0xE6111318)],
   );
 
-  // ---- 圆角 ----
-  static const radiusPoster = 8.0;
-  static const radiusCard = 12.0;
+  // ---- 圆角（海报/卡片/按钮走 Squircle 超椭圆曲线，见 squircle.dart）----
+  static const radiusPoster = 18.0;
+  static const radiusCard = 22.0;
+  static const radiusButton = 18.0;
+  static const radiusChip = 999.0;
   static const radiusPill = 999.0;
-  static const radiusSheet = 20.0;
+  static const radiusSheet = 28.0;
   static const radiusHero = 0.0; // 整幅 Hero 不圆角
 
   // ---- 间距（基准 4dp）----
@@ -61,6 +77,47 @@ abstract final class V3 {
   static const medium = Duration(milliseconds: 250);
   static const long = Duration(milliseconds: 350);
   static const ease = Curves.easeOutCubic;
+
+  /// 焦点放大与描边（TV 遥控）：放大倍率、描边宽、光晕透明度。
+  static const focusScale = 1.05;
+  static const focusStroke = 2.0;
+  static const focusGlowAlpha = 0.45;
+
+  // ---- 透明度（NtOpacity 对应层）----
+  static const opacityGlass = 0.72;
+  static const opacityChipIdle = 0.08;
+  static const opacityChipBorder = 0.16;
+  static const opacityBadge = 0.42;
+  static const opacityBorder = 0.10;
+
+  /// Hero 背景随焦点切换时的压暗强度：保证前景文字可读，
+  /// 又能透出剧照氛围（ArcaneTV Backdrop+Gradient 思路）。
+  static const backdropScrimAlpha = 0.68;
+  static const backdropFade = Duration(milliseconds: 450);
+
+  // ---- 字号（TvTypography 对应层，基准值，TV/窗口再乘 textScale）----
+  static const fontDisplay = 28.0;
+  static const fontHeroTitle = 34.0;
+  static const fontHeroTitleTv = 48.0;
+  static const fontRailTitle = 19.0;
+  static const fontRailTitleTv = 24.0;
+  static const fontCardTitle = 14.0;
+  static const fontCardTitleTv = 18.0;
+  static const fontCardSub = 12.0;
+  static const fontChip = 13.0;
+  static const fontChipTv = 15.0;
+  static const fontCaption = 12.0;
+
+  // ---- 板块间距 ----
+  static const railGap = 14.0;
+  static const cardGap = 14.0;
+  static const cardGapTv = 18.0;
+  static const sectionGap = 26.0;
+
+  // ---- 胶囊 Chip（片源/清晰度/分类）----
+  static const chipPaddingH = 14.0;
+  static const chipPaddingV = 7.0;
+  static const chipGap = 8.0;
 
   /// TV/PC 观看距离远，字号整体放大一档。
   static double textScale(FormFactor form) => switch (form) {
@@ -134,7 +191,7 @@ abstract final class V3 {
         surface: bgPrimary,
         surfaceDim: bgPrimary,
         surfaceBright: bgSecondary,
-        surfaceContainerLowest: const Color(0xFF000000),
+        surfaceContainerLowest: bgPrimary,
         surfaceContainerLow: bgSecondary,
         surfaceContainer: bgSecondary,
         surfaceContainerHigh: bgTertiary,
@@ -171,19 +228,22 @@ class V3Glass extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final box = DecoratedBox(
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: color ?? V3.glass,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: borderColor ?? Colors.white.withValues(alpha: 0.10),
+        shape: SquircleBorder(
+          radius: radius,
+          side: BorderSide(
+            color:
+                borderColor ?? Colors.white.withValues(alpha: V3.opacityBorder),
+          ),
         ),
       ),
       child: child,
     );
     // blur<=0 不挂 BackdropFilter：列表/卡片上的小玻璃件只用半透明底，
     // 避免实时模糊拖累滚动与转场（性能克制）。
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
+    return SquircleClip(
+      radius: radius,
       child: blur <= 0
           ? box
           : BackdropFilter(

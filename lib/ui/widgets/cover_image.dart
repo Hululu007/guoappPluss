@@ -10,6 +10,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../theme/motion.dart';
+import '../v3/squircle.dart';
 
 const vipGold = Color(0xFFF6C86B);
 const onVipGold = Color(0xFF40300D);
@@ -90,8 +91,9 @@ class DramaCover extends StatelessWidget {
         child: image,
       );
     }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(radius),
+    // 海报统一 Squircle 超椭圆圆角（ArcaneTV 形状语言借鉴）。
+    return SquircleClip(
+      radius: radius,
       child: Stack(
         fit: StackFit.expand,
         children: [

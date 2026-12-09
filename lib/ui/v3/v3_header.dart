@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show RenderBox;
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import 'squircle.dart';
 import 'v3_tokens.dart';
 
 /// V3 共享头部：站源胶囊 + 搜索框，首页与发现页共用，保证两处一致。
@@ -152,11 +153,15 @@ class V3Pressable extends StatefulWidget {
     this.autofocus = false,
     this.onFocusChanged,
     this.revealOnly = false,
+    this.focusNode,
   });
   final Widget child;
   final VoidCallback? onTap;
   final double focusRadius;
   final bool autofocus;
+
+  /// 外部 FocusNode（焦点记忆还焦用），不传则内部自建。
+  final FocusNode? focusNode;
   final ValueChanged<bool>? onFocusChanged;
 
   /// 只保证可见、不居中滚动（电视 Hero 按钮，避免聚焦时页面上跳）。
@@ -172,6 +177,7 @@ class _V3PressableState extends State<V3Pressable> {
 
   @override
   Widget build(BuildContext context) => Focus(
+    focusNode: widget.focusNode,
     autofocus: widget.autofocus,
     onFocusChange: (focused) {
       widget.onFocusChanged?.call(focused);
@@ -212,21 +218,25 @@ class _V3PressableState extends State<V3Pressable> {
       onTapUp: (_) => setState(() => _down = false),
       onTapCancel: () => setState(() => _down = false),
       child: AnimatedScale(
-        scale: _down ? 0.97 : (_focused ? 1.05 : 1),
+        scale: _down ? 0.97 : (_focused ? V3.focusScale : 1),
         duration: V3.short,
         curve: V3.ease,
         child: AnimatedContainer(
           duration: V3.short,
           curve: V3.ease,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(widget.focusRadius),
-            border: _focused
-                ? Border.all(color: V3.accentSolid, width: 2)
-                : null,
-            boxShadow: _focused
+          decoration: ShapeDecoration(
+            shape: SquircleBorder(
+              radius: widget.focusRadius,
+              side: _focused
+                  ? BorderSide(color: V3.accentSolid, width: V3.focusStroke)
+                  : BorderSide.none,
+            ),
+            shadows: _focused
                 ? [
                     BoxShadow(
-                      color: V3.accentSolid.withValues(alpha: 0.45),
+                      color: V3.accentSolid.withValues(
+                        alpha: V3.focusGlowAlpha,
+                      ),
                       blurRadius: 22,
                       offset: const Offset(0, 8),
                     ),
