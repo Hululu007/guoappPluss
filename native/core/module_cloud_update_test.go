@@ -218,3 +218,42 @@ module.exports = { catalogState, restoreCatalogState, categories, catalogPage, d
 		t.Fatalf("bundled module did not reach latest version: %v", err)
 	}
 }
+
+func TestUnsignedOfficialModuleUpdate(t *testing.T) {
+	pkg := []byte("hongguo-module-package")
+	sum := sha256.Sum256(pkg)
+	release := managedModuleRelease{
+		Version: "1.0.13",
+		SHA256:  hex.EncodeToString(sum[:]),
+		Path:    "hongguo-1.0.13.zip",
+	}
+	raw, err := json.Marshal(managedModuleManifest{
+		Format: managedModuleFormat,
+		APIs:   map[string]managedModuleRelease{"1": release},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, _, found, err := parseManagedModuleRelease(raw)
+	if err != nil || !found || parsed.Sig != "" {
+		t.Fatalf("unsigned release rejected: %+v found=%v err=%v", parsed, found, err)
+	}
+	if err := verifyManagedModulePackage(pkg, parsed, nil); err != nil {
+		t.Fatalf("sha256-only verify failed: %v", err)
+	}
+	if err := verifyManagedModulePackage([]byte("tampered"), parsed, nil); err == nil {
+		t.Fatal("tampered package accepted without signature")
+	}
+	if !moduleUpdateServersTrusted(defaultModuleUpdateServers) {
+		t.Fatal("default servers must be trusted for unsigned updates")
+	}
+	if moduleUpdateServersTrusted([]string{"https://example.com"}) {
+		t.Fatal("third-party server must not be trusted unsigned")
+	}
+	previousServer, previousUpdate := nativeModuleUpdateServer, nativeUpdateServer
+	nativeModuleUpdateServer, nativeUpdateServer = "", ""
+	defer func() { nativeModuleUpdateServer, nativeUpdateServer = previousServer, previousUpdate }()
+	if servers := nativeModuleUpdateServers(); len(servers) == 0 {
+		t.Fatal("default module update servers empty")
+	}
+}

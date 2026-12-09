@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hongguo_local_patches import apply as apply_local_patches
+from publish_hongguo_module import publish as publish_hongguo_module
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = ROOT / "bundled-modules" / "hongguo"
@@ -165,6 +166,9 @@ def main() -> None:
         text=True,
     )
     print(check.stdout.strip() or check.stderr.strip())
+    if check.returncode == 0:
+        # 发布到 docs 远程清单，应用端自动热更新（真1080补丁已在包内）。
+        publish_hongguo_module()
     sys.exit(check.returncode)
 
 

@@ -49,10 +49,32 @@ type managedModuleUpdateResult struct {
 	Sources []nativeSourceInfo `json:"sources,omitempty"`
 }
 
+// 未配置更新服务器时默认从本仓库 docs 拉取内置模块清单：
+// raw 直连 + GitHub 加速镜像 + Pages 三路竞速，包以 sha256 校验。
+var defaultModuleUpdateServers = []string{
+	"https://gh-proxy.org/https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+	"https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+	"https://jiaguoliang2022.github.io/guoapp",
+}
+
+// 无签名时只信任本仓库的官方源（Pages / raw / 其加速镜像）。
+func moduleUpdateServersTrusted(servers []string) bool {
+	for _, server := range servers {
+		if !strings.Contains(server, "jiaguoliang2022.github.io/guoapp") &&
+			!strings.Contains(server, "raw.githubusercontent.com/jiaguoliang2022/guoapp") {
+			return false
+		}
+	}
+	return len(servers) > 0
+}
+
 func nativeModuleUpdateServers() []string {
 	raw := strings.TrimSpace(nativeModuleUpdateServer)
 	if raw == "" {
 		raw = nativeUpdateServer
+	}
+	if strings.TrimSpace(raw) == "" {
+		return append([]string{}, defaultModuleUpdateServers...)
 	}
 	servers := []string{}
 	for _, server := range strings.Split(raw, ",") {
@@ -66,7 +88,9 @@ func nativeModuleUpdateServers() []string {
 func managedModulePublicKey() (ed25519.PublicKey, error) {
 	encoded := strings.TrimSpace(nativeModuleUpdatePublicKey)
 	if encoded == "" {
-		return nil, errors.New("未配置模块更新签名公钥")
+		// 未配置签名时返回 nil：默认仓库源以 HTTPS + sha256 校验；
+		// 自定义服务器无签名则在 updateBundledModules 里拒绝。
+		return nil, nil
 	}
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
@@ -101,8 +125,7 @@ func parseManagedModuleRelease(raw []byte) (managedModuleRelease, int, bool, err
 	if strings.TrimSpace(release.Version) == "" ||
 		!moduleIndexHash.MatchString(strings.ToLower(strings.TrimSpace(release.SHA256))) ||
 		!managedModulePathPattern.MatchString(release.Path) ||
-		strings.Contains(release.Path, "..") ||
-		strings.TrimSpace(release.Sig) == "" {
+		strings.Contains(release.Path, "..") {
 		return managedModuleRelease{}, 0, false, errors.New("云更新条目字段无效")
 	}
 	release.SHA256 = strings.ToLower(strings.TrimSpace(release.SHA256))
@@ -113,6 +136,9 @@ func verifyManagedModulePackage(raw []byte, release managedModuleRelease, public
 	sum := sha256.Sum256(raw)
 	if hex.EncodeToString(sum[:]) != release.SHA256 {
 		return errors.New("云更新包校验和不符")
+	}
+	if publicKey == nil {
+		return nil // 无签名配置：已通过 sha256 校验，来源为默认仓库源
 	}
 	signature, err := base64.StdEncoding.DecodeString(strings.TrimSpace(release.Sig))
 	if err != nil {
@@ -154,6 +180,10 @@ func (engine *nativeEngine) updateBundledModules(ctx context.Context) (managedMo
 	publicKey, err := managedModulePublicKey()
 	if err != nil {
 		engine.recordManagedModuleUpdate("warn", "", err.Error())
+		return managedModuleUpdateResult{}, nil
+	}
+	if publicKey == nil && !moduleUpdateServersTrusted(servers) {
+		engine.recordManagedModuleUpdate("warn", "", "模块更新服务器非官方源且未配置签名公钥，拒绝无签名更新")
 		return managedModuleUpdateResult{}, nil
 	}
 	bundled, _ := readBundledModules()

@@ -21,11 +21,24 @@ AppUpdate? _lastManualUpdate;
 
 enum _UpdateChoice { mute, skip, dismiss, download, mirrorDownload, install }
 
+Timer? _hongguoUpdateTimer;
+
 void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
   if (_backgroundStarted) return;
   _backgroundStarted = true;
   final repository = AppScope.of(context).repository;
-  unawaited(repository.updateBundledModules().catchError((_) => false));
+  // 内置红果模块自动热更新：启动查一次，之后每 6 小时查一次，
+  // 有新版静默下载校验并热替换，失败保留旧版。设置里可关闭。
+  Future<void> checkHongguo() async {
+    if (!store.hongguoAutoUpdate || store.locked) return;
+    await repository.updateBundledModules().catchError((_) => '');
+  }
+
+  unawaited(checkHongguo());
+  _hongguoUpdateTimer ??= Timer.periodic(
+    const Duration(hours: 6),
+    (_) => unawaited(checkHongguo()),
+  );
   if (store.shareUsage) {
     unawaited(
       currentAppVersion()

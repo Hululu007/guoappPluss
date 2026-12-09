@@ -57,6 +57,7 @@ const _backupFlagDefaults = {
   'shareUsage': true,
   'crashReports': true,
   'followNotifications': true,
+  'hongguoAutoUpdate': true,
   'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
@@ -765,6 +766,7 @@ class LocalStore extends ChangeNotifier {
   bool get shareUsage => _backupFlag('shareUsage');
   bool get crashReports => _backupFlag('crashReports');
   bool get followNotifications => _backupFlag('followNotifications');
+  bool get hongguoAutoUpdate => _backupFlag('hongguoAutoUpdate');
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1077,6 +1079,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setCrashReports(bool value) => _setting('crashReports', value);
   Future<void> setFollowNotifications(bool value) =>
       _setting('followNotifications', value);
+  Future<void> setHongguoAutoUpdate(bool value) =>
+      _setting('hongguoAutoUpdate', value);
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>

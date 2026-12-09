@@ -294,7 +294,7 @@ abstract class AppRepository {
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
-  Future<bool> updateBundledModules() async => false;
+  Future<String> updateBundledModules() async => '';
   Future<ModuleCode> moduleCode(String id) async =>
       throw AppFailure(tr('当前环境不支持导出模块'));
   Future<List<int>> modulePackageBytes(String token) async =>
@@ -1267,13 +1267,15 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<bool> updateBundledModules() async {
+  /// 检查内置模块（红果）远程新版并热更新，返回更新到的版本号，
+  /// 无新版或失败返回空串（保留旧版）。
+  Future<String> updateBundledModules() async {
     final result = await _call({'action': 'updateBundledModules'});
     if (result['updated'] == true) {
       _installSources(result['sources']);
-      return true;
+      return result['version'] as String? ?? '';
     }
-    return false;
+    return '';
   }
 
   @override

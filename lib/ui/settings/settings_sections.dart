@@ -773,6 +773,14 @@ class SettingsSection extends StatelessWidget {
                 saveSetting(context, () => store.setCheckUpdates(value)),
           ),
           SwitchTile(
+            title: tr('红果模块自动更新'),
+            subtitle: tr('启动时和每 6 小时检查内置红果站源新版，静默热更新，失败保留旧版'),
+            value: store.hongguoAutoUpdate,
+            onChanged: (value) =>
+                saveSetting(context, () => store.setHongguoAutoUpdate(value)),
+          ),
+          const _HongguoUpdateTile(),
+          SwitchTile(
             title: tr('匿名使用统计'),
             subtitle: tr('启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数'),
             value: store.shareUsage,
@@ -859,6 +867,45 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
   @override
   Widget build(BuildContext context) => SettingsTile(
     title: tr('检查更新'),
+    value: _busy ? tr('检查中') : null,
+    enabled: !_busy,
+    onTap: _check,
+  );
+}
+
+class _HongguoUpdateTile extends StatefulWidget {
+  const _HongguoUpdateTile();
+
+  @override
+  State<_HongguoUpdateTile> createState() => _HongguoUpdateTileState();
+}
+
+class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
+  var _busy = false;
+
+  Future<void> _check() async {
+    setState(() => _busy = true);
+    String message;
+    try {
+      final version = await AppScope.of(context).repository
+          .updateBundledModules();
+      message = version.isEmpty
+          ? tr('红果模块已是最新，或检查失败已保留当前版本')
+          : tr('红果模块已更新到 {0}', [version]);
+    } catch (failure) {
+      message = tr('红果模块检查失败：{0}', [failure]);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: tr('检查红果模块更新'),
     value: _busy ? tr('检查中') : null,
     enabled: !_busy,
     onTap: _check,
