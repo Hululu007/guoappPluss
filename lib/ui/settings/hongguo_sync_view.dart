@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../hongguo_sync.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 
 /// 设置 › 备份 里的红果账号同步卡：登录入口、同步开关、手动同步、回收站。
@@ -365,7 +367,7 @@ class _HongguoLoginDialogState extends State<_HongguoLoginDialog> {
     );
   }
 
-  List<int>? _qrBytes(String image) {
+  Uint8List? _qrBytes(String image) {
     if (image.isEmpty) return null;
     try {
       final encoded = image.contains(',')
