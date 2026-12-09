@@ -131,17 +131,58 @@ class SourceGroup {
   }
 }
 
+class CategoryFilterValue {
+  const CategoryFilterValue(this.name, this.value);
+  final String name;
+  final String value;
+}
+
+class CategoryFilter {
+  const CategoryFilter(this.key, this.name, this.values);
+  final String key;
+  final String name;
+  final List<CategoryFilterValue> values;
+}
+
 class CatalogCategory {
-  const CatalogCategory(this.id, this.name, {this.local = false});
+  const CatalogCategory(
+    this.id,
+    this.name, {
+    this.local = false,
+    this.filters = const [],
+  });
   static const all = CatalogCategory('', '全部');
   final String id;
   final String name;
   final bool local;
-  factory CatalogCategory.fromJson(Map<String, dynamic> json) =>
-      CatalogCategory(
-        json['id'] as String? ?? '',
-        json['name'] as String? ?? '全部',
-      );
+
+  /// catvod 筛选器组（homeContent filters），无则为空。
+  final List<CategoryFilter> filters;
+  factory CatalogCategory.fromJson(
+    Map<String, dynamic> json,
+  ) => CatalogCategory(
+    json['id'] as String? ?? '',
+    json['name'] as String? ?? '全部',
+    filters:
+        [
+              for (final group in json['filters'] as List? ?? const [])
+                if (group is Map)
+                  CategoryFilter(
+                    '${group['key'] ?? ''}',
+                    '${group['name'] ?? ''}',
+                    [
+                      for (final value in group['values'] as List? ?? const [])
+                        if (value is Map)
+                          CategoryFilterValue(
+                            '${value['name'] ?? ''}',
+                            '${value['value'] ?? ''}',
+                          ),
+                    ],
+                  ),
+            ]
+            .where((group) => group.key.isNotEmpty && group.values.isNotEmpty)
+            .toList(),
+  );
 }
 
 int intValue(Object? value) =>

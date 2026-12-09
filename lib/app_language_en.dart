@@ -1309,4 +1309,16 @@ const englishTexts = <String, String>{
   '约 30 MB，用时取决于网络速度。下载完成后会自动开启翻译，可以先关闭此窗口。': 'About 30 MB; how long it takes depends on your network. Translation turns on automatically when it finishes, so you can close this window.',
   '已用时 {0}': '{0} elapsed',
   '后台下载': 'Run in background',
+  '检查爬虫更新': 'Check spider updates',
+  '按订阅配置刷新已装 JS 爬虫，有新版自动更新':
+      'Refresh installed JS spiders from their subscription config',
+  '已更新 {0} 个爬虫站源': 'Updated {0} spider sources',
+  '{0} 个爬虫检查失败，保留现有版本': '{0} spiders failed to check; keeping current versions',
+  '爬虫站源已是最新': 'Spider sources are up to date',
+  '一键安装全部': 'Install all',
+  'type4 JSON 接口': 'type4 JSON API',
+  '已安装 {0} 个站源': 'Installed {0} sources',
+  '粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫与 type4 接口站': 'Paste a FongMi / TVBox config to install its JS spiders and type4 API sites',
+  '按订阅配置刷新已装 JS 爬虫与 type4 接口站，有新版自动更新': 'Refresh installed JS spiders and type4 API sites from their subscription config',
+  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点，Java / Python / XML 等其他类型会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。': 'Paste a FongMi / TVBox config URL or JSON. Only JS spiders and type4 JSON API sites are installed; Java, Python, XML and other types are skipped. Sites can access any public website, so only import configs you trust. Sources are imported by you; the app bundles no third-party sites.',
 };

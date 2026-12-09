@@ -8,6 +8,7 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../../playback_skip.dart';
 import '../app_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -329,6 +330,37 @@ class PlaybackSettingsList extends StatelessWidget {
                 ),
             ],
           ),
+          if (!session.audio) ...[
+            const SizedBox(height: 18),
+            Text(
+              session.skipRemembered
+                  ? tr('片头 / 片尾跳过 · 本剧记忆')
+                  : tr('片头 / 片尾跳过 · 跟随全局默认'),
+              style: label,
+            ),
+            const SizedBox(height: 10),
+            _SkipRow(
+              label: tr('片头'),
+              seconds: session.skipRule.introSeconds,
+              onChanged: (seconds) =>
+                  _change(() => session.setSkipSeconds(introSeconds: seconds)),
+            ),
+            const SizedBox(height: 8),
+            _SkipRow(
+              label: tr('片尾'),
+              seconds: session.skipRule.outroSeconds,
+              onChanged: (seconds) =>
+                  _change(() => session.setSkipSeconds(outroSeconds: seconds)),
+            ),
+            if (session.skipRemembered)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: () => _change(session.clearSkipMemory),
+                  child: Text(tr('清除本剧记忆，跟随全局默认')),
+                ),
+              ),
+          ],
           if (session.danmakuSupported) ...[
             const SizedBox(height: 8),
             SwitchListTile(
@@ -440,6 +472,55 @@ String sleepTimerLabel(PlaybackSession session) {
   final time =
       '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
   return tr('定时停止 · {0} 暂停', [time]);
+}
+
+/// 片头/片尾秒数：预设档位 + 5 秒步进自定义。
+class _SkipRow extends StatelessWidget {
+  const _SkipRow({
+    required this.label,
+    required this.seconds,
+    required this.onChanged,
+  });
+  final String label;
+  final int seconds;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      SizedBox(width: 36, child: Text(label)),
+      Expanded(
+        child: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final preset in skipPresetSeconds)
+              _Choice(
+                label: preset == 0 ? tr('关') : '${preset}s',
+                selected: preset == seconds,
+                onSelected: () => onChanged(preset),
+              ),
+            if (!skipPresetSeconds.contains(seconds))
+              _Choice(label: '${seconds}s', selected: true, onSelected: () {}),
+          ],
+        ),
+      ),
+      IconButton(
+        icon: const Icon(Icons.remove_rounded),
+        tooltip: tr('减少 {0} 秒', [skipStepSeconds]),
+        onPressed: seconds <= 0
+            ? null
+            : () => onChanged(clampSkipSeconds(seconds - skipStepSeconds)),
+      ),
+      IconButton(
+        icon: const Icon(Icons.add_rounded),
+        tooltip: tr('增加 {0} 秒', [skipStepSeconds]),
+        onPressed: seconds >= skipSecondsMax
+            ? null
+            : () => onChanged(clampSkipSeconds(seconds + skipStepSeconds)),
+      ),
+    ],
+  );
 }
 
 class _Choice extends StatelessWidget {

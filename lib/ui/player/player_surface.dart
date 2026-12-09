@@ -409,9 +409,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -1188,14 +1187,14 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   }
 
   Widget _volume(BuildContext context) {
-    final volume = _session.player.state.volume.clamp(0.0, 100.0);
+    final volume = _session.player.state.volume.clamp(0.0, _session.volumeMax);
     return SizedBox(
       width: 44,
       height: 156,
       child: Column(
         children: [
           Text(
-            '${volume.round()}',
+            volume > 100 ? '${volume.round()}%' : '${volume.round()}',
             style: const TextStyle(
               color: Colors.white,
               fontSize: 12,
@@ -1221,7 +1220,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 child: ContainedSlider(
                   slider: Slider(
                     value: volume,
-                    max: 100,
+                    max: _session.volumeMax,
                     semanticFormatterCallback: (value) =>
                         tr('音量 {0}%', [value.round()]),
                     onChanged: _session.setVolume,

@@ -22,7 +22,9 @@ import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
+import '../v3/v3_chips.dart';
 import '../v3/v3_header.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
 import '../xiaozhi/xiaozhi_panel.dart';
@@ -342,6 +344,8 @@ class ExplorePageState extends State<ExplorePage> {
                   ),
                 ),
               if (!television) tabs,
+              if (!television) _filterBar(explore, inset, television),
+              if (television) _filterBar(explore, inset, television),
               if (television)
                 ListenableBuilder(
                   listenable: explore.feed!,
@@ -372,6 +376,62 @@ class ExplorePageState extends State<ExplorePage> {
       );
     },
   );
+
+  /// catvod 筛选器：当前分类有 filters 时在分类行下横滑 chips。
+  Widget _filterBar(ExploreFeed explore, double inset, bool television) {
+    final tab = explore.tab;
+    if (tab.filters.isEmpty) return const SizedBox.shrink();
+    final selection = explore.filterSelectionOf(tab);
+    return Padding(
+      padding: EdgeInsets.only(left: inset, top: 4, bottom: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final group in tab.filters)
+            SizedBox(
+              height: television ? 44 : 38,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: Center(
+                      child: Text(
+                        group.name,
+                        style: Theme.of(context).textTheme.labelLarge,
+                      ),
+                    ),
+                  ),
+                  for (final value in group.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 8),
+                      child: Center(
+                        child: FocusRing(
+                          radius: 999,
+                          child: V3Chip(
+                            label: value.name,
+                            selected:
+                                (selection[group.key] ?? '') == value.value,
+                            television: television,
+                            showCheck: false,
+                            onTap: () => explore.selectFilter(
+                              tab,
+                              group.key,
+                              (selection[group.key] ?? '') == value.value
+                                  ? ''
+                                  : value.value,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 
   bool _swipes(FormFactor form) =>
       form == FormFactor.phone || form == FormFactor.pad;

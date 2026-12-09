@@ -238,6 +238,7 @@ class CatvodSite {
     required this.name,
     required this.api,
     required this.supported,
+    this.type = 0,
     this.reason = '',
   });
 
@@ -246,6 +247,7 @@ class CatvodSite {
     key: json['key'] as String? ?? '',
     name: json['name'] as String? ?? '',
     api: json['api'] as String? ?? '',
+    type: (json['type'] as num?)?.toInt() ?? 0,
     supported: json['supported'] == true,
     reason: json['reason'] as String? ?? '',
   );
@@ -255,6 +257,9 @@ class CatvodSite {
   final String key;
   final String name;
   final String api;
+
+  /// TVBox 站点类型：3 为 JS 爬虫，4 为 JSON 接口站，其余不支持。
+  final int type;
   final bool supported;
   final String reason;
 }

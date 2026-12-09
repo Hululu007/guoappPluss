@@ -8,8 +8,8 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import 'module_install.dart';
 
-/// 导入 FongMi/TVBox 配置：粘贴配置地址或 JSON，勾选 JS 爬虫站点安装。
-/// Java（csp_*）/Python 爬虫与 CMS 直连置灰标注暂不支持。
+/// 导入 FongMi/TVBox 配置：粘贴配置地址或 JSON，勾选站点安装。
+/// 只装 JS 爬虫（type 3）与 type4 JSON 接口站，其余置灰说明跳过原因。
 Future<String?> showCatvodImportDialog(
   BuildContext context,
   AppRepository repository,
@@ -74,6 +74,12 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     }
   }
 
+  Future<void> _loadAndInstallAll() async {
+    await _load();
+    if (!mounted || _sites == null) return;
+    await _install();
+  }
+
   Future<void> _install() async {
     final sites = [
       for (final site in _sites ?? const <CatvodSite>[])
@@ -97,7 +103,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     }
     if (!mounted) return;
     final message = [
-      tr('已安装 {0} 个爬虫站源', [succeeded]),
+      tr('已安装 {0} 个站源', [succeeded]),
       if (succeeded > 0) tr('回首页点站源名即可切换'),
       if (failures.isNotEmpty)
         tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
@@ -121,7 +127,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             children: [
               Text(
                 tr(
-                  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫站点。爬虫可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。',
+                  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点，Java / Python / XML 等其他类型会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。',
                 ),
               ),
               FormTextField(
@@ -148,7 +154,11 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(site.name),
                     subtitle: Text(
-                      site.supported ? site.api : site.reason,
+                      site.supported
+                          ? (site.type == 4
+                                ? '${tr('type4 JSON 接口')} · ${site.api}'
+                                : site.api)
+                          : site.reason,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -176,15 +186,22 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             child: Text(tr('取消')),
           ),
         ),
-        if (sites == null)
+        if (sites == null) ...[
           FocusRing(
             radius: 20,
-            child: FilledButton(
+            child: TextButton(
               onPressed: _busy ? null : _load,
               child: Text(_busy ? tr('读取中…') : tr('读取配置')),
             ),
-          )
-        else
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: _busy ? null : _loadAndInstallAll,
+              child: Text(tr('一键安装全部')),
+            ),
+          ),
+        ] else
           FocusRing(
             radius: 20,
             child: FilledButton(

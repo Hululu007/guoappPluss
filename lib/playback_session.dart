@@ -10,6 +10,7 @@ import 'app_language.dart';
 import 'core_bridge.dart';
 import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
+import 'direct_playback.dart';
 import 'diary_service.dart';
 import 'follow_state.dart';
 import 'ios_mpv_queue_player.dart';
@@ -20,6 +21,7 @@ import 'playback_loader.dart';
 import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
+import 'playback_skip.dart';
 
 final _mpvHardwareLog = RegExp(
   r'hwdec|videotoolbox|hardware decod|software decoding|CVOpenGLESTexture',
@@ -92,8 +94,11 @@ class PlaybackSession extends ChangeNotifier {
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
-    _unmutedVolume = store.playerVolume.clamp(1.0, 100.0);
-    unawaited(_player.setVolume(_unmutedVolume));
+    _unmutedVolume = clampVolume(
+      store.playerVolume,
+      boost: preferences.volumeBoost,
+    ).clamp(1.0, volumeBoostMax);
+    _applyVolume(_unmutedVolume);
     _loader = PlaybackLoader(repository);
     _preloader = PlaybackPreloader(repository, isIncognito: store.isIncognito)
       ..addListener(_prime);
@@ -103,6 +108,7 @@ class PlaybackSession extends ChangeNotifier {
       ..setBlockedWords(preferences.danmakuWords);
     store.addListener(_accessChanged);
     store.addListener(_syncDanmakuOptions);
+    store.addListener(_syncVolumeBoost);
     store.addListener(_syncMedia);
     if (Platform.isIOS && !kReleaseMode) {
       for (final target in [_player, ?_standby]) {
@@ -162,6 +168,7 @@ class PlaybackSession extends ChangeNotifier {
           if (!_isUnexpectedPositionDrop(position)) {
             _resumePosition = position.inMilliseconds / 1000;
           }
+          _checkSkip();
           final session = _plan?.session;
           if (session != null &&
               session.isNotEmpty &&
@@ -185,7 +192,10 @@ class PlaybackSession extends ChangeNotifier {
       }),
       stream.buffer.listen((_) => _syncPreload()),
       for (final changes in [stream.duration, stream.rate])
-        changes.listen((_) => _sync()),
+        changes.listen((_) {
+          _checkSkip();
+          _sync();
+        }),
       stream.tracks.listen((tracks) {
         final next = _hasVideoTrack(tracks)
             ? false
@@ -369,6 +379,8 @@ class PlaybackSession extends ChangeNotifier {
   bool _engaged;
   bool _staleAudio = false;
   bool _audioDetected = false;
+  bool _skipIntroDone = false;
+  bool _skipOutroDone = false;
   bool _stalled = false;
   String _loadingMessage = tr('正在准备播放');
   String? _error;
@@ -408,6 +420,7 @@ class PlaybackSession extends ChangeNotifier {
   double _resumePosition = 0;
   DateTime? _seekAllowDropUntil;
   double _unmutedVolume = 100;
+  final _volumeMaxReady = <Player>{};
 
   Player get player => _player;
 
@@ -460,8 +473,21 @@ class PlaybackSession extends ChangeNotifier {
   bool get danmakuSupported =>
       _plan?.hasDanmaku == true || SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
+  bool get directPlayback => isDirectSource(detail.drama.source);
+
+  /// 本剧片头/片尾：按剧记忆优先，否则用全局默认。
+  SkipRule get skipRule =>
+      SkipMemory(store.preferences).ruleOf(detail.drama) ??
+      SkipRule(
+        introSeconds: store.playbackPreferences.skipIntroSeconds,
+        outroSeconds: store.playbackPreferences.skipOutroSeconds,
+      );
+  bool get skipRemembered =>
+      SkipMemory(store.preferences).ruleOf(detail.drama) != null;
   bool get backgroundPlayback => _backgroundPlayback;
   bool get keepPlayingOnExit => store.playbackPreferences.keepPlayingOnExit;
+  bool get volumeBoost => store.playbackPreferences.volumeBoost;
+  double get volumeMax => volumeCap(boost: volumeBoost);
   bool get docked => _docked;
   bool get usable => _usable;
   PlaybackPreferences get preferences => _preferences;
@@ -738,6 +764,11 @@ class PlaybackSession extends ChangeNotifier {
 
   void _syncPreload() {
     if (_closed) return;
+    // 直连播放无站源解析，下一集切集时直接构造计划，不预载。
+    if (directPlayback) {
+      _preloader.pause();
+      return;
+    }
     if (!store.playbackPreferences.preload) {
       _tracePreload('disabled');
       _preloader.pause();
@@ -925,6 +956,67 @@ class PlaybackSession extends ChangeNotifier {
     _queueRecovery('player_error');
   }
 
+  void _resetSkip() {
+    _skipIntroDone = false;
+    _skipOutroDone = false;
+  }
+
+  /// 片头/片尾跳过：每集各触发一次，判定见 evaluateSkip。
+  void _checkSkip() {
+    if (_closed ||
+        _loading ||
+        _error != null ||
+        !_foreground ||
+        !_playIntent ||
+        _openedIndex != _index ||
+        !player.state.playing ||
+        player.state.completed) {
+      return;
+    }
+    final rule = skipRule;
+    if (rule.isEmpty) return;
+    final position = player.state.position.inMilliseconds / 1000;
+    final duration = player.state.duration.inMilliseconds / 1000;
+    // 自然播过/续播越过片头后，手动拖回片头内也不再重复跳。
+    if (rule.introSeconds > 0 && position >= rule.introSeconds) {
+      _skipIntroDone = true;
+    }
+    switch (evaluateSkip(
+      positionSeconds: position,
+      durationSeconds: duration,
+      rule: rule,
+      introDone: _skipIntroDone,
+      outroDone: _skipOutroDone,
+      audio: audio,
+      hasNext: hasNext || detail.nextSeason != null,
+    )) {
+      case SkipAction.none:
+        return;
+      case SkipAction.seekIntro:
+        _skipIntroDone = true;
+        _diary('[Play] 跳过片头 ${rule.introSeconds}s');
+        unawaited(seekTo(Duration(seconds: rule.introSeconds)));
+      case SkipAction.advanceOutro:
+        _skipOutroDone = true;
+        _diary('[Play] 跳过片尾 ${rule.outroSeconds}s，下一集');
+        if (_sleepAtEpisodeEnd) {
+          _clearSleep();
+          _stop();
+          _notify();
+        } else if (hasNext) {
+          unawaited(play(_index + 1));
+        } else {
+          unawaited(_playNextSeason());
+        }
+      case SkipAction.stopOutro:
+        _skipOutroDone = true;
+        _diary('[Play] 跳过片尾 ${rule.outroSeconds}s，本剧结束');
+        if (_sleepAtEpisodeEnd) _clearSleep();
+        _stop();
+        _notify();
+    }
+  }
+
   void _completed(bool completed) {
     if (!completed || _loading || _closed || !_acceptErrors || _error != null) {
       return;
@@ -1073,6 +1165,7 @@ class PlaybackSession extends ChangeNotifier {
       _openedIndex = -1;
       _index = index;
       _online = false;
+      _resetSkip();
       _notify();
       await play(index, position: position);
       return true;
@@ -1186,7 +1279,9 @@ class PlaybackSession extends ChangeNotifier {
       'open_exception' => tr('视频打开失败'),
       _ => tr('播放器报错'),
     };
-    _error = current.local
+    _error = directPlayback
+        ? tr('{0}，这个文件或网址没能播放。可重试，或换一个文件/网址。', [symptom])
+        : current.local
         ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
         : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
     _notify();
@@ -1335,6 +1430,7 @@ class PlaybackSession extends ChangeNotifier {
     if (recovery == null) {
       _recovery.reset();
       _playIntent = playWhenReady;
+      if (index != _index || position == 0) _resetSkip();
     }
     _resumePosition = position;
     _seekAllowDropUntil = null;
@@ -1484,6 +1580,7 @@ class PlaybackSession extends ChangeNotifier {
     _openedAt = 0;
     _index = index;
     _audioDetected = false;
+    _resetSkip();
     _error = null;
     _localFailure = false;
     _loginRequired = false;
@@ -1504,7 +1601,8 @@ class PlaybackSession extends ChangeNotifier {
     _syncDanmaku();
     try {
       await _limitCache(next, false);
-      await next.setVolume(volume);
+      await _prepareVolumeMax(next);
+      await next.setVolume(clampVolume(volume, boost: volumeBoost));
       await _setRate(_rate);
       await stopping;
       await _selectAudio(next, true);
@@ -1690,6 +1788,7 @@ class PlaybackSession extends ChangeNotifier {
     _index = index;
     _openedIndex = index;
     _audioDetected = false;
+    _resetSkip();
     _error = null;
     _localFailure = false;
     _loginRequired = false;
@@ -1846,7 +1945,8 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
     var failed = false;
     try {
-      await next.setVolume(_unmutedVolume);
+      await _prepareVolumeMax(next);
+      await next.setVolume(clampVolume(_unmutedVolume, boost: volumeBoost));
       if (!_current(ticket)) return;
       if (plan != null) {
         await _configure(next, plan);
@@ -2216,7 +2316,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void setVolume(double value) {
-    final volume = value.clamp(0.0, 100.0);
+    final volume = clampVolume(value, boost: volumeBoost);
     if (volume > 0) {
       _unmutedVolume = volume;
       _volumeTimer?.cancel();
@@ -2230,13 +2330,40 @@ class PlaybackSession extends ChangeNotifier {
     unawaited(store.setPlayerVolume(_unmutedVolume).catchError((Object _) {}));
   }
 
+  /// mpv 默认 volume-max=130，先放开到 200 才能真正超过；ExoPlayer
+  /// 路径由原生 LoudnessEnhancer 提供增益，不走这里。
+  Future<void> _prepareVolumeMax(Player target) async {
+    final platform = target.platform;
+    if (platform is! NativePlayer || !_volumeMaxReady.add(target)) return;
+    try {
+      await platform.setProperty('volume-max', '${volumeBoostMax.round()}');
+    } catch (_) {
+      _volumeMaxReady.remove(target);
+    }
+  }
+
   void _applyVolume(double volume) {
     if (!player.state.playing) _staleAudio = true;
-    unawaited(player.setVolume(volume));
+    final target = player;
+    if (target.platform is NativePlayer && !_volumeMaxReady.contains(target)) {
+      unawaited(
+        _prepareVolumeMax(target)
+            .then((_) => target.setVolume(volume))
+            .catchError((Object _) {}),
+      );
+    } else {
+      unawaited(target.setVolume(volume));
+    }
+  }
+
+  void _syncVolumeBoost() {
+    if (_closed || volumeBoost) return;
+    if (_unmutedVolume > 100) _unmutedVolume = 100;
+    if (player.state.volume > 100) setVolume(100);
   }
 
   double changeVolume(double delta) {
-    final volume = (player.state.volume + delta).clamp(0.0, 100.0);
+    final volume = clampVolume(player.state.volume + delta, boost: volumeBoost);
     setVolume(volume);
     return volume;
   }
@@ -2244,7 +2371,9 @@ class PlaybackSession extends ChangeNotifier {
   double toggleMute() {
     final current = player.state.volume;
     if (current > 0) _unmutedVolume = current;
-    final target = current > 0 ? 0.0 : _unmutedVolume;
+    final target = current > 0
+        ? 0.0
+        : clampVolume(_unmutedVolume, boost: volumeBoost);
     _applyVolume(target);
     return target;
   }
@@ -2376,6 +2505,33 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
+  /// 播放页调整片头/片尾：按剧记忆（优先于全局默认），立即生效。
+  Future<void> setSkipSeconds({int? introSeconds, int? outroSeconds}) async {
+    if (!_usable) throw StateError(tr('当前用户已变更'));
+    final next = skipRule.copyWith(
+      introSeconds: introSeconds,
+      outroSeconds: outroSeconds,
+    );
+    await SkipMemory(store.preferences).save(detail.drama, next);
+    // 调大片头/改片尾后允许本集按新值再触发一次。
+    if (introSeconds != null &&
+        introSeconds > player.state.position.inSeconds) {
+      _skipIntroDone = false;
+    }
+    if (outroSeconds != null) _skipOutroDone = false;
+    _notify();
+    _checkSkip();
+  }
+
+  /// 清除本剧记忆，回到全局默认。
+  Future<void> clearSkipMemory() async {
+    if (!_usable) throw StateError(tr('当前用户已变更'));
+    await SkipMemory(store.preferences).clear(detail.drama);
+    _resetSkip();
+    _notify();
+    _checkSkip();
+  }
+
   void setDocked(bool docked) {
     if (_closed || _docked == docked) return;
     _docked = docked;
@@ -2449,6 +2605,9 @@ class PlaybackSession extends ChangeNotifier {
         _effectivePosition(player.state.position).inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;
     if (position < .1) return;
+    // 本地/网址直连不写观看历史（source 未注册本也会被 LocalStore 丢弃，
+    // 这里显式隔离，防止以后注册同名站源时写脏历史）。
+    if (directPlayback) return;
     final plan = _plan;
     if (plan != null) {
       unawaited(
@@ -2510,6 +2669,7 @@ class PlaybackSession extends ChangeNotifier {
     _generation++;
     store.removeListener(_accessChanged);
     store.removeListener(_syncDanmakuOptions);
+    store.removeListener(_syncVolumeBoost);
     store.removeListener(_syncMedia);
     MediaControls.instance.release(this);
     _saveTimer?.cancel();

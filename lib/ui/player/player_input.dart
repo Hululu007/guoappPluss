@@ -87,10 +87,10 @@ class PlayerInputController {
         final volume = playback.changeVolume(
           action == PlayerInputAction.volumeUp ? 5 : -5,
         );
-        onHint?.call(volume == 0 ? tr('已静音') : tr('音量 {0}%', [volume.round()]));
+        onHint?.call(_volumeHint(volume));
       case PlayerInputAction.mute:
         final volume = playback.toggleMute();
-        onHint?.call(volume == 0 ? tr('已静音') : tr('音量 {0}%', [volume.round()]));
+        onHint?.call(_volumeHint(volume));
       case PlayerInputAction.fullscreen:
         onFullscreen?.call();
     }
@@ -215,3 +215,9 @@ class PlayerPointerRegion extends StatelessWidget {
     child: child,
   );
 }
+
+String _volumeHint(double volume) => volume == 0
+    ? tr('已静音')
+    : volume > 100
+    ? tr('音量 {0}% · 增强', [volume.round()])
+    : tr('音量 {0}%', [volume.round()]);

@@ -1,5 +1,6 @@
 import 'app_language.dart';
 import 'core_bridge.dart';
+import 'direct_playback.dart';
 import 'models.dart';
 
 class PlaybackLoader {
@@ -16,6 +17,9 @@ class PlaybackLoader {
     bool localOnly = false,
     bool online = false,
   }) => _load(() async {
+    // 本地文件/网址直连：不经站源解析，地址就在 Episode.raw 里。
+    final direct = directPlanOf(drama, episode);
+    if (direct != null) return direct;
     if (online) {
       return repository.resolveOnline(drama, episode, quality: quality);
     }

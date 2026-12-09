@@ -39,7 +39,11 @@ class SourceCatalog {
     final remote = [
       for (final category in _remote)
         if (category.id.isNotEmpty && names.add(categoryName(category.name)))
-          CatalogCategory(category.id, categoryName(category.name)),
+          CatalogCategory(
+            category.id,
+            categoryName(category.name),
+            filters: category.filters,
+          ),
     ];
     final topics = remote.any(
       (category) => category.id.startsWith(topicPrefix),

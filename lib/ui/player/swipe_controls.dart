@@ -40,6 +40,7 @@ class _SwipeControlsState extends State<SwipeControls> {
   _Level? _level;
   double? _value;
   double _pending = 0;
+  bool _boostApplied = false;
   double? _episodeOffset;
 
   PlaybackSession get _session => widget.session;
@@ -94,7 +95,16 @@ class _SwipeControlsState extends State<SwipeControls> {
       _level = level;
       _value = null;
       _pending = 0;
+      _boostApplied = false;
     });
+    // 音量增强开启且已在增强区时，手势值域为 0–2：0–1 是系统音量，
+    // 1–2 是播放器增益（100%–200%），从当前增益接着滑。
+    final playerVolume = _session.player.state.volume;
+    if (level == _Level.volume && _session.volumeBoost && playerVolume > 100) {
+      _boostApplied = true;
+      _apply(1 + (playerVolume - 100) / 100 + _pending);
+      return;
+    }
     final value = await (level == _Level.brightness
         ? AppDevice.brightness()
         : AppDevice.volume());
@@ -114,13 +124,22 @@ class _SwipeControlsState extends State<SwipeControls> {
   }
 
   void _apply(double value) {
-    final next = value.clamp(0.0, 1.0);
+    final boost = _level == _Level.volume && _session.volumeBoost;
+    final next = value.clamp(0.0, boost ? 2.0 : 1.0);
     setState(() => _value = next);
-    unawaited(
-      _level == _Level.brightness
-          ? AppDevice.setBrightness(next)
-          : AppDevice.setVolume(next),
-    );
+    if (_level == _Level.brightness) {
+      unawaited(AppDevice.setBrightness(next));
+    } else if (next <= 1) {
+      unawaited(AppDevice.setVolume(next));
+      if (_boostApplied) {
+        _boostApplied = false;
+        _session.setVolume(100);
+      }
+    } else {
+      unawaited(AppDevice.setVolume(1));
+      _boostApplied = true;
+      _session.setVolume(100 + (next - 1) * 100);
+    }
   }
 
   void _levelEnd() {
@@ -268,13 +287,26 @@ class _SwipeControlsState extends State<SwipeControls> {
       SizedBox(
         width: 120,
         child: LinearProgressIndicator(
-          value: value,
+          value:
+              value.clamp(0.0, 2.0) /
+              (level == _Level.volume && _session.volumeBoost ? 2 : 1),
           minHeight: 4,
           borderRadius: BorderRadius.circular(2),
           color: Colors.white,
           backgroundColor: Colors.white.withValues(alpha: .25),
         ),
       ),
+      if (level == _Level.volume)
+        Text(
+          value > 1
+              ? tr('{0}% · 增强', [(100 + (value - 1) * 100).round()])
+              : '${(value * 100).round()}%',
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 13,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
     ],
   );
 }

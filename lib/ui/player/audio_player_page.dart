@@ -120,9 +120,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -936,7 +935,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   }
 
   Widget _volumeBar() {
-    final volume = _session.player.state.volume.clamp(0.0, 100.0);
+    final volume = _session.player.state.volume.clamp(0.0, _session.volumeMax);
     final icon = volume == 0
         ? Icons.volume_off_rounded
         : volume < 50
@@ -967,7 +966,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             child: ContainedSlider(
               slider: Slider(
                 value: volume,
-                max: 100,
+                max: _session.volumeMax,
                 semanticFormatterCallback: (value) =>
                     tr('音量 {0}%', [value.round()]),
                 onChanged: _session.setVolume,

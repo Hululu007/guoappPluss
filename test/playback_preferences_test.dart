@@ -134,9 +134,8 @@ void main() {
       AndroidPlayerEngine.exoplayer,
     );
     expect(
-      PlaybackPreferences.fromJson(const {
-        'androidEngine': 'unknown',
-      }).androidEngine,
+      PlaybackPreferences.fromJson(const {'androidEngine': 'unknown'})
+          .androidEngine,
       AndroidPlayerEngine.exoplayer,
     );
     const mpv = PlaybackPreferences(androidEngine: AndroidPlayerEngine.mpv);
@@ -144,6 +143,29 @@ void main() {
       PlaybackPreferences.fromJson(mpv.toJson()).androidEngine,
       AndroidPlayerEngine.mpv,
     );
+  });
+
+  test('volume boost defaults to false and round trips', () {
+    expect(
+      PlaybackPreferences.fromJson(const {'speed': 1}).volumeBoost,
+      isFalse,
+    );
+    expect(
+      const PlaybackPreferences().toJson(),
+      isNot(contains('volumeBoost')),
+    );
+    const enabled = PlaybackPreferences(volumeBoost: true);
+    expect(PlaybackPreferences.fromJson(enabled.toJson()).volumeBoost, isTrue);
+  });
+
+  test('volume clamp follows the boost cap', () {
+    expect(volumeCap(boost: false), 100);
+    expect(volumeCap(boost: true), volumeBoostMax);
+    expect(clampVolume(150, boost: false), 100);
+    expect(clampVolume(150, boost: true), 150);
+    expect(clampVolume(260, boost: true), volumeBoostMax);
+    expect(clampVolume(-5, boost: true), 0);
+    expect(clampVolume(80, boost: false), 80);
   });
 
   test('keepPlayingOnExit defaults to false and round trips', () {

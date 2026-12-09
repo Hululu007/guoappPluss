@@ -11,6 +11,7 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
+import '../live/live_page.dart';
 import '../modules/modules_page.dart';
 import '../music/music_page.dart';
 import '../shell/app_shell.dart';
@@ -77,6 +78,9 @@ class MinePage extends StatelessWidget {
   void _openMusic(BuildContext context) =>
       openPage<void>(context, (_) => MusicPage(store: store));
 
+  void _openLive(BuildContext context) =>
+      openPage<void>(context, (_) => LivePage(store: store));
+
   Widget _entries(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 12,
@@ -97,6 +101,11 @@ class MinePage extends StatelessWidget {
         icon: Icons.music_note_outlined,
         title: tr('听歌'),
         onTap: () => _openMusic(context),
+      ),
+      _Entry(
+        icon: Icons.live_tv_outlined,
+        title: tr('直播'),
+        onTap: () => _openLive(context),
       ),
       _Entry(
         icon: Icons.settings_outlined,
@@ -330,6 +339,14 @@ class MinePage extends StatelessWidget {
                         title: tr('听歌'),
                         subtitle: tr('落雪音源 · 歌单与歌词'),
                         onTap: () => _openMusic(context),
+                      ),
+                    ),
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.live_tv_outlined,
+                        title: tr('直播'),
+                        subtitle: tr('订阅选台 · 节目表'),
+                        onTap: () => _openLive(context),
                       ),
                     ),
                     Expanded(

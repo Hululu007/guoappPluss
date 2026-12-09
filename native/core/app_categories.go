@@ -2,13 +2,27 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"strings"
 )
 
+type CategoryFilterValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type CategoryFilter struct {
+	Key    string                `json:"key"`
+	Name   string                `json:"name"`
+	Values []CategoryFilterValue `json:"values"`
+}
+
 type Category struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string           `json:"id"`
+	Name    string           `json:"name"`
+	Filters []CategoryFilter `json:"filters,omitempty"`
 }
 
 func nativeCatalogKey(source, category string) string {
@@ -22,6 +36,16 @@ func nativeCatalogKey(source, category string) string {
 func ValidNativeCategory(source, category string) bool {
 	if category == "" {
 		return true
+	}
+	// catvod 筛选选择编码为 基础分类~f~base64url(JSON)，放宽长度并验基础分类。
+	if base, encoded, ok := strings.Cut(category, "~f~"); ok {
+		if len(category) > 2048 || base == "" || encoded == "" {
+			return false
+		}
+		if _, err := decodeCategoryFilter(encoded); err != nil {
+			return false
+		}
+		category = base
 	}
 	if len(category) > 128 || strings.ContainsAny(category, "|/\\\x00\r\n") {
 		return false
@@ -91,4 +115,16 @@ func providerModuleVersion(p Provider) string {
 		return module.module.manifest.Version
 	}
 	return ""
+}
+
+func decodeCategoryFilter(encoded string) (map[string]string, error) {
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return nil, err
+	}
+	var selection map[string]string
+	if err := json.Unmarshal(raw, &selection); err != nil {
+		return nil, err
+	}
+	return selection, nil
 }

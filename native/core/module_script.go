@@ -35,13 +35,14 @@ var moduleInvoker = goja.MustCompile("module-invoker", `(function(exports) {
 })`, true)
 
 type jsProvider struct {
-	module    *jsModule
-	host      Host
-	exclusive chan struct{}
-	slots     chan struct{}
-	idle      chan *jsInstance
-	cacheMu   sync.Mutex
-	cache     map[string]moduleCacheEntry
+	module      *jsModule
+	host        Host
+	exclusive   chan struct{}
+	slots       chan struct{}
+	idle        chan *jsInstance
+	cacheMu     sync.Mutex
+	cache       map[string]moduleCacheEntry
+	cacheLoaded bool
 }
 
 type jsInstance struct {

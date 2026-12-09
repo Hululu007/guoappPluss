@@ -29,14 +29,17 @@ Future<void> startCast(BuildContext context, PlaybackSession session) async {
   );
   final device = picked;
   if (device == null || !navigator.mounted) return;
-  final result = await navigator.push<(int, double)>(
+  final result = await navigator.push<(int, double, bool)>(
     MaterialPageRoute(
       builder: (_) => CastPage(session: session, device: device),
     ),
   );
   if (result == null) return;
-  final (index, position) = result;
-  if (index != session.index ||
+  final (index, position, resumeLocal) = result;
+  if (resumeLocal) {
+    // 投屏失败回退：直接在本机接着播，不让用户自己再点播放。
+    unawaited(session.play(index, position: position));
+  } else if (index != session.index ||
       (position - session.currentPosition).abs() > 2) {
     unawaited(session.play(index, position: position, playWhenReady: false));
   }
@@ -105,7 +108,16 @@ class _CastDevicesState extends State<_CastDevices> {
       ),
       Expanded(
         child: _searching
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 16,
+                  children: [
+                    const CircularProgressIndicator(),
+                    Text(tr('正在搜索同一 Wi-Fi 下的电视或盒子…')),
+                  ],
+                ),
+              )
             : _error != null
             ? _message(_error!)
             : _devices.isEmpty
@@ -323,7 +335,7 @@ class _CastPageState extends State<CastPage> {
     }
   }
 
-  Future<void> _exit() async {
+  Future<void> _exit({bool resumeLocal = false}) async {
     if (_leaving) return;
     setState(() => _leaving = true);
     _timer?.cancel();
@@ -333,7 +345,7 @@ class _CastPageState extends State<CastPage> {
     try {
       await _session.repository.castControl('stop');
     } catch (_) {}
-    if (mounted) navigator.pop((_index, _position));
+    if (mounted) navigator.pop((_index, _position, resumeLocal));
   }
 
   String get _label {
@@ -471,10 +483,47 @@ class _CastPageState extends State<CastPage> {
                             ),
                           ],
                         ),
+                        if (_started && !_busy)
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            spacing: 8,
+                            children: [
+                              IconButton(
+                                onPressed: _leaving
+                                    ? null
+                                    : () => unawaited(_control('volumeDown')),
+                                icon: const Icon(Icons.volume_down_rounded),
+                                tooltip: tr('电视音量减小'),
+                              ),
+                              IconButton(
+                                onPressed: _leaving
+                                    ? null
+                                    : () => unawaited(_control('volumeUp')),
+                                icon: const Icon(Icons.volume_up_rounded),
+                                tooltip: tr('电视音量增大'),
+                              ),
+                              if (_error != null && _failures >= 3)
+                                TextButton.icon(
+                                  onPressed: _leaving
+                                      ? null
+                                      : () =>
+                                            _play(_index, position: _position),
+                                  icon: const Icon(Icons.refresh_rounded),
+                                  label: Text(tr('重新连接')),
+                                ),
+                            ],
+                          ),
                         FilledButton.tonal(
                           onPressed: _leaving ? null : _exit,
                           child: Text(tr('结束投屏')),
                         ),
+                        if (!_started && !_busy)
+                          FilledButton(
+                            onPressed: _leaving
+                                ? null
+                                : () => _exit(resumeLocal: true),
+                            child: Text(tr('改在本机播放')),
+                          ),
                         Text(
                           Platform.isAndroid
                               ? tr(

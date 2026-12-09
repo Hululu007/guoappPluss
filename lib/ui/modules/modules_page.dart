@@ -114,6 +114,8 @@ class _ModulesPageState extends State<ModulesPage>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
       _loadIndex();
+      // 订阅配置定期刷新：Go 侧 24 小时节流，静默检查。
+      if (_canInstall) _refreshCatvod(force: false, silent: true);
     });
   }
 
@@ -304,6 +306,29 @@ class _ModulesPageState extends State<ModulesPage>
     await _run(
       () async => _install(await _repository.prepareModule(url: address)),
     );
+  }
+
+  Future<void> _refreshCatvod({bool force = true, bool silent = false}) async {
+    try {
+      final items = await _repository.catvodRefresh(force: force);
+      if (!mounted) return;
+      final updated = items.where((item) => item['updated'] == true).length;
+      final failed = items
+          .where((item) => '${item['error'] ?? ''}'.isNotEmpty)
+          .length;
+      if (!silent || updated > 0) {
+        _show(
+          updated > 0
+              ? tr('已更新 {0} 个爬虫站源', [updated])
+              : failed > 0
+              ? tr('{0} 个爬虫检查失败，保留现有版本', [failed])
+              : tr('爬虫站源已是最新'),
+        );
+      }
+      if (updated > 0) await _refresh();
+    } catch (failure) {
+      if (!silent) _show('$failure');
+    }
   }
 
   Future<void> _importCatvod() async {
@@ -843,9 +868,19 @@ class _ModulesPageState extends State<ModulesPage>
         children: [
           SettingsTile(
             title: tr('导入爬虫配置'),
-            subtitle: tr('粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫站点'),
+            subtitle: tr('粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫与 type4 接口站'),
             enabled: enabled,
             onTap: enabled ? _importCatvod : null,
+          ),
+        ],
+      ),
+      GroupCard(
+        children: [
+          SettingsTile(
+            title: tr('检查爬虫更新'),
+            subtitle: tr('按订阅配置刷新已装 JS 爬虫与 type4 接口站，有新版自动更新'),
+            enabled: enabled,
+            onTap: enabled ? () => _refreshCatvod() : null,
           ),
         ],
       ),

@@ -432,6 +432,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       session: _session,
       onSeasons: () => unawaited(_openSeasons()),
       canDownload:
+          !_session.directPlayback &&
           AppScope.of(context).repository.supportsDownloads &&
           widget.store.canDownload,
       onDownload: (indexes) => unawaited(

@@ -1,6 +1,6 @@
 package core
 
-// FongMi JS 爬虫兼容（runtime: "catvod-js"）MVP。
+// FongMi 爬虫兼容（runtime: "catvod-js"）：JS 爬虫 + type4 JSON 接口站。
 // 爬虫原文存 main.js，加载时做 import/export 轻量变换并注入 catvod_shim.js，
 // 适配成糖果标准模块函数，复用 jsProvider 实例池与 Provider 接口。
 // 网络策略：爬虫域名事先未知，放开域名白名单，但只许公网标准端口，
@@ -11,6 +11,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
@@ -37,14 +38,24 @@ const (
 //go:embed catvod_shim.js
 var catvodShim string
 
+// type4 适配器由糖果内置生成为模块 main.js，不下载第三方代码。
+//
+//go:embed catvod_type4.js
+var catvodType4Adapter string
+
 type ModuleCatvod struct {
 	SiteKey     string          `json:"siteKey"`
+	Type        int             `json:"type,omitempty"`
+	PlayURL     string          `json:"playUrl,omitempty"`
+	Categories  []string        `json:"categories,omitempty"`
 	Ext         json.RawMessage `json:"ext,omitempty"`
 	Searchable  int             `json:"searchable,omitempty"`
 	QuickSearch int             `json:"quickSearch,omitempty"`
 	Filterable  int             `json:"filterable,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
 	APIURL      string          `json:"apiUrl,omitempty"`
+	CodeHash    string          `json:"codeHash,omitempty"`
+	UpdatedAt   string          `json:"updatedAt,omitempty"`
 }
 
 var (
@@ -120,7 +131,25 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 	}
 	// FongMi 的 init(extend) 永远收到字符串：配置里 ext 是对象时序列化为 JSON 文本。
 	extend := `""`
-	if manifest.Catvod != nil && len(manifest.Catvod.Ext) > 0 {
+	if manifest.Catvod != nil && manifest.Catvod.Type == 4 {
+		// type4：接口地址与站点配置一并注入适配器 init。
+		payload := map[string]any{
+			"api": manifest.Catvod.APIURL, "playUrl": manifest.Catvod.PlayURL,
+			"categories": manifest.Catvod.Categories,
+			"filterable": manifest.Catvod.Filterable,
+		}
+		if len(manifest.Catvod.Ext) > 0 {
+			var ext any
+			if json.Unmarshal(manifest.Catvod.Ext, &ext) == nil {
+				payload["ext"] = ext
+			}
+		}
+		if raw, err := json.Marshal(payload); err == nil {
+			if quoted, err := json.Marshal(string(raw)); err == nil {
+				extend = string(quoted)
+			}
+		}
+	} else if manifest.Catvod != nil && len(manifest.Catvod.Ext) > 0 {
 		raw := strings.TrimSpace(string(manifest.Catvod.Ext))
 		if strings.HasPrefix(raw, `"`) {
 			extend = raw
@@ -420,9 +449,11 @@ type catvodSite struct {
 	Type        int             `json:"type"`
 	API         string          `json:"api"`
 	Ext         json.RawMessage `json:"ext,omitempty"`
-	Searchable  int             `json:"searchable,omitempty"`
-	QuickSearch int             `json:"quickSearch,omitempty"`
-	Filterable  int             `json:"filterable,omitempty"`
+	Searchable  *int            `json:"searchable,omitempty"`
+	QuickSearch *int            `json:"quickSearch,omitempty"`
+	Filterable  *int            `json:"filterable,omitempty"`
+	PlayURL     string          `json:"playUrl,omitempty"`
+	Categories  []string        `json:"categories,omitempty"`
 	Supported   bool            `json:"supported"`
 	Reason      string          `json:"reason,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
@@ -432,40 +463,94 @@ type catvodConfig struct {
 	Sites []catvodSite `json:"sites"`
 }
 
+// searchableValue 归一化 searchable：JS 爬虫缺省不可搜（与旧行为一致），
+// type4 JSON 接口缺省可搜（CMS wd 搜索为标准协议面）。
+func (site catvodSite) searchableValue() int {
+	if site.Searchable != nil {
+		return *site.Searchable
+	}
+	if site.Type == 4 {
+		return 1
+	}
+	return 0
+}
+
+// filterableValue 同理：type4 缺省可筛选，显式 0 才关闭。
+func (site catvodSite) filterableValue() int {
+	if site.Filterable != nil {
+		return *site.Filterable
+	}
+	if site.Type == 4 {
+		return 1
+	}
+	return 0
+}
+
+func intValue(value *int) int {
+	if value == nil {
+		return 0
+	}
+	return *value
+}
+
+func intPointer(value int) *int { return &value }
+
 func classifyCatvodSite(site *catvodSite, base *url.URL) {
 	site.API = strings.TrimSpace(site.API)
+	site.PlayURL = strings.TrimSpace(site.PlayURL)
 	if site.Name == "" {
 		site.Name = site.Key
 	}
+	// 只装 JS 爬虫（type 3 + .js）与 type4 JSON 接口站，其余跳过并说明。
 	switch {
 	case strings.HasPrefix(site.API, "csp_"):
-		site.Reason = "Java 爬虫，暂不支持"
+		site.Reason = "Java 爬虫，暂不支持（仅支持 JS 与 type4）"
 		return
-	case strings.HasSuffix(strings.ToLower(site.API), ".py"):
-		site.Reason = "Python 爬虫，暂不支持"
+	case strings.HasSuffix(strings.ToLower(strings.Split(site.API, "?")[0]), ".py"):
+		site.Reason = "Python 爬虫，暂不支持（仅支持 JS 与 type4）"
 		return
-	case site.Type != 3:
-		site.Reason = "CMS 直连，暂不支持"
+	case site.Type == 4:
+		// type4：api 为 CMS JSON 接口地址，相对地址按配置地址补全。
+	case site.Type == 3:
+		if !strings.HasSuffix(strings.ToLower(strings.Split(site.API, "?")[0]), ".js") {
+			site.Reason = "不是 JS 爬虫，暂不支持（仅支持 JS 与 type4）"
+			return
+		}
+	case site.Type == 0:
+		site.Reason = "type0 XML 接口站，暂不支持（仅支持 JS 与 type4）"
 		return
-	case !strings.HasSuffix(strings.ToLower(strings.Split(site.API, "?")[0]), ".js"):
-		site.Reason = "不是 JS 爬虫，暂不支持"
+	case site.Type == 1:
+		site.Reason = "type1 CMS 站，暂不支持（仅支持 JS 与 type4）"
+		return
+	default:
+		site.Reason = fmt.Sprintf("type%d 站点，暂不支持（仅支持 JS 与 type4）", site.Type)
 		return
 	}
 	if base != nil {
 		if resolved, err := base.Parse(site.API); err == nil {
 			site.API = resolved.String()
 		}
-		// ext 是相对地址字符串时补全为绝对地址，爬虫 init 后自行拉取。
+		if site.PlayURL != "" && !strings.Contains(site.PlayURL, "://") {
+			if resolved, err := base.Parse(site.PlayURL); err == nil {
+				site.PlayURL = resolved.String()
+			}
+		}
+		// ext 是相对地址字符串时补全为绝对地址，爬虫/适配器 init 后自行拉取。
 		var extText string
 		if json.Unmarshal(site.Ext, &extText) == nil && extText != "" &&
-			!strings.Contains(extText, "://") && !strings.HasPrefix(extText, "{") {
+			!strings.Contains(extText, "://") && !strings.HasPrefix(extText, "{") &&
+			!strings.HasPrefix(extText, "[") {
 			if resolved, err := base.Parse(extText); err == nil {
 				site.Ext, _ = json.Marshal(resolved.String())
 			}
 		}
 	}
 	if !strings.HasPrefix(site.API, "https://") && !strings.HasPrefix(site.API, "http://") {
-		site.Reason = "爬虫地址不是 http(s) 链接"
+		if site.Type == 4 {
+			site.Reason = "type4 接口地址不是 http(s) 链接"
+		} else {
+			site.Reason = "爬虫地址不是 http(s) 链接"
+		}
 		return
 	}
 	site.Supported = true
@@ -524,7 +609,8 @@ func catvodModuleID(siteKey string) string {
 	return id
 }
 
-// prepareCatvodSite 下载单个 JS 爬虫，生成 manifest 并走现有暂存→确认→安装链。
+// prepareCatvodSite 安装单个站点：JS 爬虫下载代码，type4 用内置适配器生成，
+// 生成 manifest 并走现有暂存→确认→安装链。
 func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawMessage) (nativeModuleInfo, error) {
 	var site catvodSite
 	if err := json.Unmarshal(raw, &site); err != nil {
@@ -534,16 +620,24 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 	if !site.Supported {
 		return nativeModuleInfo{}, errors.New(site.Reason)
 	}
-	code, err := engine.fetchLimited(ctx, site.API, moduleEntryBytes)
-	if err != nil {
-		return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
+	var code []byte
+	description := "FongMi JS 爬虫（catvod 兼容层）。该模块可访问任意公网网站，请只安装你信任的来源。"
+	if site.Type == 4 {
+		code = []byte(catvodType4Adapter)
+		description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
+	} else {
+		var err error
+		code, err = engine.fetchLimited(ctx, site.API, moduleEntryBytes)
+		if err != nil {
+			return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
+		}
 	}
 	adult := false
 	manifest := ModuleManifest{
 		ID:                catvodModuleID(site.Key),
 		Name:              site.Name,
 		Version:           "1.0.0",
-		Description:       "FongMi JS 爬虫（catvod 兼容层）。该模块可访问任意公网网站，请只安装你信任的来源。",
+		Description:       description,
 		Runtime:           moduleRuntimeCatvod,
 		API:               1,
 		Hosts:             []string{},
@@ -551,13 +645,15 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		Adult:             &adult,
 		AllowEmptyCatalog: true,
 		Catvod: &ModuleCatvod{
-			SiteKey: site.Key, Ext: site.Ext,
-			Searchable: site.Searchable, QuickSearch: site.QuickSearch,
-			Filterable: site.Filterable, ConfigURL: site.ConfigURL,
-			APIURL: site.API,
+			SiteKey: site.Key, Type: site.Type, Ext: site.Ext,
+			PlayURL: site.PlayURL, Categories: site.Categories,
+			Searchable: site.searchableValue(), QuickSearch: intValue(site.QuickSearch),
+			Filterable: site.filterableValue(), ConfigURL: site.ConfigURL,
+			APIURL: site.API, CodeHash: catvodCodeHash(code),
+			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 		},
 	}
-	if site.Searchable != 0 {
+	if site.searchableValue() != 0 {
 		manifest.Capabilities = append(manifest.Capabilities, "search")
 	}
 	manifestRaw, err := json.Marshal(manifest)
@@ -566,7 +662,7 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 	}
 	module, err := parseModule(manifestRaw, code)
 	if err != nil {
-		return nativeModuleInfo{}, fmt.Errorf("爬虫无法加载：%w", err)
+		return nativeModuleInfo{}, fmt.Errorf("站点无法加载：%w", err)
 	}
 	if err := moduleConflict(module.manifest); err != nil {
 		return nativeModuleInfo{}, err
@@ -606,4 +702,176 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		info.Installed, info.Previous = true, installed.manifest.Version
 	}
 	return info, nil
+}
+
+// ---- 配置订阅刷新 / 爬虫更新检查 ----
+
+func catvodCodeHash(code []byte) string {
+	sum := sha256.Sum256(code)
+	return hex.EncodeToString(sum[:])
+}
+
+type catvodRefreshResult struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Updated bool   `json:"updated"`
+	Skipped bool   `json:"skipped,omitempty"`
+	Error   string `json:"error,omitempty"`
+}
+
+const catvodCheckInterval = 24 * time.Hour
+
+// catvodRefresh 刷新一个已装爬虫：有订阅地址先拉配置更新 ext/api，
+// 再下载爬虫代码比对哈希，有变化才写入并热重载。force=false 时
+// 24 小时内检查过直接跳过（定期自动检查用）。
+func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force bool) (catvodRefreshResult, error) {
+	directory := filepath.Join(engine.downloader.moduleRoot(), id)
+	module, err := readModule(directory)
+	if err != nil {
+		return catvodRefreshResult{}, err
+	}
+	manifest := module.manifest
+	result := catvodRefreshResult{ID: id, Name: manifest.Name}
+	if manifest.Runtime != moduleRuntimeCatvod || manifest.Catvod == nil {
+		return result, errors.New("不是 catvod 爬虫模块")
+	}
+	stamp := filepath.Join(directory, ".catvod-checked")
+	if !force {
+		if info, err := os.Stat(stamp); err == nil &&
+			time.Since(info.ModTime()) < catvodCheckInterval {
+			result.Skipped = true
+			return result, nil
+		}
+	}
+	_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+	siteType := manifest.Catvod.Type
+	if siteType == 0 {
+		siteType = 3 // 旧版 manifest 未记录类型，按 JS 爬虫处理。
+	}
+	site := catvodSite{
+		Key: manifest.Catvod.SiteKey, Name: manifest.Name, Type: siteType,
+		API: manifest.Catvod.APIURL, Ext: manifest.Catvod.Ext,
+		Searchable:  intPointer(manifest.Catvod.Searchable),
+		QuickSearch: intPointer(manifest.Catvod.QuickSearch),
+		Filterable:  intPointer(manifest.Catvod.Filterable),
+		PlayURL:     manifest.Catvod.PlayURL,
+		Categories:  manifest.Catvod.Categories,
+		ConfigURL:   manifest.Catvod.ConfigURL,
+	}
+	if site.ConfigURL != "" {
+		raw, err := engine.fetchLimited(ctx, site.ConfigURL, catvodConfigBytes)
+		if err != nil {
+			return result, fmt.Errorf("拉取订阅配置失败：%w", err)
+		}
+		var config catvodConfig
+		if json.Unmarshal(raw, &config) != nil {
+			return result, errors.New("订阅配置不是有效的 JSON")
+		}
+		base, _ := url.Parse(site.ConfigURL)
+		found := false
+		for index := range config.Sites {
+			if config.Sites[index].Key != site.Key {
+				continue
+			}
+			candidate := config.Sites[index]
+			classifyCatvodSite(&candidate, base)
+			if !candidate.Supported {
+				return result, errors.New("订阅里该站点已变为不支持的类型：" + candidate.Reason)
+			}
+			site = candidate
+			site.ConfigURL = manifest.Catvod.ConfigURL
+			found = true
+			break
+		}
+		if !found {
+			return result, errors.New("订阅配置里已没有该站点，保留现有版本")
+		}
+	}
+	if site.API == "" {
+		return result, errors.New("站点没有记录来源地址，无法检查更新")
+	}
+	var code []byte
+	if site.Type == 4 {
+		// type4 无第三方代码：适配器随应用内置，刷新只同步接口配置。
+		code = []byte(catvodType4Adapter)
+	} else {
+		var err error
+		code, err = engine.fetchLimited(ctx, site.API, moduleEntryBytes)
+		if err != nil {
+			return result, fmt.Errorf("下载爬虫失败：%w", err)
+		}
+	}
+	hash := catvodCodeHash(code)
+	extChanged := string(site.Ext) != string(manifest.Catvod.Ext)
+	if hash == manifest.Catvod.CodeHash && !extChanged &&
+		site.API == manifest.Catvod.APIURL && site.Type == siteType &&
+		site.PlayURL == manifest.Catvod.PlayURL &&
+		strings.Join(site.Categories, "\x00") == strings.Join(manifest.Catvod.Categories, "\x00") {
+		return result, nil
+	}
+	manifest.Name = site.Name
+	manifest.Catvod.Type = site.Type
+	manifest.Catvod.Ext = site.Ext
+	manifest.Catvod.APIURL = site.API
+	manifest.Catvod.PlayURL = site.PlayURL
+	manifest.Catvod.Categories = site.Categories
+	manifest.Catvod.Searchable = site.searchableValue()
+	manifest.Catvod.QuickSearch = intValue(site.QuickSearch)
+	manifest.Catvod.Filterable = site.filterableValue()
+	manifest.Catvod.CodeHash = hash
+	manifest.Catvod.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	manifest.Capabilities = []string{}
+	if site.searchableValue() != 0 {
+		manifest.Capabilities = append(manifest.Capabilities, "search")
+	}
+	manifestRaw, err := json.Marshal(manifest)
+	if err != nil {
+		return result, err
+	}
+	updated, err := parseModule(manifestRaw, code)
+	if err != nil {
+		return result, fmt.Errorf("新版站点无法加载，保留旧版：%w", err)
+	}
+	localRaw, _ := os.ReadFile(filepath.Join(directory, catvodLocalFile))
+	d := engine.downloader
+	loadedModules.Lock()
+	defer loadedModules.Unlock()
+	if err := d.writeModuleLocked(id, manifestRaw, code); err != nil {
+		return result, err
+	}
+	if len(localRaw) > 0 {
+		_ = os.WriteFile(filepath.Join(directory, catvodLocalFile), localRaw, 0o600)
+	}
+	_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
+	d.replaceModuleLocked(updated)
+	result.Updated = true
+	result.Name = manifest.Name
+	return result, nil
+}
+
+// catvodRefreshAll 批量检查全部已装爬虫，单个失败不影响其他。
+func (engine *nativeEngine) catvodRefreshAll(ctx context.Context, force bool) (map[string]any, error) {
+	entries, err := os.ReadDir(engine.downloader.moduleRoot())
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]any{"items": []catvodRefreshResult{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	items := []catvodRefreshResult{}
+	for _, entry := range entries {
+		if !entry.IsDir() || strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		module, err := readModuleManifest(filepath.Join(engine.downloader.moduleRoot(), entry.Name()))
+		if err != nil || module.manifest.Runtime != moduleRuntimeCatvod {
+			continue
+		}
+		result, err := engine.catvodRefresh(ctx, entry.Name(), force)
+		if err != nil {
+			result.Error = err.Error()
+		}
+		items = append(items, result)
+	}
+	return map[string]any{"items": items, "sources": engine.sourceList()}, nil
 }

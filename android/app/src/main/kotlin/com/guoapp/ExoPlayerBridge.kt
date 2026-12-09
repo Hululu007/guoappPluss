@@ -6,6 +6,7 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.hardware.HardwareBuffer
 import android.media.ImageReader
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -47,7 +48,9 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.log10
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val DEFAULT_PROGRESS_INTERVAL_MS = 500L
@@ -192,7 +195,7 @@ class ExoPlayerBridge(
                 result.success(null)
             }
             "setVolume" -> withInstance(call, result) { instance ->
-                val volume = (call.argument<Number>("volume")?.toFloat() ?: 100f).coerceIn(0f, 100f)
+                val volume = (call.argument<Number>("volume")?.toFloat() ?: 100f).coerceIn(0f, 200f)
                 instance.setVolume(volume)
                 result.success(null)
             }
@@ -616,10 +619,49 @@ private class ExoPlayerInstance(
         emit(id, hashMapOf("type" to "rate", "rate" to rate.toDouble()))
     }
 
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessEnhancerFailed = false
+
     fun setVolume(volume: Float) {
         if (disposed) return
-        player.volume = (volume / 100f).coerceIn(0f, 1f)
+        // ExoPlayer.volume 只能 0–1；超过 100% 的部分用 LoudnessEnhancer
+        // 在音频会话上加增益（200% 约 +6dB = 602mB）。个别设备不支持
+        // 音效时静默降级为 100%，不影响正常播放。
+        player.volume = (min(volume, 100f) / 100f).coerceIn(0f, 1f)
+        val gainMb = if (volume > 100f) {
+            (2000.0 * log10((volume / 100f).toDouble())).roundToInt()
+        } else {
+            0
+        }
+        applyLoudnessGain(gainMb)
         emit(id, hashMapOf("type" to "volume", "volume" to volume.toDouble()))
+    }
+
+    private fun applyLoudnessGain(gainMb: Int) {
+        if (gainMb <= 0) {
+            try {
+                loudnessEnhancer?.enabled = false
+            } catch (_: Exception) {
+            }
+            return
+        }
+        if (loudnessEnhancerFailed) return
+        try {
+            val enhancer = loudnessEnhancer ?: run {
+                val sessionId = player.audioSessionId
+                if (sessionId == C.AUDIO_SESSION_ID_UNSET) return
+                LoudnessEnhancer(sessionId).also { loudnessEnhancer = it }
+            }
+            enhancer.setTargetGain(gainMb)
+            enhancer.enabled = true
+        } catch (_: Exception) {
+            loudnessEnhancerFailed = true
+            try {
+                loudnessEnhancer?.release()
+            } catch (_: Exception) {
+            }
+            loudnessEnhancer = null
+        }
     }
 
     fun setProgressInterval(intervalMs: Long) {
@@ -1124,6 +1166,11 @@ private class ExoPlayerInstance(
         handler.removeCallbacks(progressPoller)
         cancelFirstFrameWatchdog()
         player.removeListener(this)
+        try {
+            loudnessEnhancer?.release()
+        } catch (_: Exception) {
+        }
+        loudnessEnhancer = null
         activeSurface = null
         player.clearVideoSurface()
         player.release()

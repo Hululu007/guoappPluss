@@ -417,6 +417,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   );
 
   bool get _canDownload =>
+      !_session.directPlayback &&
       AppScope.of(context).repository.supportsDownloads &&
       widget.store.canDownload;
 

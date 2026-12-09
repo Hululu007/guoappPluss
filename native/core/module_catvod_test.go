@@ -2,9 +2,15 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -23,7 +29,8 @@ export default class Demo extends Spider {
   }
   homeContent(filter) {
     return {class: [{type_id: "movie", type_name: "电影"}],
-      filters: filter ? {movie: []} : undefined};
+      filters: filter ? {movie: [{key: "area", name: "地区",
+        value: [{n: "全部", v: ""}, {n: "大陆", v: "cn"}]}]} : undefined};
   }
   async categoryContent(tid, pg, filter, extend) {
     await this.net.sleep(1);
@@ -42,7 +49,7 @@ export default class Demo extends Spider {
       throw new Error("sha256X 异常");
     }
     return page(rows.map((row) => ({
-      vod_id: row.id, vod_name: row.title.trim(), vod_pic: "",
+      vod_id: row.id, vod_name: row.title.trim() + (extend.area || ""), vod_pic: "",
       vod_remarks: "更新至 2 集",
     })), pg, 20);
   }
@@ -216,5 +223,96 @@ func TestCatvodDemoSpider(t *testing.T) {
 	media, err := p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
 	if err != nil || media.URL != "https://media.example.invalid/play.m3u8" {
 		t.Fatalf("media = %+v, %v", media, err)
+	}
+}
+
+func TestCatvodFiltersAndLegacyEncoding(t *testing.T) {
+	directory := writeTestModule(t, catvodTestManifest, catvodTestSpider)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodTestHost{}
+	host.state = map[string][]byte{}
+	p := module.provider(host)
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 || len(categories[0].Filters) != 1 ||
+		categories[0].Filters[0].Key != "area" ||
+		len(categories[0].Filters[0].Values) != 2 {
+		t.Fatalf("filters = %+v, %v", categories, err)
+	}
+	selection, _ := json.Marshal(map[string]string{"area": "cn"})
+	encoded := "movie~f~" + base64.RawURLEncoding.EncodeToString(selection)
+	dramas, _, err := p.CatalogPage(ctx, 1, encoded)
+	if err != nil || len(dramas) != 1 || dramas[0].Title != "演示剧cn" {
+		t.Fatalf("filtered catalog = %+v, %v", dramas, err)
+	}
+	if got := decodeLegacyText(encodeLegacyText("中文测试", "gbk"), "gbk"); got != "中文测试" {
+		t.Fatalf("gbk roundtrip = %q", got)
+	}
+	if got := decodeLegacyText(encodeLegacyText("繁體測試", "big5"), "big5"); got != "繁體測試" {
+		t.Fatalf("big5 roundtrip = %q", got)
+	}
+	// local 持久化：新 provider 实例应读到落盘的 catvod: 键。
+	if err := p.(*jsProvider).storeCache("catvod:seen", `{"count":2}`, 0); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := module.provider(host)
+	if value, found := reloaded.(*jsProvider).cached("catvod:seen"); !found || value != `{"count":2}` {
+		t.Fatalf("persistent local = %q, %v", value, found)
+	}
+}
+
+func TestCatvodRefreshFromSubscription(t *testing.T) {
+	spiderV2 := strings.Replace(catvodTestSpider, "演示剧", "新版剧", 1)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/config.json":
+			fmt.Fprintf(w, `{"sites":[{"key":"demo","name":"演示站","type":3,`+
+				`"api":"%s/spider.js","searchable":1}]}`, server.URL)
+		case "/spider.js":
+			fmt.Fprint(w, spiderV2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	dataDir := t.TempDir()
+	engine := &nativeEngine{downloader: &Downloader{
+		cfg: Config{dataDir: dataDir}, client: server.Client(),
+	}}
+	root := engine.downloader.moduleRoot()
+	directory := filepath.Join(root, "catvod-demo")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := strings.Replace(catvodTestManifest,
+		`"searchable":1}}`,
+		fmt.Sprintf(`"searchable":1,"configUrl":"%s/config.json",`+
+			`"apiUrl":"%s/spider.js","codeHash":"old"}}`, server.URL, server.URL), 1)
+	for name, content := range map[string]string{
+		moduleManifest: manifest, moduleEntry: catvodTestSpider,
+		catvodLocalFile: `{"catvod:keep":"1"}`,
+	} {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := engine.catvodRefresh(context.Background(), "catvod-demo", true)
+	if err != nil || !result.Updated {
+		t.Fatalf("refresh = %+v, %v", result, err)
+	}
+	code, _ := os.ReadFile(filepath.Join(directory, moduleEntry))
+	if !strings.Contains(string(code), "新版剧") {
+		t.Fatal("spider code not updated")
+	}
+	if raw, _ := os.ReadFile(filepath.Join(directory, catvodLocalFile)); string(raw) != `{"catvod:keep":"1"}` {
+		t.Fatalf("local data lost: %s", raw)
+	}
+	again, err := engine.catvodRefresh(context.Background(), "catvod-demo", false)
+	if err != nil || !again.Skipped {
+		t.Fatalf("throttled refresh = %+v, %v", again, err)
 	}
 }

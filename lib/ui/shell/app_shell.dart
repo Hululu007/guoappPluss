@@ -10,6 +10,7 @@ import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../follow_notifications.dart';
 import '../../follow_updater.dart';
+import '../../live/live_store.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
@@ -21,6 +22,7 @@ import '../v3/v3_tokens.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
+import '../live/live_page.dart';
 import '../mine/mine_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
@@ -167,12 +169,26 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         await offerRestoredModules(context, widget.store);
       } catch (_) {}
       if (!mounted) return;
+      unawaited(_openLiveOnBoot());
       unawaited(_openPendingFollow());
       _startupTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
         unawaited(runStartupChecks(context, widget.store));
       });
     });
+  }
+
+  /// 开机进直播：开关开且已有订阅时直达直播页（手机/TV 一致）。
+  Future<void> _openLiveOnBoot() async {
+    try {
+      final live = LiveStore(widget.store);
+      await live.load();
+      if (!mounted || !live.bootToLive || live.subscriptions.isEmpty) return;
+      await openPage<void>(
+        context,
+        (_) => LivePage(store: widget.store, live: live),
+      );
+    } catch (_) {}
   }
 
   @override

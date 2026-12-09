@@ -4,6 +4,7 @@ import 'dart:ui' show Size;
 import 'app_language.dart';
 import 'catalog_sort.dart';
 import 'desktop_player_bindings.dart';
+import 'playback_skip.dart' show clampSkipSeconds;
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
@@ -95,6 +96,14 @@ const danmakuSpeedMax = 2.0;
 const danmakuWordLength = 40;
 const danmakuWordLimit = 60;
 
+/// 音量增强开启后的上限（200 约 +6dB）；关闭时上限为 100。
+const volumeBoostMax = 200.0;
+
+double volumeCap({required bool boost}) => boost ? volumeBoostMax : 100.0;
+
+double clampVolume(double value, {required bool boost}) =>
+    value.clamp(0.0, volumeCap(boost: boost));
+
 class PlaybackPreferences {
   const PlaybackPreferences({
     this.speed = 1,
@@ -129,6 +138,9 @@ class PlaybackPreferences {
     this.autoPictureInPicture = false,
     this.backgroundPlayback = false,
     this.keepPlayingOnExit = false,
+    this.skipIntroSeconds = 0,
+    this.skipOutroSeconds = 0,
+    this.volumeBoost = false,
     this.videoFit = VideoFit.auto,
     this.desktopBindings = const DesktopPlayerBindings(),
   });
@@ -168,6 +180,11 @@ class PlaybackPreferences {
   final bool autoPictureInPicture;
   final bool backgroundPlayback;
   final bool keepPlayingOnExit;
+
+  /// 全局默认片头/片尾跳过秒数，0=关；播放页按剧记忆优先。
+  final int skipIntroSeconds;
+  final int skipOutroSeconds;
+  final bool volumeBoost;
   final VideoFit videoFit;
   final DesktopPlayerBindings desktopBindings;
 
@@ -206,6 +223,9 @@ class PlaybackPreferences {
     bool? autoPictureInPicture,
     bool? backgroundPlayback,
     bool? keepPlayingOnExit,
+    int? skipIntroSeconds,
+    int? skipOutroSeconds,
+    bool? volumeBoost,
     VideoFit? videoFit,
     DesktopPlayerBindings? desktopBindings,
   }) => PlaybackPreferences(
@@ -241,6 +261,9 @@ class PlaybackPreferences {
     autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
     backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
     keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
+    skipIntroSeconds: skipIntroSeconds ?? this.skipIntroSeconds,
+    skipOutroSeconds: skipOutroSeconds ?? this.skipOutroSeconds,
+    volumeBoost: volumeBoost ?? this.volumeBoost,
     videoFit: videoFit ?? this.videoFit,
     desktopBindings: desktopBindings ?? this.desktopBindings,
   );
@@ -279,6 +302,9 @@ class PlaybackPreferences {
     'autoPictureInPicture': autoPictureInPicture,
     'backgroundPlayback': backgroundPlayback,
     if (keepPlayingOnExit) 'keepPlayingOnExit': keepPlayingOnExit,
+    if (skipIntroSeconds > 0) 'skipIntroSeconds': skipIntroSeconds,
+    if (skipOutroSeconds > 0) 'skipOutroSeconds': skipOutroSeconds,
+    if (volumeBoost) 'volumeBoost': volumeBoost,
     'videoFit': videoFit.name,
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
   };
@@ -350,6 +376,9 @@ class PlaybackPreferences {
       autoPictureInPicture: value['autoPictureInPicture'] as bool? ?? false,
       backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
       keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
+      skipIntroSeconds: clampSkipSeconds(value['skipIntroSeconds'] as num?),
+      skipOutroSeconds: clampSkipSeconds(value['skipOutroSeconds'] as num?),
+      volumeBoost: value['volumeBoost'] as bool? ?? false,
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
     );

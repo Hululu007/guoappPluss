@@ -18,6 +18,8 @@ import (
 	"errors"
 	"io"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +27,9 @@ import (
 
 	"github.com/dop251/goja"
 	"golang.org/x/net/html"
+	"golang.org/x/text/encoding/simplifiedchinese"
+	"golang.org/x/text/encoding/traditionalchinese"
+	"golang.org/x/text/transform"
 )
 
 var moduleGzipWriterPool = sync.Pool{
@@ -154,7 +159,13 @@ func (p *jsProvider) hostUtilities(instance *jsInstance) map[string]any {
 		},
 		"utf8Encode": func(text string) goja.Value { return bytesValue([]byte(text)) },
 		"utf8Decode": func(data goja.Value) string { return strings.ToValidUTF8(string(instance.bytesView(data)), "�") },
-		"hexEncode":  func(data goja.Value) string { return hex.EncodeToString(instance.bytesView(data)) },
+		"decodeText": func(data goja.Value, label string) string {
+			return decodeLegacyText(instance.bytesView(data), label)
+		},
+		"encodeText": func(text, label string) goja.Value {
+			return bytesValue(encodeLegacyText(text, label))
+		},
+		"hexEncode": func(data goja.Value) string { return hex.EncodeToString(instance.bytesView(data)) },
 		"hexDecode": func(text string) (goja.Value, error) {
 			data, err := hex.DecodeString(strings.TrimSpace(text))
 			if err != nil {
@@ -376,6 +387,7 @@ func (instance *jsInstance) decode(value goja.Value, target any) error {
 func (p *jsProvider) cached(key string) (string, bool) {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
+	p.loadPersistentCacheLocked()
 	entry, found := p.cache[key]
 	if found && !entry.expires.IsZero() && !time.Now().Before(entry.expires) {
 		delete(p.cache, key)
@@ -387,6 +399,8 @@ func (p *jsProvider) cached(key string) (string, bool) {
 func (p *jsProvider) storeCache(key, value string, ttl time.Duration) error {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
+	p.loadPersistentCacheLocked()
+	defer p.savePersistentCacheLocked(key)
 	if value == "" {
 		delete(p.cache, key)
 		return nil
@@ -516,4 +530,108 @@ func moduleHTMLValue(vm *goja.Runtime, node *html.Node) *goja.Object {
 		_ = obj.Set("children", vm.NewArray(children...))
 	}
 	return obj
+}
+
+// ---- GBK/Big5 等老编码（catvod 老站）----
+
+func legacyEncoding(label string) transform.Transformer {
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "gbk", "gb2312", "gb-2312", "x-gbk", "windows-936", "cp936":
+		return simplifiedchinese.GBK.NewDecoder()
+	case "gb18030":
+		return simplifiedchinese.GB18030.NewDecoder()
+	case "big5", "big5-hkscs", "cn-big5", "x-x-big5":
+		return traditionalchinese.Big5.NewDecoder()
+	}
+	return nil
+}
+
+func decodeLegacyText(data []byte, label string) string {
+	decoder := legacyEncoding(label)
+	if decoder == nil {
+		return strings.ToValidUTF8(string(data), "�")
+	}
+	out, _, err := transform.Bytes(decoder, data)
+	if err != nil && len(out) == 0 {
+		return strings.ToValidUTF8(string(data), "�")
+	}
+	return string(out)
+}
+
+func encodeLegacyText(text, label string) []byte {
+	var encoder transform.Transformer
+	switch strings.ToLower(strings.TrimSpace(label)) {
+	case "gbk", "gb2312", "gb-2312", "x-gbk", "windows-936", "cp936":
+		encoder = simplifiedchinese.GBK.NewEncoder()
+	case "gb18030":
+		encoder = simplifiedchinese.GB18030.NewEncoder()
+	case "big5", "big5-hkscs", "cn-big5", "x-x-big5":
+		encoder = traditionalchinese.Big5.NewEncoder()
+	default:
+		return []byte(text)
+	}
+	out, _, err := transform.Bytes(encoder, []byte(text))
+	if err != nil && len(out) == 0 {
+		return []byte(text)
+	}
+	return out
+}
+
+// ---- catvod local 持久化：catvod: 前缀键落盘到模块目录，重启不丢 ----
+
+const catvodLocalFile = "catvod-local.json"
+
+func (p *jsProvider) persistentCachePath() string {
+	if p.module == nil || !p.module.isCatvod() || p.module.directory == "" {
+		return ""
+	}
+	return filepath.Join(p.module.directory, catvodLocalFile)
+}
+
+func (p *jsProvider) loadPersistentCacheLocked() {
+	if p.cacheLoaded {
+		return
+	}
+	p.cacheLoaded = true
+	path := p.persistentCachePath()
+	if path == "" {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var stored map[string]string
+	if json.Unmarshal(raw, &stored) != nil {
+		return
+	}
+	for key, value := range stored {
+		if strings.HasPrefix(key, "catvod:") {
+			p.cache[key] = moduleCacheEntry{value: value}
+		}
+	}
+}
+
+func (p *jsProvider) savePersistentCacheLocked(changedKey string) {
+	if !strings.HasPrefix(changedKey, "catvod:") {
+		return
+	}
+	path := p.persistentCachePath()
+	if path == "" {
+		return
+	}
+	stored := map[string]string{}
+	for key, entry := range p.cache {
+		if strings.HasPrefix(key, "catvod:") && entry.expires.IsZero() {
+			stored[key] = entry.value
+		}
+	}
+	raw, err := json.Marshal(stored)
+	if err != nil || len(raw) > 4<<20 {
+		return
+	}
+	tmp := path + ".tmp"
+	if os.WriteFile(tmp, raw, 0o600) == nil {
+		_ = os.Rename(tmp, path)
+	}
 }

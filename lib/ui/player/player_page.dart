@@ -102,6 +102,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   bool get _canDownload =>
+      !_playback.directPlayback &&
       AppScope.of(context).repository.supportsDownloads &&
       widget.store.canDownload;
 
@@ -189,8 +190,13 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
     );
   }
 
-  void _volume(double volume) =>
-      _say(volume == 0 ? tr('已静音') : tr('音量 {0}%', [volume.round()]));
+  void _volume(double volume) => _say(
+    volume == 0
+        ? tr('已静音')
+        : volume > 100
+        ? tr('音量 {0}% · 增强', [volume.round()])
+        : tr('音量 {0}%', [volume.round()]),
+  );
 
   void _episode(int direction) {
     final target = _playback.index + direction;

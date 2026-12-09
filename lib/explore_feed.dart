@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
@@ -32,6 +33,7 @@ class ExploreFeed extends ChangeNotifier {
   CatalogCategory _tab = CatalogCategory.all;
   DramaFeed? _feed;
   final _feeds = <String, DramaFeed>{};
+  final _filterSelection = <String, Map<String, String>>{};
   final _rankings = <String, Map<String, int>>{};
   Object? _storeSignature;
   List<CatalogCategory>? _tabsCache;
@@ -98,7 +100,41 @@ class ExploreFeed extends ChangeNotifier {
   /// 「今日推荐」轮播位最多几张大海报。
   static const featuredCount = 5;
 
-  DramaFeed feedOf(CatalogCategory tab) => _feeds[tab.id] ?? _create(tab);
+  Map<String, String> filterSelectionOf(CatalogCategory tab) =>
+      _filterSelection[tab.id] ?? const {};
+
+  /// 筛选选择编码进分类 id 透传 Go/shim（基础分类~f~base64url(JSON)）。
+  String _feedKey(CatalogCategory tab) {
+    final selection = _filterSelection[tab.id];
+    if (selection == null || selection.isEmpty) return tab.id;
+    final encoded = base64Url
+        .encode(utf8.encode(jsonEncode(selection)))
+        .replaceAll('=', '');
+    return '${tab.id}~f~$encoded';
+  }
+
+  void selectFilter(CatalogCategory tab, String key, String value) {
+    final selection = {...?_filterSelection[tab.id]};
+    if (value.isEmpty) {
+      selection.remove(key);
+    } else {
+      selection[key] = value;
+    }
+    if (selection.isEmpty) {
+      _filterSelection.remove(tab.id);
+    } else {
+      _filterSelection[tab.id] = selection;
+    }
+    if (tab.id == _tab.id) {
+      final feedKey = _feedKey(tab);
+      final feed = _feed = _feeds[feedKey] ?? _create(tab);
+      if (feed.items.isEmpty && !feed.loading) unawaited(feed.reload());
+    }
+    _notify(structural: true);
+  }
+
+  DramaFeed feedOf(CatalogCategory tab) =>
+      _feeds[_feedKey(tab)] ?? _create(tab);
 
   int? rankIn(CatalogCategory tab, Drama drama) => _rankings[tab.id]?[drama.id];
 
@@ -129,12 +165,12 @@ class ExploreFeed extends ChangeNotifier {
         resumeIn(tab) != null) {
       return const [];
     }
-    final items = _feeds[tab.id]?.items ?? const <Drama>[];
+    final items = _feeds[_feedKey(tab)]?.items ?? const <Drama>[];
     return items.take(featuredCount).toList();
   }
 
   List<Drama> itemsIn(CatalogCategory tab) {
-    final items = _feeds[tab.id]?.items ?? const <Drama>[];
+    final items = _feeds[_feedKey(tab)]?.items ?? const <Drama>[];
     final featured = featuredsIn(tab).length;
     return featured == 0 ? items : items.skip(featured).toList();
   }
@@ -189,7 +225,7 @@ class ExploreFeed extends ChangeNotifier {
   void _select(CatalogCategory tab) {
     if (recommending) unawaited(repository.cancelRecommendations());
     _tab = tab;
-    final kept = _feeds[tab.id];
+    final kept = _feeds[_feedKey(tab)];
     final feed = _feed = kept ?? _create(tab);
     if (feed.items.isEmpty && !feed.loading) unawaited(feed.reload());
     _prefetch();
@@ -202,7 +238,8 @@ class ExploreFeed extends ChangeNotifier {
         .where((board) => rankingTab(board).id == tab.id)
         .firstOrNull;
     final ranks = _rankings[tab.id] = <String, int>{};
-    final feed = _feeds[tab.id] = tab.id == recommendTab.id
+    final feedKey = _feedKey(tab);
+    final feed = _feeds[feedKey] = tab.id == recommendTab.id
         ? DramaFeed(
             cumulative: true,
             load: (page, force) =>
@@ -214,9 +251,16 @@ class ExploreFeed extends ChangeNotifier {
                 _saved(_ranking(catalog, board, ranks, page, force)),
           )
         : DramaFeed(
-            cached: () => catalog.cached(tab),
+            cached: () => catalog.cached(
+              CatalogCategory(feedKey, tab.name, local: tab.local),
+            ),
             load: (page, force) => _saved(
-              catalog.fetch(tab, page: page, lane: _lane(tab), force: force),
+              catalog.fetch(
+                CatalogCategory(feedKey, tab.name, local: tab.local),
+                page: page,
+                lane: _lane(tab),
+                force: force,
+              ),
             ),
           );
     unawaited(feed.reload());
@@ -252,7 +296,7 @@ class ExploreFeed extends ChangeNotifier {
     for (final neighbor in [index - 2, index - 1, index + 1, index + 2]) {
       if (neighbor < 0 || neighbor >= tabs.length) continue;
       final tab = tabs[neighbor];
-      if (_feeds.containsKey(tab.id)) continue;
+      if (_feeds.containsKey(_feedKey(tab))) continue;
       _create(tab);
     }
   }
@@ -308,6 +352,7 @@ class ExploreFeed extends ChangeNotifier {
       feed.dispose();
     }
     _feeds.clear();
+    _filterSelection.clear();
     _rankings.clear();
     _feed = null;
   }

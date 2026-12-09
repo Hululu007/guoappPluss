@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
@@ -38,13 +39,15 @@ func castTestRenderer(t *testing.T, calls *[]string) *httptest.Server {
 			_, _ = io.WriteString(writer, castTestDescription)
 			return
 		}
-		if request.URL.Path != "/transport" {
+		if request.URL.Path != "/transport" && request.URL.Path != "/rendering" {
 			t.Errorf("控制请求发到了 %s", request.URL.Path)
 		}
 		body, _ := io.ReadAll(request.Body)
 		action := strings.Trim(request.Header.Get("SOAPACTION"), `"`)
 		*calls = append(*calls, action+"\n"+string(body))
 		switch {
+		case strings.HasSuffix(action, "#GetVolume"):
+			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetVolumeResponse xmlns:u="urn:schemas-upnp-org:service:RenderingControl:1"><CurrentVolume>40</CurrentVolume></u:GetVolumeResponse></s:Body></s:Envelope>`)
 		case strings.HasSuffix(action, "#GetTransportInfo"):
 			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><CurrentTransportState>PAUSED_PLAYBACK</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>`)
 		case strings.HasSuffix(action, "#GetPositionInfo"):
@@ -70,6 +73,9 @@ func TestCastControlsRenderer(t *testing.T) {
 	if device.Name != "客厅电视" || device.control != renderer.URL+"/transport" {
 		t.Fatalf("设备描述解析成了 %+v", device)
 	}
+	if device.renderingControl != renderer.URL+"/rendering" {
+		t.Fatalf("RenderingControl 解析成了 %+v", device)
+	}
 	engine := &nativeEngine{}
 	engine.cast.device, engine.cast.active = device, true
 	status, err := engine.nativeCast(ctx, nativeInput{Command: "status"})
@@ -90,6 +96,13 @@ func TestCastControlsRenderer(t *testing.T) {
 	if _, err := engine.nativeCast(ctx, nativeInput{Command: "pause"}); err == nil || !strings.Contains(err.Error(), "701") {
 		t.Fatalf("设备拒绝暂停时返回了 %v", err)
 	}
+	if _, err := engine.nativeCast(ctx, nativeInput{Command: "volumeUp"}); err != nil {
+		t.Fatal(err)
+	}
+	volume := calls[len(calls)-1]
+	if !strings.Contains(volume, "#SetVolume") || !strings.Contains(volume, "<Channel>Master</Channel><DesiredVolume>45</DesiredVolume>") {
+		t.Fatalf("调音量发出的请求是 %s", volume)
+	}
 	if _, err := engine.nativeCast(ctx, nativeInput{Command: "stop"}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +115,22 @@ func TestCastControlsRenderer(t *testing.T) {
 }
 
 func TestCastMetadataEscapesAddress(t *testing.T) {
-	metadata := castMetadata("剧 <1> & 2", "http://192.168.1.2:8000/a/b.m3u8?x=1&y=2", "application/vnd.apple.mpegurl")
+	metadata := castMetadata("剧 <1> & 2", "http://192.168.1.2:8000/a/b.m3u8?x=1&y=2", "application/vnd.apple.mpegurl", "https://img.example/cover.jpg?a=1&b=2", 125*time.Second)
 	if !strings.Contains(metadata, "剧 &lt;1&gt; &amp; 2") || !strings.Contains(metadata, "?x=1&amp;y=2</res>") {
 		t.Fatalf("元数据是 %s", metadata)
+	}
+	for _, want := range []string{
+		`<upnp:albumArtURI dlna:profileID="JPEG_TN">https://img.example/cover.jpg?a=1&amp;b=2</upnp:albumArtURI>`,
+		"DLNA.ORG_OP=01",
+		`duration="0:02:05"`,
+	} {
+		if !strings.Contains(metadata, want) {
+			t.Fatalf("元数据缺少 %s：%s", want, metadata)
+		}
+	}
+	bare := castMetadata("剧", "http://192.168.1.2/v.mp4", "video/mp4", "file:///tmp/cover.jpg", 0)
+	if strings.Contains(bare, "albumArtURI") || strings.Contains(bare, "duration=") {
+		t.Fatalf("无封面时长时不应伪造元数据：%s", bare)
 	}
 }
 
@@ -168,5 +194,33 @@ func TestCastDescribeReadsGBKDescription(t *testing.T) {
 	}
 	if device.Name != "客厅电视" || device.control != server.URL+"/transport" {
 		t.Fatalf("设备描述解析成了 %+v", device)
+	}
+}
+
+func TestCastStatusToleratesPositionFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		if strings.Contains(string(body), "GetPositionInfo") {
+			writer.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><detail><UPnPError xmlns="urn:schemas-upnp-org:control-1-0"><errorCode>701</errorCode></UPnPError></detail></s:Fault></s:Body></s:Envelope>`)
+			return
+		}
+		_, _ = io.WriteString(writer, `<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><u:GetTransportInfoResponse xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><CurrentTransportState>TRANSITIONING</CurrentTransportState></u:GetTransportInfoResponse></s:Body></s:Envelope>`)
+	}))
+	defer server.Close()
+	engine := &nativeEngine{}
+	engine.cast.device = castDevice{
+		Name:    "电视",
+		control: server.URL,
+		service: "urn:schemas-upnp-org:service:AVTransport:1",
+	}
+	engine.cast.active = true
+	status, err := engine.nativeCast(context.Background(), nativeInput{Command: "status"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	values := status.(map[string]any)
+	if values["state"] != "loading" || values["positionMs"] != int64(0) {
+		t.Fatalf("状态解析成了 %v", values)
 	}
 }

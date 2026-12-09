@@ -292,6 +292,12 @@ abstract class AppRepository {
   Future<SourceModule> prepareCatvod(CatvodSite site) async =>
       throw AppFailure(tr('当前环境不支持导入爬虫配置'));
 
+  /// 检查已装爬虫更新（订阅配置+代码哈希）；force 跳过 24 小时节流。
+  Future<List<Map<String, dynamic>>> catvodRefresh({
+    String id = '',
+    bool force = false,
+  }) async => const [];
+
   /// 落雪音源脚本：初始化并返回 {id, info, sources}。
   Future<Map<String, dynamic>> lxInit(String script) async =>
       throw AppFailure(tr('当前环境不支持落雪音源'));
@@ -1353,6 +1359,24 @@ class NativeRepository extends AppRepository {
     return SourceModule.fromJson(
       await _call({'action': 'prepareCatvod', 'account': site.raw}),
     );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> catvodRefresh({
+    String id = '',
+    bool force = false,
+  }) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'catvodRefresh',
+      'source': id,
+      'force': force,
+    });
+    _installSources(result['sources']);
+    return [
+      for (final row in result['items'] as List? ?? const [])
+        if (row is Map) Map<String, dynamic>.from(row),
+    ];
   }
 
   @override

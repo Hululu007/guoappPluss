@@ -15,11 +15,14 @@ import '../../media_controls.dart';
 import '../../mini_edge_snap.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
+import '../../playback_skip.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
+import '../live/live_settings.dart';
 import '../player/danmaku_settings.dart';
+import '../player/direct_play_page.dart';
 import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
@@ -77,6 +80,10 @@ Map<String, String> get _sourceProxyModes => {
   ..._proxyModes,
 };
 const _counts = {1: '1', 2: '2', 3: '3', 4: '4', 5: '5', 6: '6'};
+Map<int, String> _skipOptions(int current) => {
+  for (final seconds in {...skipPresetSeconds, current}.toList()..sort())
+    seconds: seconds == 0 ? tr('关闭') : tr('{0} 秒', [seconds]),
+};
 Map<AndroidPlayerEngine, String> get _androidEngines => {
   AndroidPlayerEngine.exoplayer: tr('ExoPlayer（默认）'),
   AndroidPlayerEngine.mpv: tr('mpv（兼容）'),
@@ -203,6 +210,7 @@ class SettingsSection extends StatelessWidget {
     void savePreferences(PlaybackPreferences next) =>
         saveSetting(context, () => store.setPlaybackPreferences(next));
     return [
+      LiveSettingsCard(store: store),
       SettingsCard(
         children: [
           ValueTile<double>(
@@ -221,6 +229,13 @@ class SettingsSection extends StatelessWidget {
             onChanged: (speed) =>
                 savePreferences(preferences.copyWith(boostSpeed: speed)),
           ),
+          SwitchTile(
+            title: tr('音量增强'),
+            subtitle: tr('音量可调到 200%（约 +6dB），适合片源声音偏小的视频；过大可能破音'),
+            value: preferences.volumeBoost,
+            onChanged: (value) =>
+                savePreferences(preferences.copyWith(volumeBoost: value)),
+          ),
           ValueTile<int>(
             title: tr('默认清晰度'),
             subtitle: tr('指定清晰度不可用时，使用源站可用画质'),
@@ -234,6 +249,35 @@ class SettingsSection extends StatelessWidget {
             value: preferences.quality,
             onChanged: (quality) =>
                 savePreferences(preferences.copyWith(quality: quality)),
+          ),
+          ValueTile<int>(
+            title: tr('片头跳过'),
+            subtitle: tr('全局默认；播放页里可按剧单独调整并记忆'),
+            options: _skipOptions(preferences.skipIntroSeconds),
+            value: preferences.skipIntroSeconds,
+            onChanged: (seconds) => savePreferences(
+              preferences.copyWith(skipIntroSeconds: seconds),
+            ),
+          ),
+          ValueTile<int>(
+            title: tr('片尾跳过'),
+            subtitle: tr('剩余时长到设定秒数时自动下一集，无下一集则结束'),
+            options: _skipOptions(preferences.skipOutroSeconds),
+            value: preferences.skipOutroSeconds,
+            onChanged: (seconds) => savePreferences(
+              preferences.copyWith(skipOutroSeconds: seconds),
+            ),
+          ),
+        ],
+      ),
+      SettingsCard(
+        children: [
+          SettingsTile(
+            title: tr('本地 / 网址播放'),
+            subtitle: tr('播放本地文件或输入 m3u8、mp4 等网址直链'),
+            icon: Icons.folder_open_rounded,
+            onTap: () =>
+                open(tr('本地 / 网址播放'), (_) => DirectPlayView(store: store)),
           ),
         ],
       ),

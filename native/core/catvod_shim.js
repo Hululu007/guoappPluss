@@ -34,8 +34,9 @@ if (typeof globalThis.TextDecoder === "undefined") {
   globalThis.TextDecoder = class {
     constructor(label) { this.encoding = __cvStr(label || "utf-8").toLowerCase(); }
     decode(data) {
-      // MVP 只支持 UTF-8；GBK/Big5 老站待二期 Go 侧解码宿主函数。
-      return host.utf8Decode(__cvBytes(data === undefined ? new Uint8Array(0) : data));
+      const bytes = __cvBytes(data === undefined ? new Uint8Array(0) : data);
+      return host.decodeText ? host.decodeText(bytes, this.encoding)
+        : host.utf8Decode(bytes);
     }
   };
 }
@@ -356,8 +357,27 @@ function htmlQuery(source, plan) {
 // ---- net / local 门面 ----
 const __cvUserAgent =
   "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
+const __cvSharedJar = {map: null};
 function __cvCookieJar() {
-  const jar = new Map(); // host -> Map(name -> value)
+  if (!__cvSharedJar.map) {
+    __cvSharedJar.map = new Map();
+    try {
+      const saved = __cvMakeLocal().get("__cookies");
+      if (saved && typeof saved === "object") {
+        for (const hostName of Object.keys(saved)) {
+          __cvSharedJar.map.set(hostName, new Map(Object.entries(saved[hostName] || {})));
+        }
+      }
+    } catch (_) {}
+  }
+  const jar = __cvSharedJar.map; // host -> Map(name -> value)，全实例共享并持久化
+  const persist = function () {
+    try {
+      const out = {};
+      for (const [hostName, owned] of jar.entries()) out[hostName] = Object.fromEntries(owned);
+      __cvMakeLocal().set("__cookies", out);
+    } catch (_) {}
+  };
   return {
     header(url) {
       try {
@@ -381,6 +401,7 @@ function __cvCookieJar() {
         if (/max-age=0/i.test(line) || value === "") owned.delete(name);
         else owned.set(name, value);
       }
+      persist();
     },
     get(url) { return this.header(url); },
     set(url, cookie) { this.store(url, [cookie]); },
@@ -440,7 +461,7 @@ function __cvMakeNet(jar) {
           if (!hasHeader("content-type")) headers["Content-Type"] = "application/json";
         }
       }
-      if (opts.cookie) {
+      {
         const owned = jar.header(target);
         if (owned && !hasHeader("cookie")) headers["Cookie"] = owned;
       }
@@ -463,7 +484,7 @@ function __cvMakeNet(jar) {
           for (const key of Object.keys(response.headers || {})) {
             const values = response.headers[key] || [];
             responseHeaders[key.toLowerCase()] = values.join(", ");
-            if (key.toLowerCase() === "set-cookie" && opts.cookie) {
+            if (key.toLowerCase() === "set-cookie") {
               jar.store(response.url || target, values);
             }
           }
@@ -474,7 +495,12 @@ function __cvMakeNet(jar) {
           if (mode === 1) content = Array.from(bytes);
           else if (mode === 2) content = host.base64Encode(bytes);
           else if (mode === 3) content = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
-          else content = host.utf8Decode(bytes);
+          else {
+            const charset = __cvStr(opts.charset || "").toLowerCase() ||
+              ((responseHeaders["content-type"] || "").match(/charset=([\w-]+)/i) || [])[1] || "";
+            content = charset && host.decodeText
+              ? host.decodeText(bytes, charset) : host.utf8Decode(bytes);
+          }
           resolve({
             code: response.status,
             content,
@@ -525,7 +551,12 @@ function __cvMakeNet(jar) {
       if (key === undefined) cache.clear();
       else cache.delete(key);
     },
-    download() { return Promise.reject(new Error("catvod 兼容层暂不支持 net.download")); },
+    async download(url, options) {
+      // 降级：拉回内容返回，不落盘（爬虫多用它取文本/图片字节）。
+      const response = await net.req(url, Object.assign({}, options || {}, {buffer: 2}));
+      if (response.error) throw new Error(response.error);
+      return response;
+    },
     ws() { return Promise.reject(new Error("catvod 兼容层暂不支持 WebSocket")); },
     connect() { throw new Error("catvod 兼容层暂不支持 WebSocket"); },
   };
@@ -565,7 +596,8 @@ class Spider {
     this.net = __cvMakeNet(__cvCookieJar());
     this.local = __cvMakeLocal();
     this.dialog = {
-      show() { return Promise.reject(new Error("catvod 兼容层暂不支持 dialog")); },
+      // 降级：无交互界面，返回空让爬虫走默认分支，不中断流程。
+      show() { return Promise.resolve(null); },
     };
   }
   init(extend) {}
@@ -577,8 +609,8 @@ class Spider {
   playerContent(flag, id, vipFlags) { return {parse: 0, url: ""}; }
   action(value) { return {}; }
   destroy() {}
-  proxyUrl(params) { throw new Error("catvod 兼容层暂不支持本机代理"); }
-  danmakuUrl(id) { throw new Error("catvod 兼容层暂不支持即时弹幕"); }
+  proxyUrl(params) { return __catvod.proxyUrl(params); }
+  danmakuUrl(id) { return ""; }
 }
 
 const __catvod = {
@@ -593,12 +625,17 @@ const __catvod = {
   net: __cvMakeNet(__cvCookieJar()),
   local: __cvMakeLocal(),
   dialog: {
-    show() { return Promise.reject(new Error("catvod 兼容层暂不支持 dialog")); },
+    show() { return Promise.resolve(null); },
   },
   js: {
-    eval() { return Promise.reject(new Error("catvod 兼容层暂不支持 js.eval")); },
+    eval(code) { return Promise.resolve((0, eval)(__cvStr(code))); },
   },
-  proxyUrl() { throw new Error("catvod 兼容层暂不支持本机代理"); },
+  proxyUrl(params) {
+    // 降级：无本机代理，直接回原始地址（多数爬虫用它拼图片/播放直链）。
+    const raw = params && (params.url || params.src || params.link);
+    if (raw) return __cvStr(raw);
+    throw new Error("catvod 兼容层暂不支持本机代理");
+  },
 };
 
 // ---- 五入口适配器：Spider -> 糖果标准模块函数 ----
@@ -648,15 +685,28 @@ function __catvodAdapt(SpiderClass, extend) {
   return {
     __init: async function () { await ensureInit(); return null; },
     validCategory: function (category) {
-      return categoryIds === null || categoryIds.has(__cvStr(category));
+      const base = __cvStr(category).split("~f~")[0];
+      return categoryIds === null || categoryIds.has(base);
     },
     categories: async function (force) {
       await ensureInit();
       const result = await spider.homeContent(true);
       const classes = __cvObj(result) && Array.isArray(result.class) ? result.class : [];
+      const allFilters = __cvObj(result) && __cvObj(result.filters) ? result.filters : {};
       const categories = classes
         .map(function (item) {
-          return {id: __cvStr(item.type_id), name: __cvStr(item.type_name)};
+          const id = __cvStr(item.type_id);
+          const groups = Array.isArray(allFilters[id]) ? allFilters[id] : [];
+          const filters = groups.map(function (group) {
+            return {
+              key: __cvStr(group.key),
+              name: __cvStr(group.name),
+              values: (Array.isArray(group.value) ? group.value : []).map(function (v) {
+                return {name: __cvStr(v.n), value: __cvStr(v.v)};
+              }).filter((v) => v.name),
+            };
+          }).filter((g) => g.key && g.values.length > 0);
+          return {id, name: __cvStr(item.type_name), filters};
         })
         .filter((item) => item.id && item.name);
       categoryIds = new Set(categories.map((item) => item.id));
@@ -664,7 +714,17 @@ function __catvodAdapt(SpiderClass, extend) {
     },
     catalogPage: async function (pg, category) {
       await ensureInit();
-      const result = await spider.categoryContent(__cvStr(category), String(pg), true, {});
+      let tid = __cvStr(category);
+      let extend = {};
+      const at = tid.indexOf("~f~");
+      if (at >= 0) {
+        try {
+          const encoded = tid.slice(at + 3).replace(/-/g, "+").replace(/_/g, "/");
+          extend = JSON.parse(host.utf8Decode(host.base64Decode(encoded)));
+        } catch (_) { extend = {}; }
+        tid = tid.slice(0, at);
+      }
+      const result = await spider.categoryContent(tid, String(pg), true, extend);
       return __cvPageResult(result, pg);
     },
     search: async function (pg, query) {
@@ -724,7 +784,8 @@ function __catvodAdapt(SpiderClass, extend) {
       }
       const result = await spider.playerContent(flag, playId, []);
       const data = __cvObj(result) ? result : {};
-      if (Number(data.parse) === 1) {
+      if (Number(data.parse) === 1 &&
+          !/\.(m3u8|mp4|mkv|flv|ts)(\?|$)/i.test(__cvStr(data.url))) {
         throw new Error("该站源需要网页嗅探解析，糖果暂不支持");
       }
       let url = data.url;
