@@ -612,13 +612,27 @@ class _DetailPageState extends State<DetailPage> {
           height: height,
           child: CoverBackdrop(
             drama: drama,
-            sigma: 36,
-            opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
+            // V3 奈飞式：剧照整幅清晰展示、渐隐到纯黑，不做大面积实时模糊；
+            // 经典模式保留弱化模糊背景。
+            sigma: _v3 ? 0 : 36,
+            opacity: _v3
+                ? 1
+                : theme.brightness == Brightness.dark
+                ? 0.55
+                : 0.45,
+            decodeWidth: _v3 ? 900 : 96,
+            alignment: const Alignment(0, -0.45),
             overlay: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: const [0, 0.92],
-              colors: [surface.withValues(alpha: 0), surface],
+              stops: _v3 ? const [0, 0.45, 1] : const [0, 0.92],
+              colors: _v3
+                  ? [
+                      Colors.black.withValues(alpha: 0.25),
+                      Colors.black.withValues(alpha: 0.35),
+                      surface,
+                    ]
+                  : [surface.withValues(alpha: 0), surface],
             ),
           ),
         ),
@@ -627,17 +641,9 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  /// V3 玻璃信息层：详情头部信息收进毛玻璃面板（合并方案）。
-  Widget _glassWrap(Widget child) => _v3
-      ? V3Glass(
-          radius: V3.radiusSheet,
-          // 大面积面板不做实时模糊：盖在已模糊的剧照上再 blur 一层只增
-          // 转场掉帧，观感几乎无差；半透明底+描边保留玻璃感。
-          blur: 0,
-          color: Colors.white.withValues(alpha: 0.07),
-          child: Padding(padding: const EdgeInsets.all(18), child: child),
-        )
-      : child;
+  /// V3 详情信息层：奈飞式直接压在剧照渐变/纯黑上，不再套玻璃面板，
+  /// 少一层合成、转场更顺，信息层级靠字号与留白。
+  Widget _glassWrap(Widget child) => child;
 
   Widget _enter(int index, Widget child) => EnterOnce(
     id: 'section-$index',
@@ -783,9 +789,9 @@ class _DetailPageState extends State<DetailPage> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
                 child: V3Glass(
-                  radius: 28,
-                  blur: 12,
-                  color: V3.bgSecondary.withValues(alpha: 0.62),
+                  radius: 16,
+                  blur: 0,
+                  color: V3.bgSecondary.withValues(alpha: 0.92),
                   child: Padding(
                     padding: const EdgeInsets.all(10),
                     child: Row(
@@ -1441,27 +1447,21 @@ class _DetailPageState extends State<DetailPage> {
         : tr('立即播放');
     if (_v3) {
       return FocusRing(
-        radius: 999,
+        radius: 6,
         child: Semantics(
           button: true,
           label: label,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              gradient: V3.accentGradient,
-              borderRadius: BorderRadius.circular(999),
-              boxShadow: [
-                BoxShadow(
-                  color: V3.accentSolid.withValues(alpha: 0.42),
-                  blurRadius: 20,
-                  offset: const Offset(0, 8),
-                ),
-              ],
+              // 奈飞式白底黑字主按钮，纯黑底上最跳。
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(6),
             ),
             child: Material(
               color: Colors.transparent,
               child: InkWell(
                 key: const ValueKey('detail-play'),
-                borderRadius: BorderRadius.circular(999),
+                borderRadius: BorderRadius.circular(6),
                 // 加载中点击不丢意图：记下来，剧集就绪自动开播。
                 onTap: _ready
                     ? () => _play(details.resumeIndex, resume: true)
@@ -1478,14 +1478,14 @@ class _DetailPageState extends State<DetailPage> {
                           dimension: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Colors.white,
+                            color: Colors.black,
                           ),
                         )
                       else
                         const Icon(
                           Icons.play_arrow_rounded,
-                          size: 22,
-                          color: Colors.white,
+                          size: 24,
+                          color: Colors.black,
                         ),
                       const SizedBox(width: 7),
                       Text(
@@ -1493,7 +1493,7 @@ class _DetailPageState extends State<DetailPage> {
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                          color: Colors.black,
                         ),
                       ),
                     ],

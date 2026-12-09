@@ -551,7 +551,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
 
-  /// TV 左侧导航栏：品牌区 + 竖排导航项，搜索/站源沉底。
+  /// TV 左侧图标导航栏（奈飞/ArcaneTV 式窄栏，糖果自有配色）：
+  /// 图标 + 小字竖排，搜索/站源沉底，给内容区让出宽度。
   /// 整栏就是原顶栏的 _header 焦点作用域——栏内上下移动即切 tab
   /// （见 _followFocus），按右进内容，内容里按返回先回左栏
   /// （见 _back），语义与顶栏时代一致，只是方向从横排变竖排。
@@ -564,7 +565,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final colors = Theme.of(context).colorScheme;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: _v3Ui ? V3.bgSecondary : colors.surfaceContainer,
+        color: _v3Ui ? V3.bgPrimary : colors.surfaceContainer,
         border: Border(
           right: BorderSide(
             color: colors.outlineVariant.withValues(alpha: 0.6),
@@ -574,38 +575,48 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: SafeArea(
         right: false,
         child: SizedBox(
-          width: 188,
+          width: _v3Ui ? 104 : 188,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 28, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              _v3Ui ? 10 : 16,
+              28,
+              _v3Ui ? 10 : 16,
+              24,
+            ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 0, 0, 30),
+                  padding: EdgeInsets.fromLTRB(_v3Ui ? 0 : 14, 0, 0, 30),
                   child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                    crossAxisAlignment: _v3Ui
+                        ? CrossAxisAlignment.center
+                        : CrossAxisAlignment.start,
                     children: [
                       ShaderMask(
                         shaderCallback: (bounds) =>
                             V3.accentGradient.createShader(bounds),
                         child: Text(
                           tr('糖果TV'),
-                          style: const TextStyle(
-                            fontSize: 26,
+                          maxLines: 1,
+                          style: TextStyle(
+                            fontSize: _v3Ui ? 19 : 26,
                             fontWeight: FontWeight.w800,
                             letterSpacing: 0.5,
                             color: Colors.white,
                           ),
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      Text(
-                        tr('好剧 · 好时光'),
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: colors.onSurfaceVariant,
+                      if (!_v3Ui) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          tr('好剧 · 好时光'),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: colors.onSurfaceVariant,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
@@ -616,6 +627,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     autofocus: tab == visibleTabs.first,
                     focusNode: _tabFocus[tab.index],
                     badged: _badged,
+                    compact: _v3Ui,
                     onTap: () => _select(tab),
                   ),
                   const SizedBox(height: 8),
@@ -625,6 +637,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   _TelevisionNavAction(
                     icon: Icons.search_rounded,
                     label: tr('搜索'),
+                    compact: _v3Ui,
                     onTap: () => openSearch(context, store, source),
                   ),
                   const SizedBox(height: 8),
@@ -632,6 +645,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     builder: (anchor) => _TelevisionNavAction(
                       icon: Icons.public_rounded,
                       label: source.name,
+                      compact: _v3Ui,
                       onTap: () => pickSource(anchor, store),
                     ),
                   ),
@@ -986,6 +1000,7 @@ class _TelevisionTab extends StatelessWidget {
     required this.focusNode,
     required this.badged,
     required this.onTap,
+    this.compact = false,
   });
   final AppTab tab;
   final bool selected;
@@ -994,6 +1009,9 @@ class _TelevisionTab extends StatelessWidget {
   final Widget Function(AppTab tab, Widget icon) badged;
   final VoidCallback onTap;
 
+  /// 窄图标栏：图标上、12 号小字下，选中渐变圆角块。
+  final bool compact;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -1001,18 +1019,26 @@ class _TelevisionTab extends StatelessWidget {
     return Semantics(
       selected: selected,
       child: FocusRing(
-        radius: 26,
+        radius: compact ? 16 : 26,
         child: AnimatedContainer(
           duration: Motion.of(context, Motion.medium),
           curve: Motion.standard,
           decoration: ShapeDecoration(
-            shape: const StadiumBorder(),
+            shape: compact
+                ? RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  )
+                : const StadiumBorder(),
             color: selected ? null : Colors.transparent,
             gradient: selected ? V3.accentGradient : null,
           ),
           child: Material(
             type: MaterialType.transparency,
-            shape: const StadiumBorder(),
+            shape: compact
+                ? RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  )
+                : const StadiumBorder(),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
               key: ValueKey('nav-${tab.name}'),
@@ -1021,33 +1047,59 @@ class _TelevisionTab extends StatelessWidget {
               focusColor: Colors.transparent,
               onTap: onTap,
               child: SizedBox(
-                height: 52,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 18),
-                  child: Row(
-                    children: [
-                      badged(
-                        tab,
-                        Icon(
-                          selected ? tab.selectedIcon : tab.icon,
-                          size: 22,
-                          color: foreground,
+                height: compact ? 66 : 52,
+                child: compact
+                    ? Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          badged(
+                            tab,
+                            Icon(
+                              selected ? tab.selectedIcon : tab.icon,
+                              size: 24,
+                              color: foreground,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            tab.label,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: selected
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                              color: foreground,
+                            ),
+                          ),
+                        ],
+                      )
+                    : Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 18),
+                        child: Row(
+                          children: [
+                            badged(
+                              tab,
+                              Icon(
+                                selected ? tab.selectedIcon : tab.icon,
+                                size: 22,
+                                color: foreground,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Text(
+                              tab.label,
+                              style: TextStyle(
+                                fontSize: 17,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: foreground,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      const SizedBox(width: 12),
-                      Text(
-                        tab.label,
-                        style: TextStyle(
-                          fontSize: 17,
-                          fontWeight: selected
-                              ? FontWeight.w700
-                              : FontWeight.w500,
-                          color: foreground,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
               ),
             ),
           ),
@@ -1063,46 +1115,71 @@ class _TelevisionNavAction extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
+    this.compact = false,
   });
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final foreground = Theme.of(context).colorScheme.onSurfaceVariant;
     return FocusRing(
-      radius: 26,
+      radius: compact ? 16 : 26,
       child: Material(
         type: MaterialType.transparency,
-        shape: const StadiumBorder(),
+        shape: compact
+            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))
+            : const StadiumBorder(),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           focusColor: Colors.transparent,
           onTap: onTap,
           child: SizedBox(
-            height: 52,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              child: Row(
-                children: [
-                  Icon(icon, size: 22, color: foreground),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w500,
-                        color: foreground,
+            height: compact ? 66 : 52,
+            child: compact
+                ? Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(icon, size: 24, color: foreground),
+                      const SizedBox(height: 4),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w500,
+                            color: foreground,
+                          ),
+                        ),
                       ),
+                    ],
+                  )
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                    child: Row(
+                      children: [
+                        Icon(icon, size: 22, color: foreground),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w500,
+                              color: foreground,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ],
-              ),
-            ),
           ),
         ),
       ),
@@ -1206,7 +1283,7 @@ class FloatingTabBar extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
     child: V3Glass(
       radius: 34,
-      color: V3.bgSecondary.withValues(alpha: 0.62),
+      color: V3.bgSecondary.withValues(alpha: 0.85),
       child: SizedBox(
         height: 68,
         child: Row(

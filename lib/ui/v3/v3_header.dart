@@ -41,6 +41,7 @@ class V3SourceHeader extends StatelessWidget {
                 onTap: () => onSwitchSource(anchor),
                 child: V3Glass(
                   radius: 999,
+                  blur: 0,
                   color: Colors.white.withValues(alpha: 0.08),
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 160),
@@ -88,6 +89,7 @@ class V3SourceHeader extends StatelessWidget {
           onTap: onSearch,
           child: V3Glass(
             radius: V3.radiusPill,
+            blur: 0,
             color: Colors.white.withValues(alpha: 0.06),
             child: SizedBox(
               height: 50,

@@ -4,27 +4,28 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 
-/// V3 设计规范（糖果App全端UI设计规范_V3）的 Token 层。
-/// 规范是固定一套：全屏深色 + 紫蓝渐变强调色，不再跟随浅色/色板/纯黑开关。
+/// V3 设计规范 Token 层。现行方向：奈飞式纯黑影院底 + 糖果紫蓝强调
+/// （借鉴奈飞板块密度与 ArcaneTV 的 TV 布局思路，不雷同任何一家）。
+/// 不再跟随浅色/色板开关。
 /// 任何 V3 组件只能从这里取色、取圆角、取间距，不允许在组件里写死数值。
 abstract final class V3 {
   // ---- 颜色 ----
-  static const bgPrimary = Color(0xFF0E1014);
-  static const bgSecondary = Color(0xFF1C1F26);
-  static const bgTertiary = Color(0xFF262932);
-  static const glass = Color(0xB81C1F26); // 72% 不透明，配背景模糊
+  static const bgPrimary = Color(0xFF000000);
+  static const bgSecondary = Color(0xFF141414);
+  static const bgTertiary = Color(0xFF1F1F1F);
+  static const glass = Color(0xD9141414); // 85% 不透明，弱模糊或不模糊
   static const textPrimary = Color(0xFFFFFFFF);
-  static const textSecondary = Color(0xFFB8BCC6);
-  static const textTertiary = Color(0xFF7A7F8A);
+  static const textSecondary = Color(0xFFB3B3B3);
+  static const textTertiary = Color(0xFF808080);
   static const accentStart = Color(0xFF8B5CF6);
   static const accentEnd = Color(0xFF3B82F6);
   static const accentSolid = Color(0xFF8B5CF6);
-  static const borderDefault = Color(0xFF2E313B);
+  static const borderDefault = Color(0xFF262626);
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
 
   /// 毛玻璃背景模糊强度（sigma）。低端机卡顿可下调。
-  static const glassBlur = 18.0;
+  static const glassBlur = 12.0;
 
   static const accentGradient = LinearGradient(
     begin: Alignment.topLeft,
@@ -41,11 +42,11 @@ abstract final class V3 {
   );
 
   // ---- 圆角 ----
-  static const radiusPoster = 18.0;
+  static const radiusPoster = 8.0;
   static const radiusCard = 12.0;
   static const radiusPill = 999.0;
   static const radiusSheet = 20.0;
-  static const radiusHero = 24.0;
+  static const radiusHero = 0.0; // 整幅 Hero 不圆角
 
   // ---- 间距（基准 4dp）----
   static const xs = 4.0;
@@ -133,7 +134,7 @@ abstract final class V3 {
         surface: bgPrimary,
         surfaceDim: bgPrimary,
         surfaceBright: bgSecondary,
-        surfaceContainerLowest: const Color(0xFF0A0B0F),
+        surfaceContainerLowest: const Color(0xFF000000),
         surfaceContainerLow: bgSecondary,
         surfaceContainer: bgSecondary,
         surfaceContainerHigh: bgTertiary,
@@ -168,20 +169,27 @@ class V3Glass extends StatelessWidget {
   final double blur;
 
   @override
-  Widget build(BuildContext context) => ClipRRect(
-    borderRadius: BorderRadius.circular(radius),
-    child: BackdropFilter(
-      filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: color ?? V3.glass,
-          borderRadius: BorderRadius.circular(radius),
-          border: Border.all(
-            color: borderColor ?? Colors.white.withValues(alpha: 0.10),
-          ),
+  Widget build(BuildContext context) {
+    final box = DecoratedBox(
+      decoration: BoxDecoration(
+        color: color ?? V3.glass,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(
+          color: borderColor ?? Colors.white.withValues(alpha: 0.10),
         ),
-        child: child,
       ),
-    ),
-  );
+      child: child,
+    );
+    // blur<=0 不挂 BackdropFilter：列表/卡片上的小玻璃件只用半透明底，
+    // 避免实时模糊拖累滚动与转场（性能克制）。
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(radius),
+      child: blur <= 0
+          ? box
+          : BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+              child: box,
+            ),
+    );
+  }
 }
