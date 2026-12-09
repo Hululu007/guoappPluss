@@ -29,9 +29,17 @@ val hasReleaseKey = releaseProperties.getProperty("storeFile") != null
 // 本次目标 ABI 写到 build/guoapp-abi-filters.txt，这里读它收窄
 // abiFilters 到单个 ABI；文件不存在（本地直接 flutter build/run）时
 // 用各 flavor 的默认全集。脚本构建结束会删掉该文件，避免残留影响本地构建。
+//
+// 注意 Flutter 3.35+ 的 Gradle 插件会在本文件执行前往 defaultConfig
+// 预置全部三个 ABI（armeabi-v7a/arm64-v8a/x86_64），flavor 的 abiFilters
+// 与 defaultConfig 取并集，只在 flavor 里 += 单个 ABI 收窄不生效，
+// 产物会混入其他 ABI。故 defaultConfig 里必须先 clear() 再写入本次
+// 请求的 ABI（官方 breaking-change 文档的 Option 2）；请求为空时
+// defaultConfig 保持空集，由 flavor 的默认全集决定。
+val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
 val abiFilterFile = rootProject.file("../build/guoapp-abi-filters.txt")
 val requestedAbiFilters = if (abiFilterFile.isFile) {
-    abiFilterFile.readText().split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    abiFilterFile.readText().split(",").map { it.trim() }.filter { it in knownAbis }
 } else {
     emptyList()
 }
@@ -57,6 +65,12 @@ android {
         versionName = flutter.versionName
         manifestPlaceholders["appLabel"] = "糖果"
         manifestPlaceholders["appBanner"] = "@drawable/tv_banner"
+        ndk {
+            // 清掉 Flutter 插件预置的全部 ABI，否则与 flavor 取并集后
+            // 逐 ABI 收窄失效（见上方 requestedAbiFilters 注释）。
+            abiFilters.clear()
+            abiFilters.addAll(requestedAbiFilters)
+        }
     }
 
     // 电视版与手机版拆成两个安装包：同一套 Dart 代码，电视包编译期注入
