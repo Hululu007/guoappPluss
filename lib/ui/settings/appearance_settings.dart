@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_flavor.dart';
 import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../local_store.dart';
@@ -92,6 +93,27 @@ class AppearanceSettings extends StatelessWidget {
                   await saveSetting(
                     context,
                     () => store.setThemeMode(selection),
+                  );
+                }
+              },
+            ),
+            const Divider(indent: 16, endIndent: 16),
+            SettingsTile(
+              title: tr('界面风格'),
+              subtitle: store.v3Ui
+                  ? tr('新版 V3 · 固定深色，不受主题模式与色板影响')
+                  : tr('经典 · 跟随主题模式与色板'),
+              onTap: () async {
+                final selection = await showOptionDialog(
+                  context,
+                  title: tr('界面风格'),
+                  options: const {'v3': '新版 V3（深色）', 'classic': '经典（跟随主题模式）'},
+                  selected: store.v3Ui ? 'v3' : 'classic',
+                );
+                if (selection != null && context.mounted) {
+                  await saveSetting(
+                    context,
+                    () => store.setV3Ui(selection == 'v3'),
                   );
                 }
               },
@@ -264,21 +286,25 @@ class AppearanceSettings extends StatelessWidget {
           children: [
             SettingsTile(
               title: tr('界面模式'),
-              subtitle: displayModes[platformDisplayMode(store.displayMode)]!,
-              onTap: () async {
-                final selection = await showOptionDialog(
-                  context,
-                  title: tr('界面模式'),
-                  options: availableDisplayModes,
-                  selected: platformDisplayMode(store.displayMode),
-                );
-                if (selection != null && context.mounted) {
-                  await saveSetting(
-                    context,
-                    () => store.setDisplayMode(selection),
-                  );
-                }
-              },
+              subtitle: isTelevisionFlavor
+                  ? tr('电视版固定使用电视界面')
+                  : displayModes[platformDisplayMode(store.displayMode)]!,
+              onTap: isTelevisionFlavor
+                  ? null
+                  : () async {
+                      final selection = await showOptionDialog(
+                        context,
+                        title: tr('界面模式'),
+                        options: availableDisplayModes,
+                        selected: platformDisplayMode(store.displayMode),
+                      );
+                      if (selection != null && context.mounted) {
+                        await saveSetting(
+                          context,
+                          () => store.setDisplayMode(selection),
+                        );
+                      }
+                    },
             ),
           ],
         ),

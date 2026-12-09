@@ -284,11 +284,21 @@ abstract class AppRepository {
     String indexed = '',
     bool bundled = false,
   }) async => throw AppFailure(tr('当前环境不支持安装模块'));
+  Future<List<CatvodSite>> catvodSites({
+    String url = '',
+    String text = '',
+  }) async => throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+  Future<SourceModule> prepareCatvod(CatvodSite site) async =>
+      throw AppFailure(tr('当前环境不支持导入爬虫配置'));
   Future<String> installModule(String token) async =>
       throw AppFailure(tr('当前环境不支持安装模块'));
   Future<void> uninstallModule(String id) async =>
       throw AppFailure(tr('当前环境不支持卸载模块'));
   Future<bool> updateBundledModules() async => false;
+  Future<ModuleCode> moduleCode(String id) async =>
+      throw AppFailure(tr('当前环境不支持导出模块'));
+  Future<List<int>> modulePackageBytes(String token) async =>
+      throw AppFailure(tr('当前环境不支持下载模块'));
   Map<String, int> missingSourceDownloads() => const {};
   Future<List<String>> suggestions(String source, String query) async =>
       const [];
@@ -786,6 +796,8 @@ class NativeRepository extends AppRepository {
             version: result['version'] as String,
             url: result['url'] as String,
             downloadUrl: result['downloadUrl'] as String? ?? '',
+            size: (result['size'] as num? ?? 0).toInt(),
+            sha256: result['sha256'] as String? ?? '',
           )
         : null;
   }
@@ -1197,6 +1209,31 @@ class NativeRepository extends AppRepository {
   }
 
   @override
+  Future<List<CatvodSite>> catvodSites({
+    String url = '',
+    String text = '',
+  }) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'catvodSites',
+      'url': url,
+      'message': text,
+    });
+    return [
+      for (final row in result['sites'] as List? ?? const [])
+        CatvodSite.fromJson(Map<String, dynamic>.from(row as Map)),
+    ];
+  }
+
+  @override
+  Future<SourceModule> prepareCatvod(CatvodSite site) async {
+    _adminPermission();
+    return SourceModule.fromJson(
+      await _call({'action': 'prepareCatvod', 'account': site.raw}),
+    );
+  }
+
+  @override
   Future<String> installModule(String token) async {
     _adminPermission();
     final result = await _call({'action': 'installModule', 'token': token});
@@ -1209,6 +1246,24 @@ class NativeRepository extends AppRepository {
     _adminPermission();
     final result = await _call({'action': 'uninstallModule', 'source': id});
     _installSources(result['sources']);
+  }
+
+  @override
+  Future<ModuleCode> moduleCode(String id) async {
+    _adminPermission();
+    return ModuleCode.fromJson(
+      await _call({'action': 'exportModule', 'source': id}),
+    );
+  }
+
+  @override
+  Future<List<int>> modulePackageBytes(String token) async {
+    _adminPermission();
+    final result = await _call({
+      'action': 'exportModulePackage',
+      'token': token,
+    });
+    return base64Decode(result['name'] as String? ?? '');
   }
 
   @override

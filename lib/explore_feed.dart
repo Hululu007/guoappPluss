@@ -92,7 +92,11 @@ class ExploreFeed extends ChangeNotifier {
   int? rankOf(Drama drama) => rankIn(_tab, drama);
   WatchEntry? get resume => resumeIn(_tab);
   Drama? get featured => featuredIn(_tab);
+  List<Drama> get featureds => featuredsIn(_tab);
   List<Drama> get items => itemsIn(_tab);
+
+  /// 「今日推荐」轮播位最多几张大海报。
+  static const featuredCount = 5;
 
   DramaFeed feedOf(CatalogCategory tab) => _feeds[tab.id] ?? _create(tab);
 
@@ -116,14 +120,23 @@ class ExploreFeed extends ChangeNotifier {
         .firstOrNull;
   }
 
-  Drama? featuredIn(CatalogCategory tab) =>
-      store.exploreBanner && tab.id == recommendTab.id && resumeIn(tab) == null
-      ? _feeds[tab.id]?.items.firstOrNull
-      : null;
+  Drama? featuredIn(CatalogCategory tab) => featuredsIn(tab).firstOrNull;
+
+  /// 推荐首页顶部轮播的大海报（最多 [featuredCount] 张），继续观看位优先。
+  List<Drama> featuredsIn(CatalogCategory tab) {
+    if (!store.exploreBanner ||
+        tab.id != recommendTab.id ||
+        resumeIn(tab) != null) {
+      return const [];
+    }
+    final items = _feeds[tab.id]?.items ?? const <Drama>[];
+    return items.take(featuredCount).toList();
+  }
 
   List<Drama> itemsIn(CatalogCategory tab) {
     final items = _feeds[tab.id]?.items ?? const <Drama>[];
-    return featuredIn(tab) == null ? items : items.skip(1).toList();
+    final featured = featuredsIn(tab).length;
+    return featured == 0 ? items : items.skip(featured).toList();
   }
 
   void select(String id) {
@@ -135,9 +148,7 @@ class ExploreFeed extends ChangeNotifier {
   Future<void> refresh() async {
     final catalog = _catalog;
     if (catalog == null) return;
-    if (catalog.categories.length == 1) {
-      unawaited(_loadCategories(catalog, force: true));
-    }
+    unawaited(_loadCategories(catalog, force: true));
     await _feed?.reload(force: true);
   }
 
@@ -238,7 +249,7 @@ class ExploreFeed extends ChangeNotifier {
     final tabs = this.tabs;
     final index = tabs.indexWhere((tab) => tab.id == _tab.id);
     if (index < 0) return;
-    for (final neighbor in [index - 1, index + 1]) {
+    for (final neighbor in [index - 2, index - 1, index + 1, index + 2]) {
       if (neighbor < 0 || neighbor >= tabs.length) continue;
       final tab = tabs[neighbor];
       if (_feeds.containsKey(tab.id)) continue;

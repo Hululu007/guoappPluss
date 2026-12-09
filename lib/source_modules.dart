@@ -45,9 +45,11 @@ class SourceModule {
     this.capabilities = const [],
     this.adult = false,
     this.installed = false,
+    this.bundled = false,
     this.previous = '',
     this.token = '',
     this.error = '',
+    this.runtime = '',
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -66,9 +68,11 @@ class SourceModule {
         .toList(),
     adult: json['adult'] == true,
     installed: json['installed'] == true,
+    bundled: json['bundled'] == true,
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
+    runtime: json['runtime'] as String? ?? '',
   );
   final String id;
   final String name;
@@ -80,9 +84,17 @@ class SourceModule {
   final List<String> capabilities;
   final bool adult;
   final bool installed;
+
+  /// 这个标识在安装包里自带（内置站源）。
+  final bool bundled;
   final String previous;
   final String token;
   final String error;
+
+  /// 模块运行时：空/js 为糖果模块，catvod-js 为 FongMi JS 爬虫。
+  final String runtime;
+
+  bool get isCatvod => runtime == 'catvod-js';
 }
 
 String describeDynamicHostPolicy(SourceModule module) {
@@ -131,6 +143,8 @@ class ModuleIndexEntry {
     this.repo = '',
     this.adult = false,
     this.bundled = false,
+    this.manifestHash = '',
+    this.codeHash = '',
   });
   factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) =>
       ModuleIndexEntry(
@@ -141,6 +155,9 @@ class ModuleIndexEntry {
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
         bundled: json['bundled'] == true,
+        manifestHash:
+            (json['sha256'] as Map?)?['manifest.json'] as String? ?? '',
+        codeHash: (json['sha256'] as Map?)?['main.js'] as String? ?? '',
       );
   final String id;
   final String name;
@@ -149,6 +166,30 @@ class ModuleIndexEntry {
   final String repo;
   final bool adult;
   final bool bundled;
+  final String manifestHash;
+  final String codeHash;
+}
+
+class ModuleCode {
+  const ModuleCode({
+    required this.id,
+    required this.name,
+    required this.version,
+    required this.manifest,
+    required this.code,
+  });
+  factory ModuleCode.fromJson(Map<String, dynamic> json) => ModuleCode(
+    id: json['id'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    version: json['version'] as String? ?? '',
+    manifest: json['manifest'] as String? ?? '',
+    code: json['code'] as String? ?? '',
+  );
+  final String id;
+  final String name;
+  final String version;
+  final String manifest;
+  final String code;
 }
 
 class ModuleStore {
@@ -188,6 +229,35 @@ Map<String, String> get moduleCapabilityNames => {
   'metadata': tr('补充信息'),
   'catalogState': tr('目录状态'),
 };
+
+/// FongMi/TVBox 配置里的一个站点；supported 为 false 时 reason 说明原因。
+class CatvodSite {
+  const CatvodSite({
+    required this.raw,
+    required this.key,
+    required this.name,
+    required this.api,
+    required this.supported,
+    this.reason = '',
+  });
+
+  factory CatvodSite.fromJson(Map<String, dynamic> json) => CatvodSite(
+    raw: json,
+    key: json['key'] as String? ?? '',
+    name: json['name'] as String? ?? '',
+    api: json['api'] as String? ?? '',
+    supported: json['supported'] == true,
+    reason: json['reason'] as String? ?? '',
+  );
+
+  /// 原始站点 JSON，安装时原样回传核心。
+  final Map<String, dynamic> raw;
+  final String key;
+  final String name;
+  final String api;
+  final bool supported;
+  final String reason;
+}
 
 String? missingSourceHint(Map<String, int> counts, String unit) {
   final total = counts.values.fold(0, (sum, count) => sum + count);

@@ -60,6 +60,12 @@ func (err SourceUnavailableError) Error() string { return string(err) }
 
 func (err SourceUnavailableError) Is(target error) bool { return target == ErrSourceUnavailable }
 
+// LineDetailer 是可选能力：详情带多条播放线路时实现。
+// chapters 语义保持不变（默认线路选集），线路全量经此接口透传。
+type LineDetailer interface {
+	DetailLines(ctx context.Context, sourceID string) (Drama, []PlayLine, error)
+}
+
 type Sited interface {
 	BaseURL() string
 }

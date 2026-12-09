@@ -2,11 +2,16 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -333,9 +338,57 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	return engine, nil
 }
 
+// saveNativeCrash 把 Go 核心 panic 按与 Dart 层相同的格式落盘到
+// <数据目录>/crash/，由 Dart 层下次启动统一静默上报。失败静默。
+func saveNativeCrash(recovered any) {
+	defer func() { _ = recover() }()
+	nativeState.Lock()
+	engine := nativeState.engine
+	nativeState.Unlock()
+	if engine == nil || engine.directory == "" {
+		return
+	}
+	dir := filepath.Join(engine.directory, "crash")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return
+	}
+	lines := strings.Split(string(debug.Stack()), "\n")
+	if len(lines) > 30 {
+		lines = lines[:30]
+	}
+	stack := strings.Join(lines, "\n")
+	head := stack
+	if len(lines) > 5 {
+		head = strings.Join(lines[:5], "\n")
+	}
+	sum := sha256.Sum256([]byte("go-panic\n" + head))
+	fingerprint := hex.EncodeToString(sum[:])
+	name := fmt.Sprintf("pending-%d-%s.json", time.Now().UnixMilli(), fingerprint[:12])
+	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+		return
+	}
+	payload := map[string]any{
+		"version":     "",
+		"platform":    runtime.GOOS,
+		"osVersion":   runtime.GOARCH,
+		"source":      "go-core",
+		"type":        "panic",
+		"message":     fmt.Sprint(recovered),
+		"stack":       stack,
+		"fingerprint": fingerprint,
+		"time":        time.Now().UTC().Format(time.RFC3339),
+	}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	_ = os.WriteFile(filepath.Join(dir, name), data, 0600)
+}
+
 func NativeRequest(raw string) (result string) {
 	defer func() {
-		if recover() != nil {
+		if recovered := recover(); recovered != nil {
+			saveNativeCrash(recovered)
 			result = `{"ok":false,"error":"本地核心处理失败，请重试"}`
 		}
 	}()
@@ -466,6 +519,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.prepareModule(ctx, input.File, input.URL, input.Source, input.Bundled)
 	case "installModule":
 		return engine.installModule(input.Token)
+	case "catvodSites":
+		return engine.catvodSites(ctx, input.URL, input.Message)
+	case "prepareCatvod":
+		return engine.prepareCatvodSite(ctx, input.Account)
+	case "exportModule":
+		return engine.exportModule(input.Source)
+	case "exportModulePackage":
+		return engine.exportModulePackage(input.Token)
 	case "uninstallModule":
 		return engine.uninstallModule(input.Source)
 	case "updateBundledModules":
@@ -726,9 +787,24 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if !ok {
 		return nil, errors.New("请选择有效站源")
 	}
-	raw, chapters, err := p.Detail(ctx, sourceID)
-	if err != nil {
-		return nil, err
+	var raw Drama
+	var chapters []Chapter
+	var playLines []PlayLine
+	if detailer, ok := providerAs[LineDetailer](p); ok {
+		var err error
+		raw, playLines, err = detailer.DetailLines(ctx, sourceID)
+		if err != nil {
+			return nil, err
+		}
+		if len(playLines) > 0 {
+			chapters = playLines[0].Chapters
+		}
+	} else {
+		var err error
+		raw, chapters, err = p.Detail(ctx, sourceID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if len(chapters) == 0 {
 		return nil, errors.New("该剧暂时没有可播放的分集")
@@ -744,7 +820,11 @@ func (engine *nativeEngine) nativeDetail(ctx context.Context, drama LibraryDrama
 	if err := engine.saveDetailMetadata(drama); err != nil {
 		warning = err.Error()
 	}
-	return map[string]any{"drama": drama, "chapters": chapters, "warning": warning}, nil
+	result := map[string]any{"drama": drama, "chapters": chapters, "warning": warning}
+	if len(playLines) > 1 {
+		result["playLines"] = playLines
+	}
+	return result, nil
 }
 
 func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput) (nativePlan, error) {

@@ -52,17 +52,17 @@ type ModuleRanking struct {
 }
 
 type ModuleManifest struct {
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Version           string   `json:"version"`
-	Description       string   `json:"description"`
-	Runtime           string   `json:"runtime"`
-	API               int      `json:"api"`
+	ID                string              `json:"id"`
+	Name              string              `json:"name"`
+	Version           string              `json:"version"`
+	Description       string              `json:"description"`
+	Runtime           string              `json:"runtime"`
+	API               int                 `json:"api"`
 	Hosts             []string            `json:"hosts"`
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities      []string            `json:"capabilities"`
-	Adult             *bool    `json:"adult"`
-	AllowEmptyCatalog bool     `json:"allowEmptyCatalog"`
+	Adult             *bool               `json:"adult"`
+	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
 	Group              string   `json:"group"`
 	GroupName          string   `json:"groupName"`
@@ -78,6 +78,8 @@ type ModuleManifest struct {
 
 	Rankings       []ModuleRanking `json:"rankings"`
 	MediaAuthPaths []string        `json:"mediaAuthPaths"`
+
+	Catvod *ModuleCatvod `json:"catvod,omitempty"`
 }
 
 type jsModule struct {
@@ -180,7 +182,7 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 	if strings.TrimSpace(manifest.Name) == "" {
 		return manifest, nil, errors.New("模块缺少名称")
 	}
-	if manifest.Runtime != moduleRuntimeJS {
+	if manifest.Runtime != moduleRuntimeJS && manifest.Runtime != moduleRuntimeCatvod {
 		return manifest, nil, fmt.Errorf("不支持的模块运行时 %q", manifest.Runtime)
 	}
 	if manifest.API < moduleMinAPIVersion || manifest.API > moduleAPIVersion {
@@ -228,7 +230,12 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
-	program, err := goja.Compile(manifest.ID+"/"+moduleEntry, "(function(module, exports, host) {"+string(code)+"\n})", true)
+	var program *goja.Program
+	if manifest.Runtime == moduleRuntimeCatvod {
+		program, err = catvodProgram(manifest, code)
+	} else {
+		program, err = goja.Compile(manifest.ID+"/"+moduleEntry, "(function(module, exports, host) {"+string(code)+"\n})", true)
+	}
 	if err != nil {
 		return nil, err
 	}

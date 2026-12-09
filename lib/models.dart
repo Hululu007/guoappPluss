@@ -344,17 +344,48 @@ bool episodesNamed(List<Episode> episodes) {
   return _episodesNamedCache[episodes] = named * 2 > episodes.length;
 }
 
+/// 一条播放线路（子片源）：同一剧在该线路下的完整选集。
+class PlayLine {
+  const PlayLine({
+    required this.id,
+    required this.name,
+    required this.episodes,
+  });
+  final String id;
+  final String name;
+  final List<Episode> episodes;
+
+  factory PlayLine.fromJson(Map<String, dynamic> json) {
+    final rows = json['chapters'] as List? ?? const [];
+    return PlayLine(
+      id: json['id'] as String? ?? '',
+      name: json['name'] as String? ?? '',
+      episodes: [
+        for (var i = 0; i < rows.length; i++) Episode(_jsonMap(rows[i]), i + 1),
+      ],
+    );
+  }
+}
+
 class DramaDetail {
   DramaDetail(
     this.drama,
     this.episodes, {
     this.warning = '',
     this.seasons = const [],
+    this.playLines = const [],
+    this.lineId = '',
   });
   final Drama drama;
   final List<Episode> episodes;
   final String warning;
   final List<DramaSeason> seasons;
+
+  /// 全部播放线路；不足两条时为空（UI 不显示切换）。
+  final List<PlayLine> playLines;
+
+  /// 当前 episodes 所属线路 id。
+  final String lineId;
 
   DramaSeason? get nextSeason {
     final index = seasons.indexWhere((season) => season.drama.id == drama.id);
@@ -363,9 +394,17 @@ class DramaDetail {
 
   factory DramaDetail.fromJson(Map<String, dynamic> json) {
     final rows = json['chapters'] as List? ?? const [];
-    return DramaDetail(Drama.fromJson(_jsonMap(json['drama'])), [
-      for (var i = 0; i < rows.length; i++) Episode(_jsonMap(rows[i]), i + 1),
-    ], warning: json['warning'] as String? ?? '');
+    final lines = [
+      for (final row in json['playLines'] as List? ?? const [])
+        PlayLine.fromJson(_jsonMap(row)),
+    ].where((line) => line.episodes.isNotEmpty).toList();
+    return DramaDetail(
+      Drama.fromJson(_jsonMap(json['drama'])),
+      [for (var i = 0; i < rows.length; i++) Episode(_jsonMap(rows[i]), i + 1)],
+      warning: json['warning'] as String? ?? '',
+      playLines: lines.length > 1 ? lines : const [],
+      lineId: lines.isEmpty ? '' : lines.first.id,
+    );
   }
 }
 

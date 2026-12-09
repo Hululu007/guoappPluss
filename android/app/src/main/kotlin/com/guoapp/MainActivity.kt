@@ -80,6 +80,8 @@ class MainActivity : FlutterActivity() {
     private var headroomReadAt = 0L
     private var thermalHeadroom: Double? = null
     private var deviceChannel: MethodChannel? = null
+    private var updater: UpdaterBridge? = null
+    private var followNotifications: FollowNotificationBridge? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -185,6 +187,8 @@ class MainActivity : FlutterActivity() {
         if (compatibleRendering()) args.add("--enable-impeller=false")
         return args
     }
+
+    fun restartFromUpdater() = restartApplication()
 
     private fun restartApplication() {
         startActivity(Intent.makeRestartActivityTask(ComponentName(this, MainActivity::class.java)))
@@ -320,11 +324,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        FollowNotificationBridge.captureIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         televisionMode = if (savedInstanceState?.containsKey("duanju.televisionMode") == true) {
             savedInstanceState.getBoolean("duanju.televisionMode")
         } else isTelevisionDevice()
         super.onCreate(savedInstanceState)
+        FollowNotificationBridge.captureIntent(intent)
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else preferHighRefreshRate()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -406,6 +417,11 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         textInput = TextInputBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         mediaControls = MediaControls(this, flutterEngine.dartExecutor.binaryMessenger)
+        updater = UpdaterBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        followNotifications = FollowNotificationBridge(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(

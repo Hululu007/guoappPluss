@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -44,10 +45,13 @@ type jsProvider struct {
 }
 
 type jsInstance struct {
-	vm        *goja.Runtime
-	invoke    goja.Callable
-	ctx       context.Context
-	exclusive bool
+	vm          *goja.Runtime
+	invoke      goja.Callable
+	invokeAsync goja.Callable
+	catvod      *catvodRuntime
+	broken      bool
+	ctx         context.Context
+	exclusive   bool
 }
 
 type jsFetchRequest struct {
@@ -83,8 +87,9 @@ type jsDramaPage struct {
 }
 
 type jsDetail struct {
-	Drama    Drama     `json:"drama"`
-	Chapters []Chapter `json:"chapters"`
+	Drama     Drama      `json:"drama"`
+	Chapters  []Chapter  `json:"chapters"`
+	PlayLines []PlayLine `json:"playLines"`
 }
 
 type jsTextRequest struct {
@@ -201,7 +206,9 @@ func (module *jsModule) validCategory(category string) bool {
 func (p *jsProvider) Descriptor() SourceDescriptor { return p.module.descriptor() }
 
 func (p *jsProvider) ProvidesCapability(capability reflect.Type) bool {
-	return p.module.capabilities[capability]
+	// 线路是 detail 的通用透传，不需要模块声明能力。
+	return capability == reflect.TypeFor[LineDetailer]() ||
+		p.module.capabilities[capability]
 }
 
 func (p *jsProvider) Categories(ctx context.Context, force bool) ([]Category, error) {
@@ -249,9 +256,51 @@ func (p *jsProvider) SearchWithWarning(ctx context.Context, page int, query stri
 }
 
 func (p *jsProvider) Detail(ctx context.Context, sourceID string) (Drama, []Chapter, error) {
+	drama, lines, err := p.DetailLines(ctx, sourceID)
+	if err != nil || len(lines) == 0 {
+		return drama, nil, err
+	}
+	return drama, lines[0].Chapters, nil
+}
+
+// DetailLines 返回全部播放线路；模块只给 chapters 时合成单线路。
+func (p *jsProvider) DetailLines(ctx context.Context, sourceID string) (Drama, []PlayLine, error) {
 	var result jsDetail
-	err := p.call(ctx, "detail", &result, sourceID)
-	return result.Drama, result.Chapters, err
+	if err := p.call(ctx, "detail", &result, sourceID); err != nil {
+		return result.Drama, nil, err
+	}
+	lines := NormalizePlayLines(result.PlayLines)
+	if len(lines) == 0 && len(result.Chapters) > 0 {
+		lines = []PlayLine{{ID: "default", Chapters: result.Chapters}}
+	}
+	return result.Drama, lines, nil
+}
+
+// NormalizePlayLines 清洗线路：丢空线路、补 id/名称、去重。
+func NormalizePlayLines(lines []PlayLine) []PlayLine {
+	seen := map[string]bool{}
+	out := make([]PlayLine, 0, len(lines))
+	for _, line := range lines {
+		if len(line.Chapters) == 0 {
+			continue
+		}
+		if line.ID == "" {
+			line.ID = line.Name
+		}
+		if line.ID == "" {
+			line.ID = "line"
+		}
+		base := line.ID
+		for i := 2; seen[line.ID]; i++ {
+			line.ID = base + "-" + strconv.Itoa(i)
+		}
+		seen[line.ID] = true
+		if line.Name == "" {
+			line.Name = line.ID
+		}
+		out = append(out, line)
+	}
+	return out
 }
 
 func (p *jsProvider) Account(ctx context.Context, command string, payload json.RawMessage) (any, error) {
@@ -278,8 +327,17 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 	if err != nil {
 		return err
 	}
-	defer func() { p.idle <- instance }()
+	defer func() {
+		if instance.broken {
+			<-p.slots
+			return
+		}
+		p.idle <- instance
+	}()
 	instance.ctx = ctx
+	if p.module.isCatvod() {
+		return p.callAsync(ctx, instance, function, result, arguments...)
+	}
 	interrupted := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
 		instance.vm.Interrupt(ctx.Err())
@@ -372,6 +430,27 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 		return nil, moduleError(instance.ctx, err)
 	}
 	instance.invoke, _ = goja.AssertFunction(bound)
+	if p.module.isCatvod() {
+		asyncInvoker, err := vm.RunProgram(catvodAsyncInvoker)
+		if err != nil {
+			return nil, err
+		}
+		bindAsync, _ := goja.AssertFunction(asyncInvoker)
+		boundAsync, err := bindAsync(goja.Undefined(), module.Get("exports"))
+		if err != nil {
+			return nil, moduleError(instance.ctx, err)
+		}
+		instance.invokeAsync, _ = goja.AssertFunction(boundAsync)
+		ctx, cancel := context.WithTimeout(
+			withProxySource(context.Background(), p.module.manifest.ID),
+			moduleCallTimeout)
+		defer cancel()
+		instance.ctx = ctx
+		var ignored any
+		if err := p.callAsync(ctx, instance, "__init", &ignored); err != nil {
+			return nil, err
+		}
+	}
 	return instance, nil
 }
 
@@ -504,6 +583,9 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		},
 	}
 	maps.Copy(members, p.hostUtilities(instance))
+	if p.module.isCatvod() {
+		maps.Copy(members, p.catvodHostMembers(instance))
+	}
 	if p.module.manifest.API >= 2 {
 		members["setDynamicHosts"] = func(value goja.Value) goja.Value {
 			var hosts []string
@@ -572,6 +654,9 @@ func parseModuleURL(raw string) (jsURL, error) {
 }
 
 func (p *jsProvider) allowedAddress(raw string) (bool, error) {
+	if p.module.isCatvod() {
+		return catvodAddress(raw)
+	}
 	address, err := url.Parse(raw)
 	if err != nil || address.Scheme != "https" && address.Scheme != "http" || address.Hostname() == "" {
 		return false, errors.New("请求地址无效")

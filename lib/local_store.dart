@@ -55,6 +55,9 @@ const _backupFlagDefaults = {
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
   'shareUsage': true,
+  'crashReports': true,
+  'followNotifications': true,
+  'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
 String get _unreadable =>
@@ -718,6 +721,13 @@ class LocalStore extends ChangeNotifier {
   ThemeColor get themeColor =>
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;
   bool get sideBarExpanded => preferences.getBool('sideBarExpanded') ?? true;
+
+  /// 上次选的播放线路（按剧记忆）。
+  String? playLineOf(String dramaId) =>
+      preferences.getString('playLine.$dramaId');
+
+  Future<void> setPlayLine(String dramaId, String lineId) =>
+      preferences.setString('playLine.$dramaId', lineId);
   bool get playerWide => preferences.getBool('playerWide') ?? false;
   double get playerVolume => preferences.getDouble('playerVolume') ?? 100;
   ({double left, double top, double extent})? get miniWindow {
@@ -735,6 +745,7 @@ class LocalStore extends ChangeNotifier {
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
+  bool get v3Ui => _backupFlag('v3Ui');
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
@@ -752,6 +763,8 @@ class LocalStore extends ChangeNotifier {
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
   bool get shareUsage => _backupFlag('shareUsage');
+  bool get crashReports => _backupFlag('crashReports');
+  bool get followNotifications => _backupFlag('followNotifications');
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -818,9 +831,10 @@ class LocalStore extends ChangeNotifier {
 
   List<String> get recentSearches {
     if (locked) return const [];
-    return _list(
-      _userSettings['recentSearches'],
-    ).whereType<String>().take(webDavMaxRecentSearches).toList();
+    return _list(_userSettings['recentSearches'])
+        .whereType<String>()
+        .take(webDavMaxRecentSearches)
+        .toList();
   }
 
   Future<void> _saveSettings(Map<String, Object?> settings) async {
@@ -1041,6 +1055,7 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
+  Future<void> setV3Ui(bool value) => _setting('v3Ui', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
@@ -1059,6 +1074,9 @@ class LocalStore extends ChangeNotifier {
   Future<void> setDeleteAfterManualExport(bool value) =>
       _setting('deleteAfterManualExport', value);
   Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
+  Future<void> setCrashReports(bool value) => _setting('crashReports', value);
+  Future<void> setFollowNotifications(bool value) =>
+      _setting('followNotifications', value);
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
@@ -1503,8 +1521,7 @@ class LocalStore extends ChangeNotifier {
           if (!_sameDrama(merged, favorite)) {
             (favorites ??= Map.of(_favorites))[drama.id] = merged;
           }
-          final previousState =
-              states?[drama.id] ?? _followStates[drama.id]!;
+          final previousState = states?[drama.id] ?? _followStates[drama.id]!;
           final nextState = previousState.observe(merged);
           if (!_sameFollowState(nextState, previousState)) {
             (states ??= Map.of(_followStates))[drama.id] = nextState;
@@ -1998,9 +2015,8 @@ class LocalStore extends ChangeNotifier {
         if (_configurationError == null) throw StateError(tr('请从设置中恢复备份'));
         final data = validateBackup(content);
         final originalAdmin = await _originalAdmin();
-        final backupAdmin = _readProfiles(
-          data['profiles'],
-        ).firstWhere((profile) => profile.admin);
+        final backupAdmin = _readProfiles(data['profiles'])
+            .firstWhere((profile) => profile.admin);
         final verifier = originalAdmin?.protected == true
             ? originalAdmin!
             : backupAdmin;

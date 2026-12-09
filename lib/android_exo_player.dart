@@ -12,6 +12,8 @@ abstract class SeamlessQueuePlayer {
     String url, {
     Map<String, String> headers = const {},
     required String tag,
+    String? cacheKey,
+    bool preCache = true,
   });
   Future<void> clearNextItem();
   Future<bool> advanceNextItem({bool play = true});
@@ -86,9 +88,8 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     if (targetMs == _appliedIntervalMs) return;
     _appliedIntervalMs = targetMs;
     unawaited(
-      setProgressInterval(
-        Duration(milliseconds: targetMs),
-      ).catchError((Object _) {}),
+      setProgressInterval(Duration(milliseconds: targetMs))
+          .catchError((Object _) {}),
     );
   }
 
@@ -334,6 +335,8 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       'startMs': media.start?.inMilliseconds ?? 0,
       'play': play,
       'tag': tag,
+      'cacheKey': media.extras?['cacheKey']?.toString(),
+      'preCache': media.extras?['preCache'] != false,
     });
   }
 
@@ -342,6 +345,8 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     String url, {
     Map<String, String> headers = const {},
     required String tag,
+    String? cacheKey,
+    bool preCache = true,
   }) async {
     final id = await _requireId();
     if (id == null) return;
@@ -350,6 +355,8 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       'url': url,
       'headers': headers,
       'tag': tag,
+      'cacheKey': cacheKey,
+      'preCache': preCache,
     });
   }
 

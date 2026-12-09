@@ -29,6 +29,7 @@ import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'boss_key_tile.dart';
 import 'diary_view.dart';
+import 'lan_migrate_dialog.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
@@ -760,6 +761,7 @@ class SettingsSection extends StatelessWidget {
         children: [
           SettingsTile(
             title: appName,
+            subtitle: appTagline,
             value: version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]),
           ),
           const _UpdateCheckTile(),
@@ -776,6 +778,20 @@ class SettingsSection extends StatelessWidget {
             value: store.shareUsage,
             onChanged: (value) =>
                 saveSetting(context, () => store.setShareUsage(value)),
+          ),
+          SwitchTile(
+            title: tr('追剧更新提醒'),
+            subtitle: tr('追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次'),
+            value: store.followNotifications,
+            onChanged: (value) =>
+                saveSetting(context, () => store.setFollowNotifications(value)),
+          ),
+          SwitchTile(
+            title: tr('崩溃上报'),
+            subtitle: tr('应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录'),
+            value: store.crashReports,
+            onChanged: (value) =>
+                saveSetting(context, () => store.setCrashReports(value)),
           ),
         ],
       ),
@@ -803,9 +819,8 @@ class SettingsSection extends StatelessWidget {
     if (opened) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
     }
   }
 
@@ -872,9 +887,8 @@ class _BackupCardState extends State<_BackupCard> {
       if (mounted) setState(() => _busy = false);
     }
     if (message != null && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -898,6 +912,14 @@ class _BackupCardState extends State<_BackupCard> {
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
+        ),
+        SettingsTile(
+          title: tr('换机迁移'),
+          subtitle: admin
+              ? tr('同一 Wi-Fi 下用 6 位配对码把追剧、记录、收藏和设置搬到新设备，不含账号密码')
+              : adminOnly,
+          enabled: admin && !_busy,
+          onTap: () => showLanMigrateDialog(context, store: widget.store),
         ),
       ],
     );
@@ -949,9 +971,8 @@ class _RenderingTileState extends State<_RenderingTile> {
     );
     if (accepted != true || !mounted) return;
     if (!await AppDevice.setCompatibleRendering(enabled) && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('兼容渲染模式未能保存，请重试'))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('兼容渲染模式未能保存，请重试'))));
     }
   }
 
@@ -973,9 +994,8 @@ class _Note extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16),
     child: Text(
       text,
-      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-      ),
+      style: Theme.of(context).textTheme.bodyMedium
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     ),
   );
 }

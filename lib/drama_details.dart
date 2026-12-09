@@ -21,6 +21,8 @@ class DramaDetails extends ChangeNotifier {
   final int _epoch;
   Drama _drama;
   List<Episode> _episodes = const [];
+  List<PlayLine> _playLines = const [];
+  String _lineId = '';
   List<DramaSeason> _seasons = const [];
   String _warning = '';
   String? _error;
@@ -33,6 +35,21 @@ class DramaDetails extends ChangeNotifier {
 
   Drama get drama => _drama;
   List<Episode> get episodes => _episodes;
+  List<PlayLine> get playLines => _playLines;
+  String get lineId => _lineId;
+
+  /// 切换播放线路：选集随线路更新，并记住选择。
+  void selectLine(String lineId) {
+    if (lineId == _lineId) return;
+    final line = _playLines.where((item) => item.id == lineId).firstOrNull;
+    if (line == null) return;
+    _lineId = line.id;
+    _episodes = line.episodes;
+    _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
+    unawaited(store.setPlayLine(_drama.id, line.id).catchError((_) => false));
+    _notify();
+  }
+
   List<DramaSeason> get seasons => _seasons;
   String get warning => _warning;
   String? get error => _error;
@@ -82,7 +99,13 @@ class DramaDetails extends ChangeNotifier {
       final detail = await repository.detail(_drama);
       if (!_current(generation)) return;
       _drama = repository.catalogUpdates.current(_drama).merge(detail.drama);
-      _episodes = detail.episodes;
+      _playLines = detail.playLines;
+      final remembered = store.playLineOf(_drama.id);
+      final line =
+          _playLines.where((item) => item.id == remembered).firstOrNull ??
+          _playLines.firstOrNull;
+      _lineId = line?.id ?? '';
+      _episodes = line?.episodes ?? detail.episodes;
       _warning = detail.warning;
       _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
       _loading = false;
@@ -162,6 +185,8 @@ class DramaDetails extends ChangeNotifier {
     if (!allowed || season.drama.id == _drama.id) return;
     _drama = repository.catalogUpdates.current(season.drama);
     _episodes = const [];
+    _playLines = const [];
+    _lineId = '';
     _warning = '';
     _group = 0;
     _notify();

@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -48,9 +50,11 @@ type nativeModuleInfo struct {
 	Capabilities []string                  `json:"capabilities"`
 	Adult        bool                      `json:"adult"`
 	Installed    bool                      `json:"installed"`
+	Bundled      bool                      `json:"bundled,omitempty"`
 	Previous     string                    `json:"previous,omitempty"`
 	Token        string                    `json:"token,omitempty"`
 	Error        string                    `json:"error,omitempty"`
+	Runtime      string                    `json:"runtime,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -74,6 +78,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		DynamicHosts: dynamic,
 		Capabilities: manifest.Capabilities,
 		Adult:        *manifest.Adult,
+		Runtime:      manifest.Runtime,
 	}
 }
 
@@ -108,6 +113,7 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 			continue
 		}
 		info := moduleInfo(module.manifest)
+		info.Bundled = isBundledModule(module.manifest.ID)
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
 		}
@@ -159,6 +165,7 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	_, _ = rand.Read(token)
 	info := moduleInfo(module.manifest)
 	info.Token = hex.EncodeToString(token)
+	info.Bundled = isBundledModule(module.manifest.ID)
 	if err := os.WriteFile(filepath.Join(folder, info.Token+".zip"), raw, 0o600); err != nil {
 		return nativeModuleInfo{}, err
 	}
@@ -213,15 +220,49 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 	d := engine.downloader
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
+	// 区分当前装的是内置原版还是第三方同名替换版：原版允许真正卸载
+	// （写 .bundled-removed 标记，重启不再装回）；替换版卸载后恢复内置原版。
+	bundledOriginal := false
+	if isBundledModule(name) {
+		bundledOriginal = d.isBundledOriginalLocked(name)
+	}
 	if err := os.RemoveAll(filepath.Join(d.moduleRoot(), name)); err != nil {
 		return nil, err
 	}
 	d.removeModuleDynamicHosts(name)
-	if err := d.markBundledRemoved(name, true); err != nil {
-		return nil, err
+	switch {
+	case isBundledModule(name) && !bundledOriginal:
+		if err := d.restoreBundledModuleLocked(name); err != nil {
+			return nil, err
+		}
+	case isBundledModule(name):
+		if err := d.markBundledRemoved(name, true); err != nil {
+			return nil, err
+		}
+		d.reloadModuleLocked(name)
+	default:
+		d.reloadModuleLocked(name)
 	}
-	d.reloadModuleLocked(name)
 	return map[string]any{"sources": engine.sourceList()}, nil
+}
+
+// isBundledOriginalLocked 判断磁盘上装的是否为随包内置原版（清单与脚本
+// 字节与内置一致）。文件缺失/损坏视为原版，允许真正卸载清掉。
+func (d *Downloader) isBundledOriginalLocked(id string) bool {
+	modules, _ := readBundledModules()
+	module, ok := modules[id]
+	if !ok {
+		return false
+	}
+	raw, err := os.ReadFile(filepath.Join(d.moduleRoot(), id, moduleManifest))
+	if err != nil {
+		return true
+	}
+	code, err := os.ReadFile(filepath.Join(d.moduleRoot(), id, moduleEntry))
+	if err != nil {
+		return true
+	}
+	return bytes.Equal(raw, module.raw) && bytes.Equal(code, module.code)
 }
 
 func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
@@ -361,4 +402,53 @@ func readPackageFile(file *zip.File, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("%s 超过 %d KB", path.Base(file.Name), limit>>10)
 	}
 	return data, nil
+}
+
+// exportModule 返回模块的清单与脚本原文，供客户端导出成可再次安装的模块包，
+// 或与在线版本做逐行对比。先查已安装目录，再回退到随包内置的版本。
+func (engine *nativeEngine) exportModule(source string) (map[string]any, error) {
+	if source == "" || !filepath.IsLocal(source) || filepath.Base(source) != source || strings.HasPrefix(source, ".") {
+		return nil, errors.New("模块标识无效")
+	}
+	directory := filepath.Join(engine.downloader.moduleRoot(), source)
+	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	code, codeErr := os.ReadFile(filepath.Join(directory, moduleEntry))
+	if err != nil || codeErr != nil {
+		bundled, failures := readBundledModules()
+		item, ok := bundled[source]
+		if !ok {
+			if len(failures) > 0 {
+				return nil, failures[0]
+			}
+			return nil, errors.New("模块不存在")
+		}
+		raw, code = item.raw, item.code
+	}
+	var manifest ModuleManifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, fmt.Errorf("%s 无法解析：%w", moduleManifest, err)
+	}
+	return map[string]any{
+		"id":       manifest.ID,
+		"name":     manifest.Name,
+		"version":  manifest.Version,
+		"manifest": string(raw),
+		"code":     string(code),
+	}, nil
+}
+
+// exportModulePackage 把 prepareModule 暂存的原始安装包返回给客户端，
+// 用于把在线模块直接下载到设备目录而不安装。
+func (engine *nativeEngine) exportModulePackage(token string) (map[string]any, error) {
+	if !modulePackageToken.MatchString(token) {
+		return nil, errors.New("安装包已失效，请重新下载")
+	}
+	raw, err := os.ReadFile(filepath.Join(engine.cacheDirectory, modulePackageFolder, token+".zip"))
+	if err != nil {
+		return nil, errors.New("安装包已失效，请重新下载")
+	}
+	return map[string]any{
+		"name": base64.StdEncoding.EncodeToString(raw),
+		"size": len(raw),
+	}, nil
 }
