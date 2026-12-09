@@ -4,6 +4,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 from app_build import app
@@ -27,16 +28,46 @@ subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'), '--pl
                cwd=root, env=env, check=True)
 subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 targets = {'arm64-v8a': 'android-arm64', 'armeabi-v7a': 'android-arm', 'x86_64': 'android-x64'}
-for device in options.device or ['mobile', 'tv']:
-    # 电视端不需要模拟器包，只出两种真机架构。
-    abis = [abi for abi in (options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
-            if not (device == 'tv' and abi == 'x86_64')]
-    build_args = [flutter, 'build', 'apk', '--release', '--split-per-abi', '--no-pub',
-                  '--flavor', device, f'--dart-define=GUOAPP_FLAVOR={device}',
-                  *app.flutter_arguments]
-    build_args += ['--target-platform', ','.join(targets[abi] for abi in abis)]
-    subprocess.run(build_args, cwd=root, env=env, check=True)
-    subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'),
-                    '--platform', 'android', '--device', device,
-                    *[item for abi in abis for item in ['--abi', abi]]],
-                   cwd=root, env=env, check=True)
+# Chaquopy 要求 ndk.abiFilters，而 Flutter 的 --split-per-abi 注入的
+# splits abi filters 与之冲突（AGP 直接报错）。改为逐 ABI 构建：
+# 每次构建前把目标 ABI 写到 build/guoapp-abi-filters.txt，Gradle 读它
+# 把 abiFilters 收窄到单个 ABI；产物改回 split-per-abi 时代的命名
+# app-{device}-{abi}-release.apk，package_release.py 与最终分包产物
+# 命名（guoapp[-tv]-{version}-{abi}.apk）保持不变。
+abi_filter_file = root / 'build' / 'guoapp-abi-filters.txt'
+apk_folder = root / 'build' / 'app' / 'outputs' / 'flutter-apk'
+try:
+    for device in options.device or ['mobile', 'tv']:
+        # 电视端不需要模拟器包，只出两种真机架构。
+        abis = [abi for abi in (options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+                if not (device == 'tv' and abi == 'x86_64')]
+        for abi in abis:
+            abi_filter_file.parent.mkdir(parents=True, exist_ok=True)
+            abi_filter_file.write_text(abi, encoding='utf-8')
+            generic = apk_folder / f'app-{device}-release.apk'
+            staged = apk_folder / f'app-{device}-{abi}-release.apk'
+            for stale in (generic, staged):
+                if stale.exists():
+                    stale.unlink()
+            build_args = [flutter, 'build', 'apk', '--release', '--no-pub',
+                          '--flavor', device, f'--dart-define=GUOAPP_FLAVOR={device}',
+                          *app.flutter_arguments,
+                          '--target-platform', targets[abi]]
+            subprocess.run(build_args, cwd=root, env=env, check=True)
+            if not generic.is_file():
+                raise SystemExit('缺少 APK：' + str(generic))
+            with zipfile.ZipFile(generic) as archive:
+                packaged = {name.split('/')[1] for name in archive.namelist()
+                            if name.startswith('lib/') and len(name.split('/')) > 2}
+            foreign = packaged & (set(targets) - {abi})
+            if foreign:
+                raise SystemExit(f'{device} {abi} 包混入其他 ABI 原生库：'
+                                 + ', '.join(sorted(foreign)))
+            shutil.copy2(generic, staged)
+        subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'),
+                        '--platform', 'android', '--device', device,
+                        *[item for abi in abis for item in ['--abi', abi]]],
+                       cwd=root, env=env, check=True)
+finally:
+    # 不留残留，避免之后本地直接 flutter build/run 被收窄到单个 ABI。
+    abi_filter_file.unlink(missing_ok=True)
