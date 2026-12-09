@@ -16,7 +16,7 @@ ENVIRONMENT_DEFINES = [
 
 class AppBuild:
     slug = 'guoapp'
-    display_name = '小果影视'
+    display_name = '糖果'
 
     @property
     def bundle_identifier(self):
@@ -54,6 +54,9 @@ class AppBuild:
         project = os.environ.get('PROJECT_URL', '').strip()
         if project:
             flags += ' -X duanjuapp/native/core.nativeProjectURL=' + project
+        flavor = os.environ.get('GUOAPP_FLAVOR', '').strip()
+        if flavor == 'tv':
+            flags += ' -X duanjuapp/native/core.nativeAppSlug=guoapp-tv'
         return flags
 
 

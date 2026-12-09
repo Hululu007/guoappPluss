@@ -15,6 +15,8 @@ root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser()
 parser.add_argument('--platform', choices=['android', 'windows', 'macos', 'linux'], required=True)
 parser.add_argument('--abi', action='append', choices=['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+parser.add_argument('--device', action='append', choices=['mobile', 'tv'],
+                    help='Android 端安装包类型：mobile 手机版 / tv 电视版；默认只打手机版')
 parser.add_argument('--identity', default='',
                     help='macOS 签名身份；默认 ad-hoc 签名（-），有 Developer ID 时传证书名')
 options = parser.parse_args()
@@ -513,20 +515,24 @@ def package_linux(bundle):
 
 
 if options.platform == 'android':
-    for abi in options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64']:
-        source = root / 'build' / 'app' / 'outputs' / 'flutter-apk' / f'app-{abi}-release.apk'
-        if not source.is_file():
-            raise SystemExit('缺少 APK：' + str(source))
-        with zipfile.ZipFile(source) as archive:
-            names = set(archive.namelist())
-            required = [f'lib/{abi}/{library}' for library in
-                        ['libduanju_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so']]
-            missing = set(required) - names
-            if missing:
-                raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))
-        target = output / f'{app.slug}-{package_version}-{abi}.apk'
-        shutil.copy2(source, target)
-        artifacts.append(target)
+    for device in options.device or ['mobile']:
+        for abi in options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64']:
+            folder = root / 'build' / 'app' / 'outputs' / 'flutter-apk'
+            names = [f'app-{device}-{abi}-release.apk', f'app-{abi}-{device}-release.apk', f'app-{abi}-release.apk']
+            source = next((folder / name for name in names if (folder / name).is_file()), None)
+            if source is None:
+                raise SystemExit('缺少 APK：' + str(folder / names[0]))
+            with zipfile.ZipFile(source) as archive:
+                entries = set(archive.namelist())
+                required = [f'lib/{abi}/{library}' for library in
+                            ['libduanju_core.so', 'libflutter.so', 'libapp.so', 'libmpv.so', 'libffmpegkit.so']]
+                missing = set(required) - entries
+                if missing:
+                    raise SystemExit('APK 缺少原生库：' + ', '.join(sorted(missing)))
+            tag = '' if device == 'mobile' else 'tv-'
+            target = output / f'{app.slug}-{tag}{package_version}-{abi}.apk'
+            shutil.copy2(source, target)
+            artifacts.append(target)
 elif options.platform == 'windows':
     bundle = root / 'build' / 'windows' / 'x64' / 'runner' / 'Release'
     bundle_executable = 'guoapp.exe'
