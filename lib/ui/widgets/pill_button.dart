@@ -1,22 +1,22 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
-import '../theme/chip_ink.dart';
+import '../v3/v3_tokens.dart';
+import 'group_card.dart';
 
 enum PillStyle {
-  /// 强调色实心：全屏只有一个，用于最主要的动作（播放 / 登录 / 应用筛选）。
+  /// 白色大胶囊（深色）/ 黑色大胶囊（浅色）：全屏最主要的动作（播放 / 登录）。
   primary,
 
-  /// 描边玻璃：并列的次要动作。
+  /// 玻璃描边胶囊：并列的次要动作（详情 / 取消）。
   secondary,
 
-  /// 实心浅色块：分段控件、筛选胶囊。
+  /// 玻璃实心小胶囊：分段控件、筛选胶囊的未选态。
   chip,
 }
 
-/// 全站唯一的按钮形态：胶囊。
-///
-/// 参数只有三个：文案、图标、样式，避免页面各写一套 ButtonStyle。
+/// 全站唯一的按钮形态：胶囊。参数只有文案、图标、样式、回调，
+/// 页面不各写一套 ButtonStyle；每个按钮都接真实 [onPressed]。
 class PillButton extends StatelessWidget {
   const PillButton({
     super.key,
@@ -26,6 +26,7 @@ class PillButton extends StatelessWidget {
     this.style = PillStyle.primary,
     this.dense = false,
     this.expand = false,
+    this.autofocus = false,
   });
 
   final String label;
@@ -36,39 +37,42 @@ class PillButton extends StatelessWidget {
   /// 36 高的小胶囊，用于筛选/分段；默认 52 高。
   final bool dense;
   final bool expand;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
-    final colors = Theme.of(context).colorScheme;
+    final dark = glassDarkOf(context);
     final height = dense ? 36.0 : 52.0;
-    final (Color background, Color _, BorderSide? side) = switch (style) {
-      PillStyle.primary => (
-        colors.primaryContainer,
-        colors.onPrimaryContainer,
-        null,
-      ),
-      PillStyle.secondary => (
-        Colors.transparent,
-        skin.primaryText,
-        BorderSide(color: skin.border),
-      ),
-      PillStyle.chip => (skin.chipFill, skin.chipText, null),
+    final (
+      Color background,
+      Color foreground,
+      BorderSide? side,
+    ) = switch (style) {
+      PillStyle.primary =>
+        dark
+            ? (V3.pillWhite, V3.onPillWhite, null)
+            : (skin.primaryText, skin.background, null),
+      PillStyle.secondary =>
+        dark
+            ? (
+                V3.glassCard,
+                V3.textPrimary,
+                const BorderSide(color: V3.glassCardBorder),
+              )
+            : (skin.chipFill, skin.primaryText, BorderSide(color: skin.border)),
+      PillStyle.chip =>
+        dark
+            ? (V3.glassCard, V3.textSecondary, null)
+            : (skin.chipFill, skin.chipText, null),
     };
     final enabled = onPressed != null;
-    // 通用规则：胶囊文字按实际底色明暗自动反色，浅底给深字、深底给白字。
-    // 底色原样保留（半透明玻璃底不会被写成实心白），字色与最终呈现色算对比度。
-    final ink = chipInk(context, background);
-    // 主按钮直接用强调色的前景色，保证淡底深字、深底浅字，不再靠反色黑硬顶。
-    final base = style == PillStyle.primary
-        ? colors.onPrimaryContainer
-        : ink.text;
-    final fg = enabled ? base : base.withValues(alpha: 0.4);
+    final fg = enabled ? foreground : foreground.withValues(alpha: 0.4);
     final radius = BorderRadius.circular(999);
     return Opacity(
       opacity: enabled ? 1 : 0.7,
       child: Material(
-        color: ink.fill,
+        color: background,
         shape: RoundedRectangleBorder(
           borderRadius: radius,
           side: side ?? BorderSide.none,
@@ -76,6 +80,7 @@ class PillButton extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onPressed,
+          autofocus: autofocus,
           borderRadius: radius,
           child: Container(
             height: height,
@@ -95,7 +100,7 @@ class PillButton extends StatelessWidget {
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: dense ? 14 : 16,
-                      fontWeight: FontWeight.w600,
+                      fontWeight: FontWeight.w700,
                       letterSpacing: -0.2,
                       color: fg,
                     ),
@@ -110,7 +115,8 @@ class PillButton extends StatelessWidget {
   }
 }
 
-/// 圆形图标按钮：直径 48，灰玻璃底，线性图标 20。
+/// 圆形图标按钮：深色黑 40% 圆底 + 白图标（顶部圆形图标组形态），
+/// 浅色米黄玻璃圆底。直径默认 48，[onTap] 接真实动作。
 class CircleAction extends StatelessWidget {
   const CircleAction({
     super.key,
@@ -128,9 +134,12 @@ class CircleAction extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
     return Material(
-      color: skin.chipFill,
-      shape: const CircleBorder(),
+      color: dark ? V3.circleButton : skin.chipFill,
+      shape: CircleBorder(
+        side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+      ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -141,7 +150,11 @@ class CircleAction extends StatelessWidget {
           child: Stack(
             alignment: Alignment.center,
             children: [
-              Icon(icon, size: 20, color: skin.primaryText),
+              Icon(
+                icon,
+                size: 20,
+                color: dark ? V3.textPrimary : skin.primaryText,
+              ),
               if (badge != null)
                 Positioned(
                   right: size * 0.16,
@@ -152,15 +165,15 @@ class CircleAction extends StatelessWidget {
                       vertical: 1,
                     ),
                     decoration: BoxDecoration(
-                      color: skin.primaryText,
+                      color: dark ? V3.pillWhite : skin.primaryText,
                       borderRadius: BorderRadius.circular(6),
                     ),
                     child: Text(
                       badge!,
                       style: TextStyle(
                         fontSize: 9,
-                        fontWeight: FontWeight.w600,
-                        color: skin.background,
+                        fontWeight: FontWeight.w700,
+                        color: dark ? V3.onPillWhite : skin.background,
                       ),
                     ),
                   ),
@@ -169,6 +182,85 @@ class CircleAction extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 单选胶囊（分类 / 筛选 / 线路）：选中白底黑字，未选玻璃底白字，
+/// 浅色反色。点击接真实 [onTap] 切换选中项；焦点环由外层 FocusRing 画。
+class GlassChip extends StatelessWidget {
+  const GlassChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    this.onTap,
+    this.television = false,
+    this.showCheck = false,
+  });
+  final String label;
+  final bool selected;
+  final VoidCallback? onTap;
+  final bool television;
+  final bool showCheck;
+
+  @override
+  Widget build(BuildContext context) {
+    final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
+    final bg = selected
+        ? (dark ? V3.pillWhite : skin.primaryText)
+        : (dark ? V3.glassCard : skin.chipFill);
+    final fg = selected
+        ? (dark ? V3.onPillWhite : skin.background)
+        : (dark ? V3.textSecondary : skin.chipText);
+    final chip = AnimatedContainer(
+      duration: V3.short,
+      curve: V3.ease,
+      padding: EdgeInsets.symmetric(
+        horizontal: television ? 16 : 18,
+        vertical: television ? 8 : 9,
+      ),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(999),
+        border: selected
+            ? null
+            : Border.all(color: dark ? V3.glassCardBorder : skin.border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (selected && showCheck) ...[
+            Icon(Icons.check_rounded, size: television ? 16 : 14, color: fg),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: television ? V3.fontChipTv : 14,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: fg,
+            ),
+          ),
+        ],
+      ),
+    );
+    return Semantics(
+      label: label,
+      selected: selected,
+      button: onTap != null,
+      excludeSemantics: true,
+      child: onTap == null
+          ? chip
+          : Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: onTap,
+                child: chip,
+              ),
+            ),
     );
   }
 }

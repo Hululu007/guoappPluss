@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
 
 bool settingsSplit(BuildContext context) =>
@@ -17,9 +19,8 @@ Future<void> saveSetting(
   Future<void> Function() change,
 ) => change().catchError((Object failure) {
   if (context.mounted) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('$failure')));
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('$failure')));
   }
 });
 
@@ -30,24 +31,33 @@ Future<T?> showOptionDialog<T>(
   required T? selected,
 }) => showDialog<T>(
   context: context,
-  builder: (context) => SimpleDialog(
-    title: Text(title),
-    children: [
-      for (final option in options.entries)
-        TileFocus(
-          builder: (focusNode) => ListTile(
-            focusNode: focusNode,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-            autofocus: option.key == selected,
-            selected: option.key == selected,
-            title: Text(option.value),
-            trailing: option.key == selected
-                ? const Icon(Icons.check_rounded)
-                : null,
-            onTap: () => Navigator.pop(context, option.key),
+  builder: (context) => Theme(
+    data: glassOverlayTheme(context),
+    child: SimpleDialog(
+      title: Text(title),
+      children: [
+        for (final option in options.entries)
+          TileFocus(
+            builder: (focusNode) => ListTile(
+              focusNode: focusNode,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 24),
+              autofocus: option.key == selected,
+              selected: option.key == selected,
+              selectedTileColor: glassDarkOf(context)
+                  ? V3.glassCard
+                  : appSkinOf(context).chipFill,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              title: Text(option.value),
+              trailing: option.key == selected
+                  ? const Icon(Icons.check_rounded)
+                  : null,
+              onTap: () => Navigator.pop(context, option.key),
+            ),
           ),
-        ),
-    ],
+      ],
+    ),
   ),
 );
 
@@ -59,7 +69,7 @@ class SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) => GroupCard(
     children: [
       for (final (index, child) in children.indexed) ...[
-        if (index > 0) const Divider(indent: 16, endIndent: 16),
+        if (index > 0) const Divider(indent: 66, endIndent: 16),
         child,
       ],
     ],
@@ -71,25 +81,46 @@ class SwitchTile extends StatelessWidget {
     super.key,
     required this.title,
     this.subtitle,
+    this.icon,
+    this.iconColor,
+    this.subtitleWidget,
     required this.value,
     required this.onChanged,
   });
   final String title;
   final String? subtitle;
+  final IconData? icon;
+  final Color? iconColor;
+  final Widget? subtitleWidget;
   final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
-  Widget build(BuildContext context) => TileFocus(
-    builder: (focusNode) => SwitchListTile(
-      focusNode: focusNode,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-      title: Text(title),
-      subtitle: subtitle == null ? null : Text(subtitle!),
-      value: value,
-      onChanged: onChanged,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final dark = glassDarkOf(context);
+    return TileFocus(
+      builder: (focusNode) => SwitchListTile(
+        focusNode: focusNode,
+        contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+        secondary: SettingsIconBadge(
+          icon: icon ?? settingsIconFor(title),
+          color: iconColor ?? settingsIconColor(title),
+        ),
+        title: Text(title),
+        subtitle: subtitleWidget ?? (subtitle == null ? null : Text(subtitle!)),
+        value: value,
+        onChanged: onChanged,
+        // 开关绿（短剧之家）；不依赖外层主题，单独使用也一致。
+        activeThumbColor: Colors.white,
+        activeTrackColor: V3.switchOn,
+        inactiveThumbColor: Colors.white,
+        inactiveTrackColor: dark
+            ? Colors.white.withValues(alpha: 0.24)
+            : Colors.black.withValues(alpha: 0.16),
+        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+      ),
+    );
+  }
 }
 
 class ValueTile<T> extends StatelessWidget {
@@ -100,9 +131,13 @@ class ValueTile<T> extends StatelessWidget {
     required this.options,
     required this.value,
     required this.onChanged,
+    this.icon,
+    this.iconColor,
   });
   final String title;
   final String? subtitle;
+  final IconData? icon;
+  final Color? iconColor;
   final Map<T, String> options;
   final T? value;
   final ValueChanged<T>? onChanged;
@@ -126,27 +161,33 @@ class ValueTile<T> extends StatelessWidget {
       return SettingsTile(
         title: title,
         subtitle: subtitle,
+        icon: icon,
+        iconColor: iconColor,
         value: label,
         enabled: enabled,
         onTap: onTap,
       );
     }
-    final colors = Theme.of(context).colorScheme;
+    final dark = glassDarkOf(context);
+    final skin = appSkinOf(context);
     return SettingsTile(
       title: title,
       subtitle: subtitle,
+      icon: icon,
+      iconColor: iconColor,
       enabled: enabled,
       onTap: onTap,
       trailing: label == null
           ? null
           : Container(
               height: 40,
-              padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
+              padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
               decoration: BoxDecoration(
+                color: dark ? V3.glassCard : skin.chipFill,
                 border: Border.all(
-                  color: enabled ? colors.outline : colors.outlineVariant,
+                  color: dark ? V3.glassCardBorder : skin.border,
                 ),
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(999),
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -154,18 +195,18 @@ class ValueTile<T> extends StatelessWidget {
                 children: [
                   Text(
                     label,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: enabled
-                          ? colors.onSurface
-                          : colors.onSurface.withValues(alpha: 0.38),
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: (dark ? V3.textPrimary : skin.primaryText)
+                          .withValues(alpha: enabled ? 1 : 0.38),
                     ),
                   ),
                   Icon(
                     Icons.expand_more_rounded,
                     size: 18,
-                    color: enabled
-                        ? colors.onSurface
-                        : colors.onSurface.withValues(alpha: 0.38),
+                    color: (dark ? V3.textSecondary : skin.secondaryText)
+                        .withValues(alpha: enabled ? 1 : 0.38),
                   ),
                 ],
               ),
@@ -183,8 +224,12 @@ class SettingsGroupItem extends StatelessWidget {
     required this.autofocus,
     required this.onTap,
     required this.onFocus,
+    this.icon,
+    this.iconColor,
   });
   final String label;
+  final IconData? icon;
+  final Color? iconColor;
   final bool selected;
   final FocusNode focusNode;
   final bool autofocus;
@@ -212,10 +257,26 @@ class SettingsGroupItem extends StatelessWidget {
           if (focused) onFocus?.call();
         },
         child: Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          height: 52,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           alignment: Alignment.centerLeft,
-          child: Text(label),
+          child: Row(
+            spacing: 12,
+            children: [
+              SettingsIconBadge(
+                icon: icon ?? settingsIconFor(label),
+                color: iconColor ?? settingsIconColor(label),
+                size: 32,
+              ),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

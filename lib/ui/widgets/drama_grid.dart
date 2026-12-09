@@ -9,7 +9,10 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
 import 'drama_tile.dart';
+import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
+import 'pill_button.dart';
 import 'motion/motion_widgets.dart';
 
 (int, double, double) _gridLayout(BuildContext context, double width) =>
@@ -225,9 +228,14 @@ class FeedFooter extends StatelessWidget {
           ),
           child: Center(
             child: feed.loadingMore
-                ? const SizedBox.square(
+                ? SizedBox.square(
                     dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 3),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 3,
+                      color: glassDarkOf(context)
+                          ? V3.textPrimary
+                          : theme.colorScheme.onSurface,
+                    ),
                   )
                 : feed.error.isNotEmpty
                 ? Row(
@@ -244,11 +252,13 @@ class FeedFooter extends StatelessWidget {
                       const SizedBox(width: 8),
                       FocusRing(
                         radius: 999,
-                        child: TextButton(
+                        child: PillButton(
+                          label: tr('重试'),
+                          style: PillStyle.secondary,
+                          dense: true,
                           onPressed: feed.hasMore
                               ? feed.loadMore
                               : () => feed.reload(force: true),
-                          child: Text(tr('重试')),
                         ),
                       ),
                     ],
@@ -319,7 +329,9 @@ class _DramaGridSkeletonState extends State<DramaGridSkeleton>
                     .ceil()
                     .clamp(1, 12)
               : 4;
-          final fill = Theme.of(context).colorScheme.surfaceContainerHighest;
+          final fill = glassDarkOf(context)
+              ? V3.glassCard
+              : Theme.of(context).colorScheme.surfaceContainerHighest;
           return FadeTransition(
             opacity: _opacity,
             child: GridView.builder(
@@ -372,7 +384,7 @@ class _SkeletonTile extends StatelessWidget {
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: fill,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(V3.radiusPoster),
             ),
           ),
         ),

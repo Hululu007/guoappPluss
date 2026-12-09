@@ -49,11 +49,12 @@ class AppearanceSettings extends StatelessWidget {
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
     final following = systemColorAvailable && store.followSystemColor;
     return Column(
-      spacing: 12,
+      spacing: 16,
       children: [
         GroupCard(
           children: [
             SettingsTile(
+              icon: Icons.language_rounded,
               title: tr('语言'),
               subtitle: _languageLabel(store.language),
               onTap: () async {
@@ -75,11 +76,12 @@ class AppearanceSettings extends StatelessWidget {
               },
             ),
             if (englishActive && ContentTranslation.supported) ...[
-              const Divider(indent: 16, endIndent: 16),
+              const Divider(indent: 66, endIndent: 16),
               TranslationTile(store: store),
             ],
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: 66, endIndent: 16),
             SettingsTile(
+              icon: Icons.dark_mode_rounded,
               title: tr('主题模式'),
               subtitle: themeModes[store.themeMode] ?? themeModes['system']!,
               onTap: () async {
@@ -97,8 +99,9 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: 66, endIndent: 16),
             SettingsTile(
+              icon: Icons.dashboard_customize_rounded,
               title: tr('界面风格'),
               subtitle: store.v3Ui
                   ? tr('新版 V3 · 固定深色，不受主题模式与色板影响')
@@ -118,7 +121,7 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: 66, endIndent: 16),
             SwitchTile(
               title: tr('纯黑深色模式'),
               subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),
@@ -126,27 +129,22 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
-            const Divider(indent: 16, endIndent: 16),
-            TileFocus(
-              builder: (focusNode) => SwitchListTile(
-                focusNode: focusNode,
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16),
-                title: Text(tr('跟随系统取色')),
-                subtitle: Text(
-                  systemColorAvailable
-                      ? tr('Android 12 及以上跟随壁纸，Windows 跟随系统强调色')
-                      : tr('本机不支持系统取色，使用预设色板'),
-                ),
-                value: following,
-                onChanged: systemColorAvailable
-                    ? (value) => saveSetting(
-                        context,
-                        () => store.setFollowSystemColor(value),
-                      )
-                    : null,
-              ),
+            const Divider(indent: 66, endIndent: 16),
+            SwitchTile(
+              icon: Icons.color_lens_rounded,
+              title: tr('跟随系统取色'),
+              subtitle: systemColorAvailable
+                  ? tr('Android 12 及以上跟随壁纸，Windows 跟随系统强调色')
+                  : tr('本机不支持系统取色，使用预设色板'),
+              value: following,
+              onChanged: systemColorAvailable
+                  ? (value) => saveSetting(
+                      context,
+                      () => store.setFollowSystemColor(value),
+                    )
+                  : null,
             ),
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: 66, endIndent: 16),
             Opacity(
               opacity: following ? 0.45 : 1,
               child: Padding(
@@ -212,7 +210,7 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setExploreBanner(value)),
             ),
-            const Divider(indent: 16, endIndent: 16),
+            const Divider(indent: 66, endIndent: 16),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
                 title: tr('在主页底栏显示历史'),
@@ -221,7 +219,7 @@ class AppearanceSettings extends StatelessWidget {
                 onChanged: (value) =>
                     saveSetting(context, () => store.setHistoryTab(value)),
               ),
-              const Divider(indent: 16, endIndent: 16),
+              const Divider(indent: 66, endIndent: 16),
               SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
                 subtitle: tr('发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复'),
@@ -231,7 +229,7 @@ class AppearanceSettings extends StatelessWidget {
                   () => store.setBlurCoversButton(value),
                 ),
               ),
-              const Divider(indent: 16, endIndent: 16),
+              const Divider(indent: 66, endIndent: 16),
               SwitchTile(
                 title: tr('模糊所有界面的封面'),
                 subtitle: store.blurCoversButton
@@ -245,7 +243,7 @@ class AppearanceSettings extends StatelessWidget {
                       )
                     : null,
               ),
-              const Divider(indent: 16, endIndent: 16),
+              const Divider(indent: 66, endIndent: 16),
               SettingsTile(
                 title: tr('开屏自动模糊封面'),
                 subtitle: store.blurCoversButton
@@ -285,6 +283,7 @@ class AppearanceSettings extends StatelessWidget {
         GroupCard(
           children: [
             SettingsTile(
+              icon: Icons.devices_rounded,
               title: tr('界面模式'),
               subtitle: isTelevisionFlavor
                   ? tr('电视版固定使用电视界面')

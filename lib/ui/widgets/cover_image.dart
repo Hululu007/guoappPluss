@@ -11,6 +11,8 @@ import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../theme/motion.dart';
 import '../v3/squircle.dart';
+import '../v3/v3_tokens.dart';
+import 'group_card.dart';
 
 const vipGold = Color(0xFFF6C86B);
 const onVipGold = Color(0xFF40300D);
@@ -41,7 +43,7 @@ class DramaCover extends StatelessWidget {
   const DramaCover({
     super.key,
     required this.drama,
-    this.radius = 12,
+    this.radius = V3.radiusPoster,
     this.details = true,
     this.rank,
     this.showScore = false,
@@ -61,12 +63,16 @@ class DramaCover extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final placeholder = ColoredBox(
-      color: colors.surfaceContainerHighest,
+      color: glassDarkOf(context)
+          ? V3.bgTertiary
+          : colors.surfaceContainerHighest,
       child: Center(
         child: Icon(
           Icons.movie_creation_outlined,
           size: 36,
-          color: colors.onSurfaceVariant,
+          color: glassDarkOf(context)
+              ? V3.textTertiary
+              : colors.onSurfaceVariant,
         ),
       ),
     );
@@ -128,7 +134,7 @@ class DramaCover extends StatelessWidget {
               child: Text(
                 drama.score,
                 style: const TextStyle(
-                  color: Color(0xFFFFC542),
+                  color: V3.rating,
                   fontSize: 13,
                   fontWeight: FontWeight.w700,
                 ),
@@ -164,16 +170,18 @@ class RankBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: !top
-            ? const Color(0x8C000000)
+            ? V3.circleButton
             : theme.brightness == Brightness.dark
-            ? theme.colorScheme.inversePrimary
+            ? V3.pillWhite
             : theme.colorScheme.primary,
         borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10)),
       ),
       child: Text(
         '$rank',
         style: TextStyle(
-          color: Colors.white,
+          color: top && theme.brightness == Brightness.dark
+              ? V3.onPillWhite
+              : Colors.white,
           fontSize: top ? 15 : 13,
           fontWeight: FontWeight.w800,
           height: 1,

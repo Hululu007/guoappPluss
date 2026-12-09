@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 
 import '../../models.dart';
 import '../app_scope.dart';
+import '../v3/v3_tokens.dart';
 import 'cover_image.dart';
+import 'group_card.dart';
 import 'motion/motion_widgets.dart';
 
 class CoverBackdrop extends StatelessWidget {
@@ -30,7 +32,9 @@ class CoverBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fallback = ColoredBox(
-      color: Theme.of(context).colorScheme.primaryContainer,
+      color: glassDarkOf(context)
+          ? V3.ambientWarm
+          : Theme.of(context).colorScheme.primaryContainer,
     );
     return RepaintBoundary(
       child: Stack(

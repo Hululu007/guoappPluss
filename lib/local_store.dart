@@ -13,6 +13,7 @@ import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
+import 'stats/watch_log.dart';
 import 'sync_code.dart' show SyncCodeConfig;
 import 'theme_color.dart';
 import 'webdav_sync_data.dart';
@@ -1413,7 +1414,8 @@ class LocalStore extends ChangeNotifier {
       }
       final id = entry.drama.id;
       final latest = _history.values.firstOrNull;
-      final previous = _history[id]?.drama;
+      final previousEntry = _history[id];
+      final previous = previousEntry?.drama;
       final current = previous == null
           ? entry
           : WatchEntry(
@@ -1429,6 +1431,14 @@ class LocalStore extends ChangeNotifier {
         current,
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
       await _saveHistory(sorted.take(300), flush: !quiet);
+      // 观看统计每日日志：只记刚刚真实推进的播放（同步合并走别的路径，
+      // 不经过这里；旧时间戳的补记也不计，避免日历被污染）。
+      final delta = WatchLog.deltaSeconds(previousEntry, current);
+      if (delta > 0 &&
+          DateTime.now().difference(current.updatedAt).abs() <
+              const Duration(minutes: 10)) {
+        await WatchLog(preferences, profileId: _current).add(delta);
+      }
       if (_syncMeta.historyDeletedAt.containsKey(id)) {
         final historyDeleted = Map<String, int>.of(_syncMeta.historyDeletedAt)
           ..remove(id);

@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
+import 'group_card.dart';
 
 /// 全站空态：居中线性图标 + 17/600 标题 + 13 灰说明，不写多余文案。
 class EmptyState extends StatelessWidget {
@@ -22,6 +24,7 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
     return Center(
       child: Padding(
         padding: EdgeInsets.symmetric(
@@ -31,7 +34,22 @@ class EmptyState extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(icon, size: 44, color: skin.secondaryText),
+            Container(
+              width: 76,
+              height: 76,
+              decoration: BoxDecoration(
+                color: dark ? V3.glassCard : skin.chipFill,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: dark ? V3.glassCardBorder : skin.border,
+                ),
+              ),
+              child: Icon(
+                icon,
+                size: 36,
+                color: dark ? V3.textSecondary : skin.secondaryText,
+              ),
+            ),
             const SizedBox(height: 18),
             Text(
               title,
@@ -40,7 +58,7 @@ class EmptyState extends StatelessWidget {
                 fontSize: 17,
                 fontWeight: FontWeight.w600,
                 letterSpacing: -0.3,
-                color: skin.primaryText,
+                color: dark ? V3.textPrimary : skin.primaryText,
               ),
             ),
             if (message != null) ...[
@@ -51,7 +69,7 @@ class EmptyState extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 13,
                   height: 1.6,
-                  color: skin.tertiaryText,
+                  color: dark ? V3.textTertiary : skin.tertiaryText,
                 ),
               ),
             ],

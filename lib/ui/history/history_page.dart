@@ -17,7 +17,9 @@ import '../widgets/label_fit.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
+import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
+import '../v3/v3_tokens.dart';
 
 typedef _View = ({
   List<WatchEntry> history,
@@ -44,6 +46,8 @@ class _HistoryPageState extends State<HistoryPage> {
   final _entered = <Object>{};
   var _source = '';
   Set<String>? _selection;
+
+  bool get _v3 => widget.store.v3Ui;
   late Listenable _listenable = Listenable.merge([widget.store, _query]);
 
   @override
@@ -204,11 +208,17 @@ class _HistoryPageState extends State<HistoryPage> {
         ? TextButton(
             focusNode: focusNode,
             onPressed: onPressed,
+            style: _v3
+                ? TextButton.styleFrom(foregroundColor: Colors.white)
+                : null,
             child: Text(label),
           )
         : TextButton.icon(
             focusNode: focusNode,
             onPressed: onPressed,
+            style: _v3
+                ? TextButton.styleFrom(foregroundColor: Colors.white)
+                : null,
             icon: Icon(icon, size: 18),
             label: Text(label),
           ),
@@ -293,16 +303,51 @@ class _HistoryPageState extends State<HistoryPage> {
         ),
       );
 
-  Widget _sourceChip(String id, String label, _View view) => FocusRing(
-    radius: 8,
-    child: ChoiceChip(
-      key: ValueKey('history-source-$id'),
-      label: Text(label),
-      showCheckmark: false,
-      selected: view.source == id,
-      onSelected: (_) => setState(() => _source = id),
-    ),
-  );
+  Widget _sourceChip(String id, String label, _View view) {
+    final selected = view.source == id;
+    if (!_v3) {
+      return FocusRing(
+        radius: 8,
+        child: ChoiceChip(
+          key: ValueKey('history-source-$id'),
+          label: Text(label),
+          showCheckmark: false,
+          selected: selected,
+          onSelected: (_) => setState(() => _source = id),
+        ),
+      );
+    }
+    // 胶囊 tab：选中白底黑字，未选中深色玻璃白字（短剧之家）。
+    return FocusRing(
+      radius: 999,
+      child: Material(
+        key: ValueKey('history-source-$id'),
+        color: selected ? V3.pillWhite : V3.glassCard,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? Colors.transparent : V3.glassCardBorder,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => setState(() => _source = id),
+          splashColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+            child: Text(
+              label,
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? V3.onPillWhite : V3.textSecondary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget? _sources(_View view, {required double inset, bool scroll = false}) {
     if (view.sources.length < 2) return null;
@@ -327,6 +372,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final selection = view.selection;
     final root = widget.root;
     return Scaffold(
+      backgroundColor: _v3 ? V3.bgPrimary : null,
       appBar: root
           ? null
           : AppBar(
@@ -392,6 +438,11 @@ class _HistoryPageState extends State<HistoryPage> {
               child: _search(),
             ),
             ?_sources(view, inset: 16, scroll: true),
+            if (_v3 && selection == null && view.shown.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                child: _continueBanner(context, view.shown.first),
+              ),
           ],
         ),
       ),
@@ -407,6 +458,7 @@ class _HistoryPageState extends State<HistoryPage> {
   }
 
   Widget _wide(BuildContext context, _View view) => Scaffold(
+    backgroundColor: _v3 ? V3.bgPrimary : null,
     body: SafeArea(
       bottom: false,
       child: _content(
@@ -454,6 +506,7 @@ class _HistoryPageState extends State<HistoryPage> {
   );
 
   Widget _television(BuildContext context, _View view) => Scaffold(
+    backgroundColor: _v3 ? V3.bgPrimary : null,
     body: SafeArea(
       child: _content(
         context,
@@ -570,44 +623,78 @@ class _HistoryPageState extends State<HistoryPage> {
                   ),
                 ),
               ),
-              SliverPadding(
-                padding: EdgeInsets.symmetric(horizontal: inset),
-                sliver: SliverGrid.builder(
-                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                    crossAxisCount: columns,
-                    crossAxisSpacing: gap,
-                    mainAxisSpacing: runGap,
-                    mainAxisExtent: ProgressPoster.extentFor(context, tile),
-                  ),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Focus(
-                      key: ValueKey(entry.drama.id),
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onKeyEvent: (_, event) =>
-                          wrapGridRow(index, columns, entries.length, event),
-                      child: EnterOnce(
-                        id: entry.drama.id,
-                        played: _entered,
-                        index: index,
-                        child: _poster(
-                          context,
-                          entry,
-                          tile,
-                          view.selection,
-                          focusNode: entry == first ? _firstPoster : null,
+              if (_v3 && AppScope.formFactorOf(context) == FormFactor.phone)
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: SliverList.separated(
+                    itemCount: entries.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 10),
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      return Focus(
+                        key: ValueKey(entry.drama.id),
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        child: EnterOnce(
+                          id: entry.drama.id,
+                          played: _entered,
+                          index: index,
+                          child: _recordCard(
+                            context,
+                            entry,
+                            view.selection,
+                            focusNode: entry == first ? _firstPoster : null,
+                          ),
                         ),
-                      ),
-                    );
-                  },
+                      );
+                    },
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: EdgeInsets.symmetric(horizontal: inset),
+                  sliver: SliverGrid.builder(
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: columns,
+                      crossAxisSpacing: gap,
+                      mainAxisSpacing: runGap,
+                      mainAxisExtent: ProgressPoster.extentFor(context, tile),
+                    ),
+                    itemCount: entries.length,
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      return Focus(
+                        key: ValueKey(entry.drama.id),
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: (_, event) =>
+                            wrapGridRow(index, columns, entries.length, event),
+                        child: EnterOnce(
+                          id: entry.drama.id,
+                          played: _entered,
+                          index: index,
+                          child: _poster(
+                            context,
+                            entry,
+                            tile,
+                            view.selection,
+                            focusNode: entry == first ? _firstPoster : null,
+                          ),
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
             ],
             SliverPadding(
               padding: EdgeInsets.only(
-                bottom: AppScope.of(context).television ? 27 : 32,
+                bottom: AppScope.of(context).television
+                    ? 27
+                    : AppScope.formFactorOf(context) == FormFactor.phone &&
+                          _v3 &&
+                          widget.root
+                    ? 112
+                    : 32,
               ),
             ),
           ],
@@ -615,6 +702,159 @@ class _HistoryPageState extends State<HistoryPage> {
       );
     },
   );
+
+  /// 继续观看横幅：点按直达最近一条并自动续播。
+  Widget _continueBanner(BuildContext context, WatchEntry entry) => Material(
+    color: V3.glassCard,
+    shape: const StadiumBorder(side: BorderSide(color: V3.glassCardBorder)),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: () => openPage<void>(
+        context,
+        (_) =>
+            DetailPage(store: widget.store, drama: entry.drama, autoplay: true),
+      ),
+      splashColor: Colors.transparent,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            const Icon(Icons.play_arrow_rounded, size: 20, color: Colors.white),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${tr('继续观看')} · ${entry.drama.title}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+            Text(
+              tr('第 {0} 集', [entry.episode]),
+              style: const TextStyle(fontSize: 13, color: V3.textTertiary),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  /// 历史记录卡（手机 V3）：玻璃卡 + 缩略图 + 进度条 + 看到第N集；
+  /// 点按进详情，长按进编辑多选，编辑态点按切换选中。
+  Widget _recordCard(
+    BuildContext context,
+    WatchEntry entry,
+    Set<String>? selection, {
+    FocusNode? focusNode,
+  }) {
+    final drama = entry.drama;
+    final total = drama.episodes;
+    final progress = total > 0
+        ? entry.episode / total
+        : entry.duration > 0
+        ? entry.position / entry.duration
+        : 0.0;
+    final caption = total > 0 && entry.episode >= total && entry.finished
+        ? tr('已看完')
+        : total > 0
+        ? tr('看到第 {0} 集 / 共 {1} 集', [entry.episode, total])
+        : tr('看到第 {0} 集', [entry.episode]);
+    final selected = selection?.contains(drama.id);
+    return FocusRing(
+      radius: V3.radiusCard,
+      child: Material(
+        color: V3.glassCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(V3.radiusCard),
+          side: const BorderSide(color: V3.glassCardBorder),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          focusNode: focusNode,
+          onTap: selection == null
+              ? () => openPage<void>(
+                  context,
+                  (_) => DetailPage(store: widget.store, drama: drama),
+                )
+              : () => _toggle(drama.id),
+          onLongPress: selection == null
+              ? () => setState(() => _selection = {drama.id})
+              : null,
+          splashColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: 58,
+                  height: 80,
+                  child: DramaCover(drama: drama, radius: 12, details: false),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        drama.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.white,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        caption,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: V3.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: progress.clamp(0.0, 1.0),
+                          minHeight: 3,
+                          color: Colors.white,
+                          backgroundColor: Colors.white.withValues(alpha: 0.16),
+                          stopIndicatorColor: Colors.transparent,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (selected != null)
+                  Icon(
+                    selected
+                        ? Icons.check_circle_rounded
+                        : Icons.radio_button_unchecked_rounded,
+                    size: 24,
+                    color: selected ? Colors.white : V3.textTertiary,
+                  )
+                else
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    size: 22,
+                    color: V3.textTertiary,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _poster(
     BuildContext context,
@@ -649,5 +889,4 @@ class _HistoryPageState extends State<HistoryPage> {
           : null,
     );
   }
-
 }

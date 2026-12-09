@@ -6,11 +6,13 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
 import 'cover_image.dart';
+import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
 import 'motion/motion_widgets.dart';
 import 'translated_text.dart';
 
-const _coverRadius = 12.0;
+const _coverRadius = V3.radiusPoster;
 
 class _PosterButton extends StatefulWidget {
   const _PosterButton({
@@ -56,9 +58,8 @@ class _PosterButtonState extends State<_PosterButton> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(_coverRadius),
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: layer),
+                color: Theme.of(context).colorScheme.onSurface
+                    .withValues(alpha: layer),
               ),
             ),
           ),
@@ -168,13 +169,19 @@ class DramaTile extends StatelessWidget {
         fontSize: AppScope.of(context).television ? 15 : 14,
         fontWeight: watched ? FontWeight.w400 : FontWeight.w600,
         height: 1.3,
-        color: watched ? Theme.of(context).colorScheme.onSurfaceVariant : null,
+        color: watched
+            ? (glassDarkOf(context)
+                  ? V3.textTertiary
+                  : Theme.of(context).colorScheme.onSurfaceVariant)
+            : (glassDarkOf(context) ? V3.textPrimary : null),
       );
 
   static TextStyle subtitleStyle(BuildContext context) => TextStyle(
     fontSize: AppScope.of(context).television ? 13 : 12,
     height: 1.3,
-    color: Theme.of(context).colorScheme.onSurfaceVariant,
+    color: glassDarkOf(context)
+        ? V3.textTertiary
+        : Theme.of(context).colorScheme.onSurfaceVariant,
   );
 
   static double extentFor(BuildContext context, double width) {
@@ -301,7 +308,7 @@ class ProgressPoster extends StatelessWidget {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.55),
+                    color: V3.circleButton,
                     borderRadius: BorderRadius.circular(6),
                   ),
                   child: Text(
@@ -325,13 +332,13 @@ class ProgressPoster extends StatelessWidget {
                     vertical: 2,
                   ),
                   decoration: BoxDecoration(
-                    color: colors.primary,
-                    borderRadius: BorderRadius.circular(6),
+                    color: V3.pillWhite,
+                    borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
                     badge,
                     style: TextStyle(
-                      color: colors.onPrimary,
+                      color: V3.onPillWhite,
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
                       height: 1.3,
@@ -371,7 +378,7 @@ class ProgressPoster extends StatelessWidget {
                         vertical: 3,
                       ),
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: 0.68),
+                        color: V3.circleButton,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Column(
@@ -416,7 +423,7 @@ class ProgressPoster extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: progress.clamp(0.0, 1.0),
                     minHeight: television ? 4 : 3,
-                    color: colors.primaryFixedDim,
+                    color: V3.pillWhite,
                     backgroundColor: Colors.white.withValues(alpha: 0.3),
                     borderRadius: BorderRadius.zero,
                     stopIndicatorColor: Colors.transparent,
@@ -432,7 +439,7 @@ class ProgressPoster extends StatelessWidget {
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(_coverRadius),
-                      border: Border.all(color: colors.primary, width: 3),
+                      border: Border.all(color: V3.pillWhite, width: 3),
                     ),
                   ),
                 ),
@@ -447,9 +454,7 @@ class ProgressPoster extends StatelessWidget {
                   height: 26,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    color: selected
-                        ? colors.primary
-                        : Colors.black.withValues(alpha: 0.35),
+                    color: selected ? V3.pillWhite : V3.circleButton,
                     border: selected
                         ? null
                         : Border.all(color: Colors.white, width: 2),
@@ -460,7 +465,7 @@ class ProgressPoster extends StatelessWidget {
                             Icons.check_rounded,
                             key: const ValueKey(true),
                             size: 18,
-                            color: colors.onPrimary,
+                            color: V3.onPillWhite,
                           )
                         : const SizedBox.shrink(key: ValueKey(false)),
                   ),

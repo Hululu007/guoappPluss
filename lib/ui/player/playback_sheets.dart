@@ -12,6 +12,7 @@ import '../../playback_skip.dart';
 import '../app_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
+import '../v3/v3_tokens.dart';
 import 'cast_page.dart';
 import 'danmaku_settings.dart';
 
@@ -48,7 +49,10 @@ Future<void> showPlayerSheet(
     context: context,
     isScrollControlled: true,
     barrierColor: barrierColor,
-    backgroundColor: theme.colorScheme.surfaceContainerLow,
+    backgroundColor: V3.bgCard,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(V3.radiusSheet)),
+    ),
     constraints: fitContent
         ? BoxConstraints(maxHeight: height)
         : BoxConstraints.tightFor(height: height),
@@ -145,7 +149,7 @@ Future<void> showDanmakuSettingsDrawer(
         child: Theme(
           data: theme,
           child: Material(
-            color: theme.colorScheme.surfaceContainerLow.withValues(alpha: .94),
+            color: V3.bgCard.withValues(alpha: .94),
             elevation: 8,
             child: SizedBox(
               width: math.min(360.0, MediaQuery.sizeOf(context).width),
@@ -364,6 +368,7 @@ class PlaybackSettingsList extends StatelessWidget {
           if (session.danmakuSupported) ...[
             const SizedBox(height: 8),
             SwitchListTile(
+              activeThumbColor: V3.switchOn,
               contentPadding: EdgeInsets.zero,
               title: Text(tr('弹幕')),
               value: session.danmakuEnabled,
@@ -394,6 +399,7 @@ class PlaybackSettingsList extends StatelessWidget {
             if (!session.danmakuSupported) const SizedBox(height: 8),
             if (MediaControls.backgroundToggleSupported)
               SwitchListTile(
+                activeThumbColor: V3.switchOn,
                 contentPadding: EdgeInsets.zero,
                 title: Text(tr('后台播放')),
                 subtitle: Text(
@@ -408,6 +414,7 @@ class PlaybackSettingsList extends StatelessWidget {
               ),
             if (!AppScope.of(context).television)
               SwitchListTile(
+                activeThumbColor: V3.switchOn,
                 contentPadding: EdgeInsets.zero,
                 title: Text(tr('退出播放页后继续播放')),
                 subtitle: Text(
@@ -539,6 +546,14 @@ class _Choice extends StatelessWidget {
     selected: selected,
     showCheckmark: false,
     shape: const StadiumBorder(),
+    // 选中白胶囊黑字，未选玻璃胶囊（倍速/清晰度/比例/定时统一）。
+    selectedColor: V3.pillWhite,
+    backgroundColor: V3.glassCard,
+    side: BorderSide(color: selected ? Colors.transparent : V3.glassCardBorder),
+    labelStyle: TextStyle(
+      color: selected ? V3.onPillWhite : V3.textPrimary,
+      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+    ),
     onSelected: onSelected == null ? null : (_) => onSelected!(),
   );
 }

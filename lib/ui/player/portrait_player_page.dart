@@ -17,7 +17,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/follow_button.dart';
-import '../widgets/play_line_chips.dart';
+import 'cast_page.dart';
 import 'danmaku_overlay.dart';
 import 'episode_grid.dart';
 import 'fade_presence.dart';
@@ -685,58 +685,48 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 child: _header(),
               ),
               if (_v3)
+                _bottomCard(context, left: left, right: right, bottom: bottom)
+              else ...[
                 Positioned(
-                  left: left + 12,
-                  right: right + 12,
-                  bottom: bottom + 8,
-                  height: 108,
-                  child: IgnorePointer(
-                    child: V3Glass(
-                      radius: 24,
-                      color: Colors.black.withValues(alpha: 0.34),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ),
-              Positioned(
-                key: const ValueKey('progress'),
-                left: left + 16,
-                right: right + 16,
-                bottom: bottom + 60,
-                height: 32,
-                child: _progress(context),
-              ),
-              Positioned(
-                key: const ValueKey('episodes'),
-                left: left + 16,
-                right: right + (widget.onFullscreen == null ? 16 : 68),
-                bottom: bottom + 16,
-                height: 44,
-                child: _episodeStrip(),
-              ),
-              if (widget.onFullscreen case final onFullscreen?)
-                Positioned(
-                  key: const ValueKey('fullscreen'),
+                  key: const ValueKey('progress'),
+                  left: left + 16,
                   right: right + 16,
+                  bottom: bottom + 60,
+                  height: 32,
+                  child: _progress(context),
+                ),
+                Positioned(
+                  key: const ValueKey('episodes'),
+                  left: left + 16,
+                  right: right + (widget.onFullscreen == null ? 16 : 68),
                   bottom: bottom + 16,
-                  width: 44,
                   height: 44,
-                  child: IconButton(
-                    onPressed: () {
-                      setState(_wake);
-                      onFullscreen();
-                    },
-                    icon: const Icon(Icons.fullscreen_rounded),
-                    color: Colors.white,
-                    tooltip: tr('全屏'),
-                    style: IconButton.styleFrom(
-                      backgroundColor: Colors.white.withValues(alpha: .14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
+                  child: _episodeStrip(),
+                ),
+                if (widget.onFullscreen case final onFullscreen?)
+                  Positioned(
+                    key: const ValueKey('fullscreen'),
+                    right: right + 16,
+                    bottom: bottom + 16,
+                    width: 44,
+                    height: 44,
+                    child: IconButton(
+                      onPressed: () {
+                        setState(_wake);
+                        onFullscreen();
+                      },
+                      icon: const Icon(Icons.fullscreen_rounded),
+                      color: Colors.white,
+                      tooltip: tr('全屏'),
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.white.withValues(alpha: .14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
+                        ),
                       ),
                     ),
                   ),
-                ),
+              ],
             ],
           ),
         ),
@@ -749,15 +739,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       width: 72,
                       height: 72,
                       decoration: BoxDecoration(
-                        gradient: _v3 ? V3.accentGradient : null,
-                        color: _v3 ? null : Colors.black.withValues(alpha: .35),
+                        color: _v3
+                            ? V3.pillWhite
+                            : Colors.black.withValues(alpha: .35),
                         shape: BoxShape.circle,
                         boxShadow: _v3
-                            ? [
+                            ? const [
                                 BoxShadow(
-                                  color: V3.accentSolid.withValues(alpha: .5),
+                                  color: Color(0x40000000),
                                   blurRadius: 28,
-                                  offset: const Offset(0, 10),
+                                  offset: Offset(0, 10),
                                 ),
                               ]
                             : null,
@@ -765,7 +756,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       child: Icon(
                         Icons.play_arrow_rounded,
                         size: 44,
-                        color: Colors.white.withValues(alpha: .9),
+                        color: _v3
+                            ? V3.onPillWhite
+                            : Colors.white.withValues(alpha: .9),
                       ),
                     ),
                   )
@@ -803,7 +796,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Positioned(
           left: left,
           right: right,
-          bottom: bottom + 140,
+          bottom: bottom + (_v3 ? 248 : 140),
           child: FadePresence(
             scaleFrom: .9,
             child: _dragging
@@ -930,6 +923,228 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
+  /// 竖屏底部玻璃卡：进度 + 选集条 + 上一集/下一集大按钮 + 四方卡。
+  /// 每个控件都接真实能力：选集面板、切集、倍速/清晰度（设置面板内
+  /// 真实切换）、弹幕开关、投屏；无弹幕/投屏时方卡换成真实的小窗/设置。
+  Widget _bottomCard(
+    BuildContext context, {
+    required double left,
+    required double right,
+    required double bottom,
+  }) {
+    final session = _session;
+    return Positioned(
+      key: const ValueKey('bottom-card'),
+      left: left + 12,
+      right: right + 12,
+      bottom: bottom + 8,
+      child: V3Glass(
+        radius: V3.radiusCard,
+        color: V3.glass,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 8,
+            children: [
+              SizedBox(height: 28, child: _progress(context)),
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(child: SizedBox(height: 42, child: _episodeStrip())),
+                  if (widget.onFullscreen case final onFullscreen?)
+                    IconButton(
+                      onPressed: () {
+                        setState(_wake);
+                        onFullscreen();
+                      },
+                      icon: const Icon(Icons.fullscreen_rounded),
+                      color: Colors.white,
+                      tooltip: tr('全屏'),
+                      style: IconButton.styleFrom(
+                        backgroundColor: V3.circleButton,
+                        shape: const CircleBorder(),
+                        fixedSize: const Size.square(42),
+                      ),
+                    ),
+                ],
+              ),
+              Row(
+                spacing: 10,
+                children: [
+                  Expanded(
+                    child: _episodeButton(
+                      label: tr('上一集'),
+                      icon: Icons.skip_previous_rounded,
+                      white: false,
+                      onTap: session.hasPrevious
+                          ? () {
+                              setState(_wake);
+                              unawaited(session.previous());
+                            }
+                          : null,
+                    ),
+                  ),
+                  Expanded(
+                    child: _episodeButton(
+                      label: tr('下一集'),
+                      icon: Icons.skip_next_rounded,
+                      white: true,
+                      onTap: session.hasNext
+                          ? () {
+                              setState(_wake);
+                              unawaited(session.next());
+                            }
+                          : null,
+                    ),
+                  ),
+                ],
+              ),
+              Row(
+                spacing: 8,
+                children: [
+                  _squareCard(
+                    icon: Icons.speed_rounded,
+                    label: tr('倍速'),
+                    value: '${session.speed}x',
+                    onTap: () => unawaited(_openSettings()),
+                  ),
+                  _squareCard(
+                    icon: Icons.high_quality_rounded,
+                    label: tr('清晰度'),
+                    value: session.qualityLabel,
+                    onTap: () => unawaited(_openSettings()),
+                  ),
+                  if (session.danmakuSupported)
+                    _squareCard(
+                      icon: session.danmakuEnabled
+                          ? Icons.subtitles_rounded
+                          : Icons.subtitles_off_rounded,
+                      label: tr('弹幕'),
+                      value: session.danmakuEnabled ? tr('开') : tr('关'),
+                      active: session.danmakuEnabled,
+                      onTap: () => unawaited(
+                        session.toggleDanmaku().catchError((Object _) {
+                          _saveFailed();
+                        }),
+                      ),
+                    )
+                  else
+                    _squareCard(
+                      icon: Icons.settings_rounded,
+                      label: tr('设置'),
+                      value: tr('播放设置'),
+                      onTap: () => unawaited(_openSettings()),
+                    ),
+                  if (castSupported)
+                    _squareCard(
+                      icon: Icons.cast_rounded,
+                      label: tr('投屏'),
+                      value: tr('推送设备'),
+                      onTap: () => unawaited(startCast(context, session)),
+                    )
+                  else if (widget.onMiniWindow case final onMiniWindow?)
+                    _squareCard(
+                      icon: Icons.picture_in_picture_alt_rounded,
+                      label: tr('小窗'),
+                      value: tr('小窗播放'),
+                      onTap: onMiniWindow,
+                    )
+                  else
+                    _squareCard(
+                      icon: Icons.settings_rounded,
+                      label: tr('设置'),
+                      value: tr('播放设置'),
+                      onTap: () => unawaited(_openSettings()),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _episodeButton({
+    required String label,
+    required IconData icon,
+    required bool white,
+    required VoidCallback? onTap,
+  }) => Opacity(
+    opacity: onTap == null ? .45 : 1,
+    child: Material(
+      color: white ? V3.pillWhite : V3.glassCard,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: white ? Colors.transparent : V3.glassCardBorder,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 46,
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 6,
+            children: [
+              Icon(
+                icon,
+                size: 22,
+                color: white ? V3.onPillWhite : Colors.white,
+              ),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: white ? V3.onPillWhite : Colors.white,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _squareCard({
+    required IconData icon,
+    required String label,
+    required String value,
+    required VoidCallback onTap,
+    bool active = false,
+  }) => Expanded(
+    child: Material(
+      color: V3.glassCard,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(V3.radiusPoster),
+        side: const BorderSide(color: V3.glassCardBorder),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 56,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 2,
+            children: [
+              Icon(icon, size: 20, color: active ? V3.switchOn : Colors.white),
+              Text(
+                '$label · $value',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: V3.textSecondary),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
   Widget _header() {
     final session = _session;
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
@@ -941,7 +1156,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           icon: const Icon(Icons.arrow_back_rounded),
           color: Colors.white,
           tooltip: tr('返回'),
-          style: IconButton.styleFrom(fixedSize: const Size.square(48)),
+          style: IconButton.styleFrom(
+            fixedSize: const Size.square(48),
+            backgroundColor: _v3 ? V3.circleButton : null,
+            shape: _v3 ? const CircleBorder() : null,
+          ),
         ),
         if (PlayerHomeButton.available(context)) const PlayerHomeButton(),
         Expanded(
@@ -977,7 +1196,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           store: widget.store,
           drama: session.detail.drama,
           color: Colors.white,
-          activeColor: Theme.of(context).colorScheme.primaryFixedDim,
+          activeColor: _v3
+              ? V3.switchOn
+              : Theme.of(context).colorScheme.primaryFixedDim,
         ),
         if (!desktopPlatform) PlayerLockButton(locked: false, onPressed: _lock),
       ],
@@ -1033,12 +1254,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       data: SliderTheme.of(context).copyWith(
         trackHeight: dragging ? 6 : 3,
         padding: EdgeInsets.zero,
-        activeTrackColor: _v3 ? V3.accentSolid : colors.primary,
-        thumbColor: _v3 ? V3.accentSolid : colors.primary,
+        activeTrackColor: _v3 ? V3.pillWhite : colors.primary,
+        thumbColor: _v3 ? V3.pillWhite : colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
         thumbShape: RoundSliderThumbShape(
-          enabledThumbRadius: dragging ? 10 : 6,
+          enabledThumbRadius: dragging ? 10 : (_v3 ? 7 : 6),
         ),
         overlayShape: SliderComponentShape.noOverlay,
         trackShape: const RoundedRectSliderTrackShape(),
@@ -1091,8 +1312,14 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final count = _session.detail.episodes.length;
     final status = _status(drama);
     return Material(
-      color: Colors.white.withValues(alpha: _v3 ? .10 : .14),
-      borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
+      color: _v3 ? V3.glassCard : Colors.white.withValues(alpha: .14),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
+        side: _v3
+            ? const BorderSide(color: V3.glassCardBorder)
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openEpisodes,
@@ -1262,6 +1489,10 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                       child: Text(all ? tr('取消全选') : tr('全选')),
                     ),
                     FilledButton(
+                      style: FilledButton.styleFrom(
+                        backgroundColor: V3.pillWhite,
+                        foregroundColor: V3.onPillWhite,
+                      ),
                       onPressed: _selected.isEmpty
                           ? null
                           : () {
@@ -1299,7 +1530,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                           if (_session.detail.playLines.length > 1)
                             Padding(
                               padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                              child: PlayLineChips(
+                              child: _LineChips(
                                 lines: _session.detail.playLines,
                                 currentId: _session.detail.lineId,
                                 onSelected: _session.switchLine,
@@ -1338,8 +1569,11 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: Material(
-        color: colors.surfaceContainerHighest.withValues(alpha: .55),
-        borderRadius: BorderRadius.circular(12),
+        color: V3.glassCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(V3.radiusPoster),
+          side: const BorderSide(color: V3.glassCardBorder),
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () {
@@ -1353,7 +1587,11 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
               child: Row(
                 spacing: 8,
                 children: [
-                  Icon(Icons.layers_rounded, size: 18, color: colors.primary),
+                  const Icon(
+                    Icons.layers_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
                   Text(
                     current?.label ?? tr('系列多季'),
                     style: const TextStyle(
@@ -1391,7 +1629,6 @@ class SeasonSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final seasons = session.detail.seasons;
     final playing = session.detail.drama.id;
     return Column(
@@ -1425,10 +1662,13 @@ class SeasonSheet extends StatelessWidget {
                 final season = seasons[index];
                 final current = season.drama.id == playing;
                 return Material(
-                  color: current
-                      ? colors.primaryContainer
-                      : colors.surfaceContainerHighest.withValues(alpha: .55),
-                  borderRadius: BorderRadius.circular(14),
+                  color: current ? V3.pillWhite : V3.glassCard,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: current
+                        ? BorderSide.none
+                        : const BorderSide(color: V3.glassCardBorder),
+                  ),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: current
@@ -1445,9 +1685,7 @@ class SeasonSheet extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w700,
-                          color: current
-                              ? colors.onPrimaryContainer
-                              : colors.onSurface,
+                          color: current ? V3.onPillWhite : V3.textPrimary,
                         ),
                       ),
                     ),
@@ -1460,4 +1698,75 @@ class SeasonSheet extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 多线路 chips（选集面板内）：选中白底黑字，未选玻璃胶囊，
+/// 点选真实切换播放线路。
+class _LineChips extends StatelessWidget {
+  const _LineChips({
+    required this.lines,
+    required this.currentId,
+    required this.onSelected,
+  });
+  final List<PlayLine> lines;
+  final String currentId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Text(
+        tr('线路'),
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: V3.textSecondary,
+        ),
+      ),
+      const SizedBox(width: V3.chipGap),
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: V3.chipGap,
+            children: [
+              for (final line in lines)
+                Material(
+                  color: line.id == currentId ? V3.pillWhite : V3.glassCard,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: line.id == currentId
+                          ? Colors.transparent
+                          : V3.glassCardBorder,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onSelected(line.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: V3.chipPaddingH,
+                        vertical: V3.chipPaddingV,
+                      ),
+                      child: Text(
+                        line.name,
+                        style: TextStyle(
+                          fontSize: V3.fontChip,
+                          fontWeight: line.id == currentId
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: line.id == currentId
+                              ? V3.onPillWhite
+                              : V3.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
 }

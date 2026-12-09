@@ -4,15 +4,17 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
 import 'motion/motion_widgets.dart';
 
 Future<void> _toggle(BuildContext context, LocalStore store, Drama drama) =>
     store.toggleFavorite(drama).catchError((Object failure) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$failure')));
       }
     });
 
@@ -75,6 +77,8 @@ class FollowPill extends StatelessWidget {
     builder: (context, _) {
       final followed = store.isFavorite(drama.id);
       final corner = radius ?? height / 2;
+      final skin = appSkinOf(context);
+      final dark = glassDarkOf(context);
       return FocusRing(
         radius: corner,
         child: FilledButton.tonalIcon(
@@ -85,6 +89,16 @@ class FollowPill extends StatelessWidget {
             onToggled?.call();
           },
           style: FilledButton.styleFrom(
+            // 已追剧 = 白胶囊黑字；未追 = 玻璃胶囊。点击真实切换追剧状态。
+            backgroundColor: followed
+                ? (dark ? V3.pillWhite : skin.primaryText)
+                : (dark ? V3.glassCard : skin.chipFill),
+            foregroundColor: followed
+                ? (dark ? V3.onPillWhite : skin.background)
+                : (dark ? V3.textPrimary : skin.primaryText),
+            side: followed
+                ? BorderSide.none
+                : BorderSide(color: dark ? V3.glassCardBorder : skin.border),
             minimumSize: Size(0, height),
             padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
             shape: RoundedRectangleBorder(

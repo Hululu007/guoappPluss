@@ -10,6 +10,7 @@ import '../../local_store.dart';
 import '../player/player_input.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
+import '../v3/v3_tokens.dart';
 import 'boss_key_tile.dart';
 import 'settings_rows.dart';
 
@@ -274,8 +275,15 @@ class _InputDialogState extends State<_InputDialog> {
                         width: double.infinity,
                         padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
-                          border: Border.all(color: colors.outline),
-                          borderRadius: BorderRadius.circular(12),
+                          color: glassDarkOf(context)
+                              ? V3.glassCard
+                              : colors.surfaceContainerHigh,
+                          border: Border.all(
+                            color: glassDarkOf(context)
+                                ? V3.glassCardBorder
+                                : colors.outline,
+                          ),
+                          borderRadius: BorderRadius.circular(16),
                         ),
                         child: Text(
                           _detected == null
@@ -332,19 +340,25 @@ class _SlotCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
+    final dark = glassDarkOf(context);
     return Material(
-      color: selected ? colors.secondaryContainer : colors.surfaceContainerHigh,
-      borderRadius: BorderRadius.circular(12),
+      // 选中键位槽 = 白底黑字；未选 = 玻璃。点击真实切换录入槽位。
+      color: selected
+          ? (dark ? V3.pillWhite : colors.onSurface)
+          : (dark ? V3.glassCard : colors.surfaceContainerHigh),
+      borderRadius: BorderRadius.circular(16),
       child: InkWell(
         onTap: onSelect,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         child: Container(
           padding: const EdgeInsets.fromLTRB(12, 10, 6, 10),
           decoration: BoxDecoration(
             border: Border.all(
-              color: selected ? colors.primary : colors.outlineVariant,
+              color: selected
+                  ? Colors.transparent
+                  : (dark ? V3.glassCardBorder : colors.outlineVariant),
             ),
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(16),
           ),
           child: Row(
             children: [
@@ -356,14 +370,22 @@ class _SlotCard extends StatelessWidget {
                     Text(
                       title,
                       style: theme.textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
+                        color: selected
+                            ? (dark ? V3.onPillWhite : colors.surface)
+                                  .withValues(alpha: 0.65)
+                            : colors.onSurfaceVariant,
                       ),
                     ),
                     Text(
                       label,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: selected
+                            ? (dark ? V3.onPillWhite : colors.surface)
+                            : null,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
                   ],
                 ),

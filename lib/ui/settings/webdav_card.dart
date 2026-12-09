@@ -8,6 +8,7 @@ import '../../webdav_sync_data.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
 import 'lan_webdav_dialog.dart';
 import 'settings_rows.dart';
@@ -202,22 +203,20 @@ class WebDavCard extends StatelessWidget {
             ),
             SettingsTile(
               title: tr('局域网扫码配置'),
-              subtitle: admin
-                  ? tr('同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端')
-                  : adminOnly,
+              subtitle: admin ? tr('同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端') : adminOnly,
               enabled: admin && !busy,
               onTap: () => _openLanConfig(context, controller),
             ),
             if (configured) ...[
               SwitchTile(
                 title: tr('自动同步'),
-                subtitle: admin
-                    ? tr('启动、切回前台以及追剧和播放进度变化时自动双向合并')
-                    : adminOnly,
+                subtitle: admin ? tr('启动、切回前台以及追剧和播放进度变化时自动双向合并') : adminOnly,
                 value: controller.config.autoSync,
                 onChanged: admin
-                    ? (value) =>
-                          saveSetting(context, () => controller.setAutoSync(value))
+                    ? (value) => saveSetting(
+                        context,
+                        () => controller.setAutoSync(value),
+                      )
                     : null,
               ),
               SettingsTile(
@@ -240,18 +239,11 @@ class WebDavCard extends StatelessWidget {
                   final choice = await showOptionDialog<String>(
                     context,
                     title: tr('选择覆盖方向'),
-                    options: {
-                      'push': tr('用本机覆盖云端'),
-                      'pull': tr('用云端覆盖本机'),
-                    },
+                    options: {'push': tr('用本机覆盖云端'), 'pull': tr('用云端覆盖本机')},
                     selected: null,
                   );
                   if (choice == null || !context.mounted) return;
-                  await _overwrite(
-                    context,
-                    controller,
-                    push: choice == 'push',
-                  );
+                  await _overwrite(context, controller, push: choice == 'push');
                 },
               ),
             ],
@@ -416,7 +408,7 @@ class _WebDavConfigDialogState extends State<_WebDavConfigDialog> {
                 Text(
                   message,
                   style: TextStyle(
-                    color: _statusError ? colors.error : colors.primary,
+                    color: _statusError ? colors.error : V3.switchOn,
                     fontSize: 13,
                   ),
                 ),

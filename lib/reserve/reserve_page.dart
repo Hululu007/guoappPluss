@@ -1,0 +1,451 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app_language.dart';
+import '../local_store.dart';
+import '../models.dart';
+import '../ui/app_scope.dart';
+import '../ui/detail/detail_page.dart';
+import '../ui/shell/app_shell.dart';
+import '../ui/widgets/cover_image.dart';
+import '../ui/widgets/focus_ring.dart';
+import '../ui/widgets/group_card.dart';
+import '../ui/widgets/page_header.dart';
+import 'reservation_book.dart';
+
+/// 预约页：下一季/更新预约。预约同时加入追剧，更新检查发现
+/// 新集或新季后发本地通知（与追剧更新同一开关）。
+class ReservePage extends StatefulWidget {
+  const ReservePage({super.key, required this.store});
+
+  final LocalStore store;
+
+  @override
+  State<ReservePage> createState() => _ReservePageState();
+}
+
+class _ReservePageState extends State<ReservePage> {
+  ReservationBook get _book => ReservationBook(
+    widget.store.preferences,
+    profileId: widget.store.profile.id,
+  );
+
+  Future<void> _reserve(Drama drama) async {
+    final store = widget.store;
+    await _book.reserve(drama);
+    // 加入追剧，更新检查才会盯着它；已追剧则不动。
+    if (!store.isFavorite(drama.id)) {
+      await store.toggleFavorite(drama).catchError((Object _) {});
+    }
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr('已预约「{0}」，更新后会提醒你', [drama.title]))),
+    );
+  }
+
+  Future<void> _cancel(WatchReservation item) async {
+    await _book.cancel(item.id);
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr('已取消预约「{0}」（追剧保留）', [item.drama.title]))),
+    );
+  }
+
+  Future<void> _edit(WatchReservation item) async {
+    var note = item.note;
+    var expected = item.expectedDate;
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text(
+            item.drama.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Wrap(
+                spacing: 8,
+                children: [
+                  for (final choice in ['等下一季', '完结再看', '更新提醒'])
+                    ChoiceChip(
+                      label: Text(tr(choice)),
+                      selected: note == choice,
+                      onSelected: (selected) =>
+                          setDialogState(() => note = selected ? choice : ''),
+                    ),
+                ],
+              ),
+              OutlinedButton.icon(
+                icon: const Icon(Icons.event_outlined),
+                label: Text(
+                  expected == null
+                      ? tr('设置预计上线日期')
+                      : tr('预计 {0}月{1}日上线', [expected!.month, expected!.day]),
+                ),
+                onPressed: () async {
+                  final now = DateTime.now();
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: expected ?? now.add(const Duration(days: 30)),
+                    firstDate: now,
+                    lastDate: now.add(const Duration(days: 365 * 3)),
+                  );
+                  if (picked != null) {
+                    setDialogState(() => expected = picked);
+                  }
+                },
+              ),
+              if (expected != null)
+                TextButton(
+                  onPressed: () => setDialogState(() => expected = null),
+                  child: Text(tr('清除预计日期')),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('保存')),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved != true) return;
+    // reserve 保留已有备注/日期语义不适合清空，这里直接重写条目。
+    final book = _book;
+    final items = [
+      for (final entry in book.all)
+        if (entry.id == item.id)
+          entry.copyWith(
+            note: note,
+            expectedDate: expected,
+            clearExpectedDate: expected == null,
+            updatedAt: DateTime.now(),
+          )
+        else
+          entry,
+    ];
+    await book.replaceAll(items);
+    if (mounted) setState(() {});
+  }
+
+  String _statusOf(WatchReservation item) {
+    final state = widget.store.following(item.id);
+    if (state != null && state.hasUpdates) {
+      return state.updateBadge ?? tr('已更新');
+    }
+    final expected = item.expectedDate;
+    if (expected != null) {
+      final now = DateTime.now();
+      final days = DateTime(
+        expected.year,
+        expected.month,
+        expected.day,
+      ).difference(DateTime(now.year, now.month, now.day)).inDays;
+      if (days > 0) return tr('预计 {0} 天后上线', [days]);
+      if (days == 0) return tr('预计今天上线');
+      return tr('预计日期已过，等待更新');
+    }
+    if (item.drama.releaseStatus == 'finished' ||
+        item.drama.releaseStatus == 'completed') {
+      return tr('已完结 · 等下一季');
+    }
+    return tr('等待更新');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    return Scaffold(
+      body: SafeArea(
+        bottom: false,
+        child: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final reserved = _book.active;
+            final reservedIds = {for (final item in reserved) item.id};
+            final candidates = <Drama>[];
+            final seen = <String>{};
+            for (final drama in [
+              ...store.favorites,
+              for (final entry in store.history) entry.drama,
+            ]) {
+              if (reservedIds.contains(drama.id) || !seen.add(drama.id)) {
+                continue;
+              }
+              candidates.add(drama);
+              if (candidates.length >= 30) break;
+            }
+            return ListView(
+              padding: const EdgeInsets.only(bottom: 32),
+              children: [
+                PageHeader(title: tr('预约')),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: 16,
+                    children: [
+                      Text(
+                        tr(
+                          '预约下一季或等更新：预约后自动加入追剧，有新集/新季上线时发通知提醒。提醒开关在设置里与追剧更新共用。',
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                      if (reserved.isEmpty)
+                        GroupCard(
+                          padding: const EdgeInsets.all(20),
+                          children: [
+                            Text(
+                              tr('还没有预约，从下面挑一部等下一季吧。'),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        )
+                      else
+                        GroupCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          children: [
+                            for (final item in reserved)
+                              _ReservedRow(
+                                store: store,
+                                item: item,
+                                status: _statusOf(item),
+                                onOpen: () => openPage<void>(
+                                  context,
+                                  (_) => DetailPage(
+                                    store: store,
+                                    drama: item.drama,
+                                  ),
+                                ),
+                                onEdit: () => unawaited(_edit(item)),
+                                onCancel: () => unawaited(_cancel(item)),
+                              ),
+                          ],
+                        ),
+                      if (candidates.isNotEmpty) ...[
+                        Text(
+                          tr('从追剧与观看记录预约'),
+                          style: const TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        GroupCard(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          children: [
+                            for (final drama in candidates)
+                              _CandidateRow(
+                                store: store,
+                                drama: drama,
+                                onReserve: () => unawaited(_reserve(drama)),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _ReservedRow extends StatelessWidget {
+  const _ReservedRow({
+    required this.store,
+    required this.item,
+    required this.status,
+    required this.onOpen,
+    required this.onEdit,
+    required this.onCancel,
+  });
+
+  final LocalStore store;
+  final WatchReservation item;
+  final String status;
+  final VoidCallback onOpen;
+  final VoidCallback onEdit;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final updated = store.following(item.id)?.hasUpdates ?? false;
+    return Row(
+      spacing: 4,
+      children: [
+        Expanded(
+          child: FocusRing(
+            radius: 12,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onOpen,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(
+                  spacing: 12,
+                  children: [
+                    _Cover(store: store, drama: item.drama),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        spacing: 2,
+                        children: [
+                          Text(
+                            item.drama.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            [
+                              if (item.note.isNotEmpty) tr(item.note),
+                              status,
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: updated
+                                  ? colors.primary
+                                  : colors.onSurfaceVariant,
+                              fontWeight: updated
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: tr('备注与预计日期'),
+          icon: const Icon(Icons.event_note_outlined),
+          onPressed: onEdit,
+        ),
+        IconButton(
+          tooltip: tr('取消预约'),
+          icon: const Icon(Icons.notifications_off_outlined),
+          onPressed: onCancel,
+        ),
+      ],
+    );
+  }
+}
+
+class _CandidateRow extends StatelessWidget {
+  const _CandidateRow({
+    required this.store,
+    required this.drama,
+    required this.onReserve,
+  });
+
+  final LocalStore store;
+  final Drama drama;
+  final VoidCallback onReserve;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        spacing: 12,
+        children: [
+          _Cover(store: store, drama: drama),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 2,
+              children: [
+                Text(
+                  drama.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  [
+                    SourceSite.byId(drama.source).name,
+                    drama.releaseLabel,
+                    if (drama.episodes > 0) tr('{0} 集', [drama.episodes]),
+                  ].join(' · '),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          FilledButton.tonalIcon(
+            onPressed: onReserve,
+            icon: const Icon(Icons.notifications_active_outlined, size: 18),
+            label: Text(tr('预约')),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Cover extends StatelessWidget {
+  const _Cover({required this.store, required this.drama});
+
+  final LocalStore store;
+  final Drama drama;
+
+  @override
+  Widget build(BuildContext context) => ClipRRect(
+    borderRadius: BorderRadius.circular(6),
+    child: SizedBox(
+      width: 36,
+      height: 48,
+      child: CoverImage(
+        drama: drama,
+        repository: AppScope.of(context).repository,
+        placeholder: ColoredBox(
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        ),
+      ),
+    ),
+  );
+}

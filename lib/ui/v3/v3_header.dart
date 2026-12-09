@@ -6,9 +6,9 @@ import '../../app_language.dart';
 import 'squircle.dart';
 import 'v3_tokens.dart';
 
-/// V3 共享头部：站源胶囊 + 搜索框，首页与发现页共用，保证两处一致。
-/// 当前站源名胶囊在左上角，点击切换站源；搜索框右侧小智麦克风；
-/// 不放 logo/口号/头像/大标题。调用方负责 SafeArea。
+/// V3 共享头部（短剧之家风格）：左侧站源胶囊（深色玻璃，点按切换站源），
+/// 右侧圆形玻璃图标组——附加动作 / 小智 / 搜索，首页与发现页共用。
+/// 首页把本行叠在全幅 Hero 顶部；发现页单独成行。调用方负责 SafeArea。
 class V3SourceHeader extends StatelessWidget {
   const V3SourceHeader({
     super.key,
@@ -18,6 +18,7 @@ class V3SourceHeader extends StatelessWidget {
     required this.onSwitchSource,
     this.onXiaozhi,
     this.actions = const [],
+    this.showSearch = true,
   });
   final double inset;
   final VoidCallback onSearch;
@@ -25,125 +26,125 @@ class V3SourceHeader extends StatelessWidget {
   final void Function(BuildContext anchor) onSwitchSource;
   final VoidCallback? onXiaozhi;
 
-  /// 站源胶囊右侧的附加按钮（发现页的封面模糊/刷新），首页不传。
+  /// 圆形图标组左侧的附加按钮：首页传设备互联/小智/换一换/榜单/画质，
+  /// 发现页传封面模糊/刷新。每个都必须接真实功能，不放摆设。
   final List<Widget> actions;
+
+  /// 首页搜索在底栏独立圆钮，顶部不再重复放搜索圆钮。
+  final bool showSearch;
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(inset, 14, inset, 0),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
+    child: Row(
       children: [
-        Row(
-          children: [
-            Builder(
-              builder: (anchor) => V3Pressable(
-                focusRadius: 999,
-                onTap: () => onSwitchSource(anchor),
-                child: V3Glass(
-                  radius: 999,
-                  blur: 0,
-                  color: Colors.white.withValues(alpha: 0.08),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 160),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.public_rounded,
-                            size: 17,
-                            color: V3.accentSolid,
-                          ),
-                          const SizedBox(width: 6),
-                          Flexible(
-                            child: Text(
-                              sourceName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                          Icon(
-                            Icons.expand_more_rounded,
-                            size: 18,
-                            color: Colors.white.withValues(alpha: 0.6),
-                          ),
-                        ],
+        Builder(
+          builder: (anchor) => V3Pressable(
+            focusRadius: 999,
+            onTap: () => onSwitchSource(anchor),
+            child: V3Glass(
+              radius: 999,
+              blur: 0,
+              color: V3.circleButton,
+              borderColor: V3.glassCardBorder,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 132),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.public_rounded,
+                        size: 17,
+                        color: Colors.white,
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          sourceName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.expand_more_rounded,
+                        size: 18,
+                        color: Colors.white.withValues(alpha: 0.6),
+                      ),
+                    ],
                   ),
                 ),
               ),
             ),
-            const Spacer(),
-            ...actions,
-          ],
-        ),
-        const SizedBox(height: 16),
-        V3Pressable(
-          onTap: onSearch,
-          child: V3Glass(
-            radius: V3.radiusPill,
-            blur: 0,
-            color: Colors.white.withValues(alpha: 0.06),
-            child: SizedBox(
-              height: 50,
-              child: Row(
-                children: [
-                  const SizedBox(width: 18),
-                  Icon(
-                    Icons.search_rounded,
-                    size: 21,
-                    color: Colors.white.withValues(alpha: 0.65),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      tr('搜索剧集、电影、人物或主题'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.white.withValues(alpha: 0.45),
-                      ),
-                    ),
-                  ),
-                  if (onXiaozhi != null)
-                    GestureDetector(
-                      onTap: onXiaozhi,
-                      behavior: HitTestBehavior.opaque,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        child: Icon(
-                          Icons.mic_rounded,
-                          size: 21,
-                          color: V3.accentSolid,
-                        ),
-                      ),
-                    )
-                  else
-                    const SizedBox(width: 18),
-                ],
-              ),
-            ),
           ),
         ),
+        const Spacer(),
+        ...actions,
+        if (onXiaozhi != null) ...[
+          const SizedBox(width: 8),
+          V3CircleButton(
+            icon: Icons.mic_rounded,
+            tooltip: tr('小智 · 找剧搭子'),
+            onTap: onXiaozhi!,
+          ),
+        ],
+        if (showSearch) ...[
+          const SizedBox(width: 8),
+          V3CircleButton(
+            icon: Icons.search_rounded,
+            tooltip: tr('搜索'),
+            onTap: onSearch,
+          ),
+        ],
       ],
     ),
   );
 }
 
+/// 顶部圆形玻璃图标钮：黑 40% 圆底 + 白细描边 + 白图标（短剧之家标志件）。
+class V3CircleButton extends StatelessWidget {
+  const V3CircleButton({
+    super.key,
+    required this.icon,
+    required this.onTap,
+    this.tooltip,
+    this.size = 38,
+  });
+  final IconData icon;
+  final VoidCallback onTap;
+  final String? tooltip;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final button = V3Pressable(
+      focusRadius: 999,
+      onTap: onTap,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: V3.circleButton,
+          shape: BoxShape.circle,
+          border: Border.all(color: V3.glassCardBorder),
+        ),
+        child: SizedBox(
+          width: size,
+          height: size,
+          child: Icon(icon, size: size * 0.52, color: Colors.white),
+        ),
+      ),
+    );
+    return tooltip == null ? button : Tooltip(message: tooltip!, child: button);
+  }
+}
+
 /// 按压缩放（规范 1.5：手机按压缩放 0.97，150ms）；
-/// 电视/键盘焦点：放大 1.05 + 紫色描边光晕，确认键触发。
+/// 电视/键盘焦点：放大 1.05 + 白色描边光晕，确认键触发。
 class V3Pressable extends StatefulWidget {
   const V3Pressable({
     super.key,
@@ -228,14 +229,14 @@ class _V3PressableState extends State<V3Pressable> {
             shape: SquircleBorder(
               radius: widget.focusRadius,
               side: _focused
-                  ? BorderSide(color: V3.accentSolid, width: V3.focusStroke)
+                  ? const BorderSide(color: Colors.white, width: V3.focusStroke)
                   : BorderSide.none,
             ),
             shadows: _focused
                 ? [
                     BoxShadow(
-                      color: V3.accentSolid.withValues(
-                        alpha: V3.focusGlowAlpha,
+                      color: Colors.white.withValues(
+                        alpha: V3.focusGlowAlpha * 0.55,
                       ),
                       blurRadius: 22,
                       offset: const Offset(0, 8),

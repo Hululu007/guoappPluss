@@ -27,6 +27,7 @@ import '../update_prompt.dart';
 import '../users/users_view.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
 import 'appearance_settings.dart';
 import 'backup_actions.dart';
@@ -41,23 +42,26 @@ import 'sync_code_dialog.dart';
 import 'webdav_card.dart';
 
 enum SettingsGroup {
-  appearance('外观', Icons.palette_outlined),
-  playback('播放', Icons.play_arrow_rounded),
-  bindings('控制', Icons.keyboard_outlined),
-  danmaku('弹幕', Icons.subtitles_outlined),
-  slacking('摸鱼', Icons.set_meal_outlined),
-  download('下载', Icons.download_rounded),
-  storage('存储', Icons.folder_outlined),
-  backup('备份', Icons.cloud_sync_outlined),
-  proxy('代理', Icons.language_rounded),
-  users('用户', Icons.manage_accounts_outlined),
-  about('关于', Icons.info_outline_rounded),
-  diagnostics('诊断', Icons.receipt_long_outlined);
+  appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
+  playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
+  bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
+  danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
+  slacking('摸鱼', Icons.set_meal_rounded, Color(0xFF30D158)),
+  download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
+  storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
+  backup('备份', Icons.cloud_sync_rounded, Color(0xFFBF5AF2)),
+  proxy('代理', Icons.language_rounded, Color(0xFF64D2FF)),
+  users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
+  about('关于', Icons.info_rounded, Color(0xFF8E8E93)),
+  diagnostics('诊断', Icons.receipt_long_rounded, Color(0xFFAC8E68));
 
-  const SettingsGroup(this._label, this.icon);
+  const SettingsGroup(this._label, this.icon, this.color);
   final String _label;
   String get label => tr(_label);
   final IconData icon;
+
+  /// 分组彩色圆图标色（手机列表与分栏左栏共用）。
+  final Color color;
 
   bool visibleFor({required bool television}) => switch (this) {
     bindings => desktopPlatform && !television,
@@ -1094,8 +1098,11 @@ class _Note extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 16),
     child: Text(
       text,
-      style: Theme.of(context).textTheme.bodyMedium
-          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+        color: glassDarkOf(context)
+            ? V3.textTertiary
+            : Theme.of(context).colorScheme.onSurfaceVariant,
+      ),
     ),
   );
 }

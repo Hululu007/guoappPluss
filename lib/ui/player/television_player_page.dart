@@ -11,7 +11,7 @@ import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
-import '../v3/v3_chips.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'danmaku_overlay.dart';
 import 'fade_presence.dart';
@@ -22,10 +22,6 @@ import 'player_surface.dart';
 import 'player_video.dart';
 
 enum _Menu { speed, quality, fit }
-
-const _gradient = LinearGradient(
-  colors: [Color(0xFF9B5CFF), Color(0xFF4F7CFF)],
-);
 
 final _arrows = {
   LogicalKeyboardKey.arrowUp,
@@ -750,7 +746,6 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Widget _controls(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final playing = _session.player.state.playing;
     final menu = _menu;
     final preferences = _session.preferences;
@@ -795,78 +790,81 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             ],
           ),
         ),
-        _progress(bottom: 103, focusable: true),
+        _progress(bottom: 109, focusable: true),
         Positioned(
           left: televisionInset,
           right: televisionInset,
           bottom: 27,
-          height: 60,
+          height: 66,
           child: Row(
-            spacing: 12,
             children: [
-              _round(
-                _previous,
-                Icons.skip_previous_rounded,
-                tr('上一集'),
-                () => _episode(-1),
-              ),
-              _round(
-                _play,
-                playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                playing ? tr('暂停') : tr('播放'),
-                _session.togglePlayback,
-                strong: true,
-              ),
-              _round(
-                _next,
-                Icons.skip_next_rounded,
-                tr('下一集'),
-                () => _episode(1),
-              ),
+              _capsule([
+                _round(
+                  _previous,
+                  Icons.skip_previous_rounded,
+                  tr('上一集'),
+                  () => _episode(-1),
+                ),
+                _round(
+                  _play,
+                  playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                  playing ? tr('暂停') : tr('播放'),
+                  _session.togglePlayback,
+                  strong: true,
+                ),
+                _round(
+                  _next,
+                  Icons.skip_next_rounded,
+                  tr('下一集'),
+                  () => _episode(1),
+                ),
+              ]),
               const Spacer(),
-              if (_session.danmakuSupported)
-                _pill(
-                  _danmaku,
-                  _session.danmakuEnabled ? tr('弹幕 开') : tr('弹幕 关'),
-                  _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
-                  () => unawaited(_change(_session.toggleDanmaku)),
-                  color: _session.danmakuEnabled ? colors.primary : null,
-                ),
-              CompositedTransformTarget(
-                link: _links[_Menu.speed]!,
-                child: _pill(
-                  _speed,
-                  '${_session.speed}x',
-                  tr('倍速'),
-                  () => _openMenu(_Menu.speed),
-                ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Menu.quality]!,
-                child: _pill(
-                  _quality,
-                  _session.qualityLabel,
-                  tr('清晰度'),
-                  () => _openMenu(_Menu.quality),
-                ),
-              ),
-              if (!_session.audio)
+              _capsule([
+                if (_session.danmakuSupported)
+                  _pill(
+                    _danmaku,
+                    _session.danmakuEnabled ? tr('弹幕 开') : tr('弹幕 关'),
+                    _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
+                    () => unawaited(_change(_session.toggleDanmaku)),
+                    color: _session.danmakuEnabled ? V3.switchOn : null,
+                  ),
                 CompositedTransformTarget(
-                  link: _links[_Menu.fit]!,
+                  link: _links[_Menu.speed]!,
                   child: _pill(
-                    _fit,
-                    tr('比例 {0}', [_session.videoFit.label]),
-                    tr('画面比例'),
-                    () => _openMenu(_Menu.fit),
+                    _speed,
+                    '${_session.speed}x',
+                    tr('倍速'),
+                    () => _openMenu(_Menu.speed),
                   ),
                 ),
-              _pill(
-                _episodesButton,
-                tr('选集'),
-                tr('选集'),
-                _openPanel,
-                icon: Icons.format_list_bulleted_rounded,
-              ),
+                CompositedTransformTarget(
+                  link: _links[_Menu.quality]!,
+                  child: _pill(
+                    _quality,
+                    _session.qualityLabel,
+                    tr('清晰度'),
+                    () => _openMenu(_Menu.quality),
+                  ),
+                ),
+                if (!_session.audio)
+                  CompositedTransformTarget(
+                    link: _links[_Menu.fit]!,
+                    child: _pill(
+                      _fit,
+                      tr('比例 {0}', [_session.videoFit.label]),
+                      tr('画面比例'),
+                      () => _openMenu(_Menu.fit),
+                    ),
+                  ),
+                _pill(
+                  _episodesButton,
+                  tr('选集'),
+                  tr('选集'),
+                  _openPanel,
+                  icon: Icons.format_list_bulleted_rounded,
+                ),
+              ]),
             ],
           ),
         ),
@@ -886,6 +884,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       ],
     );
   }
+
+  /// 双玻璃胶囊控制条（左播放控制、右弹幕/倍速/清晰度/比例/选集）。
+  Widget _capsule(List<Widget> children) => V3Glass(
+    radius: V3.radiusPill,
+    color: V3.glass,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 12,
+        children: children,
+      ),
+    ),
+  );
 
   static const _statusStyle = TextStyle(
     color: Colors.white,
@@ -953,7 +965,6 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       );
 
   Widget _progressRow({required bool focused, required bool focusable}) {
-    final colors = Theme.of(context).colorScheme;
     final state = _session.player.state;
     final duration = state.duration;
     final total = duration.inMilliseconds;
@@ -1003,7 +1014,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
               width: x,
               height: thickness,
               decoration: BoxDecoration(
-                color: colors.primary,
+                color: V3.pillWhite,
                 borderRadius: BorderRadius.circular(thickness / 2),
               ),
             ),
@@ -1019,7 +1030,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     boxShadow: focused
                         ? [
                             BoxShadow(
-                              color: colors.primary.withValues(alpha: .45),
+                              color: Colors.white.withValues(alpha: .45),
                               spreadRadius: 5,
                             ),
                           ]
@@ -1157,11 +1168,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Decoration _look(bool focused, bool enabled, ShapeBorder shape, double rest) {
-    final colors = Theme.of(context).colorScheme;
     return ShapeDecoration(
       shape: shape,
       color: focused
-          ? colors.primary
+          ? V3.pillWhite
           : Colors.white.withValues(alpha: enabled ? rest : .06),
       shadows: focused
           ? const [
@@ -1176,7 +1186,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Color _ink(bool focused, bool enabled, [Color? color]) {
-    if (focused) return Theme.of(context).colorScheme.onPrimary;
+    if (focused) return V3.onPillWhite;
     if (!enabled) return Colors.white.withValues(alpha: .3);
     return color ?? Colors.white;
   }
@@ -1253,7 +1263,6 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Widget _menuBody(_Menu menu) {
-    final colors = Theme.of(context).colorScheme;
     final values = _values(menu);
     final selected = _selected(menu);
     String label(Object value) => switch (menu) {
@@ -1264,8 +1273,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     return Container(
       padding: const EdgeInsets.all(8),
       decoration: BoxDecoration(
-        color: const Color(0xF018181A),
-        borderRadius: BorderRadius.circular(16),
+        color: V3.bgCard.withValues(alpha: .95),
+        borderRadius: BorderRadius.circular(V3.radiusCard),
+        border: Border.all(color: V3.glassCardBorder),
         boxShadow: const [
           BoxShadow(
             color: Color(0x80000000),
@@ -1287,9 +1297,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   final focused = _options[index].hasPrimaryFocus;
                   final current = value == selected;
                   final color = focused
-                      ? colors.onPrimary
+                      ? V3.onPillWhite
                       : current
-                      ? colors.primary
+                      ? V3.textPrimary
                       : Colors.white.withValues(alpha: .88);
                   return Semantics(
                     label: label(value),
@@ -1308,7 +1318,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         height: 44,
                         padding: const EdgeInsets.fromLTRB(12, 0, 18, 0),
                         decoration: BoxDecoration(
-                          color: focused ? colors.primary : null,
+                          color: focused ? V3.pillWhite : null,
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Row(
@@ -1368,9 +1378,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           child: Container(
             padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
             decoration: BoxDecoration(
-              color: const Color(0xE61A1A24),
-              borderRadius: BorderRadius.circular(20),
-              border: Border.all(color: Colors.white.withValues(alpha: .1)),
+              color: V3.bgCard.withValues(alpha: .92),
+              borderRadius: BorderRadius.circular(V3.radiusCard),
+              border: Border.all(color: V3.glassCardBorder),
               boxShadow: const [
                 BoxShadow(
                   color: Color(0x80000000),
@@ -1569,18 +1579,52 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     );
   }
 
-  /// 片源/清晰度胶囊：统一 V3Chip（选中渐变+对勾，焦点白描边放大）。
+  /// 片源/清晰度胶囊：选中白底黑字，未选玻璃胶囊，焦点放大+描边。
   Widget _panelChip(
     String text, {
     required bool selected,
     required bool focused,
     VoidCallback? onTap,
-  }) => V3Chip(
-    label: text,
-    selected: selected,
-    focused: focused,
-    television: true,
+  }) => GestureDetector(
     onTap: onTap,
+    child: AnimatedScale(
+      scale: focused ? V3.focusScale : 1,
+      duration: V3.short,
+      curve: V3.ease,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? V3.pillWhite : V3.glassCard,
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: focused
+                ? selected
+                      ? V3.onPillWhite
+                      : Colors.white
+                : selected
+                ? Colors.transparent
+                : V3.glassCardBorder,
+            width: focused ? V3.focusStroke : 1,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            if (selected)
+              const Icon(Icons.check_rounded, size: 16, color: V3.onPillWhite),
+            Text(
+              text,
+              style: TextStyle(
+                fontSize: V3.fontChipTv,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? V3.onPillWhite : V3.textPrimary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
   );
 
   Widget _episodeCell(
@@ -1607,17 +1651,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             height: height,
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: current ? null : Colors.white.withValues(alpha: .07),
-              gradient: current ? _gradient : null,
-              borderRadius: BorderRadius.circular(10),
+              color: current ? V3.pillWhite : V3.glassCard,
+              borderRadius: BorderRadius.circular(14),
               border: focused
                   ? Border.all(
-                      color: current
-                          ? Colors.white
-                          : Theme.of(context).colorScheme.primary,
+                      color: current ? V3.onPillWhite : Colors.white,
                       width: 2,
                     )
-                  : null,
+                  : current
+                  ? null
+                  : Border.all(color: V3.glassCardBorder),
               boxShadow: focused
                   ? const [
                       BoxShadow(
@@ -1636,7 +1679,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   const Icon(
                     Icons.play_arrow_rounded,
                     size: 18,
-                    color: Colors.white,
+                    color: V3.onPillWhite,
                   ),
                 Flexible(
                   child: Text(
@@ -1645,7 +1688,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: current
-                          ? Colors.white
+                          ? V3.onPillWhite
                           : watched
                           ? Colors.white.withValues(alpha: .45)
                           : Colors.white.withValues(alpha: .88),
@@ -1660,7 +1703,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   const Text(
                     'VIP',
                     style: TextStyle(
-                      color: Color(0xFFF5C451),
+                      color: V3.rating,
                       fontSize: 10,
                       fontWeight: FontWeight.w800,
                     ),

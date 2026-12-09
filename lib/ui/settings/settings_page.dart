@@ -14,6 +14,7 @@ import '../users/users_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
+import '../widgets/page_header.dart';
 import 'appearance_settings.dart';
 import 'settings_rows.dart';
 import 'settings_sections.dart';
@@ -25,7 +26,7 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
   (context) => settingsSplit(context)
       ? SettingsPage(store: store, initialGroup: SettingsGroup.users)
       : Scaffold(
-          appBar: AppBar(title: Text(SettingsGroup.users.label)),
+          appBar: GlassAppBar(title: SettingsGroup.users.label),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
             children: [
@@ -68,18 +69,21 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(SettingsGroup.proxy.label)),
-    body: ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        SettingsSection(
-          group: SettingsGroup.proxy,
-          store: widget.store,
-          editor: _editor!,
-          open: (title, body) => _openFullPage(context, title, body),
-        ),
-      ],
+  Widget build(BuildContext context) => Theme(
+    data: glassOverlayTheme(context),
+    child: Scaffold(
+      appBar: GlassAppBar(title: SettingsGroup.proxy.label),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        children: [
+          SettingsSection(
+            group: SettingsGroup.proxy,
+            store: widget.store,
+            editor: _editor!,
+            open: (title, body) => _openFullPage(context, title, body),
+          ),
+        ],
+      ),
     ),
   );
 }
@@ -87,9 +91,12 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
 void _openFullPage(BuildContext context, String title, WidgetBuilder body) =>
     openPage<void>(
       context,
-      (context) => Scaffold(
-        appBar: AppBar(title: Text(title)),
-        body: body(context),
+      (context) => Theme(
+        data: glassOverlayTheme(context),
+        child: Scaffold(
+          appBar: GlassAppBar(title: title),
+          body: body(context),
+        ),
       ),
     );
 
@@ -217,9 +224,8 @@ class _SettingsPageState extends State<SettingsPage> {
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
     if (resume && last != null && last.canRequestFocus) return last;
-    final first = FocusTraversalGroup.of(
-      context,
-    ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
+    final first = FocusTraversalGroup.of(context)
+        .findFirstFocus(_detailScope, ignoreCurrentFocus: true);
     return first == _detailScope ? null : first;
   }
 
@@ -261,26 +267,30 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _phone(BuildContext context) {
     final scope = AppScope.of(context);
     final television = scope.television;
-    return Scaffold(
-      appBar: AppBar(title: Text(tr('设置'))),
-      body: ListenableBuilder(
-        listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
-        builder: (context, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-          children: [
-            GroupCard(
-              children: [
-                for (final group in SettingsGroup.values)
-                  if (group.visibleFor(television: television))
-                    SettingsTile(
-                      icon: group.icon,
-                      title: group.label,
-                      subtitle: _summary(group),
-                      onTap: () => _openGroup(group),
-                    ),
-              ],
-            ),
-          ],
+    return Theme(
+      data: glassOverlayTheme(context),
+      child: Scaffold(
+        appBar: GlassAppBar(title: tr('设置')),
+        body: ListenableBuilder(
+          listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
+          builder: (context, _) => ListView(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            children: [
+              SettingsCard(
+                children: [
+                  for (final group in SettingsGroup.values)
+                    if (group.visibleFor(television: television))
+                      SettingsTile(
+                        icon: group.icon,
+                        iconColor: group.color,
+                        title: group.label,
+                        subtitle: _summary(group),
+                        onTap: () => _openGroup(group),
+                      ),
+                ],
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -288,11 +298,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _openGroup(SettingsGroup group) => openPage<void>(
     context,
-    (_) => Scaffold(
-      appBar: AppBar(title: Text(group.label)),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [_section(group)],
+    (context) => Theme(
+      data: glassOverlayTheme(context),
+      child: Scaffold(
+        appBar: GlassAppBar(title: group.label),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [_section(group)],
+        ),
       ),
     ),
   );
@@ -309,37 +322,40 @@ class _SettingsPageState extends State<SettingsPage> {
           revealFocus(_groupFocus[_group.index]);
         }
       },
-      child: Scaffold(
-        body: SafeArea(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              SizedBox(
-                width: 280,
-                child: Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onKeyEvent: (_, event) => _onGroupsKey(event),
-                  child: FocusScope(
-                    node: _groupsScope,
-                    child: _groupList(television),
+      child: Theme(
+        data: glassOverlayTheme(context),
+        child: Scaffold(
+          body: SafeArea(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  width: 280,
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) => _onGroupsKey(event),
+                    child: FocusScope(
+                      node: _groupsScope,
+                      child: _groupList(television),
+                    ),
                   ),
                 ),
-              ),
-              Expanded(
-                child: Focus(
-                  canRequestFocus: false,
-                  skipTraversal: true,
-                  onFocusChange: (focused) =>
-                      setState(() => _detailFocused = focused),
-                  onKeyEvent: (_, event) => _onDetailKey(event),
-                  child: FocusScope(
-                    node: _detailScope,
-                    child: _detail(television),
+                Expanded(
+                  child: Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onFocusChange: (focused) =>
+                        setState(() => _detailFocused = focused),
+                    onKeyEvent: (_, event) => _onDetailKey(event),
+                    child: FocusScope(
+                      node: _detailScope,
+                      child: _detail(television),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -368,10 +384,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: EdgeInsets.only(left: television ? 8 : 0),
                   child: Text(
                     tr('设置'),
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                    ),
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
                   ),
                 ),
               ],
@@ -380,9 +394,8 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         Expanded(
           child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(
-              context,
-            ).copyWith(scrollbars: false),
+            behavior: ScrollConfiguration.of(context)
+                .copyWith(scrollbars: false),
             child: ListView(
               padding: television
                   ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
@@ -403,6 +416,8 @@ class _SettingsPageState extends State<SettingsPage> {
           child: SettingsGroupItem(
             key: ValueKey('settings-${group.name}'),
             label: group.label,
+            icon: group.icon,
+            iconColor: group.color,
             selected: group == _group,
             focusNode: _groupFocus[group.index],
             autofocus: television && group == _group,
@@ -555,10 +570,8 @@ class _DetailHeader extends StatelessWidget {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: Theme.of(context).textTheme.titleLarge
+                    ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
               ),
             ),
           ),

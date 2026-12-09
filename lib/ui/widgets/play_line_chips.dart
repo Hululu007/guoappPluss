@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
-import '../v3/v3_chips.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'pill_button.dart';
 
-/// 播放线路（子片源）切换 chips：玻璃胶囊横滑，选中紫蓝渐变。
+/// 播放线路（子片源）切换 chips：玻璃胶囊横滑，选中白底黑字，点击切线路。
 /// 线路不足两条时不渲染。
 class PlayLineChips extends StatelessWidget {
   const PlayLineChips({
@@ -59,7 +59,7 @@ class PlayLineChips extends StatelessWidget {
     final selected = line.id == currentId;
     return FocusRing(
       radius: V3.radiusChip,
-      child: V3Chip(
+      child: GlassChip(
         label: line.name,
         selected: selected,
         onTap: () => onSelected(line.id),

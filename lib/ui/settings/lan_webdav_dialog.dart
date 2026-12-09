@@ -94,7 +94,7 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(20),
         ),
         child: _QrCodeView(data: currentUrl, size: television ? 200 : 180),
       );
@@ -108,7 +108,7 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
             currentUrl,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w600,
-              color: colors.primary,
+              color: colors.onSurface,
             ),
           ),
           Text(
@@ -125,7 +125,10 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: 24,
-                children: [qr, Expanded(child: guide)],
+                children: [
+                  qr,
+                  Expanded(child: guide),
+                ],
               ),
             )
           : SingleChildScrollView(
@@ -146,7 +149,9 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
             radius: 20,
             child: TextButton(
               onPressed: _nextAddress,
-              child: Text(tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length])),
+              child: Text(
+                tr('切换地址 ({0}/{1})', [_addressIndex + 1, urls.length]),
+              ),
             ),
           ),
         FocusRing(

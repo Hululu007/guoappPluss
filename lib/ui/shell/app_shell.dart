@@ -123,6 +123,12 @@ class AppShell extends StatefulWidget {
 }
 
 class AppShellState extends State<AppShell> with WidgetsBindingObserver {
+  static AppShellState? of(BuildContext context) =>
+      context.findAncestorStateOfType<AppShellState>();
+
+  /// 供首页板块标题/「全部」等入口切到追剧等 tab。
+  void selectTab(AppTab tab) => _select(tab);
+
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
@@ -485,8 +491,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         FormFactor.phone => ShellBars(
           notifier: _barsShown,
           child: Scaffold(
-            // V3 首页内容滑到悬浮玻璃底栏下，透出毛玻璃模糊。
-            extendBody: _v3Ui && _tab == AppTab.explore,
+            // V3 内容滑到悬浮深色胶囊底栏下（各 tab 底部已留白）。
+            extendBody: _v3Ui,
             body: NotificationListener<ScrollNotification>(
               onNotification: _scrolled,
               child: pages,
@@ -515,6 +521,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ],
                         selected: tabs.indexOf(_tab),
                         v3: _v3Ui,
+                        onSearch:
+                            widget.store.canBrowse &&
+                                widget.store.source.isNotEmpty
+                            ? () => openSearch(
+                                context,
+                                widget.store,
+                                SourceSite.byId(widget.store.source),
+                              )
+                            : null,
                         onTap: (index) => _tap(tabs[index]),
                       ),
                     ),
@@ -568,7 +583,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
 
-  /// TV 左侧图标导航栏（ArcaneTV 式窄栏，深色柔美配色）：
+  /// TV 左侧图标导航栏（短剧之家暖黑窄栏，选中白胶囊黑字）：
   /// 图标 + 小字竖排，搜索/站源沉底，给内容区让出宽度。
   /// 整栏就是原顶栏的 _header 焦点作用域——栏内上下移动即切 tab
   /// （见 _followFocus），按右进内容，内容里按返回先回左栏
@@ -585,7 +600,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         color: _v3Ui ? V3.bgPrimary : colors.surfaceContainer,
         border: Border(
           right: BorderSide(
-            color: colors.outlineVariant.withValues(alpha: 0.6),
+            color: _v3Ui
+                ? V3.glassCardBorder
+                : colors.outlineVariant.withValues(alpha: 0.6),
           ),
         ),
       ),
@@ -610,18 +627,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ? CrossAxisAlignment.center
                         : CrossAxisAlignment.start,
                     children: [
-                      ShaderMask(
-                        shaderCallback: (bounds) =>
-                            V3.accentGradient.createShader(bounds),
-                        child: Text(
-                          tr('糖果TV'),
-                          maxLines: 1,
-                          style: TextStyle(
-                            fontSize: _v3Ui ? 19 : 26,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: 0.5,
-                            color: Colors.white,
-                          ),
+                      Text(
+                        tr('糖果TV'),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: _v3Ui ? 19 : 26,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                          color: _v3Ui ? Colors.white : null,
                         ),
                       ),
                       if (!_v3Ui) ...[
@@ -782,7 +795,7 @@ class _SideBar extends StatefulWidget {
   final ValueChanged<AppTab> onSelect;
   final VoidCallback? onToggle;
 
-  /// V3 侧栏：深底 + 选中紫蓝渐变胶囊（合并方案 PC/平板）。
+  /// V3 侧栏：暖黑底 + 选中白色胶囊黑字（短剧之家风格）。
   final bool v3;
 
   @override
@@ -805,7 +818,7 @@ class _SideBarState extends State<_SideBar> {
     final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
     return Material(
       color: widget.v3
-          ? V3.bgSecondary
+          ? V3.bgPrimary
           : Theme.of(context).colorScheme.surfaceContainer,
       child: SafeArea(
         right: false,
@@ -888,7 +901,7 @@ class _SideItem extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final color = v3
-        ? (selected ? Colors.white : V3.textTertiary)
+        ? (selected ? V3.onPillWhite : V3.textTertiary)
         : selected
         ? colors.onSecondaryContainer
         : colors.onSurfaceVariant;
@@ -911,11 +924,10 @@ class _SideItem extends StatelessWidget {
       decoration: ShapeDecoration(
         shape: const StadiumBorder(),
         color: selected && v3
-            ? null
+            ? V3.pillWhite
             : selected
             ? colors.secondaryContainer
             : Colors.transparent,
-        gradient: selected && v3 ? V3.accentGradient : null,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -1007,7 +1019,7 @@ class _DownloadBadge extends StatelessWidget {
   );
 }
 
-/// TV 左栏导航项：图标 + 文字，选中紫蓝渐变胶囊；
+/// TV 左栏导航项：图标 + 文字，V3 选中白色胶囊黑字；
 /// 焦点态由 FocusRing 描边 + 放大表示（栏内移动即选中，见 _followFocus）。
 class _TelevisionTab extends StatelessWidget {
   const _TelevisionTab({
@@ -1026,13 +1038,17 @@ class _TelevisionTab extends StatelessWidget {
   final Widget Function(AppTab tab, Widget icon) badged;
   final VoidCallback onTap;
 
-  /// 窄图标栏：图标上、12 号小字下，选中渐变圆角块。
+  /// 窄图标栏：图标上、12 号小字下，选中白色圆角块黑字。
   final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final foreground = selected ? Colors.white : colors.onSurfaceVariant;
+    final foreground = selected
+        ? (compact ? V3.onPillWhite : Colors.white)
+        : compact
+        ? V3.textTertiary
+        : colors.onSurfaceVariant;
     return Semantics(
       selected: selected,
       child: FocusRing(
@@ -1046,8 +1062,9 @@ class _TelevisionTab extends StatelessWidget {
                     borderRadius: BorderRadius.circular(16),
                   )
                 : const StadiumBorder(),
-            color: selected ? null : Colors.transparent,
-            gradient: selected ? V3.accentGradient : null,
+            color: selected
+                ? (compact ? V3.pillWhite : V3.accentSolid)
+                : Colors.transparent,
           ),
           child: Material(
             type: MaterialType.transparency,
@@ -1141,7 +1158,9 @@ class _TelevisionNavAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final foreground = Theme.of(context).colorScheme.onSurfaceVariant;
+    final foreground = compact
+        ? V3.textTertiary
+        : Theme.of(context).colorScheme.onSurfaceVariant;
     return FocusRing(
       radius: compact ? 16 : 26,
       child: Material(
@@ -1216,10 +1235,14 @@ class FloatingTabBar extends StatelessWidget {
     required this.selected,
     required this.onTap,
     this.v3 = false,
+    this.onSearch,
   });
 
-  /// V3 样式：悬浮毛玻璃胶囊，图标 + 文字竖排，选中紫色（规范 2.5）。
+  /// V3 样式：悬浮深色胶囊栏 + 独立搜索圆钮（短剧之家风格）。
   final bool v3;
+
+  /// V3 搜索圆钮动作（打开搜索页）；为空不显示圆钮。
+  final VoidCallback? onSearch;
   final List<String> names;
   final List<String> labels;
   final List<Widget> icons;
@@ -1297,19 +1320,54 @@ class FloatingTabBar extends StatelessWidget {
   }
 
   Widget _v3Bar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
-    child: V3Glass(
-      radius: 34,
-      color: V3.glass,
-      child: SizedBox(
-        height: 68,
-        child: Row(
-          children: [
-            for (var index = 0; index < labels.length; index++)
-              Expanded(child: _v3Item(index)),
-          ],
+    padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+    child: Row(
+      children: [
+        Expanded(
+          child: V3Glass(
+            radius: 999,
+            color: const Color(0xE61E1713),
+            borderColor: V3.glassCardBorder,
+            child: SizedBox(
+              height: 64,
+              child: Row(
+                children: [
+                  for (var index = 0; index < labels.length; index++)
+                    Expanded(child: _v3Item(index)),
+                ],
+              ),
+            ),
+          ),
         ),
-      ),
+        if (onSearch != null) ...[
+          const SizedBox(width: 12),
+          Material(
+            color: const Color(0xE61E1713),
+            shape: const CircleBorder(
+              side: BorderSide(color: V3.glassCardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: const ValueKey('nav-search'),
+              onTap: onSearch,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.white.withValues(alpha: 0.06),
+              child: SizedBox(
+                width: 64,
+                height: 64,
+                child: Tooltip(
+                  message: tr('搜索'),
+                  child: const Icon(
+                    Icons.search_rounded,
+                    size: 27,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
     ),
   );
 
@@ -1327,12 +1385,13 @@ class FloatingTabBar extends StatelessWidget {
           child: AnimatedContainer(
             duration: V3.medium,
             curve: V3.ease,
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
             decoration: ShapeDecoration(
-              // 选中态：紫蓝 135° 渐变胶囊 + 柔光。
-              gradient: active ? V3.accentGradient : null,
+              // 选中态：浅色玻璃胶囊（参考图底栏选中块），非渐变。
+              color: active
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.transparent,
               shape: const SquircleBorder(radius: V3.radiusChip),
-              shadows: active ? V3.glowShadow : null,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1345,6 +1404,7 @@ class FloatingTabBar extends StatelessWidget {
                 const SizedBox(height: 3),
                 Text(
                   labels[index],
+                  maxLines: 1,
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w500,

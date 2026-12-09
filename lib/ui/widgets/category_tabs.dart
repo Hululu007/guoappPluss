@@ -3,10 +3,10 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
-import '../v3/v3_tokens.dart';
 import 'bar_button.dart';
 import 'choice_panel.dart';
 import 'focus_ring.dart';
+import 'pill_button.dart';
 
 class CategoryTabs<T> extends StatefulWidget {
   const CategoryTabs({
@@ -22,7 +22,7 @@ class CategoryTabs<T> extends StatefulWidget {
   final T selected;
   final PageController? pager;
 
-  /// V3 胶囊分类：选中紫蓝渐变，未选深色玻璃（合并方案发现页）。
+  /// 胶囊分类：选中白底黑字，未选玻璃底（与首页一致）。
   final bool v3;
   final ValueChanged<T> onSelected;
   final void Function(BuildContext anchor)? onShowAll;
@@ -176,7 +176,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                                     (option) => option.value == widget.selected,
                                   ),
                                   inset: padding,
-                                  color: colors.primary,
+                                  color: colors.onSurface,
                                 ),
                               ),
                             ),
@@ -194,7 +194,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                             child: IgnorePointer(
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
-                                  color: colors.primary,
+                                  color: colors.onSurface,
                                   borderRadius: const BorderRadius.vertical(
                                     top: Radius.circular(3),
                                   ),
@@ -254,10 +254,13 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                       padding: const EdgeInsets.only(right: 8),
                       child: KeyedSubtree(
                         key: _keys.putIfAbsent(option.value, GlobalKey.new),
-                        child: _V3Chip(
-                          label: option.label,
-                          selected: option.value == widget.selected,
-                          onTap: () => widget.onSelected(option.value),
+                        child: FocusRing(
+                          radius: 999,
+                          child: GlassChip(
+                            label: option.label,
+                            selected: option.value == widget.selected,
+                            onTap: () => widget.onSelected(option.value),
+                          ),
                         ),
                       ),
                     ),
@@ -277,61 +280,6 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       ),
     );
   }
-}
-
-class _V3Chip extends StatelessWidget {
-  const _V3Chip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => FocusRing(
-    radius: 999,
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: selected ? V3.accentGradient : null,
-        color: selected ? null : Colors.white.withValues(alpha: 0.07),
-        borderRadius: BorderRadius.circular(999),
-        border: selected
-            ? null
-            : Border.all(color: Colors.white.withValues(alpha: 0.10)),
-        boxShadow: selected
-            ? [
-                BoxShadow(
-                  color: V3.accentSolid.withValues(alpha: 0.40),
-                  blurRadius: 14,
-                  offset: const Offset(0, 5),
-                ),
-              ]
-            : null,
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(999),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 9),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected
-                    ? Colors.white
-                    : Colors.white.withValues(alpha: 0.72),
-              ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
 }
 
 class _Tab extends StatelessWidget {

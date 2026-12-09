@@ -22,9 +22,11 @@ import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
-import '../v3/v3_chips.dart';
 import '../v3/v3_header.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
+import '../widgets/pill_button.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
 import '../xiaozhi/xiaozhi_panel.dart';
@@ -398,7 +400,10 @@ class ExplorePageState extends State<ExplorePage> {
                     child: Center(
                       child: Text(
                         group.name,
-                        style: Theme.of(context).textTheme.labelLarge,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          color: glassDarkOf(context) ? V3.textTertiary : null,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
                   ),
@@ -408,12 +413,12 @@ class ExplorePageState extends State<ExplorePage> {
                       child: Center(
                         child: FocusRing(
                           radius: 999,
-                          child: V3Chip(
+                          child: GlassChip(
                             label: value.name,
                             selected:
                                 (selection[group.key] ?? '') == value.value,
                             television: television,
-                            showCheck: false,
+                            // 筛选胶囊真实可用：点选切换该组筛选，再点已选取消。
                             onTap: () => explore.selectFilter(
                               tab,
                               group.key,
@@ -710,7 +715,13 @@ class ExplorePageState extends State<ExplorePage> {
                 curve: Motion.standard,
                 child: TickerMode(
                   enabled: feed.loading,
-                  child: const LinearProgressIndicator(minHeight: 2),
+                  child: LinearProgressIndicator(
+                    minHeight: 2,
+                    color: glassDarkOf(context)
+                        ? V3.textPrimary
+                        : Theme.of(context).colorScheme.onSurface,
+                    backgroundColor: Colors.transparent,
+                  ),
                 ),
               ),
             ),

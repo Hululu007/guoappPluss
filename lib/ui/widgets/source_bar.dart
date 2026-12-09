@@ -2,7 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../app_scope.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
 import 'bar_button.dart';
+import 'group_card.dart';
 import 'page_header.dart';
 import 'search_field.dart';
 
@@ -164,7 +167,17 @@ class _RecentSearchFieldState extends State<_RecentSearchField> {
               width: widget.width,
               child: Material(
                 elevation: 3,
-                borderRadius: BorderRadius.circular(12),
+                color: glassDarkOf(context)
+                    ? V3.bgCard
+                    : appSkinOf(context).cardStrong,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(V3.radiusCard),
+                  side: BorderSide(
+                    color: glassDarkOf(context)
+                        ? V3.glassCardBorder
+                        : appSkinOf(context).border,
+                  ),
+                ),
                 clipBehavior: Clip.antiAlias,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxHeight: 360),

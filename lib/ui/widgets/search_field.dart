@@ -3,6 +3,9 @@ import 'package:flutter/material.dart';
 
 import '../../native_text_input.dart';
 import '../app_scope.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
+import 'group_card.dart';
 import 'letter_keyboard.dart';
 
 class SearchField extends StatelessWidget {
@@ -28,33 +31,46 @@ class SearchField extends StatelessWidget {
   final bool letterKeyboard;
   final TitleMatches? matches;
 
-  InputDecoration _decoration(ColorScheme colors) {
+  InputDecoration _decoration(BuildContext context) {
+    final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
     final radius = BorderRadius.circular(height / 2);
     return InputDecoration(
       hintText: hint,
+      hintStyle: TextStyle(
+        color: dark ? V3.textTertiary : skin.tertiaryText,
+        fontSize: 14,
+      ),
       isDense: true,
       filled: true,
-      fillColor: colors.surfaceContainerHigh,
+      fillColor: dark ? V3.glassCard : skin.chipFill,
       contentPadding: EdgeInsets.zero,
       prefixIcon: Icon(
         Icons.search_rounded,
         size: 20,
-        color: colors.onSurfaceVariant,
+        color: dark ? V3.textSecondary : skin.secondaryText,
       ),
       border: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: BorderSide.none,
+        borderSide: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: radius,
+        borderSide: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
       ),
       focusedBorder: OutlineInputBorder(
         borderRadius: radius,
-        borderSide: BorderSide(color: colors.primary, width: 2),
+        borderSide: BorderSide(
+          color: dark ? V3.pillWhite : skin.primaryText,
+          width: 1.5,
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final decoration = _decoration(Theme.of(context).colorScheme);
+    final decoration = _decoration(context);
     final television = AppScope.of(context).television;
     return SizedBox(
       height: height,
@@ -184,7 +200,7 @@ class _TelevisionSearchFieldState extends State<_TelevisionSearchField> {
                     width: 2,
                     height: 16,
                     margin: const EdgeInsets.only(left: 1),
-                    color: Theme.of(context).colorScheme.primary,
+                    color: Theme.of(context).colorScheme.onSurface,
                   ),
                 ),
             ],

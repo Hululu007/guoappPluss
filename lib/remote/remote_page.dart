@@ -1,0 +1,636 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../app_language.dart';
+import '../local_store.dart';
+import '../models.dart';
+import '../ui/app_scope.dart';
+import '../ui/widgets/focus_ring.dart';
+import '../ui/widgets/group_card.dart';
+import '../ui/widgets/page_header.dart';
+import 'remote_client.dart';
+import 'remote_protocol.dart';
+import 'remote_server.dart';
+
+/// 手机遥控页。
+///
+/// 电视上打开：显示配对码与接收开关（电视模式默认自动开启接收）。
+/// 手机上打开：发现同 Wi-Fi 的电视 → 输入配对码 → 控制播放/
+/// 选集/音量，或把追剧/历史里的剧推到电视上播。
+class RemotePage extends StatefulWidget {
+  const RemotePage({super.key, required this.store});
+
+  final LocalStore store;
+
+  @override
+  State<RemotePage> createState() => _RemotePageState();
+}
+
+class _RemotePageState extends State<RemotePage> {
+  List<RemoteDevice> _devices = const [];
+  bool _discovering = false;
+  RemoteClient? _client;
+  RemoteState? _state;
+  Timer? _poll;
+  double? _seeking;
+  String? _error;
+
+  bool get _television =>
+      AppScope.formFactorOf(context) == FormFactor.television;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_television) unawaited(_discover());
+    });
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    _client?.close();
+    super.dispose();
+  }
+
+  Future<void> _discover() async {
+    setState(() {
+      _discovering = true;
+      _error = null;
+    });
+    final devices = await RemoteClient.discover();
+    if (!mounted) return;
+    setState(() {
+      _devices = devices;
+      _discovering = false;
+    });
+  }
+
+  Future<void> _pair(RemoteDevice device) async {
+    final pin = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        final controller = TextEditingController();
+        return AlertDialog(
+          title: Text(tr('配对「{0}」', [device.name])),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 4,
+            decoration: InputDecoration(
+              labelText: tr('电视上显示的 4 位配对码'),
+              counterText: '',
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: Text(tr('配对')),
+            ),
+          ],
+        );
+      },
+    );
+    if (pin == null || pin.trim().isEmpty || !mounted) return;
+    final client = RemoteClient(device);
+    try {
+      final state = await client.pair(pin);
+      if (!mounted) {
+        client.close();
+        return;
+      }
+      _poll?.cancel();
+      _client?.close();
+      setState(() {
+        _client = client;
+        _state = state;
+        _error = null;
+      });
+      _poll = Timer.periodic(const Duration(seconds: 1), (_) async {
+        if (_seeking != null) return;
+        try {
+          final next = await client.state();
+          if (mounted) setState(() => _state = next);
+        } catch (_) {
+          // 电视关机/断网时保留最后状态，用户可重新发现。
+        }
+      });
+    } catch (error) {
+      client.close();
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  Future<void> _manual() async {
+    final input = await showDialog<String>(
+      context: context,
+      builder: (context) {
+        final controller = TextEditingController();
+        return AlertDialog(
+          title: Text(tr('手动连接')),
+          content: TextField(
+            controller: controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            decoration: InputDecoration(
+              labelText: tr('电视地址（IP:端口）'),
+              hintText: '192.168.1.8:48767',
+            ),
+            onSubmitted: (value) => Navigator.pop(context, value),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, controller.text),
+              child: Text(tr('连接')),
+            ),
+          ],
+        );
+      },
+    );
+    if (input == null || !mounted) return;
+    final device = RemoteClient.parseAddress(input);
+    if (device == null) {
+      setState(() => _error = tr('地址格式不对，填 IP:端口'));
+      return;
+    }
+    await _pair(device);
+  }
+
+  Future<void> _send(RemoteRequest command) async {
+    final client = _client;
+    if (client == null) return;
+    try {
+      final state = await client.send(command);
+      if (mounted) {
+        setState(() {
+          _state = state;
+          _error = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      bottom: false,
+      child: ListView(
+        padding: const EdgeInsets.only(bottom: 32),
+        children: [
+          PageHeader(title: tr('手机遥控')),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 16,
+              children: [
+                if (_television) _receiverCard(context),
+                if (!_television) ..._controller(context),
+                if (!_television) _receiverCard(context),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// 本机接收状态：电视上是主卡片，手机上是附带开关（遥控平板/电脑时开）。
+  Widget _receiverCard(BuildContext context) {
+    final receiver = RemoteReceiver.instance;
+    final colors = Theme.of(context).colorScheme;
+    return ListenableBuilder(
+      listenable: receiver,
+      builder: (context, _) => GroupCard(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Row(
+            spacing: 12,
+            children: [
+              Icon(Icons.tv_rounded, color: colors.primary),
+              Expanded(
+                child: Text(
+                  _television ? tr('等待手机遥控') : tr('本机接收遥控'),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Switch(
+                value: receiver.running,
+                onChanged: (enabled) => unawaited(
+                  receiver.setEnabled(
+                    widget.store,
+                    enabled: enabled,
+                    television: _television,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (receiver.running) ...[
+            Text(
+              tr('在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：'),
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              receiver.pin,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 40,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 12,
+              ),
+            ),
+            if (receiver.endpoints.isNotEmpty)
+              Text(
+                tr('地址：{0}', [receiver.endpoints.join(' / ')]),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+              ),
+            if (receiver.pairedHost != null)
+              Text(
+                tr('已配对手机：{0}', [receiver.pairedHost]),
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: colors.primary),
+              ),
+          ] else
+            Text(
+              _television
+                  ? tr('接收已关闭，手机将找不到这台电视。')
+                  : tr('开启后，另一台手机可以遥控这台设备播放。'),
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+            ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _controller(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final client = _client;
+    return [
+      if (_error != null)
+        Text(_error!, style: TextStyle(color: colors.error, fontSize: 13)),
+      if (client == null) ...[
+        GroupCard(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('同一 Wi-Fi 下的电视'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _discovering ? null : () => unawaited(_discover()),
+                  icon: _discovering
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(_discovering ? tr('寻找中') : tr('重新寻找')),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            if (_devices.isEmpty && !_discovering)
+              Text(
+                tr('没找到电视：确认电视已打开糖果并开启接收，手机和电视连同一个 Wi-Fi；也可以手动填地址。'),
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+              ),
+            for (final device in _devices)
+              FocusRing(
+                radius: 12,
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.tv_rounded),
+                  title: Text(device.name),
+                  subtitle: Text(device.address),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => unawaited(_pair(device)),
+                ),
+              ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: () => unawaited(_manual()),
+                child: Text(tr('手动填地址')),
+              ),
+            ),
+          ],
+        ),
+      ] else ...[
+        _panel(context, client),
+        _pushList(context),
+      ],
+    ];
+  }
+
+  Widget _panel(BuildContext context, RemoteClient client) {
+    final state = _state ?? const RemoteState(idle: true);
+    final colors = Theme.of(context).colorScheme;
+    String clock(double seconds) {
+      final total = seconds.round().clamp(0, 24 * 3600);
+      final minutes = total ~/ 60;
+      final rest = total % 60;
+      return '$minutes:${rest.toString().padLeft(2, '0')}';
+    }
+
+    return GroupCard(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Row(
+          spacing: 12,
+          children: [
+            Icon(Icons.tv_rounded, color: colors.primary),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 2,
+                children: [
+                  Text(
+                    state.idle ? tr('电视待机中') : state.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    state.idle
+                        ? tr('从下面推一部剧到电视上播')
+                        : '${state.episodeLabel} · ${client.device.name}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            TextButton(
+              onPressed: () {
+                _poll?.cancel();
+                _client?.close();
+                setState(() {
+                  _client = null;
+                  _state = null;
+                });
+                unawaited(_discover());
+              },
+              child: Text(tr('断开')),
+            ),
+          ],
+        ),
+        if (!state.idle) ...[
+          const SizedBox(height: 12),
+          Row(
+            spacing: 8,
+            children: [
+              Text(
+                clock(_seeking ?? state.positionSeconds),
+                style: const TextStyle(fontSize: 12),
+              ),
+              Expanded(
+                child: Slider(
+                  value: (_seeking ?? state.positionSeconds).clamp(
+                    0,
+                    state.durationSeconds > 0 ? state.durationSeconds : 1,
+                  ),
+                  max: state.durationSeconds > 0 ? state.durationSeconds : 1,
+                  onChanged: state.durationSeconds > 0
+                      ? (value) => setState(() => _seeking = value)
+                      : null,
+                  onChangeEnd: (value) {
+                    setState(() => _seeking = null);
+                    unawaited(
+                      _send(
+                        RemoteRequest(
+                          command: RemoteCommand.seekTo,
+                          value: value,
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Text(
+                clock(state.durationSeconds),
+                style: const TextStyle(fontSize: 12),
+              ),
+            ],
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+            children: [
+              _control(
+                Icons.skip_previous_rounded,
+                tr('上一集'),
+                () =>
+                    _send(const RemoteRequest(command: RemoteCommand.previous)),
+              ),
+              _control(
+                Icons.replay_10_rounded,
+                tr('后退 10 秒'),
+                () => _send(
+                  const RemoteRequest(
+                    command: RemoteCommand.seekBy,
+                    value: -10,
+                  ),
+                ),
+              ),
+              IconButton.filled(
+                iconSize: 34,
+                tooltip: state.playing ? tr('暂停') : tr('播放'),
+                icon: Icon(
+                  state.playing
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
+                ),
+                onPressed: () => unawaited(
+                  _send(const RemoteRequest(command: RemoteCommand.toggle)),
+                ),
+              ),
+              _control(
+                Icons.forward_10_rounded,
+                tr('前进 10 秒'),
+                () => _send(
+                  const RemoteRequest(command: RemoteCommand.seekBy, value: 10),
+                ),
+              ),
+              _control(
+                Icons.skip_next_rounded,
+                tr('下一集'),
+                () => _send(const RemoteRequest(command: RemoteCommand.next)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            spacing: 8,
+            children: [
+              IconButton(
+                tooltip: tr('音量减'),
+                icon: const Icon(Icons.volume_down_rounded),
+                onPressed: () => unawaited(
+                  _send(
+                    const RemoteRequest(
+                      command: RemoteCommand.volume,
+                      value: -10,
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(
+                child: LinearProgressIndicator(
+                  value: (state.volume / 100).clamp(0, 1),
+                  minHeight: 6,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              IconButton(
+                tooltip: tr('音量加'),
+                icon: const Icon(Icons.volume_up_rounded),
+                onPressed: () => unawaited(
+                  _send(
+                    const RemoteRequest(
+                      command: RemoteCommand.volume,
+                      value: 10,
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: tr('静音'),
+                icon: Icon(
+                  state.volume > 0
+                      ? Icons.volume_off_outlined
+                      : Icons.volume_up_outlined,
+                ),
+                onPressed: () => unawaited(
+                  _send(const RemoteRequest(command: RemoteCommand.mute)),
+                ),
+              ),
+            ],
+          ),
+          if (state.episodeCount > 1) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                tr('选集'),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (var index = 0; index < state.episodeCount; index++)
+                  ChoiceChip(
+                    label: Text('${index + 1}'),
+                    selected: index == state.episodeIndex,
+                    onSelected: (_) => unawaited(
+                      _send(
+                        RemoteRequest(
+                          command: RemoteCommand.episode,
+                          value: index.toDouble(),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _control(IconData icon, String tooltip, Future<void> Function() run) =>
+      IconButton(
+        iconSize: 28,
+        tooltip: tooltip,
+        icon: Icon(icon),
+        onPressed: () => unawaited(run()),
+      );
+
+  Widget _pushList(BuildContext context) {
+    final store = widget.store;
+    final seen = <String>{};
+    final dramas = <Drama>[];
+    for (final drama in [
+      for (final entry in store.history) entry.drama,
+      ...store.favorites,
+    ]) {
+      if (!seen.add(drama.id)) continue;
+      dramas.add(drama);
+      if (dramas.length >= 20) break;
+    }
+    if (dramas.isEmpty) return const SizedBox.shrink();
+    final colors = Theme.of(context).colorScheme;
+    return GroupCard(
+      padding: const EdgeInsets.all(16),
+      children: [
+        Text(
+          tr('推到电视播放'),
+          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 4),
+        for (final drama in dramas)
+          FocusRing(
+            radius: 12,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                drama.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                [
+                  SourceSite.byId(drama.source).name,
+                  if (drama.episodes > 0) tr('{0} 集', [drama.episodes]),
+                ].join(' · '),
+                style: TextStyle(color: colors.onSurfaceVariant),
+              ),
+              trailing: const Icon(Icons.cast_rounded),
+              onTap: () => unawaited(
+                _send(RemoteRequest(command: RemoteCommand.open, drama: drama)),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}

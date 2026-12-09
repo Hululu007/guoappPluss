@@ -10,6 +10,7 @@ import 'follow_notifications.dart';
 import 'follow_state.dart';
 import 'local_store.dart';
 import 'models.dart';
+import 'reserve/reservation_book.dart';
 
 class FollowRefreshResult {
   const FollowRefreshResult({
@@ -498,6 +499,12 @@ class FollowUpdater extends ChangeNotifier {
 
   List<FollowUpdateNotice> _currentNotices() {
     final favoriteIds = {for (final drama in store.favorites) drama.id};
+    // 预约的剧更新时文案点明是预约提醒；预计上线日到日未更新也提醒一次。
+    final reservations = ReservationBook(
+      store.preferences,
+      profileId: store.profile.id,
+    ).active;
+    final reservedIds = {for (final item in reservations) item.id};
     final notices = <FollowUpdateNotice>[];
     for (final drama in store.favorites) {
       if (store.isIncognito(drama.source)) continue;
@@ -509,10 +516,15 @@ class FollowUpdater extends ChangeNotifier {
             key: '${drama.id}|episodes:${state.knownEpisodes}',
             dramaId: drama.id,
             title: drama.title,
-            body: tr('更新了 {0} 集，已更新至第 {1} 集', [
-              state.newEpisodes,
-              state.knownEpisodes,
-            ]),
+            body: reservedIds.contains(drama.id)
+                ? tr('你预约的剧更新了 {0} 集，已更新至第 {1} 集', [
+                    state.newEpisodes,
+                    state.knownEpisodes,
+                  ])
+                : tr('更新了 {0} 集，已更新至第 {1} 集', [
+                    state.newEpisodes,
+                    state.knownEpisodes,
+                  ]),
           ),
         );
       }
@@ -526,10 +538,31 @@ class FollowUpdater extends ChangeNotifier {
             key: '${drama.id}|season:${notice.id}',
             dramaId: notice.id,
             title: notice.title,
-            body: tr('第{0}{1}已上线', [notice.season, notice.unit]),
+            body: reservedIds.contains(drama.id)
+                ? tr('你预约的下一季已上线：第{0}{1}', [notice.season, notice.unit])
+                : tr('第{0}{1}已上线', [notice.season, notice.unit]),
           ),
         );
       }
+    }
+    // 预计上线日已到但还没查到更新：每部剧每个预计日期只提醒一次
+    // （去重键带日期，改期后会重新提醒）。
+    final today = _clock();
+    final todayStart = DateTime(today.year, today.month, today.day);
+    for (final item in reservations) {
+      final expected = item.expectedDate;
+      if (expected == null) continue;
+      final expectedDay = DateTime(expected.year, expected.month, expected.day);
+      if (expectedDay.isAfter(todayStart)) continue;
+      if (store.following(item.id)?.hasUpdates ?? false) continue;
+      notices.add(
+        FollowUpdateNotice(
+          key: 'reserve|${item.id}|expected:${expectedDay.toIso8601String()}',
+          dramaId: item.id,
+          title: item.drama.title,
+          body: tr('你预约的剧预计今天上线，去看看更新了没'),
+        ),
+      );
     }
     return notices;
   }

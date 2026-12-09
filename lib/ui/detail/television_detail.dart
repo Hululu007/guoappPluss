@@ -9,13 +9,14 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
 
-const _background = Color(0xFF101015);
-const _accent = Color(0xFF8C7BFF);
-const _scoreColor = Color(0xFFF5C451);
+const _background = V3.bgPrimary; // 暖黑氛围底
+const _accent = Colors.white; // 焦点白描边
+const _scoreColor = V3.rating;
 const _inset = 48.0;
 const _columns = 10;
 const _cellHeight = 46.0;
@@ -23,12 +24,8 @@ const _rowGap = 10.0;
 const _columnGap = 8.0;
 const _rowExtent = _cellHeight + _rowGap;
 const _focusDuration = Duration(milliseconds: 150);
-const _gradient = LinearGradient(
-  colors: [Color(0xFF9B5CFF), Color(0xFF4F7CFF)],
-);
 const _focusShadow = [
   BoxShadow(color: Color(0x80000000), blurRadius: 22, offset: Offset(0, 8)),
-  BoxShadow(color: Color(0x668C7BFF), spreadRadius: 4),
 ];
 final _yearPattern = RegExp(r'^\d{4}');
 final _arrows = {
@@ -599,13 +596,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       spacing: 14,
       children: [
         Text(tr('选集'), style: _text(22, 28, Colors.white, FontWeight.w700)),
-        Text(
-          tr('共 {0} 集', [count]),
-          style: _text(15, 22, const Color(0xFFA9A9B6)),
-        ),
+        Text(tr('共 {0} 集', [count]), style: _text(15, 22, V3.textTertiary)),
         const Spacer(),
         if (count > _columns * 2)
-          Text(tr('方向键查看更多 ›'), style: _text(14, 20, const Color(0xFF8E8E9E))),
+          Text(tr('方向键查看更多 ›'), style: _text(14, 20, V3.textTertiary)),
       ],
     );
   }
@@ -619,9 +613,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final meta = [
       if (year != null) year,
       if (drama.category.isNotEmpty) drama.category,
+      if (count > 0) tr('全 {0} 集', [count]),
       if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
         drama.releaseLabel,
-      if (count > 0) tr('共 {0} 集', [count]),
+      SourceSite.byId(drama.source).name,
     ].join(' · ');
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -631,7 +626,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           alignment: Alignment.topLeft,
           child: DecoratedBox(
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(V3.radiusPoster),
               boxShadow: const [
                 BoxShadow(
                   color: Color(0x73000000),
@@ -643,7 +638,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             child: SizedBox(
               width: 144,
               height: 216,
-              child: DramaCover(drama: drama, radius: 12, details: false),
+              child: DramaCover(
+                drama: drama,
+                radius: V3.radiusPoster,
+                details: false,
+              ),
             ),
           ),
         ),
@@ -673,7 +672,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
               TranslatedText(
                 drama.title,
                 maxLines: 1,
-                style: _text(17, 24, const Color(0xFFC9C9D3)),
+                style: _text(17, 24, V3.textSecondary),
               ),
               if (meta.isNotEmpty) ...[
                 const SizedBox(height: 4),
@@ -681,7 +680,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   meta,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: _text(17, 24, const Color(0xFFA9A9B6)),
+                  style: _text(17, 24, V3.textTertiary),
                 ),
               ],
               if (drama.tags.isNotEmpty) ...[
@@ -696,7 +695,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       for (final tag in drama.tags.take(12))
                         DecoratedBox(
                           decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: .1),
+                            color: V3.glassCard,
+                            border: Border.all(color: V3.glassCardBorder),
                             borderRadius: BorderRadius.circular(999),
                           ),
                           child: Padding(
@@ -708,11 +708,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                               tag,
                               builder: (translation) => Text(
                                 '$tag · $translation',
-                                style: _text(13, 20, const Color(0xFFD8D8E2)),
+                                style: _text(13, 20, V3.textSecondary),
                               ),
                               placeholder: Text(
                                 tag,
-                                style: _text(13, 20, const Color(0xFFD8D8E2)),
+                                style: _text(13, 20, V3.textSecondary),
                               ),
                             ),
                           ),
@@ -734,13 +734,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           drama.description,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(17, 25, const Color(0xFFB9B9C4)),
+                          style: _text(17, 25, V3.textSecondary),
                         ),
                         Text(
                           translation,
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
-                          style: _text(17, 25, const Color(0xFFB9B9C4)),
+                          style: _text(17, 25, V3.textSecondary),
                         ),
                       ],
                     ),
@@ -748,7 +748,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       drama.description,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
-                      style: _text(17, 25, const Color(0xFFB9B9C4)),
+                      style: _text(17, 25, V3.textSecondary),
                     ),
                   ),
                 ),
@@ -767,9 +767,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   Widget _scoreBadge(String score) => Semantics(
     label: tr('评分 {0}', [score]),
     child: DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: _gradient,
-        borderRadius: BorderRadius.all(Radius.circular(999)),
+      decoration: BoxDecoration(
+        color: V3.glassCard,
+        border: Border.all(color: V3.glassCardBorder),
+        borderRadius: const BorderRadius.all(Radius.circular(999)),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
@@ -777,7 +778,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           mainAxisSize: MainAxisSize.min,
           spacing: 4,
           children: [
-            const Icon(Icons.star_rounded, size: 16, color: Colors.white),
+            const Icon(Icons.star_rounded, size: 16, color: V3.rating),
             Text(score, style: _text(16, 22, Colors.white, FontWeight.w700)),
           ],
         ),
@@ -791,17 +792,17 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   Widget _sourceRow() => Row(
     spacing: 12,
     children: [
-      Text(tr('片源'), style: _text(15, 22, const Color(0xFFA9A9B6))),
+      Text(tr('片源'), style: _text(15, 22, V3.textTertiary)),
       DecoratedBox(
         decoration: const BoxDecoration(
-          gradient: _gradient,
+          color: V3.pillWhite,
           borderRadius: BorderRadius.all(Radius.circular(999)),
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
           child: Text(
             SourceSite.byId(_details.drama.source).name,
-            style: _text(14, 20, Colors.white, FontWeight.w700),
+            style: _text(14, 20, V3.onPillWhite, FontWeight.w700),
           ),
         ),
       ),
@@ -868,13 +869,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Builder(
             builder: (context) {
               final focused = _focused(_Row.actions) && _action == index;
-              const color = Color(0xFFF2F2F5);
+              final color = primary ? V3.onPillWhite : V3.textPrimary;
               return _Surface(
                 focused: focused,
                 scale: 1.06,
-                color: Colors.white.withValues(alpha: .12),
-                gradient: primary ? _gradient : null,
-                focusBorder: primary ? Colors.white : null,
+                color: primary ? V3.pillWhite : V3.glassCard,
+                focusBorder: primary ? V3.onPillWhite : Colors.white,
                 radius: 23,
                 height: 46,
                 padding: padding,
@@ -935,9 +935,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 return _Surface(
                   focused: focused,
                   scale: 1.06,
-                  color: selected
-                      ? Colors.white.withValues(alpha: .1)
-                      : Colors.transparent,
+                  color: selected ? V3.pillWhite : V3.glassCard,
+                  focusBorder: selected ? V3.onPillWhite : Colors.white,
                   radius: 17,
                   height: 34,
                   padding: 14,
@@ -952,8 +951,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           16,
                           20,
                           selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                              ? V3.onPillWhite
+                              : Colors.white.withValues(alpha: .75),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -961,7 +960,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                         width: 16,
                         height: 3,
                         decoration: BoxDecoration(
-                          color: selected ? _accent : Colors.transparent,
+                          color: Colors.transparent,
                           borderRadius: BorderRadius.circular(2),
                         ),
                       ),
@@ -984,7 +983,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       children: [
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: Text(tr('线路'), style: _text(15, 32, const Color(0xFFA9A9B6))),
+          child: Text(tr('线路'), style: _text(15, 32, V3.textTertiary)),
         ),
         for (final (index, line) in _details.playLines.indexed)
           Builder(
@@ -995,9 +994,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
               return _Surface(
                 focused: focused,
                 scale: 1.06,
-                color: Colors.white.withValues(alpha: .08),
-                gradient: selected ? _gradient : null,
-                focusBorder: selected ? Colors.white : null,
+                color: selected ? V3.pillWhite : V3.glassCard,
+                focusBorder: selected ? V3.onPillWhite : Colors.white,
                 radius: 16,
                 height: 32,
                 padding: 14,
@@ -1008,8 +1006,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     14,
                     18,
                     selected
-                        ? Colors.white
-                        : Colors.white.withValues(alpha: .6),
+                        ? V3.onPillWhite
+                        : Colors.white.withValues(alpha: .75),
                     selected ? FontWeight.w700 : FontWeight.w400,
                   ),
                 ),
@@ -1025,7 +1023,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final wide = _episodes.length > 200;
     final first = _start + _top * _columns;
     final last = math.min(_start + (_top + 2) * _columns, _end) - 1;
-    final hint = _text(12, 16, const Color(0xFF9A9AAA));
+    final hint = _text(12, 16, V3.textTertiary);
     Widget arrow(String glyph, bool active) => Opacity(
       opacity: active ? 1 : .25,
       child: Text(glyph, style: hint.copyWith(fontSize: 10)),
@@ -1051,9 +1049,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     return _Surface(
                       focused: focused,
                       scale: 1.06,
-                      color: Colors.white.withValues(alpha: .08),
-                      gradient: selected ? _gradient : null,
-                      focusBorder: selected ? Colors.white : null,
+                      color: selected ? V3.pillWhite : V3.glassCard,
+                      focusBorder: selected ? V3.onPillWhite : Colors.white,
                       radius: 14,
                       height: 28,
                       padding: wide ? 9 : 12,
@@ -1064,8 +1061,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           13,
                           16,
                           selected
-                              ? Colors.white
-                              : Colors.white.withValues(alpha: .6),
+                              ? V3.onPillWhite
+                              : Colors.white.withValues(alpha: .75),
                           selected ? FontWeight.w700 : FontWeight.w400,
                         ),
                       ),
@@ -1233,10 +1230,9 @@ class _EpisodeTile extends StatelessWidget {
   Widget build(BuildContext context) => _Surface(
     focused: focused,
     scale: 1.1,
-    color: Colors.white.withValues(alpha: .07),
-    gradient: current ? _gradient : null,
-    focusBorder: current ? Colors.white : null,
-    radius: 10,
+    color: current ? V3.pillWhite : V3.glassCard,
+    focusBorder: current ? V3.onPillWhite : Colors.white,
+    radius: 14,
     height: _cellHeight,
     onTap: onTap,
     child: Stack(
@@ -1251,7 +1247,7 @@ class _EpisodeTile extends StatelessWidget {
                 const Icon(
                   Icons.play_arrow_rounded,
                   size: 18,
-                  color: Colors.white,
+                  color: V3.onPillWhite,
                 ),
               Text(
                 '${episode.number}',
@@ -1259,10 +1255,10 @@ class _EpisodeTile extends StatelessWidget {
                   17,
                   22,
                   current
-                      ? Colors.white
+                      ? V3.onPillWhite
                       : watched
-                      ? const Color(0xFF85859A)
-                      : const Color(0xFFD2D2DC),
+                      ? V3.textTertiary
+                      : V3.textPrimary,
                   current ? FontWeight.w700 : FontWeight.w500,
                 ),
               ),

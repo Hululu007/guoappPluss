@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
 import 'motion/motion_widgets.dart';
 
 typedef TitleMatches = Future<List<String>> Function(String query);
@@ -90,7 +93,9 @@ class _LetterKeyboardState extends State<_LetterKeyboard> {
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 alignment: Alignment.centerLeft,
                 decoration: BoxDecoration(
-                  color: colors.surfaceContainerHigh,
+                  color: glassDarkOf(context)
+                      ? V3.glassCard
+                      : colors.surfaceContainerHigh,
                   borderRadius: BorderRadius.circular(24),
                 ),
                 child: Text(
@@ -225,13 +230,25 @@ class _Key extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
     final style = FilledButton.styleFrom(
+      // 确定键 = 白胶囊黑字；字母键 = 玻璃底。每个键都接真实输入动作。
+      backgroundColor: filled
+          ? (dark ? V3.pillWhite : skin.primaryText)
+          : (dark ? V3.glassCard : skin.chipFill),
+      foregroundColor: filled
+          ? (dark ? V3.onPillWhite : skin.background)
+          : (dark ? V3.textPrimary : skin.primaryText),
+      side: filled
+          ? BorderSide.none
+          : BorderSide(color: dark ? V3.glassCardBorder : skin.border),
       padding: EdgeInsets.zero,
       minimumSize: Size.zero,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     );
     return FocusRing(
-      radius: 10,
+      radius: 14,
       child: SizedBox.expand(
         child: filled
             ? FilledButton(

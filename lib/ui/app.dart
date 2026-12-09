@@ -15,10 +15,13 @@ import '../background_playback.dart';
 import '../content_translation.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
+import '../models.dart';
+import '../remote/remote_server.dart';
 import '../theme_color.dart';
 import '../webdav_sync.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
+import 'detail/detail_page.dart';
 import 'device_registration.dart';
 import 'player/player_input.dart';
 import 'shell/app_shell.dart';
@@ -383,6 +386,32 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       unawaited(AppDevice.setTelevisionMode(television));
     }
     _television = television;
+    // 手机遥控接收：电视模式自动开启（遥控页可关），推剧走详情自动播放。
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => unawaited(
+        RemoteReceiver.instance.sync(
+          store: store,
+          television: television,
+          openDrama: store == null
+              ? null
+              : (Drama drama) async {
+                  final navigator = _navigator.currentState;
+                  if (navigator == null || store.locked) return;
+                  unawaited(
+                    navigator.push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => DetailPage(
+                          store: store,
+                          drama: drama,
+                          autoplay: true,
+                        ),
+                      ),
+                    ),
+                  );
+                },
+        ),
+      ),
+    );
     if (_backgroundPlayback.active) {
       final locked =
           store == null || store.locked || store.acceptedTerms < termsVersion;

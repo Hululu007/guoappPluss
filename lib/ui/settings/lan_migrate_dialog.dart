@@ -348,10 +348,7 @@ class _ReceiveViewState extends State<_ReceiveView> {
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(6),
           ],
-          decoration: InputDecoration(
-            labelText: tr('6 位配对码'),
-            border: const OutlineInputBorder(),
-          ),
+          decoration: InputDecoration(labelText: tr('6 位配对码')),
           onSubmitted: (_) => _busy ? null : _receive(),
         ),
         const SizedBox(height: 12),
@@ -361,7 +358,6 @@ class _ReceiveViewState extends State<_ReceiveView> {
           decoration: InputDecoration(
             labelText: tr('旧设备地址（选填，找不到时填）'),
             hintText: '192.168.1.5:12345',
-            border: const OutlineInputBorder(),
           ),
         ),
         const SizedBox(height: 12),

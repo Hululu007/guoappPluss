@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
+import 'pill_button.dart';
 import 'motion/motion_widgets.dart';
 
 class StatusView extends StatelessWidget {
@@ -44,12 +48,34 @@ class StatusView extends StatelessWidget {
             FadeSwitcher(
               scale: true,
               child: loading
-                  ? const CircularProgressIndicator(key: ValueKey(true))
-                  : Icon(
-                      icon,
+                  ? CircularProgressIndicator(
+                      key: const ValueKey(true),
+                      color: glassDarkOf(context)
+                          ? V3.textPrimary
+                          : theme.colorScheme.onSurface,
+                    )
+                  : Container(
                       key: const ValueKey(false),
-                      size: 56,
-                      color: theme.colorScheme.primary,
+                      width: 84,
+                      height: 84,
+                      decoration: BoxDecoration(
+                        color: glassDarkOf(context)
+                            ? V3.glassCard
+                            : appSkinOf(context).chipFill,
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: glassDarkOf(context)
+                              ? V3.glassCardBorder
+                              : appSkinOf(context).border,
+                        ),
+                      ),
+                      child: Icon(
+                        icon,
+                        size: 40,
+                        color: glassDarkOf(context)
+                            ? V3.textSecondary
+                            : theme.colorScheme.onSurfaceVariant,
+                      ),
                     ),
             ),
             const SizedBox(height: 20),
@@ -72,10 +98,10 @@ class StatusView extends StatelessWidget {
               const SizedBox(height: 24),
               FocusRing(
                 radius: 999,
-                child: FilledButton.tonal(
+                child: PillButton(
+                  label: action,
                   autofocus: autofocus,
                   onPressed: onAction,
-                  child: Text(action),
                 ),
               ),
             ],

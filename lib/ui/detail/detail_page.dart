@@ -569,6 +569,22 @@ class _DetailPageState extends State<DetailPage> {
     // 保证返回/刷新图标有对比度，又不出现「贴一张白纸」的硬边。
     return AppBar(
       toolbarHeight: height,
+      leading: _v3
+          ? Padding(
+              padding: const EdgeInsets.only(left: 12),
+              child: IconButton(
+                tooltip: tr('返回'),
+                onPressed: () => Navigator.maybePop(context),
+                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                style: IconButton.styleFrom(
+                  backgroundColor: V3.circleButton,
+                  shape: const CircleBorder(),
+                  fixedSize: const Size.square(40),
+                ),
+              ),
+            )
+          : null,
+      leadingWidth: _v3 ? 64 : null,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -594,16 +610,23 @@ class _DetailPageState extends State<DetailPage> {
         IconButton(
           tooltip: tr('更新剧集信息'),
           onPressed: details.loading ? null : _refresh,
-          icon: const Icon(Icons.refresh_rounded),
+          icon: Icon(Icons.refresh_rounded, color: _v3 ? Colors.white : null),
+          style: _v3
+              ? IconButton.styleFrom(
+                  backgroundColor: V3.circleButton,
+                  shape: const CircleBorder(),
+                  fixedSize: const Size.square(40),
+                )
+              : null,
         ),
-        const SizedBox(width: 4),
+        SizedBox(width: _v3 ? 12 : 4),
       ],
     );
   }
 
   Widget _withBackdrop(Drama drama, double height, Widget child) {
     final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
+    final surface = _v3 ? V3.bgPrimary : theme.colorScheme.surface;
     return Stack(
       children: [
         Positioned(
@@ -661,6 +684,7 @@ class _DetailPageState extends State<DetailPage> {
     final right = padding.right;
     final drama = details.drama;
     return Scaffold(
+      backgroundColor: _v3 ? V3.bgPrimary : null,
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, kToolbarHeight),
       body: PullRefresh(
@@ -672,7 +696,7 @@ class _DetailPageState extends State<DetailPage> {
             SliverToBoxAdapter(
               child: _withBackdrop(
                 drama,
-                top + 250,
+                top + (_v3 ? 470 : 250),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     (_v3 ? 16 : 20) + left,
@@ -684,22 +708,28 @@ class _DetailPageState extends State<DetailPage> {
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 16,
-                          children: [
-                            _cover(drama, m),
-                            Expanded(
-                              child: Padding(
-                                padding: const EdgeInsets.only(top: 6),
-                                child: _enter(
-                                  0,
-                                  _followingHeadline(details, m, 6),
+                        if (_v3) ...[
+                          // 全幅封面压标题：留出剧照展示区，标题/元信息压在
+                          // 底部渐变上（短剧之家详情页版式）。
+                          const SizedBox(height: 172),
+                          _enter(0, _headline(details, m, titleSize: 30)),
+                        ] else
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 16,
+                            children: [
+                              _cover(drama, m),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: _enter(
+                                    0,
+                                    _followingHeadline(details, m, 6),
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
+                            ],
+                          ),
                         if (_stats(drama, m) case final stats?)
                           Padding(
                             padding: const EdgeInsets.only(top: 14),
@@ -720,6 +750,16 @@ class _DetailPageState extends State<DetailPage> {
                             padding: const EdgeInsets.only(top: 4),
                             child: _warning(details.warning, m),
                           ),
+                        if (_v3) ...[
+                          Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: _playRow(details, m),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: _circleEntries(details),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -749,11 +789,7 @@ class _DetailPageState extends State<DetailPage> {
                 SliverToBoxAdapter(
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(20 + left, 8, 20 + right, 0),
-                    child: PlayLineChips(
-                      lines: details.playLines,
-                      currentId: details.lineId,
-                      onSelected: _selectLine,
-                    ),
+                    child: _lineChips(details),
                   ),
                 ),
               if (details.groupCount > 1)
@@ -784,36 +820,7 @@ class _DetailPageState extends State<DetailPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           DockedPlaybackBar(store: widget.store),
-          if (_v3)
-            SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
-                child: V3Glass(
-                  radius: V3.radiusCard,
-                  color: V3.glass,
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Row(
-                      spacing: 12,
-                      children: [
-                        if (_canDownload)
-                          Semantics(
-                            button: true,
-                            label: tr('下载选集'),
-                            child: CircleAction(
-                              icon: Icons.download_rounded,
-                              onTap: _ready ? _download : null,
-                            ),
-                          ),
-                        Expanded(child: _playButton(details, m)),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            )
-          else
+          if (!_v3)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,
               child: SafeArea(
@@ -883,14 +890,21 @@ class _DetailPageState extends State<DetailPage> {
             ),
           Padding(
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
-            child: Row(
-              spacing: 12,
-              children: [
-                Expanded(child: _playButton(details, m)),
-                if (_canDownload) _downloadButton(m),
-              ],
-            ),
+            child: _v3
+                ? _playRow(details, m)
+                : Row(
+                    spacing: 12,
+                    children: [
+                      Expanded(child: _playButton(details, m)),
+                      if (_canDownload) _downloadButton(m),
+                    ],
+                  ),
           ),
+          if (_v3)
+            Padding(
+              padding: const EdgeInsets.only(top: 18),
+              child: _circleEntries(details),
+            ),
           if (drama.description.isNotEmpty)
             Padding(
               padding: EdgeInsets.only(top: desktop ? 22 : 20),
@@ -921,11 +935,7 @@ class _DetailPageState extends State<DetailPage> {
               if (details.playLines.length > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
-                  child: PlayLineChips(
-                    lines: details.playLines,
-                    currentId: details.lineId,
-                    onSelected: _selectLine,
-                  ),
+                  child: _lineChips(details),
                 ),
               if (details.groupCount > 1)
                 Padding(
@@ -950,6 +960,7 @@ class _DetailPageState extends State<DetailPage> {
       ],
     );
     return Scaffold(
+      backgroundColor: _v3 ? V3.bgPrimary : null,
       extendBodyBehindAppBar: true,
       appBar: _appBar(details, 64),
       body: LayoutBuilder(
@@ -961,7 +972,7 @@ class _DetailPageState extends State<DetailPage> {
             return SingleChildScrollView(
               child: _withBackdrop(
                 drama,
-                top + 336,
+                top + (_v3 ? 440 : 336),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     inset + left,
@@ -980,7 +991,7 @@ class _DetailPageState extends State<DetailPage> {
           }
           return _withBackdrop(
             drama,
-            top + 336,
+            top + (_v3 ? 440 : 336),
             Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -1116,7 +1127,9 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget _cover(Drama drama, _Metrics m) => DecoratedBox(
     decoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(m.coverRadius),
+      borderRadius: BorderRadius.circular(
+        _v3 ? V3.radiusPoster : m.coverRadius,
+      ),
       boxShadow: const [
         BoxShadow(
           color: Color(0x4D000000),
@@ -1127,7 +1140,10 @@ class _DetailPageState extends State<DetailPage> {
     ),
     child: SizedBox.fromSize(
       size: m.cover,
-      child: DramaCover(drama: drama, radius: m.coverRadius),
+      child: DramaCover(
+        drama: drama,
+        radius: _v3 ? V3.radiusPoster : m.coverRadius,
+      ),
     ),
   );
 
@@ -1135,22 +1151,36 @@ class _DetailPageState extends State<DetailPage> {
     DramaDetails details,
     _Metrics m, {
     double spacing = 8,
+    double? titleSize,
     List<Widget> trailing = const [],
   }) {
     final drama = details.drama;
     TextStyle sub(double size) => TextStyle(
       fontSize: size,
       height: 1.5,
-      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      color: _v3
+          ? V3.textSecondary
+          : Theme.of(context).colorScheme.onSurfaceVariant,
     );
-    final meta = [
-      SourceSite.byId(drama.source).name,
-      // V3 下集数/评分在下方 stats 行统一展示，头部不再重复一遍。
-      if (!_v3 && drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-      if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
-        drama.releaseLabel,
-      if (_v3 && drama.category.isNotEmpty) drama.category,
-    ];
+    final count = details.episodes.isNotEmpty
+        ? details.episodes.length
+        : drama.episodes;
+    final meta = _v3
+        ? [
+            if (drama.category.isNotEmpty) drama.category,
+            if (count > 0) tr('全 {0} 集', [count]),
+            if (drama.releaseStatus.isNotEmpty &&
+                drama.releaseStatus != 'unknown')
+              drama.releaseLabel,
+            SourceSite.byId(drama.source).name,
+          ]
+        : [
+            SourceSite.byId(drama.source).name,
+            if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+            if (drama.releaseStatus.isNotEmpty &&
+                drama.releaseStatus != 'unknown')
+              drama.releaseLabel,
+          ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: spacing,
@@ -1160,10 +1190,14 @@ class _DetailPageState extends State<DetailPage> {
           maxLines: 3,
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
-            fontSize: m.title,
-            fontWeight: FontWeight.w700,
+            fontSize: titleSize ?? m.title,
+            fontWeight: _v3 ? FontWeight.w800 : FontWeight.w700,
             letterSpacing: -0.4,
             height: 1.26,
+            color: _v3 ? V3.textPrimary : null,
+            shadows: _v3
+                ? const [Shadow(color: Color(0x66000000), blurRadius: 12)]
+                : null,
           ),
         ),
         TranslatedText(drama.title, maxLines: 3, style: sub(m.meta)),
@@ -1186,48 +1220,49 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _followingHeadline(DramaDetails details, _Metrics m, double top) =>
-      ConstrainedBox(
-        constraints: BoxConstraints(minHeight: m.cover.height - top),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            _headline(details, m),
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  FollowPill(
-                    store: widget.store,
-                    drama: details.drama,
-                    height: m.follow,
-                  ),
-                  if (widget.store.canManageOtherFollows)
-                    FocusRing(
-                      radius: m.follow / 2,
-                      child: IconButton.filledTonal(
-                        tooltip: tr('为其他用户追剧'),
-                        onPressed: () => _manageOtherFollows(details.drama),
-                        style: IconButton.styleFrom(
-                          minimumSize: Size.square(m.follow),
-                          fixedSize: Size.square(m.follow),
-                        ),
-                        icon: Icon(
-                          Icons.group_add_outlined,
-                          size: m.follow * 0.48,
+  Widget _followingHeadline(DramaDetails details, _Metrics m, double top) => _v3
+      ? _headline(details, m)
+      : ConstrainedBox(
+          constraints: BoxConstraints(minHeight: m.cover.height - top),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _headline(details, m),
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FollowPill(
+                      store: widget.store,
+                      drama: details.drama,
+                      height: m.follow,
+                    ),
+                    if (widget.store.canManageOtherFollows)
+                      FocusRing(
+                        radius: m.follow / 2,
+                        child: IconButton.filledTonal(
+                          tooltip: tr('为其他用户追剧'),
+                          onPressed: () => _manageOtherFollows(details.drama),
+                          style: IconButton.styleFrom(
+                            minimumSize: Size.square(m.follow),
+                            fixedSize: Size.square(m.follow),
+                          ),
+                          icon: Icon(
+                            Icons.group_add_outlined,
+                            size: m.follow * 0.48,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ],
-        ),
-      );
+            ],
+          ),
+        );
 
   Widget? _stats(Drama drama, _Metrics m) {
     if (_v3 && drama.score.isNotEmpty) {
@@ -1235,13 +1270,13 @@ class _DetailPageState extends State<DetailPage> {
         if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
         if (drama.views.isNotEmpty && drama.views != '0')
           tr('播放 {0}', [drama.views]),
-        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
       ].join(' · ');
       return Row(
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              gradient: V3.accentGradient,
+              color: V3.glassCard,
+              border: Border.all(color: V3.glassCardBorder),
               borderRadius: BorderRadius.circular(999),
             ),
             child: Padding(
@@ -1249,7 +1284,7 @@ class _DetailPageState extends State<DetailPage> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.star_rounded, size: 14, color: Colors.white),
+                  const Icon(Icons.star_rounded, size: 14, color: V3.rating),
                   const SizedBox(width: 4),
                   Text(
                     drama.score,
@@ -1304,7 +1339,8 @@ class _DetailPageState extends State<DetailPage> {
         for (final tag in drama.tags.take(12))
           DecoratedBox(
             decoration: BoxDecoration(
-              color: appSkinOf(context).chipFill,
+              color: _v3 ? V3.glassCard : appSkinOf(context).chipFill,
+              border: _v3 ? Border.all(color: V3.glassCardBorder) : null,
               borderRadius: BorderRadius.circular(999),
             ),
             child: Padding(
@@ -1328,19 +1364,25 @@ class _DetailPageState extends State<DetailPage> {
     final style = TextStyle(
       fontSize: m.body,
       height: m.bodyHeight,
-      color: colors.onSurfaceVariant,
+      color: _v3 ? V3.textSecondary : colors.onSurfaceVariant,
     );
+    final collapsedLines = _v3 ? 2 : 3;
     final translationStyle = style.copyWith(fontStyle: FontStyle.italic);
     return LayoutBuilder(
       builder: (context, constraints) {
         Widget build(String? translation) {
           final overflows =
-              _exceeds(drama.description, style, 3, constraints.maxWidth) ||
+              _exceeds(
+                drama.description,
+                style,
+                collapsedLines,
+                constraints.maxWidth,
+              ) ||
               (translation != null &&
                   _exceeds(
                     translation,
                     translationStyle,
-                    3,
+                    collapsedLines,
                     constraints.maxWidth,
                   ));
           final label = Text(_expanded ? tr('收起简介') : tr('展开简介'));
@@ -1357,14 +1399,14 @@ class _DetailPageState extends State<DetailPage> {
                   children: [
                     Text(
                       drama.description,
-                      maxLines: _expanded ? null : 3,
+                      maxLines: _expanded ? null : collapsedLines,
                       overflow: _expanded ? null : TextOverflow.ellipsis,
                       style: style,
                     ),
                     if (translation != null)
                       Text(
                         translation,
-                        maxLines: _expanded ? null : 3,
+                        maxLines: _expanded ? null : collapsedLines,
                         overflow: _expanded ? null : TextOverflow.ellipsis,
                         style: translationStyle,
                       ),
@@ -1453,10 +1495,16 @@ class _DetailPageState extends State<DetailPage> {
           label: label,
           child: DecoratedBox(
             decoration: const ShapeDecoration(
-              // 主按钮：紫蓝 135° 渐变 + 柔光，超椭圆大圆角。
-              gradient: V3.accentGradient,
+              // 主按钮：白色大胶囊黑字（短剧之家标志件）。
+              color: V3.pillWhite,
               shape: SquircleBorder(radius: V3.radiusButton),
-              shadows: V3.glowShadow,
+              shadows: [
+                BoxShadow(
+                  color: Color(0x40000000),
+                  blurRadius: 20,
+                  offset: Offset(0, 8),
+                ),
+              ],
             ),
             child: Material(
               color: Colors.transparent,
@@ -1479,14 +1527,14 @@ class _DetailPageState extends State<DetailPage> {
                           dimension: 18,
                           child: CircularProgressIndicator(
                             strokeWidth: 2.2,
-                            color: Colors.white,
+                            color: V3.onPillWhite,
                           ),
                         )
                       else
                         const Icon(
                           Icons.play_arrow_rounded,
                           size: 24,
-                          color: Colors.white,
+                          color: V3.onPillWhite,
                         ),
                       const SizedBox(width: 7),
                       Text(
@@ -1494,7 +1542,7 @@ class _DetailPageState extends State<DetailPage> {
                         style: const TextStyle(
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
-                          color: Colors.white,
+                          color: V3.onPillWhite,
                         ),
                       ),
                     ],
@@ -1529,6 +1577,318 @@ class _DetailPageState extends State<DetailPage> {
       icon: Icons.download_rounded,
       style: PillStyle.secondary,
       onPressed: _ready ? _download : null,
+    ),
+  );
+
+  /// 白色「立即播放」大胶囊 + 下载圆钮（下载走真实下载选集页）。
+  Widget _playRow(DramaDetails details, _Metrics m) => Row(
+    spacing: 12,
+    children: [
+      Expanded(child: _playButton(details, m)),
+      if (_canDownload)
+        Semantics(
+          button: true,
+          label: tr('下载选集'),
+          child: Material(
+            color: V3.circleButton,
+            shape: const CircleBorder(
+              side: BorderSide(color: V3.glassCardBorder),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: _ready ? _download : null,
+              child: SizedBox.square(
+                dimension: 52,
+                child: Icon(
+                  Icons.download_rounded,
+                  size: 22,
+                  color: _ready
+                      ? Colors.white
+                      : Colors.white.withValues(alpha: .4),
+                ),
+              ),
+            ),
+          ),
+        ),
+    ],
+  );
+
+  /// 圆形入口行：只放有真实能力的入口——追剧（收藏开关）、
+  /// 查全季（季列表面板，多季才出现）、为其他用户追剧（多用户才出现）。
+  /// 剧评/相关无后端数据，不放假按钮。
+  Widget _circleEntries(DramaDetails details) => Row(
+    spacing: 28,
+    children: [
+      ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) {
+          final followed = widget.store.isFavorite(details.drama.id);
+          return _circleEntry(
+            key: const ValueKey('follow-toggle'),
+            icon: followed
+                ? Icons.bookmark_rounded
+                : Icons.bookmark_border_rounded,
+            label: followed ? tr('已追剧') : tr('追剧'),
+            active: followed,
+            onTap: () => unawaited(
+              widget.store.toggleFavorite(details.drama).catchError((
+                Object failure,
+              ) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context)
+                      .showSnackBar(SnackBar(content: Text('$failure')));
+                }
+              }),
+            ),
+          );
+        },
+      ),
+      if (details.seasons.isNotEmpty)
+        _circleEntry(
+          icon: Icons.layers_rounded,
+          label: tr('查全季'),
+          onTap: () => unawaited(_openSeasonsSheet(details)),
+        ),
+      if (widget.store.canManageOtherFollows)
+        _circleEntry(
+          icon: Icons.group_add_outlined,
+          label: tr('其他用户'),
+          onTap: () => _manageOtherFollows(details.drama),
+        ),
+    ],
+  );
+
+  Widget _circleEntry({
+    Key? key,
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    bool active = false,
+  }) => Semantics(
+    key: key,
+    button: true,
+    label: label,
+    child: InkWell(
+      customBorder: const CircleBorder(),
+      onTap: onTap,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 6,
+        children: [
+          Container(
+            width: 52,
+            height: 52,
+            decoration: BoxDecoration(
+              color: active ? V3.pillWhite : V3.circleButton,
+              shape: BoxShape.circle,
+              border: Border.all(color: V3.glassCardBorder),
+            ),
+            child: Icon(
+              icon,
+              size: 22,
+              color: active ? V3.onPillWhite : Colors.white,
+            ),
+          ),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, color: V3.textSecondary),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// 查全季面板：季列表（当前季白胶囊），点选真实切换季。
+  Future<void> _openSeasonsSheet(DramaDetails details) async {
+    final picked = await showModalBottomSheet<DramaSeason>(
+      context: context,
+      backgroundColor: V3.bgCard,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(
+          top: Radius.circular(V3.radiusSheet),
+        ),
+      ),
+      builder: (sheet) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 8,
+            children: [
+              Text(
+                tr('查全季'),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w700,
+                  color: V3.textPrimary,
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheet).height * .5,
+                ),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final season in details.seasons)
+                      Builder(
+                        builder: (_) {
+                          final current = season.drama.id == details.drama.id;
+                          final watched = widget.store.watched(season.drama.id);
+                          final status = current
+                              ? tr('正在浏览')
+                              : watched != null && !watched.finished
+                              ? tr('看至第{0}集', [watched.episode])
+                              : season.upcoming
+                              ? tr('待上线')
+                              : season.drama.episodes > 0
+                              ? tr('共 {0} 集', [season.drama.episodes])
+                              : '';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Material(
+                              color: current ? V3.pillWhite : V3.glassCard,
+                              borderRadius: BorderRadius.circular(
+                                V3.radiusCard,
+                              ),
+                              clipBehavior: Clip.antiAlias,
+                              child: InkWell(
+                                onTap: current
+                                    ? null
+                                    : () => Navigator.pop(sheet, season),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 14,
+                                  ),
+                                  child: Row(
+                                    spacing: 8,
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          season.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w700,
+                                            color: current
+                                                ? V3.onPillWhite
+                                                : V3.textPrimary,
+                                          ),
+                                        ),
+                                      ),
+                                      if (status.isNotEmpty)
+                                        Text(
+                                          status,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: current
+                                                ? V3.onPillWhite.withValues(
+                                                    alpha: .65,
+                                                  )
+                                                : V3.textTertiary,
+                                          ),
+                                        ),
+                                      if (current)
+                                        const Icon(
+                                          Icons.check_rounded,
+                                          size: 18,
+                                          color: V3.onPillWhite,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked != null && mounted) await _selectSeason(picked);
+  }
+
+  /// 多线路 chips：选中白底黑字，未选玻璃胶囊；点选真实切换线路。
+  Widget _lineChips(DramaDetails details) {
+    if (!_v3) {
+      return PlayLineChips(
+        lines: details.playLines,
+        currentId: details.lineId,
+        onSelected: _selectLine,
+      );
+    }
+    return Row(
+      children: [
+        Text(
+          tr('线路'),
+          style: const TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: V3.textSecondary,
+          ),
+        ),
+        const SizedBox(width: V3.chipGap),
+        Expanded(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              spacing: V3.chipGap,
+              children: [
+                for (final line in details.playLines)
+                  _whiteChip(
+                    label: line.name,
+                    selected: line.id == details.lineId,
+                    onTap: () => _selectLine(line.id),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _whiteChip({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) => FocusRing(
+    radius: V3.radiusChip,
+    child: Material(
+      color: selected ? V3.pillWhite : V3.glassCard,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: selected ? Colors.transparent : V3.glassCardBorder,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: V3.chipPaddingH,
+            vertical: V3.chipPaddingV,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: V3.fontChip,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? V3.onPillWhite : V3.textPrimary,
+            ),
+          ),
+        ),
+      ),
     ),
   );
 
@@ -1569,14 +1929,20 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Text(
           tr('选集'),
-          style: TextStyle(fontSize: m.section, fontWeight: FontWeight.w700),
+          style: TextStyle(
+            fontSize: m.section,
+            fontWeight: FontWeight.w700,
+            color: _v3 ? V3.textPrimary : null,
+          ),
         ),
         const SizedBox(width: 8),
         Text(
           summary,
           style: TextStyle(
             fontSize: m.summary,
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
+            color: _v3
+                ? V3.textTertiary
+                : Theme.of(context).colorScheme.onSurfaceVariant,
           ),
         ),
       ],
@@ -1700,6 +2066,7 @@ class _DetailPageState extends State<DetailPage> {
     label: details.groupLabel(group),
     selected: group == details.group,
     metrics: m,
+    v3: _v3,
     onPressed: () => details.selectGroup(group),
   );
 
@@ -1949,23 +2316,58 @@ class _GroupChip extends StatelessWidget {
     required this.selected,
     required this.metrics,
     required this.onPressed,
+    this.v3 = false,
   });
   final String label;
   final bool selected;
   final _Metrics metrics;
   final VoidCallback onPressed;
+  final bool v3;
 
   @override
-  Widget build(BuildContext context) => FocusRing(
-    radius: metrics.chipRadius,
-    child: PillButton(
-      label: label,
-      dense: true,
-      // 选中态是白底反色，未选是半透明玻璃胶囊
-      style: selected ? PillStyle.primary : PillStyle.chip,
-      onPressed: onPressed,
-    ),
-  );
+  Widget build(BuildContext context) {
+    if (!v3) {
+      return FocusRing(
+        radius: metrics.chipRadius,
+        child: PillButton(
+          label: label,
+          dense: true,
+          style: selected ? PillStyle.primary : PillStyle.chip,
+          onPressed: onPressed,
+        ),
+      );
+    }
+    // 选集分段胶囊（1-30/31-60…）：选中白底黑字，未选玻璃胶囊。
+    return FocusRing(
+      radius: V3.radiusChip,
+      child: Material(
+        color: selected ? V3.pillWhite : V3.glassCard,
+        shape: StadiumBorder(
+          side: BorderSide(
+            color: selected ? Colors.transparent : V3.glassCardBorder,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: V3.chipPaddingH,
+              vertical: V3.chipPaddingV,
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: V3.fontChip,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? V3.onPillWhite : V3.textPrimary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _EpisodeCell extends StatelessWidget {
@@ -1999,12 +2401,18 @@ class _EpisodeCell extends StatelessWidget {
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current
-          ? FontWeight.w600
+          ? FontWeight.w700
           : watched
           ? FontWeight.w400
           : FontWeight.w500,
-      color: current
-          ? (v3 ? Colors.white : inverseText)
+      color: v3
+          ? current
+                ? V3.onPillWhite
+                : watched
+                ? V3.textTertiary
+                : V3.textPrimary
+          : current
+          ? inverseText
           : watched
           ? skin.tertiaryText
           : skin.primaryText,
@@ -2019,10 +2427,19 @@ class _EpisodeCell extends StatelessWidget {
         ].join(tr('，')),
         excludeSemantics: true,
         child: Material(
-          color: current && !v3 ? inverseFill : Colors.transparent,
+          // V3 集数格：当前集白格黑字，其余玻璃格白字。
+          color: v3
+              ? current
+                    ? V3.pillWhite
+                    : V3.glassCard
+              : current
+              ? inverseFill
+              : Colors.transparent,
           shape: RoundedRectangleBorder(
             borderRadius: radius,
-            side: current ? BorderSide.none : BorderSide(color: skin.border),
+            side: current
+                ? BorderSide.none
+                : BorderSide(color: v3 ? V3.glassCardBorder : skin.border),
           ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
@@ -2030,10 +2447,6 @@ class _EpisodeCell extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: [
-                if (current && v3)
-                  const DecoratedBox(
-                    decoration: BoxDecoration(gradient: V3.accentGradient),
-                  ),
                 if (named)
                   Padding(
                     padding: EdgeInsets.fromLTRB(

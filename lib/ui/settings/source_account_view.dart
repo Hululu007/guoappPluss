@@ -12,6 +12,8 @@ import '../../source_account.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
+import '../v3/v3_tokens.dart';
+import '../widgets/group_card.dart';
 
 String _resolveSourceName(String source, String? sourceName) {
   final given = sourceName?.trim() ?? '';
@@ -107,9 +109,8 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
       }
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$failure')));
       }
     } finally {
       if (mounted && widget.source == source) setState(() => _busy = false);
@@ -363,9 +364,8 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
     if (opened) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
     }
   }
 
@@ -395,9 +395,8 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
         if (config.hint.isNotEmpty)
           Text(
             config.hint,
-            style: Theme.of(
-              context,
-            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
+            style: Theme.of(context).textTheme.bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant),
           ),
         for (var i = 0; i < _fields.length; i++)
           FormTextField(
@@ -726,7 +725,7 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
             spacing: 12,
             children: [
               ClipRRect(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(16),
                 child: SizedBox.fromSize(
                   size: background,
                   child: Stack(
@@ -768,7 +767,9 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
                     Positioned.fill(
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: colors.surfaceContainerHighest,
+                          color: glassDarkOf(context)
+                              ? V3.glassCard
+                              : colors.surfaceContainerHighest,
                           borderRadius: BorderRadius.circular(22),
                         ),
                       ),
@@ -780,7 +781,9 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
                       width: _offset + template.width,
                       child: DecoratedBox(
                         decoration: BoxDecoration(
-                          color: colors.primaryContainer,
+                          color: glassDarkOf(context)
+                              ? Colors.white.withValues(alpha: 0.35)
+                              : colors.primaryContainer,
                           borderRadius: BorderRadius.circular(22),
                         ),
                       ),
@@ -800,13 +803,13 @@ class _SliderCaptchaState extends State<_SliderCaptcha> {
                         child: DecoratedBox(
                           decoration: BoxDecoration(
                             color: widget.enabled
-                                ? colors.primary
+                                ? V3.pillWhite
                                 : colors.onSurface.withValues(alpha: 0.38),
                             borderRadius: BorderRadius.circular(22),
                           ),
-                          child: Icon(
+                          child: const Icon(
                             Icons.arrow_forward_rounded,
-                            color: colors.onPrimary,
+                            color: V3.onPillWhite,
                           ),
                         ),
                       ),

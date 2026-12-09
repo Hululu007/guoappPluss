@@ -5,8 +5,12 @@ import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
+import '../../listen/listen_page.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../remote/remote_page.dart';
+import '../../reserve/reserve_page.dart';
+import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
@@ -20,6 +24,7 @@ import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
 import '../widgets/group_card.dart';
+import '../v3/v3_tokens.dart';
 
 class MinePage extends StatelessWidget {
   const MinePage({
@@ -38,8 +43,11 @@ class MinePage extends StatelessWidget {
   final FocusNode entryFocus;
   final VoidCallback onExitUp;
 
+  bool get _v3 => store.v3Ui;
+
   @override
   Widget build(BuildContext context) => Scaffold(
+    backgroundColor: _v3 ? V3.bgPrimary : null,
     body: SafeArea(
       bottom: false,
       child: ListenableBuilder(
@@ -67,7 +75,7 @@ class MinePage extends StatelessWidget {
   );
 
   Widget _userCard(BuildContext context) =>
-      _UserCard(store: store, onTap: () => openUsers(context, store));
+      _UserCard(store: store, v3: _v3, onTap: () => openUsers(context, store));
 
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
@@ -81,39 +89,154 @@ class MinePage extends StatelessWidget {
   void _openLive(BuildContext context) =>
       openPage<void>(context, (_) => LivePage(store: store));
 
-  Widget _entries(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    spacing: 12,
-    children: [
-      if (store.canDownload)
-        _Entry(
-          icon: Icons.download_rounded,
-          title: tr('下载'),
-          onTap: () => _openDownloads(context),
-        ),
-      if (store.profile.admin)
-        _Entry(
-          icon: Icons.extension_outlined,
-          title: tr('模块'),
-          onTap: () => _openModules(context),
-        ),
-      _Entry(
-        icon: Icons.music_note_outlined,
-        title: tr('听歌'),
-        onTap: () => _openMusic(context),
+  void _openListen(BuildContext context) =>
+      openPage<void>(context, (_) => ListenPage(store: store));
+
+  void _openReserve(BuildContext context) =>
+      openPage<void>(context, (_) => ReservePage(store: store));
+
+  void _openStats(BuildContext context) =>
+      openPage<void>(context, (_) => WatchStatsPage(store: store));
+
+  void _openRemote(BuildContext context) =>
+      openPage<void>(context, (_) => RemotePage(store: store));
+
+  /// 入口分组（短剧之家「我的」）：我的 / 娱乐 / 设置，玻璃分组卡 +
+  /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。直播/听歌在娱乐组，
+  /// Emby 在模块页内（模块入口保留）。
+  Widget _entries(BuildContext context) {
+    final groups = <(String, List<_Entry>)>[
+      (
+        tr('我的'),
+        [
+          if (store.canDownload)
+            _Entry(
+              icon: Icons.download_rounded,
+              title: tr('下载'),
+              color: const Color(0xFF3B82F6),
+              v3: _v3,
+              onTap: () => _openDownloads(context),
+            ),
+          if (store.profile.admin)
+            _Entry(
+              icon: Icons.extension_outlined,
+              title: tr('模块'),
+              color: const Color(0xFF8B5CF6),
+              v3: _v3,
+              onTap: () => _openModules(context),
+            ),
+          _Entry(
+            icon: Icons.notifications_active_outlined,
+            title: tr('预约'),
+            color: const Color(0xFFF59E0B),
+            v3: _v3,
+            onTap: () => _openReserve(context),
+          ),
+          _Entry(
+            icon: Icons.bar_chart_rounded,
+            title: tr('观看统计'),
+            color: const Color(0xFF38BDF8),
+            v3: _v3,
+            onTap: () => _openStats(context),
+          ),
+        ],
       ),
-      _Entry(
-        icon: Icons.live_tv_outlined,
-        title: tr('直播'),
-        onTap: () => _openLive(context),
+      (
+        tr('娱乐'),
+        [
+          _Entry(
+            icon: Icons.music_note_outlined,
+            title: tr('听歌'),
+            color: const Color(0xFF34C759),
+            v3: _v3,
+            onTap: () => _openMusic(context),
+          ),
+          _Entry(
+            icon: Icons.live_tv_outlined,
+            title: tr('直播'),
+            color: const Color(0xFFF97316),
+            v3: _v3,
+            onTap: () => _openLive(context),
+          ),
+          _Entry(
+            icon: Icons.headphones_outlined,
+            title: tr('听剧'),
+            color: const Color(0xFFEC4899),
+            v3: _v3,
+            onTap: () => _openListen(context),
+          ),
+          _Entry(
+            icon: Icons.settings_remote_outlined,
+            title: tr('手机遥控'),
+            color: const Color(0xFF14B8A6),
+            v3: _v3,
+            onTap: () => _openRemote(context),
+          ),
+        ],
       ),
-      _Entry(
-        icon: Icons.settings_outlined,
-        title: tr('设置'),
-        onTap: () => _openSettings(context),
+      (
+        tr('设置'),
+        [
+          _Entry(
+            icon: Icons.settings_outlined,
+            title: tr('设置'),
+            color: const Color(0xFF6B7280),
+            v3: _v3,
+            onTap: () => _openSettings(context),
+          ),
+        ],
       ),
-    ],
-  );
+    ];
+    if (!_v3) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 12,
+        children: [for (final (_, entries) in groups) ...entries],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final (label, entries) in groups)
+          if (entries.isNotEmpty) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 18, 0, 8),
+              child: Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: V3.textTertiary,
+                ),
+              ),
+            ),
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: V3.glassCard,
+                borderRadius: BorderRadius.circular(V3.radiusCard),
+                border: Border.all(color: V3.glassCardBorder),
+              ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(V3.radiusCard),
+                child: Column(
+                  children: [
+                    for (final (index, entry) in entries.indexed) ...[
+                      if (index > 0)
+                        const Divider(
+                          height: 1,
+                          indent: 66,
+                          color: V3.glassCardBorder,
+                        ),
+                      entry,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+      ],
+    );
+  }
 
   Widget _poster(
     BuildContext context,
@@ -143,7 +266,7 @@ class MinePage extends StatelessWidget {
     const width = 100.0;
     final history = store.history.take(20).toList();
     return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
+      padding: EdgeInsets.only(bottom: _v3 ? 112 : 24),
       children: [
         PageHeader(title: tr('我的')),
         Padding(
@@ -316,6 +439,7 @@ class MinePage extends StatelessWidget {
                       child: _TelevisionEntry(
                         icon: Icons.person_rounded,
                         primary: true,
+                        v3: _v3,
                         focusNode: recent.isEmpty ? entryFocus : null,
                         title: store.profile.name,
                         subtitle: tr('{0} · 切换用户', [
@@ -328,6 +452,8 @@ class MinePage extends StatelessWidget {
                       Expanded(
                         child: _TelevisionEntry(
                           icon: Icons.extension_outlined,
+                          v3: _v3,
+                          color: const Color(0xFF8B5CF6),
                           title: tr('模块'),
                           subtitle: tr('安装与管理站源模块'),
                           onTap: () => _openModules(context),
@@ -336,6 +462,8 @@ class MinePage extends StatelessWidget {
                     Expanded(
                       child: _TelevisionEntry(
                         icon: Icons.music_note_outlined,
+                        v3: _v3,
+                        color: const Color(0xFF34C759),
                         title: tr('听歌'),
                         subtitle: tr('落雪音源 · 歌单与歌词'),
                         onTap: () => _openMusic(context),
@@ -344,6 +472,8 @@ class MinePage extends StatelessWidget {
                     Expanded(
                       child: _TelevisionEntry(
                         icon: Icons.live_tv_outlined,
+                        v3: _v3,
+                        color: const Color(0xFFF97316),
                         title: tr('直播'),
                         subtitle: tr('订阅选台 · 节目表'),
                         onTap: () => _openLive(context),
@@ -352,9 +482,56 @@ class MinePage extends StatelessWidget {
                     Expanded(
                       child: _TelevisionEntry(
                         icon: Icons.settings_outlined,
+                        v3: _v3,
+                        color: const Color(0xFF6B7280),
                         title: tr('设置'),
                         subtitle: tr('外观、播放、站源与网络'),
                         onTap: () => _openSettings(context),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  spacing: 20,
+                  children: [
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.settings_remote_outlined,
+                        v3: _v3,
+                        color: const Color(0xFF14B8A6),
+                        title: tr('手机遥控'),
+                        subtitle: tr('配对码 · 手机控制播放'),
+                        onTap: () => _openRemote(context),
+                      ),
+                    ),
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.headphones_outlined,
+                        v3: _v3,
+                        color: const Color(0xFFEC4899),
+                        title: tr('听剧'),
+                        subtitle: tr('只留声音 · 后台继续'),
+                        onTap: () => _openListen(context),
+                      ),
+                    ),
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.notifications_active_outlined,
+                        v3: _v3,
+                        color: const Color(0xFFF59E0B),
+                        title: tr('预约'),
+                        subtitle: tr('下一季 · 更新提醒'),
+                        onTap: () => _openReserve(context),
+                      ),
+                    ),
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.bar_chart_rounded,
+                        v3: _v3,
+                        color: const Color(0xFF38BDF8),
+                        title: tr('观看统计'),
+                        subtitle: tr('时长 · 偏爱 · 日历'),
+                        onTap: () => _openStats(context),
                       ),
                     ),
                   ],
@@ -420,22 +597,29 @@ class MinePage extends StatelessWidget {
 }
 
 class _UserCard extends StatelessWidget {
-  const _UserCard({required this.store, required this.onTap});
+  const _UserCard({required this.store, required this.onTap, this.v3 = false});
   final LocalStore store;
   final VoidCallback onTap;
+  final bool v3;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final profile = store.profile;
     return FocusRing(
-      radius: 20,
+      radius: v3 ? V3.radiusCard : 20,
       child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        color: v3 ? V3.glassCard : colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(v3 ? V3.radiusCard : 20),
+          side: v3
+              ? const BorderSide(color: V3.glassCardBorder)
+              : BorderSide.none,
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
+          splashColor: v3 ? Colors.transparent : null,
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Row(
@@ -445,13 +629,13 @@ class _UserCard extends StatelessWidget {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(
-                    color: colors.primaryContainer,
+                    color: v3 ? V3.pillWhite : colors.primaryContainer,
                     shape: BoxShape.circle,
                   ),
                   child: Icon(
                     Icons.person_rounded,
                     size: 26,
-                    color: colors.onPrimaryContainer,
+                    color: v3 ? V3.onPillWhite : colors.onPrimaryContainer,
                   ),
                 ),
                 Expanded(
@@ -474,7 +658,7 @@ class _UserCard extends StatelessWidget {
                         ]),
                         style: TextStyle(
                           fontSize: 13,
-                          color: colors.onSurfaceVariant,
+                          color: v3 ? V3.textTertiary : colors.onSurfaceVariant,
                         ),
                       ),
                     ],
@@ -482,7 +666,7 @@ class _UserCard extends StatelessWidget {
                 ),
                 Icon(
                   Icons.chevron_right_rounded,
-                  color: colors.onSurfaceVariant,
+                  color: v3 ? V3.textTertiary : colors.onSurfaceVariant,
                 ),
               ],
             ),
@@ -494,14 +678,71 @@ class _UserCard extends StatelessWidget {
 }
 
 class _Entry extends StatelessWidget {
-  const _Entry({required this.icon, required this.title, required this.onTap});
+  const _Entry({
+    required this.icon,
+    required this.title,
+    required this.onTap,
+    this.color,
+    this.v3 = false,
+  });
   final IconData icon;
   final String title;
   final VoidCallback onTap;
 
+  /// V3 彩色圆图标底色（短剧之家设置行）。
+  final Color? color;
+  final bool v3;
+
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    if (v3) {
+      return FocusRing(
+        radius: V3.radiusCard,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            splashColor: Colors.transparent,
+            highlightColor: Colors.white.withValues(alpha: 0.04),
+            child: SizedBox(
+              height: 58,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(
+                  spacing: 14,
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: color ?? V3.bgTertiary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(icon, size: 20, color: Colors.white),
+                    ),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      color: V3.textTertiary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return FocusRing(
       radius: 20,
       child: Material(
@@ -550,10 +791,10 @@ class _AllHistoryTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
-      radius: 12,
+      radius: 16,
       child: Material(
         color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
@@ -604,6 +845,8 @@ class _TelevisionEntry extends StatelessWidget {
     required this.onTap,
     this.primary = false,
     this.focusNode,
+    this.v3 = false,
+    this.color,
   });
   final IconData icon;
   final String title;
@@ -611,16 +854,23 @@ class _TelevisionEntry extends StatelessWidget {
   final VoidCallback onTap;
   final bool primary;
   final FocusNode? focusNode;
+  final bool v3;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return FocusRing(
-      radius: 20,
+      radius: v3 ? V3.radiusCard : 20,
       scale: 1,
       child: Material(
-        color: colors.surfaceContainer,
-        borderRadius: BorderRadius.circular(20),
+        color: v3 ? V3.glassCard : colors.surfaceContainer,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(v3 ? V3.radiusCard : 20),
+          side: v3
+              ? const BorderSide(color: V3.glassCardBorder)
+              : BorderSide.none,
+        ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           focusNode: focusNode,
@@ -637,7 +887,9 @@ class _TelevisionEntry extends StatelessWidget {
                     width: 48,
                     height: 48,
                     decoration: BoxDecoration(
-                      color: primary
+                      color: v3
+                          ? (primary ? V3.pillWhite : color ?? V3.bgTertiary)
+                          : primary
                           ? colors.primaryContainer
                           : colors.secondaryContainer,
                       shape: BoxShape.circle,
@@ -645,7 +897,9 @@ class _TelevisionEntry extends StatelessWidget {
                     child: Icon(
                       icon,
                       size: primary ? 26 : 24,
-                      color: primary
+                      color: v3
+                          ? (primary ? V3.onPillWhite : Colors.white)
+                          : primary
                           ? colors.onPrimaryContainer
                           : colors.onSecondaryContainer,
                     ),
@@ -671,7 +925,9 @@ class _TelevisionEntry extends StatelessWidget {
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,
-                            color: colors.onSurfaceVariant,
+                            color: v3
+                                ? V3.textTertiary
+                                : colors.onSurfaceVariant,
                           ),
                         ),
                       ],

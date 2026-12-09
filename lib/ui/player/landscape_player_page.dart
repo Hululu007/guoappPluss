@@ -23,7 +23,7 @@ import 'cast_page.dart';
 import 'danmaku_overlay.dart';
 import 'danmaku_settings.dart';
 import '../widgets/follow_button.dart';
-import '../widgets/play_line_chips.dart';
+import '../v3/v3_tokens.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
@@ -763,29 +763,46 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               ),
               SizedBox(
-                height: 44,
-                child: Row(
-                  children: [
-                    _playButton(size: 40, iconSize: 26),
-                    const SizedBox(width: 4),
-                    _clock(13, active: visible),
-                    const Spacer(),
-                    if (session.danmakuSupported) ...[
-                      _danmakuButton(context),
+                height: _v3 ? 52 : 44,
+                child: Builder(
+                  builder: (context) {
+                    final controls = <Widget>[
+                      _playButton(size: 40, iconSize: 26, bare: _v3),
+                      const SizedBox(width: 4),
+                      _clock(13, active: visible),
+                      const Spacer(),
+                      if (session.danmakuSupported) ...[
+                        _danmakuButton(context, bare: _v3),
+                        _icon(
+                          Icons.tune_rounded,
+                          tr('弹幕设置'),
+                          () => unawaited(_openDanmakuSettings()),
+                          size: 40,
+                          bare: _v3,
+                        ),
+                      ],
                       _icon(
-                        Icons.tune_rounded,
-                        tr('弹幕设置'),
-                        () => unawaited(_openDanmakuSettings()),
+                        Icons.fullscreen_rounded,
+                        tr('全屏'),
+                        widget.onFullscreen ?? () => _rotate(false),
                         size: 40,
+                        bare: _v3,
                       ),
-                    ],
-                    _icon(
-                      Icons.fullscreen_rounded,
-                      tr('全屏'),
-                      widget.onFullscreen ?? () => _rotate(false),
-                      size: 40,
-                    ),
-                  ],
+                    ];
+                    return _v3
+                        ? V3Glass(
+                            radius: V3.radiusPill,
+                            color: V3.glass,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              child: Row(children: controls),
+                            ),
+                          )
+                        : Row(children: controls);
+                  },
                 ),
               ),
             ],
@@ -920,85 +937,126 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left + 8,
           right: right + 8,
-          bottom: bottom + 52,
+          bottom: bottom + (_v3 ? 66 : 52),
           height: 28,
-          child: _progress(context, thumb: 8, active: visible),
+          child: _progress(context, thumb: _v3 ? 9 : 8, active: visible),
         ),
         Positioned(
           left: left,
           right: right,
           bottom: bottom,
-          height: 48,
-          child: Row(
-            children: [
-              _playButton(size: 44, iconSize: 30),
-              const SizedBox(width: 4),
-              _clock(13, active: visible),
-              const SizedBox(width: 8),
-              _icon(
-                Icons.skip_previous_rounded,
-                tr('上一集'),
-                session.hasPrevious
-                    ? () => unawaited(session.previous())
-                    : null,
-                iconSize: 28,
-              ),
-              _icon(
-                Icons.skip_next_rounded,
-                tr('下一集'),
-                session.hasNext ? () => unawaited(session.next()) : null,
-                iconSize: 28,
-              ),
-              const Spacer(),
-              _icon(
-                Icons.playlist_play_rounded,
-                tr('选集'),
-                () => _openPanel(_Panel.episodes),
-                iconSize: 28,
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.quality]!,
-                child: _textButton(
-                  session.qualityLabel,
-                  tr('清晰度'),
-                  ready && !session.local
-                      ? () => _openPanel(_Panel.quality)
+          height: _v3 ? 56 : 48,
+          child: Builder(
+            builder: (context) {
+              // 双玻璃胶囊：左播放控制，右选集/清晰度/倍速/比例/投屏/退出；
+              // 每个按钮都接真实功能（切集、面板、投屏、退出全屏）。
+              final leftControls = <Widget>[
+                _playButton(size: 44, iconSize: 30, bare: _v3),
+                const SizedBox(width: 4),
+                _clock(13, active: visible),
+                const SizedBox(width: 8),
+                _icon(
+                  Icons.skip_previous_rounded,
+                  tr('上一集'),
+                  session.hasPrevious
+                      ? () => unawaited(session.previous())
                       : null,
+                  iconSize: 28,
+                  bare: _v3,
                 ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.speed]!,
-                child: _textButton(
-                  '${session.speed}x',
-                  tr('倍速'),
-                  ready ? () => _openPanel(_Panel.speed) : null,
-                  bold: true,
+                _icon(
+                  Icons.skip_next_rounded,
+                  tr('下一集'),
+                  session.hasNext ? () => unawaited(session.next()) : null,
+                  iconSize: 28,
+                  bare: _v3,
                 ),
-              ),
-              CompositedTransformTarget(
-                link: _links[_Panel.fit]!,
-                child: _icon(
-                  Icons.aspect_ratio_rounded,
-                  tr('画面比例 · {0}', [session.videoFit.label]),
-                  () => _openPanel(_Panel.fit),
-                  color: session.videoFit == VideoFit.auto
-                      ? null
-                      : Theme.of(context).colorScheme.primary,
+              ];
+              final rightControls = <Widget>[
+                _icon(
+                  Icons.playlist_play_rounded,
+                  tr('选集'),
+                  () => _openPanel(_Panel.episodes),
+                  iconSize: 28,
+                  bare: _v3,
                 ),
-              ),
-              _icon(
-                Icons.fullscreen_exit_rounded,
-                tr('退出全屏'),
-                () => _rotate(true),
-              ),
-            ],
+                CompositedTransformTarget(
+                  link: _links[_Panel.quality]!,
+                  child: _textButton(
+                    session.qualityLabel,
+                    tr('清晰度'),
+                    ready && !session.local
+                        ? () => _openPanel(_Panel.quality)
+                        : null,
+                  ),
+                ),
+                CompositedTransformTarget(
+                  link: _links[_Panel.speed]!,
+                  child: _textButton(
+                    '${session.speed}x',
+                    tr('倍速'),
+                    ready ? () => _openPanel(_Panel.speed) : null,
+                    bold: true,
+                  ),
+                ),
+                CompositedTransformTarget(
+                  link: _links[_Panel.fit]!,
+                  child: _icon(
+                    Icons.aspect_ratio_rounded,
+                    tr('画面比例 · {0}', [session.videoFit.label]),
+                    () => _openPanel(_Panel.fit),
+                    color: session.videoFit == VideoFit.auto
+                        ? null
+                        : _v3
+                        ? V3.switchOn
+                        : Theme.of(context).colorScheme.primary,
+                    bare: _v3,
+                  ),
+                ),
+                if (_v3 && castSupported)
+                  _icon(
+                    Icons.cast_rounded,
+                    tr('投屏'),
+                    () => unawaited(startCast(context, session)),
+                    bare: true,
+                  ),
+                _icon(
+                  Icons.fullscreen_exit_rounded,
+                  tr('退出全屏'),
+                  () => _rotate(true),
+                  bare: _v3,
+                ),
+              ];
+              return Row(
+                children: [
+                  if (_v3) _capsule(leftControls) else ...leftControls,
+                  const Spacer(),
+                  if (_v3) _capsule(rightControls) else ...rightControls,
+                ],
+              );
+            },
           ),
         ),
       ],
     );
   }
 
-  Widget _playButton({required double size, required double iconSize}) {
+  bool get _v3 => widget.store.v3Ui;
+
+  Widget _capsule(List<Widget> children) => V3Glass(
+    radius: V3.radiusPill,
+    color: V3.glass,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      child: Row(mainAxisSize: MainAxisSize.min, children: children),
+    ),
+  );
+
+  Widget _playButton({
+    required double size,
+    required double iconSize,
+    bool bare = false,
+  }) {
     final playing = !_session.paused;
     return _icon(
       playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
@@ -1007,6 +1065,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       size: size,
       iconSize: iconSize,
       animated: true,
+      bare: bare,
     );
   }
 
@@ -1032,15 +1091,20 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         },
       );
 
-  Widget _danmakuButton(BuildContext context) {
+  Widget _danmakuButton(BuildContext context, {bool bare = false}) {
     final enabled = _session.danmakuEnabled;
     return _icon(
       enabled ? Icons.subtitles_rounded : Icons.subtitles_off_rounded,
       enabled ? tr('关闭弹幕') : tr('打开弹幕'),
       () => _change(_session.toggleDanmaku),
-      color: enabled ? Theme.of(context).colorScheme.primary : null,
+      color: enabled
+          ? _v3
+                ? V3.switchOn
+                : Theme.of(context).colorScheme.primary
+          : null,
       size: 40,
       animated: true,
+      bare: bare,
     );
   }
 
@@ -1052,6 +1116,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     double iconSize = 24,
     Color? color,
     bool animated = false,
+    bool bare = false,
   }) => IconButton(
     onPressed: onPressed,
     icon: animated
@@ -1064,6 +1129,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     style: IconButton.styleFrom(
       fixedSize: Size.square(size),
       padding: EdgeInsets.zero,
+      // 胶囊外（顶栏）用黑色圆形钮，胶囊内裸图标。
+      backgroundColor: _v3 && !bare ? V3.circleButton : null,
+      shape: _v3 && !bare ? const CircleBorder() : null,
     ),
   );
 
@@ -1118,8 +1186,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       data: SliderTheme.of(context).copyWith(
         trackHeight: 3,
         padding: EdgeInsets.zero,
-        activeTrackColor: colors.primary,
-        thumbColor: colors.primary,
+        activeTrackColor: _v3 ? V3.pillWhite : colors.primary,
+        thumbColor: _v3 ? V3.pillWhite : colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
         thumbShape: RoundSliderThumbShape(enabledThumbRadius: thumb),
@@ -1180,7 +1248,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       return LinearProgressIndicator(
         value: duration > 0 ? state.position.inMilliseconds / duration : 0,
         minHeight: 2,
-        color: Theme.of(context).colorScheme.primary,
+        color: _v3 ? V3.pillWhite : Theme.of(context).colorScheme.primary,
         backgroundColor: Colors.white.withValues(alpha: .2),
       );
     },
@@ -1276,7 +1344,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final session = _session;
     final episodes = panel == _Panel.episodes;
     return Material(
-      color: colors.surfaceContainerLow.withValues(alpha: .94),
+      color: _v3
+          ? V3.bgCard.withValues(alpha: .94)
+          : colors.surfaceContainerLow.withValues(alpha: .94),
       child: Padding(
         padding: EdgeInsets.only(right: right, top: 8),
         child: Column(
@@ -1312,7 +1382,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             if (episodes && session.detail.playLines.length > 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
-                child: PlayLineChips(
+                child: _LineChips(
                   lines: session.detail.playLines,
                   currentId: session.detail.lineId,
                   onSelected: session.switchLine,
@@ -1357,8 +1427,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   Widget _popup(BuildContext context, _Panel panel) {
     final session = _session;
     return Material(
-      color: const Color(0xE0141414),
-      borderRadius: BorderRadius.circular(12),
+      color: _v3 ? V3.bgCard.withValues(alpha: .95) : const Color(0xE0141414),
+      borderRadius: BorderRadius.circular(_v3 ? V3.radiusCard : 12),
       child: Padding(
         padding: const EdgeInsets.all(6),
         child: switch (panel) {
@@ -1409,6 +1479,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 constraints: const BoxConstraints(minWidth: 72),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 alignment: Alignment.center,
+                decoration: _v3 && value == selected
+                    ? const BoxDecoration(
+                        color: V3.pillWhite,
+                        borderRadius: BorderRadius.all(Radius.circular(999)),
+                      )
+                    : null,
                 child: Text(
                   label(value),
                   style: TextStyle(
@@ -1416,7 +1492,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     fontWeight: value == selected
                         ? FontWeight.w700
                         : FontWeight.w500,
-                    color: value == selected ? colors.primary : Colors.white,
+                    color: value == selected
+                        ? _v3
+                              ? V3.onPillWhite
+                              : colors.primary
+                        : Colors.white,
                   ),
                 ),
               ),
@@ -1463,7 +1543,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                             width: 32,
                             height: 3,
                             decoration: BoxDecoration(
-                              color: colors.primary,
+                              color: _v3 ? V3.pillWhite : colors.primary,
                               borderRadius: const BorderRadius.vertical(
                                 top: Radius.circular(3),
                               ),
@@ -1509,7 +1589,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             style: TextStyle(
               fontSize: 15,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? colors.primary : colors.onSurfaceVariant,
+              color: selected
+                  ? _v3
+                        ? V3.textPrimary
+                        : colors.primary
+                  : colors.onSurfaceVariant,
             ),
           ),
         ),
@@ -1521,12 +1605,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final colors = Theme.of(context).colorScheme;
     final session = _session;
     final drama = session.detail.drama;
-    final meta = [
-      SourceSite.byId(drama.source).name,
-      tr('共 {0} 集', [session.detail.episodes.length]),
-      if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
-      if (drama.category.isNotEmpty) drama.category,
-    ];
+    final meta = _v3
+        ? [
+            if (drama.category.isNotEmpty) drama.category,
+            tr('全 {0} 集', [session.detail.episodes.length]),
+            if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
+            SourceSite.byId(drama.source).name,
+          ]
+        : [
+            SourceSite.byId(drama.source).name,
+            tr('共 {0} 集', [session.detail.episodes.length]),
+            if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
+            if (drama.category.isNotEmpty) drama.category,
+          ];
     final description = drama.description.trim();
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
@@ -1552,7 +1643,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 store: widget.store,
                 drama: drama,
                 color: colors.onSurfaceVariant,
-                activeColor: colors.primary,
+                activeColor: _v3 ? V3.switchOn : colors.primary,
                 extent: 44,
               ),
             ),
@@ -1672,6 +1763,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
                 const Spacer(),
                 FilledButton.icon(
+                  style: _v3
+                      ? FilledButton.styleFrom(
+                          backgroundColor: V3.pillWhite,
+                          foregroundColor: V3.onPillWhite,
+                        )
+                      : null,
                   onPressed: _selected.isEmpty ? null : _download,
                   icon: const Icon(Icons.download_rounded, size: 18),
                   label: Text(tr('下载')),
@@ -1851,5 +1948,76 @@ class _Shade extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+/// 多线路 chips（选集面板内）：选中白底黑字，未选玻璃胶囊，
+/// 点选真实切换播放线路。
+class _LineChips extends StatelessWidget {
+  const _LineChips({
+    required this.lines,
+    required this.currentId,
+    required this.onSelected,
+  });
+  final List<PlayLine> lines;
+  final String currentId;
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Text(
+        tr('线路'),
+        style: const TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          color: V3.textSecondary,
+        ),
+      ),
+      const SizedBox(width: V3.chipGap),
+      Expanded(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            spacing: V3.chipGap,
+            children: [
+              for (final line in lines)
+                Material(
+                  color: line.id == currentId ? V3.pillWhite : V3.glassCard,
+                  shape: StadiumBorder(
+                    side: BorderSide(
+                      color: line.id == currentId
+                          ? Colors.transparent
+                          : V3.glassCardBorder,
+                    ),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => onSelected(line.id),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: V3.chipPaddingH,
+                        vertical: V3.chipPaddingV,
+                      ),
+                      child: Text(
+                        line.name,
+                        style: TextStyle(
+                          fontSize: V3.fontChip,
+                          fontWeight: line.id == currentId
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: line.id == currentId
+                              ? V3.onPillWhite
+                              : V3.textPrimary,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ],
   );
 }

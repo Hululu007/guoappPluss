@@ -4,7 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../app_scope.dart';
+import '../theme/app_skin.dart';
+import '../v3/v3_tokens.dart';
+import 'bar_button.dart';
 import 'focus_ring.dart';
+import 'group_card.dart';
+import 'pill_button.dart';
 import 'translated_text.dart';
 
 class ChoiceOption<T> {
@@ -78,7 +83,9 @@ Future<T?> showChoicePanel<T>({
         showDragHandle: true,
         useSafeArea: true,
         constraints: const BoxConstraints(maxHeight: 640),
-        backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
+        backgroundColor: glassDarkOf(context)
+            ? V3.bgCard
+            : appSkinOf(context).cardStrong,
         builder: panel,
       );
     case FormFactor.pad || FormFactor.window:
@@ -91,15 +98,16 @@ Future<T?> showChoicePanel<T>({
       return showGeneralDialog<T>(
         context: context,
         barrierDismissible: true,
-        barrierLabel: MaterialLocalizations.of(
-          context,
-        ).modalBarrierDismissLabel,
+        barrierLabel: MaterialLocalizations.of(context)
+            .modalBarrierDismissLabel,
         barrierColor: Colors.black54,
         transitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (context, _, _) => Align(
           alignment: Alignment.centerRight,
           child: Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
+            color: glassDarkOf(context)
+                ? V3.bgCard
+                : appSkinOf(context).cardStrong,
             elevation: 8,
             child: SizedBox(
               width: grid.televisionWidth,
@@ -173,7 +181,7 @@ class _ChoicePanel<T> extends StatelessWidget {
                 title,
                 style: (television ? text.headlineSmall : text.titleLarge)
                     ?.copyWith(
-                      fontWeight: FontWeight.w700,
+                      fontWeight: FontWeight.w800,
                       fontSize: television || form == FormFactor.phone
                           ? null
                           : 17,
@@ -188,10 +196,10 @@ class _ChoicePanel<T> extends StatelessWidget {
           ),
         ),
         if (form == FormFactor.phone)
-          IconButton(
+          BarButton(
+            icon: Icons.close_rounded,
             tooltip: tr('关闭'),
             onPressed: () => Navigator.pop(context),
-            icon: const Icon(Icons.close_rounded),
           ),
       ],
     );
@@ -243,13 +251,15 @@ class _ChoicePanel<T> extends StatelessWidget {
               padding: const EdgeInsets.only(top: 8),
               child: FocusRing(
                 radius: 999,
-                child: TextButton.icon(
+                child: PillButton(
+                  label: action.label,
+                  icon: action.icon,
+                  style: PillStyle.secondary,
+                  dense: true,
                   onPressed: () {
                     Navigator.pop(context);
                     action.onPressed();
                   },
-                  icon: Icon(action.icon),
-                  label: Text(action.label),
                 ),
               ),
             ),
@@ -272,6 +282,8 @@ class _ChoiceCell<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final skin = appSkinOf(context);
+    final dark = glassDarkOf(context);
     final radius = switch (form) {
       FormFactor.phone => 12.0,
       FormFactor.pad || FormFactor.window => 10.0,
@@ -280,12 +292,16 @@ class _ChoiceCell<T> extends StatelessWidget {
     return FocusRing(
       radius: radius,
       child: Material(
-        color: selected ? colors.secondaryContainer : Colors.transparent,
+        color: selected
+            ? (dark ? V3.pillWhite : skin.primaryText)
+            : (dark ? V3.glassCard : Colors.transparent),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
           side: selected
               ? BorderSide.none
-              : BorderSide(color: colors.outlineVariant),
+              : BorderSide(
+                  color: dark ? V3.glassCardBorder : colors.outlineVariant,
+                ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -310,7 +326,7 @@ class _ChoiceCell<T> extends StatelessWidget {
                             ? FontWeight.w700
                             : FontWeight.w500,
                         color: selected
-                            ? colors.onSecondaryContainer
+                            ? (dark ? V3.onPillWhite : skin.background)
                             : colors.onSurface,
                       ),
                     ),
@@ -321,7 +337,7 @@ class _ChoiceCell<T> extends StatelessWidget {
                         style: TextStyle(
                           fontSize: form == FormFactor.television ? 13 : 11,
                           color: selected
-                              ? colors.onSecondaryContainer
+                              ? (dark ? V3.onPillWhite : skin.background)
                               : colors.onSurfaceVariant,
                         ),
                       ),
@@ -362,12 +378,15 @@ class _AnchoredRoute<T> extends PopupRoute<T> {
   Widget buildPage(BuildContext context, _, _) {
     final activeTheme = theme ?? Theme.of(context);
     final colors = activeTheme.colorScheme;
+    final dark = activeTheme.brightness == Brightness.dark;
     final panel = Material(
-      color: colors.surfaceContainerHigh,
+      color: dark ? V3.bgCard : colors.surfaceContainerHigh,
       elevation: 6,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: colors.outlineVariant),
+        borderRadius: BorderRadius.circular(V3.radiusCard),
+        side: BorderSide(
+          color: dark ? V3.glassCardBorder : colors.outlineVariant,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Builder(builder: builder),

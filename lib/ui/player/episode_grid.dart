@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../models.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 
 const _cellHeight = 48.0;
@@ -352,24 +353,35 @@ class _EpisodeCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final foreground = current
+    final dark = theme.brightness == Brightness.dark;
+    // 深色（播放/下载面板）：当前集与下载已选为白格黑字，其余玻璃格。
+    final highlighted = dark && (current || selected == true);
+    final foreground = highlighted
+        ? V3.onPillWhite
+        : current
         ? colors.onPrimaryContainer
         : watched || marker != null
-        ? colors.onSurfaceVariant
+        ? dark
+              ? V3.textTertiary
+              : colors.onSurfaceVariant
+        : dark
+        ? V3.textPrimary
         : colors.onSurface;
-    final radius = BorderRadius.circular(12);
+    final radius = BorderRadius.circular(14);
     final style = TextStyle(
       fontSize: 15,
       fontWeight: current ? FontWeight.w700 : FontWeight.w500,
       color: foreground,
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final background = current
+    final background = highlighted
+        ? V3.pillWhite
+        : current
         ? colors.primaryContainer
+        : dark
+        ? V3.glassCard
         : marker != null
         ? colors.surfaceContainer
-        : theme.brightness == Brightness.dark
-        ? colors.surfaceContainerHigh
         : colors.surfaceContainerLowest;
     final Widget body;
     if (!named && !current && marker == null && !episode.vip) {
@@ -464,8 +476,10 @@ class _EpisodeCell extends StatelessWidget {
         decoration: BoxDecoration(
           color: background,
           borderRadius: radius,
-          border: selected == true
+          border: selected == true && !dark
               ? Border.all(color: colors.primary, width: 2)
+              : dark && !highlighted
+              ? Border.all(color: V3.glassCardBorder)
               : null,
         ),
         child: InkWell(borderRadius: radius, onTap: onPressed, child: body),

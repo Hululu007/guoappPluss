@@ -6,7 +6,9 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../sync_code.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/group_card.dart';
 
 /// 全端免注册同步码：生成码/输入码配对，历史/追剧/收藏双向同步。
 Future<void> showSyncCodeDialog(
@@ -92,12 +94,29 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
               if (config.paired) ...[
                 Text(tr('本机同步码'), style: theme.textTheme.labelLarge),
                 const SizedBox(height: 4),
-                SelectableText(
-                  formatSyncCode(config.code),
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.displaySmall?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 6,
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    color: glassDarkOf(context)
+                        ? V3.glassCard
+                        : theme.colorScheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(V3.radiusCard),
+                    border: Border.all(
+                      color: glassDarkOf(context)
+                          ? V3.glassCardBorder
+                          : theme.colorScheme.outlineVariant,
+                    ),
+                  ),
+                  child: SelectableText(
+                    formatSyncCode(config.code),
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.displaySmall?.copyWith(
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 6,
+                    ),
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -133,7 +152,6 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                 inputFormatters: [LengthLimitingTextInputFormatter(12)],
                 decoration: InputDecoration(
                   labelText: tr('输入同步码（如 ABCDE-FGHJK）'),
-                  border: const OutlineInputBorder(),
                 ),
                 onSubmitted: (_) => _busy ? null : _join(),
               ),
@@ -144,7 +162,6 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                 decoration: InputDecoration(
                   labelText: tr('中继地址（选填，不在同一 Wi-Fi 时用）'),
                   hintText: 'https://relay.example.com',
-                  border: const OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 16),

@@ -5,11 +5,10 @@ import 'package:flutter/material.dart';
 import '../app_scope.dart';
 import 'squircle.dart';
 
-/// V3 设计规范 Token 层（Jordan 定版）：深色柔美风 · 紫蓝渐变 · Material3。
-/// 底色近黑深灰 #111318，卡片 #1C1F26；强调紫 #8B5CF6→蓝 #3B82F6
-/// 135° 渐变用于主按钮/进度条/选中态；超椭圆大圆角、毛玻璃浮层、柔光。
-/// 结构：顶部 Hero 海报 + 继续观看/推荐横滑 rail，底部悬浮毛玻璃 Tab。
-/// 气质柔美浪漫（覆盖此前纯黑奈飞底色，板块结构保留）。
+/// V3 设计规范 Token 层（Jordan 定版 2026-12-10）：复刻短剧之家风格。
+/// 暖黑氛围底（封面模糊氛围色压暗）、白色大胶囊主按钮、玻璃分组卡片、
+/// 顶部圆形图标组、全幅 Hero 居中标题、底部悬浮深色胶囊栏+搜索圆钮。
+/// 参考 reference-tangsanguo 49 张截图；功能保留糖果全部入口。
 /// 分层对齐 ArcaneTV 的令牌思路（NtColors/TvTypography/NtSpace/NtRadius/
 /// NtOpacity/MotionTokens）：颜色、字号、间距、圆角、透明度、动效全部
 /// 收在这里，组件只取令牌不写死数值；数值与配色为糖果自有。
@@ -17,20 +16,28 @@ import 'squircle.dart';
 /// 任何 V3 组件只能从这里取色、取圆角、取间距，不允许在组件里写死数值。
 abstract final class V3 {
   // ---- 颜色 ----
-  static const bgPrimary = Color(0xFF111318); // 近黑深灰底
-  static const bgCard = Color(0xFF1C1F26); // 卡片面
+  static const bgPrimary = Color(0xFF17120F); // 暖黑氛围底
+  static const bgCard = Color(0xFF241D19); // 玻璃卡片面（暖灰）
   static const bgSecondary = bgCard;
-  static const bgTertiary = Color(0xFF262A33);
-  static const glass = Color(0xB81C1F26); // 毛玻璃浮层：卡片色 72% + 模糊
-  static const textPrimary = Color(0xFFF5F6FA);
-  static const textSecondary = Color(0xFFC7CAD1);
-  static const textTertiary = Color(0xFF8E939E);
+  static const bgTertiary = Color(0xFF322922);
+  static const glass = Color(0xB3241D19); // 毛玻璃浮层：暖灰 70% + 模糊
+  static const textPrimary = Color(0xFFFFFFFF);
+  static const textSecondary = Color(0xFFD8D2CC);
+  static const textTertiary = Color(0xFFA79E96);
   static const accentStart = Color(0xFF8B5CF6);
   static const accentEnd = Color(0xFF3B82F6);
   static const accentSolid = Color(0xFF8B5CF6);
-  static const borderDefault = Color(0xFF2A2E38);
+  static const borderDefault = Color(0xFF3A322B);
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
+  // ---- 短剧之家标志件 ----
+  static const pillWhite = Color(0xFFFFFFFF); // 主按钮/选中胶囊：白底
+  static const onPillWhite = Color(0xFF111111); // 白胶囊上黑字
+  static const glassCard = Color(0x1FFFFFFF); // 分组卡片：白 12% 玻璃
+  static const glassCardBorder = Color(0x24FFFFFF); // 卡片细描边 白 14%
+  static const circleButton = Color(0x66000000); // 顶部圆形图标钮：黑 40%
+  static const switchOn = Color(0xFF34C759); // 开关绿
+  static const ambientWarm = Color(0xFF2A1D16); // 氛围渐变暖端
 
   /// 毛玻璃背景模糊强度（sigma）。低端机卡顿可下调。
   static const glassBlur = 18.0;
@@ -52,13 +59,13 @@ abstract final class V3 {
     begin: Alignment.topCenter,
     end: Alignment.bottomCenter,
     stops: [0.35, 1],
-    colors: [Color(0x00111318), Color(0xE6111318)],
+    colors: [Color(0x0017120F), Color(0xF217120F)],
   );
 
   // ---- 圆角（海报/卡片/按钮走 Squircle 超椭圆曲线，见 squircle.dart）----
-  static const radiusPoster = 18.0;
-  static const radiusCard = 22.0;
-  static const radiusButton = 18.0;
+  static const radiusPoster = 16.0;
+  static const radiusCard = 24.0;
+  static const radiusButton = 999.0; // 白色大胶囊
   static const radiusChip = 999.0;
   static const radiusPill = 999.0;
   static const radiusSheet = 28.0;

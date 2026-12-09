@@ -3,7 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/app_skin.dart';
 import '../theme/motion.dart';
+import '../v3/v3_tokens.dart';
+import 'group_card.dart';
 
 class PullRefresh extends StatefulWidget {
   const PullRefresh({
@@ -165,10 +168,15 @@ class PullRefreshState extends State<PullRefresh>
         child: Opacity(
           opacity: _refreshing ? 1 : (pulled * 1.5).clamp(0, 1),
           child: RefreshProgressIndicator(
+            color: glassDarkOf(context)
+                ? V3.textPrimary
+                : appSkinOf(context).primaryText,
+            backgroundColor: glassDarkOf(context)
+                ? V3.bgCard
+                : appSkinOf(context).cardStrong,
             value: _refreshing ? null : pulled.clamp(0, 1) * .75,
-            semanticsLabel: MaterialLocalizations.of(
-              context,
-            ).refreshIndicatorSemanticLabel,
+            semanticsLabel: MaterialLocalizations.of(context)
+                .refreshIndicatorSemanticLabel,
           ),
         ),
       ),

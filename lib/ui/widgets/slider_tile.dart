@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../v3/v3_tokens.dart';
 import 'contained_slider.dart';
+import 'group_card.dart';
 
 class SliderTile extends StatefulWidget {
   const SliderTile({
@@ -48,7 +50,7 @@ class _SliderTileState extends State<SliderTile> {
     final label = Text(
       widget.label?.call(value) ?? '${(value * 100).round()}%',
       style: theme.textTheme.bodyMedium?.copyWith(
-        color: colors.onSurfaceVariant,
+        color: glassDarkOf(context) ? V3.textTertiary : colors.onSurfaceVariant,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
     );
@@ -70,7 +72,9 @@ class _SliderTileState extends State<SliderTile> {
                       Text(
                         subtitle,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                          color: glassDarkOf(context)
+                              ? V3.textTertiary
+                              : colors.onSurfaceVariant,
                         ),
                       ),
                   ],
@@ -82,15 +86,14 @@ class _SliderTileState extends State<SliderTile> {
           SizedBox(
             height: 40,
             child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
+              data: glassOverlayTheme(context).sliderTheme.copyWith(
                 trackHeight: 4,
                 thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
                 overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
               ),
               child: MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(navigationMode: NavigationMode.directional),
+                data: MediaQuery.of(context)
+                    .copyWith(navigationMode: NavigationMode.directional),
                 child: ContainedSlider(
                   slider: Slider(
                     value: value.clamp(widget.min, widget.max),

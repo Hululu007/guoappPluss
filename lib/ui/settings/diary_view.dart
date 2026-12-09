@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../diary_service.dart';
 import '../widgets/focus_ring.dart';
+import '../v3/v3_tokens.dart';
+import '../widgets/group_card.dart';
 import '../widgets/status_view.dart';
 
 final _failure = RegExp('err|fail|exception|异常|失败', caseSensitive: false);
@@ -55,9 +57,8 @@ class _DiaryViewState extends State<DiaryView> {
   Future<void> _copy() async {
     await Clipboard.setData(ClipboardData(text: DiaryService.fullText));
     if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('日记已复制'))));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('日记已复制'))));
     }
   }
 
@@ -109,9 +110,11 @@ class _DiaryViewState extends State<DiaryView> {
                       setState(() => _focused = focused),
                   onKeyEvent: (_, event) => _onKey(event),
                   child: Material(
-                    color: colors.surfaceContainer,
+                    color: glassDarkOf(context)
+                        ? V3.glassCard
+                        : colors.surfaceContainer,
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
+                      borderRadius: BorderRadius.circular(V3.radiusCard),
                       side: focusVisible(_focused)
                           ? BorderSide(color: colors.onSurface, width: 2)
                           : BorderSide.none,

@@ -20,6 +20,7 @@ import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+import '../v3/v3_tokens.dart';
 
 typedef _View = ({
   List<Drama> follows,
@@ -28,6 +29,9 @@ typedef _View = ({
   List<FollowEntry> shown,
   Set<String>? selection,
 });
+
+/// 追剧状态 tab（短剧之家）：全部 / 想看（未观看）/ 在看 / 有更新。
+enum _FollowTab { all, want, watching, updates }
 
 class FollowPage extends StatefulWidget {
   const FollowPage({
@@ -52,7 +56,21 @@ class _FollowPageState extends State<FollowPage> {
   final _editButton = FocusNode();
   final _entered = <Object>{};
   var _source = '';
+  var _tab = _FollowTab.all;
   Set<String>? _selection;
+
+  bool get _v3 => widget.store.v3Ui;
+
+  bool _matchesTab(FollowEntry entry) => switch (_tab) {
+    _FollowTab.all => true,
+    _FollowTab.updates => entry.hasUpdates,
+    _FollowTab.want => entry.followedIds.every(
+      (id) => widget.store.watched(id) == null,
+    ),
+    _FollowTab.watching => entry.followedIds.any(
+      (id) => widget.store.watched(id) != null,
+    ),
+  };
   Future<void>? _refreshing;
   late Listenable _listenable = _buildListenable();
 
@@ -221,6 +239,7 @@ class _FollowPageState extends State<FollowPage> {
       final shown = [
         for (final entry in entries)
           if ((source.isEmpty || entry.source == source) &&
+              _matchesTab(entry) &&
               matchesFollowEntry(entry, _query.text))
             entry,
       ];
@@ -279,11 +298,17 @@ class _FollowPageState extends State<FollowPage> {
         ? TextButton(
             focusNode: focusNode,
             onPressed: onPressed,
+            style: _v3
+                ? TextButton.styleFrom(foregroundColor: Colors.white)
+                : null,
             child: Text(label),
           )
         : TextButton.icon(
             focusNode: focusNode,
             onPressed: onPressed,
+            style: _v3
+                ? TextButton.styleFrom(foregroundColor: Colors.white)
+                : null,
             icon: Icon(icon, size: 18),
             label: Text(label),
           ),
@@ -375,14 +400,80 @@ class _FollowPageState extends State<FollowPage> {
     ),
   );
 
-  Widget _sourceChip(String id, String label, _View view) => FocusRing(
-    radius: 8,
-    child: ChoiceChip(
-      key: ValueKey('follow-source-$id'),
-      label: Text(label),
-      showCheckmark: false,
-      selected: view.source == id,
-      onSelected: (_) => setState(() => _source = id),
+  /// 胶囊 tab：选中白底黑字，未选中深色玻璃白字（短剧之家）。
+  Widget _pill({
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+    Key? key,
+  }) => FocusRing(
+    radius: 999,
+    child: Material(
+      key: key,
+      color: selected ? V3.pillWhite : V3.glassCard,
+      shape: StadiumBorder(
+        side: BorderSide(
+          color: selected ? Colors.transparent : V3.glassCardBorder,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        splashColor: Colors.transparent,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              color: selected ? V3.onPillWhite : V3.textSecondary,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _sourceChip(String id, String label, _View view) => _v3
+      ? _pill(
+          key: ValueKey('follow-source-$id'),
+          label: label,
+          selected: view.source == id,
+          onTap: () => setState(() => _source = id),
+        )
+      : FocusRing(
+          radius: 8,
+          child: ChoiceChip(
+            key: ValueKey('follow-source-$id'),
+            label: Text(label),
+            showCheckmark: false,
+            selected: view.source == id,
+            onSelected: (_) => setState(() => _source = id),
+          ),
+        );
+
+  /// 状态 tab 行：全部 / 想看 / 在看 / 有更新，真实过滤列表。
+  Widget _tabsRow({required double inset}) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    padding: EdgeInsets.fromLTRB(inset, 2, inset, 8),
+    child: Row(
+      spacing: 8,
+      children: [
+        for (final (tab, label) in [
+          (_FollowTab.all, tr('全部')),
+          (_FollowTab.want, tr('想看')),
+          (_FollowTab.watching, tr('在看')),
+          (_FollowTab.updates, tr('有更新')),
+        ])
+          _pill(
+            key: ValueKey('follow-tab-${tab.name}'),
+            label: label,
+            selected: _tab == tab,
+            onTap: () => setState(() => _tab = tab),
+          ),
+      ],
     ),
   );
 
@@ -408,6 +499,7 @@ class _FollowPageState extends State<FollowPage> {
   Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
     return Scaffold(
+      backgroundColor: _v3 ? V3.bgPrimary : null,
       body: SafeArea(
         bottom: false,
         child: _content(
@@ -439,6 +531,7 @@ class _FollowPageState extends State<FollowPage> {
               child: _search(),
             ),
             ?_sources(view, inset: 16, scroll: true),
+            if (_v3 && selection == null) _tabsRow(inset: 16),
           ],
         ),
       ),
@@ -452,6 +545,7 @@ class _FollowPageState extends State<FollowPage> {
   }
 
   Widget _wide(BuildContext context, _View view) => Scaffold(
+    backgroundColor: _v3 ? V3.bgPrimary : null,
     body: SafeArea(
       bottom: false,
       child: _content(
@@ -508,6 +602,7 @@ class _FollowPageState extends State<FollowPage> {
             ),
           ),
           ?_sources(view, inset: 24),
+          if (_v3 && view.selection == null) _tabsRow(inset: 24),
         ],
       ),
     ),
@@ -578,6 +673,7 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             ?_sources(view, inset: televisionInset),
+            if (_v3 && view.selection == null) _tabsRow(inset: televisionInset),
           ],
         ),
       ),
@@ -619,8 +715,12 @@ class _FollowPageState extends State<FollowPage> {
           if (!entry.hasUpdates) entry,
       ];
       final sections = <(String?, List<FollowEntry>)>[
-        if (updated.isNotEmpty) (tr('有更新'), updated),
-        if (rest.isNotEmpty) (updated.isEmpty ? null : tr('其他追剧'), rest),
+        if (_tab == _FollowTab.updates)
+          if (view.shown.isNotEmpty) (null, view.shown) else ...[]
+        else ...[
+          if (updated.isNotEmpty) (tr('有更新'), updated),
+          if (rest.isNotEmpty) (updated.isEmpty ? null : tr('其他追剧'), rest),
+        ],
       ];
       final first = view.shown.isEmpty
           ? null
@@ -677,9 +777,9 @@ class _FollowPageState extends State<FollowPage> {
                               style: TextStyle(
                                 fontSize: 14,
                                 fontWeight: FontWeight.w500,
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -734,7 +834,12 @@ class _FollowPageState extends State<FollowPage> {
             ],
             SliverPadding(
               padding: EdgeInsets.only(
-                bottom: AppScope.of(context).television ? 27 : 32,
+                // 手机悬浮底栏压在内容上，底部留白避开胶囊栏+搜索圆钮。
+                bottom: AppScope.of(context).television
+                    ? 27
+                    : AppScope.formFactorOf(context) == FormFactor.phone && _v3
+                    ? 112
+                    : 32,
               ),
             ),
           ],
@@ -791,5 +896,4 @@ class _FollowPageState extends State<FollowPage> {
           : null,
     );
   }
-
 }

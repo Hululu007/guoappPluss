@@ -108,7 +108,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     final canDock =
         !_forceDispose &&
         !_televisionCached &&
-        widget.store.playbackPreferences.keepPlayingOnExit &&
+        _session.keepPlayingOnExit &&
         _session.usable &&
         !widget.store.locked &&
         !_session.paused &&

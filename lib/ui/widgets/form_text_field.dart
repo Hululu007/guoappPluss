@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 
 import '../../native_text_input.dart';
 import '../app_scope.dart';
+import 'group_card.dart';
 
 class FormTextField extends StatelessWidget {
   const FormTextField({
@@ -30,6 +31,29 @@ class FormTextField extends StatelessWidget {
   final int? maxLength;
   final ValueChanged<String>? onSubmitted;
 
+  /// 调用方只给 label/hint 时补玻璃输入框样式（填充/描边/圆角 16）；
+  /// 调用方已写 border/filled 的保持原样。
+  InputDecoration _styled(BuildContext context) {
+    if (decoration.border != null || decoration.filled != null) {
+      return decoration;
+    }
+    final theme = glassOverlayTheme(context).inputDecorationTheme;
+    return decoration.copyWith(
+      filled: theme.filled,
+      fillColor: theme.fillColor,
+      hintStyle: decoration.hintStyle ?? theme.hintStyle,
+      labelStyle: decoration.labelStyle ?? theme.labelStyle,
+      floatingLabelStyle:
+          decoration.floatingLabelStyle ?? theme.floatingLabelStyle,
+      helperStyle: decoration.helperStyle ?? theme.helperStyle,
+      contentPadding: decoration.contentPadding ?? theme.contentPadding,
+      border: theme.border,
+      enabledBorder: theme.enabledBorder,
+      focusedBorder: theme.focusedBorder,
+      disabledBorder: theme.disabledBorder,
+    );
+  }
+
   @override
   Widget build(BuildContext context) =>
       AppScope.of(context).television &&
@@ -54,7 +78,7 @@ class FormTextField extends StatelessWidget {
             if (maxLength != null) LengthLimitingTextInputFormatter(maxLength),
           ],
           onSubmitted: onSubmitted,
-          decoration: decoration,
+          decoration: _styled(context),
         );
 }
 
@@ -117,10 +141,10 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
         autofocus: _field.autofocus,
         canRequestFocus: _field.enabled,
         focusColor: Colors.transparent,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
         onTap: _field.enabled ? _edit : null,
         child: InputDecorator(
-          decoration: _field.decoration.copyWith(enabled: _field.enabled),
+          decoration: _field._styled(context).copyWith(enabled: _field.enabled),
           isFocused: _focusNode.hasFocus,
           isEmpty: text.isEmpty,
           child: Text.rich(
@@ -134,7 +158,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
                       width: 2,
                       height: 18,
                       margin: const EdgeInsets.only(left: 1),
-                      color: Theme.of(context).colorScheme.primary,
+                      color: Theme.of(context).colorScheme.onSurface,
                     ),
                   ),
               ],

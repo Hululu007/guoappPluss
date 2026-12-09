@@ -371,6 +371,10 @@ class PlaybackSession extends ChangeNotifier {
   bool _foreground = true;
   bool _visible = true;
   bool _docked = false;
+
+  /// 听剧模式：只留声音。强制走音频页、关视频轨省解码，
+  /// 且不依赖全局后台播放开关即可锁屏/后台继续。
+  bool _listenOnly = false;
   bool _playIntent = true;
   bool _pendingError = false;
   bool _boosting = false;
@@ -461,7 +465,19 @@ class PlaybackSession extends ChangeNotifier {
     null => 9 / 16,
   };
   bool get aspectKnown => _videoSize != null;
-  bool get audio => episode.audio || _audioDetected;
+  bool get audio => _listenOnly || episode.audio || _audioDetected;
+  bool get listenOnly => _listenOnly;
+
+  /// 开关听剧模式。开启后播放页切到音频页，后台/锁屏继续播，
+  /// 退出播放页保留到后台小条；关闭恢复正常视频播放。
+  void setListenOnly(bool value) {
+    if (_closed || _listenOnly == value) return;
+    _listenOnly = value;
+    _syncVideoVisibility();
+    _sync();
+    _notify();
+  }
+
   VideoFit get videoFit => _videoFit;
   double get speed => _speed;
   DateTime? get sleepAt => _sleepAt;
@@ -485,7 +501,8 @@ class PlaybackSession extends ChangeNotifier {
   bool get skipRemembered =>
       SkipMemory(store.preferences).ruleOf(detail.drama) != null;
   bool get backgroundPlayback => _backgroundPlayback;
-  bool get keepPlayingOnExit => store.playbackPreferences.keepPlayingOnExit;
+  bool get keepPlayingOnExit =>
+      _listenOnly || store.playbackPreferences.keepPlayingOnExit;
   bool get volumeBoost => store.playbackPreferences.volumeBoost;
   double get volumeMax => volumeCap(boost: volumeBoost);
   bool get docked => _docked;
@@ -636,9 +653,11 @@ class PlaybackSession extends ChangeNotifier {
     _syncMedia();
   }
 
-  bool get _backgroundPlayback => store.playbackPreferences.backgroundPlayback;
+  bool get _backgroundPlayback =>
+      _listenOnly || store.playbackPreferences.backgroundPlayback;
 
   bool get _videoHidden =>
+      _listenOnly ||
       Platform.isIOS && (_docked || !_visible && _backgroundPlayback);
 
   void _syncMedia() {
@@ -1364,7 +1383,7 @@ class PlaybackSession extends ChangeNotifier {
     if (Platform.isLinux) {
       await platform.setProperty('audio-stream-silence', 'yes');
     }
-    if (Platform.isIOS) {
+    if (Platform.isIOS || _listenOnly) {
       await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
     }
   }
@@ -2582,7 +2601,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _syncVideoVisibility() {
-    if (!Platform.isIOS) return;
+    // 听剧模式全平台关视频轨省解码；其余情况沿用 iOS 后台隐藏。
+    if (!Platform.isIOS && !_listenOnly) return;
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;

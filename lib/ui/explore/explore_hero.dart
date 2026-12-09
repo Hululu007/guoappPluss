@@ -11,10 +11,11 @@ import '../widgets/cover_image.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/translated_text.dart';
 
-const _shade = Color(0xFF161214);
+const _shade = V3.bgPrimary; // 暖黑氛围底，与首页一致
 
 typedef _HeroMetrics = ({
   double design,
@@ -216,7 +217,7 @@ class ExploreHero extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(20 * k, 0, 20 * k, 24 * k),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.end,
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 spacing: 9 * k,
                 children: [
                   AnimatedSwitcher(
@@ -224,17 +225,18 @@ class ExploreHero extends StatelessWidget {
                     switchInCurve: Motion.enter,
                     switchOutCurve: Curves.easeIn,
                     layoutBuilder: (current, previous) => Stack(
-                      alignment: Alignment.bottomLeft,
+                      alignment: Alignment.bottomCenter,
                       children: [...previous, ?current],
                     ),
                     child: KeyedSubtree(
                       key: ValueKey(('hero-info', drama.id)),
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                        crossAxisAlignment: CrossAxisAlignment.center,
                         spacing: 4 * k,
                         children: [
                           Text(
                             kicker,
+                            textAlign: TextAlign.center,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -248,11 +250,12 @@ class ExploreHero extends StatelessWidget {
                           TranslatedText(
                             drama.title,
                             builder: (translation) => Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                              crossAxisAlignment: CrossAxisAlignment.center,
                               spacing: 4 * k,
                               children: [
                                 Text(
                                   drama.title,
+                                  textAlign: TextAlign.center,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -265,6 +268,7 @@ class ExploreHero extends StatelessWidget {
                                 ),
                                 Text(
                                   translation,
+                                  textAlign: TextAlign.center,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -278,6 +282,7 @@ class ExploreHero extends StatelessWidget {
                             ),
                             placeholder: Text(
                               drama.title,
+                              textAlign: TextAlign.center,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
@@ -291,6 +296,7 @@ class ExploreHero extends StatelessWidget {
                           ),
                           Text(
                             meta,
+                            textAlign: TextAlign.center,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -303,16 +309,19 @@ class ExploreHero extends StatelessWidget {
                           if (progress case final progress?)
                             Padding(
                               padding: EdgeInsets.only(top: 2 * k),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(2),
-                                child: LinearProgressIndicator(
-                                  value: progress.clamp(0.0, 1.0),
-                                  minHeight: 3,
-                                  color: Colors.white,
-                                  backgroundColor: Colors.white.withValues(
-                                    alpha: 0.22,
+                              child: SizedBox(
+                                width: 180 * k,
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(2),
+                                  child: LinearProgressIndicator(
+                                    value: progress.clamp(0.0, 1.0),
+                                    minHeight: 3,
+                                    color: Colors.white,
+                                    backgroundColor: Colors.white.withValues(
+                                      alpha: 0.22,
+                                    ),
+                                    stopIndicatorColor: Colors.transparent,
                                   ),
-                                  stopIndicatorColor: Colors.transparent,
                                 ),
                               ),
                             ),
@@ -322,6 +331,7 @@ class ExploreHero extends StatelessWidget {
                   ),
                   SizedBox(height: 6 * k),
                   Row(
+                    mainAxisSize: MainAxisSize.min,
                     spacing: 10 * k,
                     children: [
                       PillButton(
@@ -349,7 +359,6 @@ class ExploreHero extends StatelessWidget {
     if (AppScope.formFactorOf(context) == FormFactor.phone) {
       return _phoneHero(context, k);
     }
-    final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final muted = Colors.white.withValues(alpha: 0.78);
     final buttonSize = Size(0, metrics.button);
@@ -400,7 +409,7 @@ class ExploreHero extends StatelessWidget {
             child: LinearProgressIndicator(
               value: progress.clamp(0.0, 1.0),
               minHeight: 4,
-              color: colors.primaryFixedDim,
+              color: V3.pillWhite,
               backgroundColor: Colors.white.withValues(alpha: 0.25),
               borderRadius: BorderRadius.circular(2),
               stopIndicatorColor: Colors.transparent,
@@ -418,8 +427,10 @@ class ExploreHero extends StatelessWidget {
                     autofocus: television && ShellForeground.of(context),
                     onPressed: onPlay,
                     style: FilledButton.styleFrom(
-                      backgroundColor: colors.primaryFixedDim,
-                      foregroundColor: colors.onPrimaryFixed,
+                      // 立即观看 = 白色大胶囊黑字，点击真实播放。
+                      backgroundColor: V3.pillWhite,
+                      foregroundColor: V3.onPillWhite,
+                      shape: const StadiumBorder(),
                       minimumSize: buttonSize,
                       padding: EdgeInsets.fromLTRB(14 * k, 0, 20 * k, 0),
                       iconSize: 18 * k,
@@ -438,8 +449,10 @@ class ExploreHero extends StatelessWidget {
                     child: FilledButton(
                       onPressed: onDetail,
                       style: FilledButton.styleFrom(
-                        backgroundColor: Colors.white.withValues(alpha: 0.16),
-                        foregroundColor: Colors.white,
+                        backgroundColor: V3.glassCard,
+                        foregroundColor: V3.textPrimary,
+                        side: const BorderSide(color: V3.glassCardBorder),
+                        shape: const StadiumBorder(),
                         minimumSize: buttonSize,
                         padding: EdgeInsets.symmetric(horizontal: 20 * k),
                         textStyle: TextStyle(fontSize: metrics.meta),
