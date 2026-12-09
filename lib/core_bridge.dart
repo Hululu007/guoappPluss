@@ -25,6 +25,7 @@ import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
 import 'source_modules.dart';
+import 'tmdb.dart';
 
 typedef _NativeRequest = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _DartRequest = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -1671,6 +1672,38 @@ class NativeRepository extends AppRepository {
       }
     }
     final epoch = access?.profileEpoch;
+    if (drama.source == tmdbSourceId) {
+      // TMDB 趋势海报是公开直链，不经站源校验；只放行官方图片域名。
+      final uri = Uri.tryParse(drama.cover);
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host != 'image.tmdb.org') {
+        throw AppFailure(tr('海报暂不可用'));
+      }
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 10);
+      try {
+        final request = await client.getUrl(uri);
+        final response = await request.close().timeout(
+          const Duration(seconds: 15),
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          throw AppFailure(tr('海报暂不可用'));
+        }
+        final bytes = await response.fold<List<int>>(
+          [],
+          (all, chunk) => all..addAll(chunk),
+        );
+        if (epoch != access?.profileEpoch) {
+          throw AppFailure(tr('用户已切换，请重新操作'));
+        }
+        return CoverAsset.memory(
+          _rememberMemoryCover(key, Uint8List.fromList(bytes)),
+        );
+      } finally {
+        client.close(force: true);
+      }
+    }
     if (_emby.isEmbySource(drama.source)) {
       _authorize(drama.source);
       final bytes = await _emby.coverBytes(drama);

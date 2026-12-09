@@ -5,9 +5,11 @@ import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../local_store.dart';
 import '../../theme_color.dart';
+import '../../tmdb.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'settings_rows.dart';
@@ -104,13 +106,13 @@ class AppearanceSettings extends StatelessWidget {
               icon: Icons.dashboard_customize_rounded,
               title: tr('界面风格'),
               subtitle: store.v3Ui
-                  ? tr('新版 V3 · 固定深色，不受主题模式与色板影响')
-                  : tr('经典 · 跟随主题模式与色板'),
+                  ? tr('短剧之家风 · 固定深色，不受主题模式与色板影响')
+                  : tr('原版 · 跟随主题模式与色板'),
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
                   title: tr('界面风格'),
-                  options: const {'v3': '新版 V3（深色）', 'classic': '经典（跟随主题模式）'},
+                  options: {'v3': tr('短剧之家风（深色）'), 'classic': tr('原版（跟随主题模式）')},
                   selected: store.v3Ui ? 'v3' : 'classic',
                 );
                 if (selection != null && context.mounted) {
@@ -211,6 +213,15 @@ class AppearanceSettings extends StatelessWidget {
                   saveSetting(context, () => store.setExploreBanner(value)),
             ),
             const Divider(indent: 66, endIndent: 16),
+            SettingsTile(
+              icon: Icons.trending_up_rounded,
+              title: tr('TMDB 每周趋势'),
+              subtitle: store.tmdbApiKey.isEmpty
+                  ? tr('填入 TMDB API key 后，首页显示每周趋势与评分徽章')
+                  : tr('已填写 API key，首页显示每周趋势；点开可修改或清空'),
+              onTap: () => _editTmdbKey(context),
+            ),
+            const Divider(indent: 66, endIndent: 16),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
                 title: tr('在主页底栏显示历史'),
@@ -309,6 +320,68 @@ class AppearanceSettings extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+extension _TmdbKeyEdit on AppearanceSettings {
+  Future<void> _editTmdbKey(BuildContext context) async {
+    final controller = TextEditingController(text: store.tmdbApiKey);
+    final saved = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('TMDB API key')),
+        content: SizedBox(
+          width: 420,
+          child: FormTextField(
+            controller: controller,
+            autofocus: true,
+            onSubmitted: (value) => Navigator.pop(dialogContext, value),
+            decoration: InputDecoration(
+              hintText: tr('粘贴 TMDB API key 或读访问令牌'),
+              helperText: tr('在 themoviedb.org 免费申请；清空后首页恢复现有榜单'),
+              helperMaxLines: 2,
+            ),
+          ),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, controller.text),
+              child: Text(tr('保存')),
+            ),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (saved == null || !context.mounted) return;
+    final key = saved.trim();
+    await saveSetting(context, () => store.setTmdbApiKey(key));
+    if (!context.mounted) return;
+    if (key.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('已清空 TMDB API key'))));
+      return;
+    }
+    try {
+      final trends = await TmdbService().trendingWeek(key, force: true);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('TMDB 已连接，本周趋势 {0} 部', [trends.length]))),
+      );
+    } catch (failure) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('$failure')));
+    }
   }
 }
 

@@ -776,6 +776,14 @@ class LocalStore extends ChangeNotifier {
   SyncCodeConfig get syncCodeConfig => locked
       ? const SyncCodeConfig()
       : SyncCodeConfig.fromJson(_userSettings['syncCode']);
+
+  /// TMDB API key（当前用户；不进备份/WebDAV，空=首页不显示 TMDB 趋势）。
+  String get tmdbApiKey => locked
+      ? ''
+      : switch (_userSettings['tmdbApiKey']) {
+          final String key => key,
+          _ => '',
+        };
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1093,6 +1101,8 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHongguoSync(bool value) => _setting('hongguoSync', value);
   Future<void> setSyncCodeConfig(SyncCodeConfig value) =>
       _userSetting('syncCode', value.toJson());
+  Future<void> setTmdbApiKey(String value) =>
+      _userSetting('tmdbApiKey', value.trim());
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>

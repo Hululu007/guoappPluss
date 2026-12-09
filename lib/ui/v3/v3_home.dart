@@ -8,6 +8,7 @@ import '../../drama_feed.dart';
 import '../../explore_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../tmdb.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
@@ -52,6 +53,11 @@ class V3HomeState extends State<V3Home> {
   final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
+
+  /// TMDB 每周趋势（填了 key 才有；空=降级现有榜单，不显示假数据）。
+  final _tmdbService = TmdbService();
+  List<TmdbTrend> _tmdbTrends = const [];
+  String? _tmdbKeyLoaded;
 
   /// 分类板块的 feed 与待加载队列：首屏后分批串行加载，不抢首屏请求。
   final _sectionFeeds = <String, DramaFeed>{};
@@ -124,11 +130,35 @@ class V3HomeState extends State<V3Home> {
   void refresh() => _refreshAll();
 
   Future<void> _refreshAll() async {
+    unawaited(_loadTmdb(widget.store.tmdbApiKey, force: true));
     for (final feed in _sectionFeeds.values) {
       if (!feed.loading) unawaited(feed.reload(force: true));
     }
     await _explore.refresh();
   }
+
+  /// key 变化/下拉刷新时拉趋势；失败或无 key 清空板块，
+  /// 首页只剩现有榜单（今日热门）降级呈现。
+  Future<void> _loadTmdb(String key, {bool force = false}) async {
+    _tmdbKeyLoaded = key;
+    if (key.isEmpty) {
+      if (mounted && _tmdbTrends.isNotEmpty) {
+        setState(() => _tmdbTrends = const []);
+      }
+      return;
+    }
+    try {
+      final trends = await _tmdbService.trendingWeek(key, force: force);
+      if (!mounted || _tmdbKeyLoaded != key) return;
+      setState(() => _tmdbTrends = trends);
+    } catch (_) {
+      if (!mounted || _tmdbKeyLoaded != key) return;
+      setState(() => _tmdbTrends = const []);
+    }
+  }
+
+  String? _tmdbScoreOf(Drama drama) =>
+      TmdbService.matchedScore(_tmdbTrends, drama.title);
 
   void _advanceHero() {
     if (!mounted || _heroCount <= 1 || !_pager.hasClients) return;
@@ -331,6 +361,14 @@ class V3HomeState extends State<V3Home> {
             ),
           );
         }
+        if (_tmdbKeyLoaded != widget.store.tmdbApiKey) {
+          final key = widget.store.tmdbApiKey;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && _tmdbKeyLoaded != key) {
+              unawaited(_loadTmdb(key));
+            }
+          });
+        }
         _ensureRank(_explore);
         final recommendTab = _explore.tabs.contains(recommendTabConst)
             ? recommendTabConst
@@ -437,6 +475,7 @@ class V3HomeState extends State<V3Home> {
                                 onDetail: _open,
                                 onToggleFavorite: _toggleFavorite,
                                 onFocusChanged: _heroFocusChanged,
+                                tmdbScoreOf: _tmdbScoreOf,
                               ),
                             ),
                           ),
@@ -587,6 +626,32 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
+                    if (_tmdbTrends.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          child: _Rail(
+                            title: tr('TMDB 每周趋势'),
+                            items: [
+                              for (final trend in _tmdbTrends) trend.toDrama(),
+                            ],
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('TMDB 每周趋势'), drama),
+                            scoreOf: (drama) =>
+                                drama.score.isEmpty ? null : drama.score,
+                            // 趋势不是站源内容：点开去当前站源搜片名。
+                            onOpen: (drama) => openSearch(
+                              context,
+                              widget.store,
+                              source,
+                              query: drama.title,
+                            ),
+                          ),
+                        ),
+                      ),
                     if (rankItems.isNotEmpty && _rankTab != null)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -610,6 +675,7 @@ class V3HomeState extends State<V3Home> {
                                 _explore.rankIn(_rankTab!, drama),
                             bigRank: form != FormFactor.television,
                             onOpen: _open,
+                            scoreOf: _tmdbScoreOf,
                           ),
                         ),
                       ),
@@ -635,6 +701,7 @@ class V3HomeState extends State<V3Home> {
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('为你推荐'), drama),
                             onOpen: _open,
+                            scoreOf: _tmdbScoreOf,
                           ),
                         ),
                       ),
@@ -663,6 +730,7 @@ class V3HomeState extends State<V3Home> {
                               onCardFocus: (drama) =>
                                   _cardFocused(section.title, drama),
                               onOpen: _open,
+                              scoreOf: _tmdbScoreOf,
                             ),
                           ),
                         ),
@@ -686,6 +754,7 @@ class V3HomeState extends State<V3Home> {
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('追剧速递'), drama),
                             onOpen: _open,
+                            scoreOf: _tmdbScoreOf,
                           ),
                         ),
                       ),
@@ -859,6 +928,7 @@ class _HeroCard extends StatelessWidget {
     required this.onDetail,
     required this.onToggleFavorite,
     required this.onFocusChanged,
+    this.tmdbScoreOf,
   });
   final FormFactor form;
   final List<Drama> items;
@@ -872,6 +942,9 @@ class _HeroCard extends StatelessWidget {
   final void Function(Drama drama) onDetail;
   final void Function(Drama drama) onToggleFavorite;
   final ValueChanged<bool> onFocusChanged;
+
+  /// 按片名匹配到的 TMDB 评分（无匹配返回 null，元信息不显示）。
+  final String? Function(Drama drama)? tmdbScoreOf;
 
   @override
   Widget build(BuildContext context) {
@@ -921,6 +994,7 @@ class _HeroCard extends StatelessWidget {
                         onDetail: () => onDetail(items[i]),
                         onToggleFavorite: () => onToggleFavorite(items[i]),
                         onFocusChanged: onFocusChanged,
+                        tmdbScore: tmdbScoreOf?.call(items[i]),
                       ),
                     ),
                   ),
@@ -998,6 +1072,7 @@ class _HeroPage extends StatelessWidget {
     this.autofocusPlay = false,
     this.onToggleFavorite,
     this.onFocusChanged,
+    this.tmdbScore,
   });
   final Drama drama;
   final VoidCallback onPlay;
@@ -1008,6 +1083,9 @@ class _HeroPage extends StatelessWidget {
   final bool autofocusPlay;
   final VoidCallback? onToggleFavorite;
   final ValueChanged<bool>? onFocusChanged;
+
+  /// TMDB 评分（趋势匹配命中才有），进 Hero 元信息行。
+  final String? tmdbScore;
 
   @override
   Widget build(BuildContext context) =>
@@ -1155,6 +1233,7 @@ class _HeroPage extends StatelessWidget {
     final parts = <String>[
       if (drama.category.isNotEmpty) drama.category,
       ...drama.tags.where((tag) => tag != drama.category).take(3),
+      if (tmdbScore case final score?) 'TMDB $score',
       if (drama.score.isNotEmpty) '★ ${drama.score}',
       if (year.isNotEmpty && int.tryParse(year) != null) year,
       if (drama.heat.isNotEmpty)
@@ -1283,9 +1362,10 @@ class _HeroPage extends StatelessWidget {
     if (drama.badge.isNotEmpty) drama.badge,
     if (drama.category.isNotEmpty) drama.category,
     ...drama.tags.where((tag) => tag != drama.category).take(2),
+    if (tmdbScore case final score?) 'TMDB $score',
     if (drama.score.isNotEmpty) '★ ${drama.score}',
     if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-  ].take(4).toList();
+  ].take(5).toList();
 }
 
 class _RailHeader extends StatelessWidget {
@@ -1392,6 +1472,7 @@ class _Rail extends StatefulWidget {
     this.onAction,
     this.onTitleTap,
     this.rankOf,
+    this.scoreOf,
     this.landscape = false,
     this.bigRank = false,
     this.onCardFocus,
@@ -1407,6 +1488,9 @@ class _Rail extends StatefulWidget {
   final VoidCallback? onAction;
   final VoidCallback? onTitleTap;
   final int? Function(Drama drama)? rankOf;
+
+  /// TMDB 评分徽章来源（按片名匹配趋势，命中才显示）。
+  final String? Function(Drama drama)? scoreOf;
   final bool landscape;
 
   /// 热门行大数字排名（手机/平板/窗口）：描边大数字压在海报左下。
@@ -1470,6 +1554,7 @@ class _RailState extends State<_Rail> {
                 ? _LandscapeCard(
                     drama: items[i],
                     width: width,
+                    tmdbScore: widget.scoreOf?.call(items[i]),
                     rank: widget.rankOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: TvFocusMemory.nodeFor(title, items[i].id),
@@ -1480,6 +1565,7 @@ class _RailState extends State<_Rail> {
                 : _PosterCard(
                     drama: items[i],
                     width: width,
+                    tmdbScore: widget.scoreOf?.call(items[i]),
                     rank: widget.bigRank ? null : widget.rankOf?.call(items[i]),
                     bigRank: widget.bigRank
                         ? widget.rankOf?.call(items[i])
@@ -1618,6 +1704,7 @@ class _LandscapeCard extends StatelessWidget {
     this.progress,
     this.focusNode,
     this.onFocusChanged,
+    this.tmdbScore,
   });
   final Drama drama;
   final double width;
@@ -1627,6 +1714,9 @@ class _LandscapeCard extends StatelessWidget {
   final double? progress;
   final FocusNode? focusNode;
   final ValueChanged<bool>? onFocusChanged;
+
+  /// TMDB 评分徽章（命中趋势才有，优先于站源评分显示）。
+  final String? tmdbScore;
 
   String get _sub {
     if (subtitle case final subtitle?) return subtitle;
@@ -1710,7 +1800,7 @@ class _LandscapeCard extends StatelessWidget {
                   ),
                 ),
               )
-            else if (drama.score.isNotEmpty)
+            else if (tmdbScore != null || drama.score.isNotEmpty)
               Positioned(
                 right: 10,
                 top: 10,
@@ -1726,14 +1816,16 @@ class _LandscapeCard extends StatelessWidget {
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(
-                          Icons.star_rounded,
-                          size: 13,
-                          color: V3.rating,
-                        ),
-                        const SizedBox(width: 3),
+                        if (tmdbScore == null) ...[
+                          const Icon(
+                            Icons.star_rounded,
+                            size: 13,
+                            color: V3.rating,
+                          ),
+                          const SizedBox(width: 3),
+                        ],
                         Text(
-                          drama.score,
+                          tmdbScore != null ? 'TMDB $tmdbScore' : drama.score,
                           style: const TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w700,
@@ -1811,6 +1903,7 @@ class _PosterCard extends StatelessWidget {
     this.bigRank,
     this.subtitle,
     this.progress,
+    this.tmdbScore,
   });
   final Drama drama;
   final double width;
@@ -1821,6 +1914,9 @@ class _PosterCard extends StatelessWidget {
   final int? bigRank;
   final String? subtitle;
   final double? progress;
+
+  /// TMDB 评分徽章（命中趋势才有，优先于站源评分显示）。
+  final String? tmdbScore;
 
   String get _sub {
     if (subtitle case final subtitle?) return subtitle;
@@ -1916,7 +2012,7 @@ class _PosterCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (drama.score.isNotEmpty)
+                if (tmdbScore != null || drama.score.isNotEmpty)
                   Positioned(
                     right: 8,
                     bottom: 8,
@@ -1932,14 +2028,18 @@ class _PosterCard extends StatelessWidget {
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(
-                              Icons.star_rounded,
-                              size: 12,
-                              color: V3.rating,
-                            ),
-                            const SizedBox(width: 3),
+                            if (tmdbScore == null) ...[
+                              const Icon(
+                                Icons.star_rounded,
+                                size: 12,
+                                color: V3.rating,
+                              ),
+                              const SizedBox(width: 3),
+                            ],
                             Text(
-                              drama.score,
+                              tmdbScore != null
+                                  ? 'TMDB $tmdbScore'
+                                  : drama.score,
                               style: const TextStyle(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w700,
