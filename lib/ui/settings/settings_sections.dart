@@ -29,6 +29,7 @@ import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'boss_key_tile.dart';
 import 'diary_view.dart';
+import 'hongguo_sync_view.dart';
 import 'lan_migrate_dialog.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
@@ -626,6 +627,7 @@ class SettingsSection extends StatelessWidget {
   ];
 
   List<Widget> _backup() => [
+    HongguoSyncCard(store: store),
     WebDavCard(store: store),
     _BackupCard(store: store),
     _Note(tr('WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。')),

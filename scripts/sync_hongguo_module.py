@@ -30,6 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from hongguo_local_patches import apply as apply_local_patches
+from hongguo_local_patches import apply_manifest as apply_local_manifest
 from publish_hongguo_module import publish as publish_hongguo_module
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -143,6 +144,7 @@ def main() -> None:
             data = archive.read(member)
     manifest, code = carve(data)
     code = apply_local_patches(code)
+    manifest = apply_local_manifest(manifest)
 
     remote = version_of(manifest)
     local_manifest = (TARGET / "manifest.json").read_text(encoding="utf-8")

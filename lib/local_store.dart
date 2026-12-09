@@ -58,6 +58,7 @@ const _backupFlagDefaults = {
   'crashReports': true,
   'followNotifications': true,
   'hongguoAutoUpdate': true,
+  'hongguoSync': true,
   'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
@@ -767,6 +768,7 @@ class LocalStore extends ChangeNotifier {
   bool get crashReports => _backupFlag('crashReports');
   bool get followNotifications => _backupFlag('followNotifications');
   bool get hongguoAutoUpdate => _backupFlag('hongguoAutoUpdate');
+  bool get hongguoSync => _backupFlag('hongguoSync');
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1081,6 +1083,7 @@ class LocalStore extends ChangeNotifier {
       _setting('followNotifications', value);
   Future<void> setHongguoAutoUpdate(bool value) =>
       _setting('hongguoAutoUpdate', value);
+  Future<void> setHongguoSync(bool value) => _setting('hongguoSync', value);
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
@@ -1552,6 +1555,48 @@ class LocalStore extends ChangeNotifier {
       _notify();
       _notifySync(immediate: false);
     });
+  }
+
+  /// 删除墓碑等同步元数据（WebDAV 与红果账号同步共用同一套墓碑，
+  /// 本地删过的记录不会被任一通道同步回来）。
+  SyncMeta get syncMeta => _syncMeta;
+
+  /// 红果账号同步合并结果落盘：只替换红果来源的历史/追剧，
+  /// 其他站源原样保留；追剧状态对保留项沿用、新项初始化。
+  /// [meta] 为合并后的墓碑（调用方已按时间新者为准算好）。
+  Future<bool> applyHongguoLibrary({
+    required List<WatchEntry> history,
+    required List<Drama> favorites,
+    required SyncMeta meta,
+    required int epoch,
+  }) async {
+    var applied = false;
+    await _queue(() async {
+      if (locked || epoch != _epoch) return;
+      bool isHongguo(String source) => source == hongguoSourceId;
+      final mergedHistory = [
+        for (final entry in _history.values)
+          if (!isHongguo(entry.drama.source)) entry,
+        ...history,
+      ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      final mergedFavorites = <String, Drama>{
+        for (final entry in _favorites.entries)
+          if (!isHongguo(entry.value.source)) entry.key: entry.value,
+        for (final drama in favorites) drama.id: drama,
+      };
+      final states = <String, FollowState>{
+        for (final entry in _followStates.entries)
+          if (mergedFavorites.containsKey(entry.key)) entry.key: entry.value,
+        for (final drama in favorites)
+          drama.id: _followStates[drama.id] ?? FollowState.initial(drama),
+      };
+      await _saveHistory(mergedHistory.take(300));
+      await _saveFavorites(mergedFavorites, states);
+      await _saveSyncMeta(meta);
+      applied = true;
+      _notify();
+    });
+    return applied;
   }
 
   Future<SyncSnapshot> exportSyncSnapshot() async {

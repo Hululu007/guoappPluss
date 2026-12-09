@@ -4,6 +4,9 @@ import 'app_language.dart';
 import 'models.dart';
 
 bool sourceAccountAvailable(String source) {
+  // 红果账号是官方账号同步，登录入口在设置 › 备份的同步卡，
+  // 不走通用站源账号表单。
+  if (source == hongguoSourceId) return false;
   final site = SourceSite.byId(source);
   return site.available && site.account;
 }

@@ -9,9 +9,14 @@ sync_hongguo_module.py 从上游 APK 切出 main.js 后调用 apply()；
 当前补丁：
 - 真1080：单集模型只下发 720 时，用 fallback_api 按
   definition=4 + codec_type=1 直取 1920×1080（退 codec 3 / definition 7）。
+- 账号同步：scripts/hongguo_account_patch.js 整段注入 main.js 并导出
+  account 命令，manifest 补 account 能力（apply_manifest）。
 """
 
 from __future__ import annotations
+
+import json
+from pathlib import Path
 
 MARKER = "真1080（本地补丁"
 
@@ -113,15 +118,53 @@ function hdFallbackMedia(model, currentTop, budget) {
 ]
 
 
+ACCOUNT_MARKER = "红果账号同步（本地补丁"
+
+
+def _apply_account(code: str) -> str:
+    if ACCOUNT_MARKER in code:
+        return code
+    patch = (
+        Path(__file__).with_name("hongguo_account_patch.js")
+        .read_text(encoding="utf-8")
+        .rstrip()
+    )
+    anchor = "module.exports = {"
+    if code.count(anchor) != 1:
+        raise SystemExit(
+            "账号补丁锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    code = code.replace(anchor, patch + "\n\n" + anchor)
+    export_anchor = "  restoreCatalogState,\n};"
+    if code.count(export_anchor) != 1:
+        raise SystemExit(
+            "账号补丁导出锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    return code.replace(export_anchor, "  restoreCatalogState,\n  account,\n};")
+
+
 def apply(code: str) -> str:
     """对上游切出的 main.js 重放本地补丁；已含补丁则原样返回。"""
-    if MARKER in code:
-        return code
-    for old, new in PATCHES:
-        if code.count(old) != 1:
-            raise SystemExit(
-                "本地补丁锚点不匹配（上游 main.js 结构已变），"
-                "请更新 scripts/hongguo_local_patches.py 后再同步：\n" + old[:120]
-            )
-        code = code.replace(old, new)
-    return code
+    if MARKER not in code:
+        for old, new in PATCHES:
+            if code.count(old) != 1:
+                raise SystemExit(
+                    "本地补丁锚点不匹配（上游 main.js 结构已变），"
+                    "请更新 scripts/hongguo_local_patches.py 后再同步：\n" + old[:120]
+                )
+            code = code.replace(old, new)
+    return _apply_account(code)
+
+
+def apply_manifest(manifest: str) -> str:
+    """给上游 manifest 补 account 能力；已含则原样返回。"""
+    data = json.loads(manifest)
+    capabilities = data.get("capabilities")
+    if not isinstance(capabilities, list):
+        raise SystemExit("上游 manifest capabilities 结构已变，请更新本地补丁后再同步")
+    if "account" in capabilities:
+        return manifest
+    capabilities.append("account")
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"

@@ -373,6 +373,14 @@ abstract class AppRepository {
   ) async => throw AppFailure(tr('当前版本不支持登录此站源'));
   Future<SourceAccount> sourceAccountLogout(String source) async =>
       const SourceAccount();
+
+  /// 站源账号原始命令通道（红果账号同步等）：命令与载荷由模块定义，
+  /// 返回模块原始 JSON。凭据由调用方保管，不进模块落盘。
+  Future<Map<String, dynamic>> sourceAccountCommand(
+    String source,
+    String command,
+    Map<String, Object?> payload,
+  ) async => throw AppFailure(tr('当前版本不支持登录此站源'));
   Future<String> installId() async => '';
   Future<SourceAccount> ensureGuestSourceAccount(String source) async =>
       sourceAccount(source);
@@ -872,6 +880,21 @@ class NativeRepository extends AppRepository {
         'command': 'logout',
       }),
     );
+  }
+
+  @override
+  Future<Map<String, dynamic>> sourceAccountCommand(
+    String source,
+    String command,
+    Map<String, Object?> payload,
+  ) async {
+    _sourceAccountPermission();
+    return _call({
+      'action': 'sourceAccount',
+      'source': source,
+      'command': command,
+      'account': payload,
+    });
   }
 
   @override
