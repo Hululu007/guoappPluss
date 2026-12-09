@@ -51,14 +51,18 @@ class AppearanceSettings extends StatelessWidget {
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
     final following = systemColorAvailable && store.followSystemColor;
     return Column(
-      spacing: 16,
+      spacing: 12,
       children: [
+        SectionHeader(
+          title: tr('外观'),
+          padding: const EdgeInsets.fromLTRB(14, 0, 0, 2),
+        ),
         GroupCard(
           children: [
             SettingsTile(
               icon: Icons.language_rounded,
               title: tr('语言'),
-              subtitle: _languageLabel(store.language),
+              value: _languageLabel(store.language),
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
@@ -78,14 +82,14 @@ class AppearanceSettings extends StatelessWidget {
               },
             ),
             if (englishActive && ContentTranslation.supported) ...[
-              const Divider(indent: 66, endIndent: 16),
+              const Divider(indent: 64, endIndent: 16),
               TranslationTile(store: store),
             ],
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(
               icon: Icons.dark_mode_rounded,
               title: tr('主题模式'),
-              subtitle: themeModes[store.themeMode] ?? themeModes['system']!,
+              value: themeModes[store.themeMode] ?? themeModes['system']!,
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
@@ -101,13 +105,12 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(
               icon: Icons.dashboard_customize_rounded,
               title: tr('界面风格'),
-              subtitle: store.v3Ui
-                  ? tr('短剧之家风 · 固定深色，不受主题模式与色板影响')
-                  : tr('原版 · 跟随主题模式与色板'),
+              subtitle: store.v3Ui ? tr('固定深色，不受主题模式与色板影响') : tr('跟随主题模式与色板'),
+              value: store.v3Ui ? tr('短剧之家风') : tr('原版'),
               onTap: () async {
                 final selection = await showOptionDialog(
                   context,
@@ -123,7 +126,7 @@ class AppearanceSettings extends StatelessWidget {
                 }
               },
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SwitchTile(
               title: tr('纯黑深色模式'),
               subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),
@@ -131,7 +134,7 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SwitchTile(
               icon: Icons.color_lens_rounded,
               title: tr('跟随系统取色'),
@@ -146,7 +149,7 @@ class AppearanceSettings extends StatelessWidget {
                     )
                   : null,
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             Opacity(
               opacity: following ? 0.45 : 1,
               child: Padding(
@@ -203,6 +206,10 @@ class AppearanceSettings extends StatelessWidget {
             ),
           ],
         ),
+        SectionHeader(
+          title: tr('首页与海报'),
+          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+        ),
         GroupCard(
           children: [
             SwitchTile(
@@ -212,7 +219,7 @@ class AppearanceSettings extends StatelessWidget {
               onChanged: (value) =>
                   saveSetting(context, () => store.setExploreBanner(value)),
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(
               icon: Icons.trending_up_rounded,
               title: tr('TMDB 每周趋势'),
@@ -221,7 +228,7 @@ class AppearanceSettings extends StatelessWidget {
                   : tr('已填写 API key，首页显示每周趋势；点开可修改或清空'),
               onTap: () => _editTmdbKey(context),
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
                 title: tr('在主页底栏显示历史'),
@@ -230,7 +237,7 @@ class AppearanceSettings extends StatelessWidget {
                 onChanged: (value) =>
                     saveSetting(context, () => store.setHistoryTab(value)),
               ),
-              const Divider(indent: 66, endIndent: 16),
+              const Divider(indent: 64, endIndent: 16),
               SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
                 subtitle: tr('发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复'),
@@ -240,7 +247,7 @@ class AppearanceSettings extends StatelessWidget {
                   () => store.setBlurCoversButton(value),
                 ),
               ),
-              const Divider(indent: 66, endIndent: 16),
+              const Divider(indent: 64, endIndent: 16),
               SwitchTile(
                 title: tr('模糊所有界面的封面'),
                 subtitle: store.blurCoversButton
@@ -254,7 +261,7 @@ class AppearanceSettings extends StatelessWidget {
                       )
                     : null,
               ),
-              const Divider(indent: 66, endIndent: 16),
+              const Divider(indent: 64, endIndent: 16),
               SettingsTile(
                 title: tr('开屏自动模糊封面'),
                 subtitle: store.blurCoversButton
@@ -291,14 +298,17 @@ class AppearanceSettings extends StatelessWidget {
               ),
           ],
         ),
+        SectionHeader(
+          title: tr('界面模式'),
+          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+        ),
         GroupCard(
           children: [
             SettingsTile(
               icon: Icons.devices_rounded,
               title: tr('界面模式'),
-              subtitle: isTelevisionFlavor
-                  ? tr('电视版固定使用电视界面')
-                  : displayModes[platformDisplayMode(store.displayMode)]!,
+              subtitle: isTelevisionFlavor ? tr('电视版固定使用电视界面') : null,
+              value: displayModes[platformDisplayMode(store.displayMode)],
               onTap: isTelevisionFlavor
                   ? null
                   : () async {

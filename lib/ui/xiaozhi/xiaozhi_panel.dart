@@ -475,130 +475,300 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
     );
   }
 
-  Widget _header() => Padding(
-    padding: const EdgeInsets.fromLTRB(18, 14, 10, 6),
-    child: Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: const BoxDecoration(
-            gradient: V3.accentGradient,
-            shape: BoxShape.circle,
-          ),
-          child: const Icon(Icons.auto_awesome, size: 18, color: Colors.white),
+  Widget _header() => Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const SizedBox(height: 10),
+      Container(
+        width: 38,
+        height: 4,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.28),
+          borderRadius: BorderRadius.circular(999),
         ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                tr('小智 · 找剧搭子'),
-                style: const TextStyle(
-                  color: V3.textPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+        child: Row(
+          spacing: 12,
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: const BoxDecoration(
+                color: Color(0xFF3A2320),
+                shape: BoxShape.circle,
               ),
-              GestureDetector(
-                onTap: () => unawaited(_agent?.reconnectNow()),
-                child: Text(
-                  _status,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: _statusError
-                        ? const Color(0xFFF59E0B)
-                        : _connected
-                        ? const Color(0xFF34D399)
-                        : V3.textTertiary,
-                    fontSize: 12,
+              child: const Icon(
+                Icons.graphic_eq_rounded,
+                size: 22,
+                color: Color(0xFFFF7A59),
+              ),
+            ),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 3,
+                children: [
+                  Row(
+                    spacing: 8,
+                    children: [
+                      Flexible(
+                        child: Text(
+                          tr('小智 AI 找剧助手'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: V3.textPrimary,
+                            fontSize: 17,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color:
+                              (_bound
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFFF59E0B))
+                                  .withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _bound ? tr('已绑定') : tr('待绑定设备'),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: _bound
+                                ? const Color(0xFF34D399)
+                                : const Color(0xFFFBBF24),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  GestureDetector(
+                    onTap: () => unawaited(_agent?.reconnectNow()),
+                    child: Text(
+                      _device.deviceId.isEmpty
+                          ? _status
+                          : '${tr('设备 ID')}：${_device.deviceId} · $_status',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: _statusError
+                            ? const Color(0xFFF59E0B)
+                            : _connected
+                            ? const Color(0xFF34D399)
+                            : V3.textTertiary,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: tr('清空聊天'),
+              icon: const Icon(
+                Icons.more_horiz_rounded,
+                color: V3.textTertiary,
+              ),
+              onPressed: () async {
+                await _memory.clearChat();
+                if (!mounted) return;
+                setState(() {
+                  _bubbles
+                    ..clear()
+                    ..add(_Bubble(mine: false, text: '聊天已清空。想看什么题材？'));
+                });
+              },
+            ),
+            IconButton(
+              icon: const Icon(Icons.close, color: V3.textTertiary),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
+      ),
+      Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+    ],
+  );
+
+  Widget _activationCard() => Container(
+    margin: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+    padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
+    decoration: BoxDecoration(
+      color: Colors.white.withValues(alpha: 0.05),
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: Colors.white.withValues(alpha: 0.10)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Icon(Icons.link_rounded, size: 28, color: Color(0xFFFF7A59)),
+        const SizedBox(height: 12),
+        Text(
+          tr('请先在小智控制台绑定此设备'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(
+            color: V3.textPrimary,
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 12),
+        Align(
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF3A2A20),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: [
+                const SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Color(0xFFFBBF24),
                   ),
                 ),
-              ),
-            ],
+                Flexible(
+                  child: Text(
+                    tr('正在自动检测配对状态，绑定后自动连接'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: V3.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
-        IconButton(
-          tooltip: tr('清空聊天'),
-          icon: const Icon(Icons.delete_outline, color: V3.textTertiary),
-          onPressed: () async {
-            await _memory.clearChat();
-            if (!mounted) return;
-            setState(() {
-              _bubbles
-                ..clear()
-                ..add(_Bubble(mine: false, text: '聊天已清空。想看什么题材？'));
-            });
-          },
+        const SizedBox(height: 16),
+        Align(
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 220),
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 14),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+            ),
+            child: Text(
+              _device.code.isEmpty ? '------' : _device.code,
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 34,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 6,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            ),
+          ),
         ),
-        IconButton(
-          icon: const Icon(Icons.close, color: V3.textTertiary),
-          onPressed: () => Navigator.of(context).pop(),
+        const SizedBox(height: 10),
+        Text(
+          '${tr('设备 MAC')}：${_device.deviceId}',
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: V3.textTertiary, fontSize: 13),
+        ),
+        const SizedBox(height: 16),
+        Row(
+          spacing: 12,
+          children: [
+            Expanded(
+              child: _activationButton(
+                icon: Icons.copy_rounded,
+                label: tr('复制激活码'),
+                dark: true,
+                onTap: () async {
+                  await Clipboard.setData(ClipboardData(text: _device.code));
+                  if (mounted) _say(tr('激活码已复制，去控制台粘贴绑定就行。'));
+                },
+              ),
+            ),
+            Expanded(
+              child: _activationButton(
+                icon: Icons.open_in_new_rounded,
+                label: tr('去控制台绑'),
+                dark: false,
+                onTap: () =>
+                    unawaited(launchUrl(Uri.parse('https://xiaozhi.me/login'))),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _activationButton(
+          icon: Icons.phone_iphone_rounded,
+          label: tr('手机号登录激活'),
+          dark: false,
+          onTap: () => unawaited(_loginAndBind()),
+        ),
+        const SizedBox(height: 6),
+        TextButton(
+          onPressed: () => unawaited(_detectOnce()),
+          child: Text(
+            tr('立即检测一次'),
+            style: const TextStyle(color: V3.textTertiary, fontSize: 14),
+          ),
+        ),
+        Text(
+          tr('绑定后可云端对话找剧；未绑定本地找剧照常可用。对话经小智云端处理。'),
+          textAlign: TextAlign.center,
+          style: const TextStyle(color: V3.textTertiary, fontSize: 12),
         ),
       ],
     ),
   );
 
-  Widget _activationCard() => Container(
-    margin: const EdgeInsets.fromLTRB(16, 6, 16, 4),
-    padding: const EdgeInsets.all(14),
-    decoration: BoxDecoration(
-      color: Colors.white.withValues(alpha: 0.06),
-      borderRadius: BorderRadius.circular(V3.radiusSheet),
-      border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
-    ),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          tr('绑定小智账号后可云端对话找剧；未绑定本地找剧照常可用。对话经小智云端处理。'),
-          style: const TextStyle(color: V3.textSecondary, fontSize: 13),
-        ),
-        const SizedBox(height: 10),
-        Row(
+  /// 激活卡胶囊按钮：高 48；深色=深灰底白字，浅色=白底黑字。
+  Widget _activationButton({
+    required IconData icon,
+    required String label,
+    required bool dark,
+    required VoidCallback onTap,
+  }) => Material(
+    color: dark ? const Color(0xFF2E2C2A) : V3.pillWhite,
+    shape: const StadiumBorder(),
+    clipBehavior: Clip.antiAlias,
+    child: InkWell(
+      onTap: onTap,
+      child: SizedBox(
+        height: 48,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          spacing: 8,
           children: [
-            Expanded(
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  gradient: V3.accentGradient,
-                  borderRadius: BorderRadius.all(Radius.circular(999)),
-                ),
-                child: TextButton(
-                  onPressed: () => unawaited(_loginAndBind()),
-                  child: Text(
-                    tr('手机号登录激活'),
-                    style: const TextStyle(color: Colors.white),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            OutlinedButton(
-              onPressed: () => unawaited(_detectOnce()),
-              child: Text(tr('立即检测一次')),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            Expanded(
+            Icon(icon, size: 19, color: dark ? Colors.white : V3.onPillWhite),
+            Flexible(
               child: Text(
-                '${tr('激活码')} ${_device.code.isEmpty ? '------' : _device.code} · MAC ${_device.deviceId}',
-                style: const TextStyle(color: V3.textTertiary, fontSize: 12),
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: dark ? Colors.white : V3.onPillWhite,
+                ),
               ),
-            ),
-            IconButton(
-              tooltip: tr('复制激活码'),
-              icon: const Icon(Icons.copy, size: 16, color: V3.textTertiary),
-              onPressed: () =>
-                  Clipboard.setData(ClipboardData(text: _device.code)),
             ),
           ],
         ),
-      ],
+      ),
     ),
   );
 

@@ -33,8 +33,8 @@ abstract final class V3 {
   // ---- 短剧之家标志件 ----
   static const pillWhite = Color(0xFFFFFFFF); // 主按钮/选中胶囊：白底
   static const onPillWhite = Color(0xFF111111); // 白胶囊上黑字
-  static const glassCard = Color(0x1FFFFFFF); // 分组卡片：白 12% 玻璃
-  static const glassCardBorder = Color(0x24FFFFFF); // 卡片细描边 白 14%
+  static const glassCard = Color(0x17FFFFFF); // 分组卡片：白 9% 玻璃（参考图实测）
+  static const glassCardBorder = Color(0x1AFFFFFF); // 卡片细描边 白 10%
   static const circleButton = Color(0x66000000); // 顶部圆形图标钮：黑 40%
   static const switchOn = Color(0xFF34C759); // 开关绿
   static const ambientWarm = Color(0xFF2A1D16); // 氛围渐变暖端
@@ -104,11 +104,11 @@ abstract final class V3 {
 
   // ---- 字号（TvTypography 对应层，基准值，TV/窗口再乘 textScale）----
   static const fontDisplay = 28.0;
-  static const fontHeroTitle = 34.0;
+  static const fontHeroTitle = 29.0;
   static const fontHeroTitleTv = 48.0;
-  static const fontRailTitle = 19.0;
+  static const fontRailTitle = 17.0;
   static const fontRailTitleTv = 24.0;
-  static const fontCardTitle = 14.0;
+  static const fontCardTitle = 15.0;
   static const fontCardTitleTv = 18.0;
   static const fontCardSub = 12.0;
   static const fontChip = 13.0;
@@ -117,7 +117,7 @@ abstract final class V3 {
 
   // ---- 板块间距 ----
   static const railGap = 14.0;
-  static const cardGap = 14.0;
+  static const cardGap = 11.0;
   static const cardGapTv = 18.0;
   static const sectionGap = 26.0;
 
@@ -134,7 +134,7 @@ abstract final class V3 {
 
   /// 页面左右边距。
   static double pageInset(FormFactor form) => switch (form) {
-    FormFactor.phone => xl,
+    FormFactor.phone => lg, // 参考图边距≈16dp
     FormFactor.pad => xxl,
     FormFactor.television => 40,
     FormFactor.window => xxl,

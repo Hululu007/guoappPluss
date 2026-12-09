@@ -6,6 +6,7 @@ import '../../follow_list.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../reserve/reserve_page.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
@@ -57,6 +58,7 @@ class _FollowPageState extends State<FollowPage> {
   final _entered = <Object>{};
   var _source = '';
   var _tab = _FollowTab.all;
+  var _finishedOnly = false;
   Set<String>? _selection;
 
   bool get _v3 => widget.store.v3Ui;
@@ -71,6 +73,13 @@ class _FollowPageState extends State<FollowPage> {
       (id) => widget.store.watched(id) != null,
     ),
   };
+  bool _isFinished(FollowEntry entry) => entry.followedDramas.any((drama) {
+    final watch = widget.store.watched(drama.id);
+    return watch != null &&
+        watch.finished &&
+        (drama.episodes <= 0 || watch.episode >= drama.episodes);
+  });
+
   Future<void>? _refreshing;
   late Listenable _listenable = _buildListenable();
 
@@ -239,6 +248,7 @@ class _FollowPageState extends State<FollowPage> {
       final shown = [
         for (final entry in entries)
           if ((source.isEmpty || entry.source == source) &&
+              (!_finishedOnly || _isFinished(entry)) &&
               _matchesTab(entry) &&
               matchesFollowEntry(entry, _query.text))
             entry,
@@ -268,8 +278,9 @@ class _FollowPageState extends State<FollowPage> {
 
   Set<String> _ids(_View view) => {for (final entry in view.shown) entry.key};
 
-  Widget _search({FocusNode? focusNode}) => SearchField(
+  Widget _search({FocusNode? focusNode, double height = 40}) => SearchField(
     hint: tr('搜索追剧'),
+    height: height,
     controller: _query,
     focusNode: focusNode,
     onSubmitted: (_) {},
@@ -496,6 +507,316 @@ class _FollowPageState extends State<FollowPage> {
     );
   }
 
+  /// 参考图圆形钮：黑 40% 圆底 + 白图标（返回/刷新）。
+  Widget _circleButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onTap,
+    bool spinning = false,
+  }) => Tooltip(
+    message: tooltip,
+    child: Material(
+      color: V3.circleButton,
+      shape: const CircleBorder(side: BorderSide(color: V3.glassCardBorder)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        splashColor: Colors.transparent,
+        child: SizedBox(
+          width: 40,
+          height: 40,
+          child: spinning
+              ? const Padding(
+                  padding: EdgeInsets.all(11),
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : Icon(
+                  icon,
+                  size: 20,
+                  color: onTap == null
+                      ? Colors.white.withValues(alpha: 0.35)
+                      : Colors.white,
+                ),
+        ),
+      ),
+    ),
+  );
+
+  /// 手机 V3 头部：返回圆钮 +「追剧 · N」+ 刷新圆钮（参考图）。
+  /// 编辑入口改为长按海报（_poster onMore），头部不再放文字按钮。
+  Widget _v3Header(_View view) {
+    final updater = widget.updater;
+    final refreshing = updater?.manualRefreshing ?? false;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: Row(
+        children: [
+          _circleButton(
+            icon: Icons.arrow_back_ios_new_rounded,
+            tooltip: tr('返回'),
+            onTap: () => AppShellState.of(context)?.selectTab(AppTab.explore),
+          ),
+          const SizedBox(width: 12),
+          Semantics(
+            header: true,
+            child: Text.rich(
+              TextSpan(
+                text: tr('追剧'),
+                children: [
+                  TextSpan(
+                    text: '  ·  ${view.follows.length}',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: V3.textTertiary,
+                    ),
+                  ),
+                ],
+              ),
+              style: const TextStyle(
+                fontSize: 24,
+                fontWeight: FontWeight.w800,
+                color: Colors.white,
+              ),
+            ),
+          ),
+          const Spacer(),
+          if (updater != null && updater.supportsRefresh)
+            _circleButton(
+              icon: Icons.refresh_rounded,
+              tooltip: refreshing ? tr('停止检查') : tr('刷新'),
+              spinning: refreshing,
+              onTap: refreshing
+                  ? updater.cancelRefresh
+                  : _hasRefreshTargets(view)
+                  ? () => _refresh(view.source)
+                  : null,
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 本机/红果分段：选中灰底白字，未选中透明灰字（参考图）。
+  Widget _segment(_View view) {
+    Widget item(String label, bool selected, VoidCallback onTap) => Expanded(
+      child: Material(
+        color: selected
+            ? Colors.white.withValues(alpha: 0.22)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(11),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          splashColor: Colors.transparent,
+          child: Center(
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 14.5,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? Colors.white : V3.textTertiary,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    return Container(
+      width: 128,
+      height: 42,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: V3.glassCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: V3.glassCardBorder),
+      ),
+      child: Row(
+        children: [
+          item(tr('本机'), view.source != hongguoSourceId, () {
+            setState(() => _source = '');
+          }),
+          item(tr('红果'), view.source == hongguoSourceId, () {
+            setState(() => _source = hongguoSourceId);
+          }),
+        ],
+      ),
+    );
+  }
+
+  /// 文字 tab + 白色下划线（参考图），替代胶囊 tab（仅手机 V3）。
+  Widget _textTabs() => Padding(
+    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
+    child: Row(
+      spacing: 28,
+      children: [
+        for (final (tab, label) in [
+          (_FollowTab.all, tr('全部')),
+          (_FollowTab.want, tr('想看')),
+          (_FollowTab.watching, tr('在看')),
+          (_FollowTab.updates, tr('有更新')),
+        ])
+          Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: ValueKey('follow-tab-${tab.name}'),
+              onTap: () => setState(() {
+                _tab = tab;
+                _finishedOnly = false;
+              }),
+              splashColor: Colors.transparent,
+              highlightColor: Colors.transparent,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: _tab == tab && !_finishedOnly
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: _tab == tab && !_finishedOnly
+                          ? Colors.white
+                          : V3.textTertiary,
+                    ),
+                  ),
+                  const SizedBox(height: 5),
+                  AnimatedContainer(
+                    duration: V3.medium,
+                    curve: V3.ease,
+                    width: 18,
+                    height: 3,
+                    decoration: BoxDecoration(
+                      color: _tab == tab && !_finishedOnly
+                          ? Colors.white
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  /// 已看完 / 预约下一季双入口玻璃条（参考图）。
+  Widget _strip() {
+    Widget entry(IconData icon, String label, VoidCallback onTap) => Expanded(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          splashColor: Colors.transparent,
+          highlightColor: Colors.white.withValues(alpha: 0.05),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: 18, color: V3.textSecondary),
+              const SizedBox(width: 7),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 2),
+              const Icon(
+                Icons.chevron_right_rounded,
+                size: 16,
+                color: V3.textTertiary,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+      child: Container(
+        height: 48,
+        decoration: BoxDecoration(
+          color: V3.glassCard,
+          borderRadius: BorderRadius.circular(24),
+          border: Border.all(color: V3.glassCardBorder),
+        ),
+        child: Row(
+          children: [
+            entry(
+              Icons.check_circle_outline_rounded,
+              tr('已看完'),
+              () => setState(() => _finishedOnly = !_finishedOnly),
+            ),
+            Container(width: 1, height: 24, color: V3.glassCardBorder),
+            entry(
+              Icons.event_available_outlined,
+              tr('预约下一季'),
+              () => openPage<void>(
+                context,
+                (_) => ReservePage(store: widget.store),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 空态（参考图）：大书签描边图标 + 标题 + 引导文案，无圆底。
+  Widget _v3Empty(_View view) {
+    final empty = view.follows.isEmpty;
+    final message = empty
+        ? missingSourceHint(
+                widget.store.missingSourceRecords().follows,
+                tr('部追剧'),
+              ) ??
+              (widget.store.canBrowse
+                  ? tr('去发现页，挑一部喜欢的短剧。')
+                  : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。'))
+        : null;
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(32, 40, 32, 90),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              empty ? Icons.bookmark_border_rounded : Icons.search_off_rounded,
+              size: 46,
+              color: Colors.white,
+            ),
+            const SizedBox(height: 18),
+            Text(
+              empty ? tr('还没有追剧') : tr('没有匹配的追剧'),
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
+            if (message != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 14, color: V3.textTertiary),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _phone(BuildContext context, _View view) {
     final selection = view.selection;
     return Scaffold(
@@ -507,31 +828,47 @@ class _FollowPageState extends State<FollowPage> {
           view,
           inset: 16,
           header: [
-            FadeSwitcher(
-              child: selection == null
-                  ? PageHeader(
-                      key: const ValueKey(false),
-                      title: tr('追剧'),
-                      actions: [
-                        ?_refreshButtonFor(view, icon: false),
-                        _editButtonFor(view, icon: false),
-                      ],
-                    )
-                  : PageHeader(
-                      key: const ValueKey(true),
-                      title: tr('已选择 {0} 部', [selection.length]),
-                      actions: [
-                        _selectAll(view),
-                        _textButton(tr('完成'), _finishEditing),
-                      ],
-                    ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-              child: _search(),
-            ),
-            ?_sources(view, inset: 16, scroll: true),
-            if (_v3 && selection == null) _tabsRow(inset: 16),
+            if (_v3 && selection == null) ...[
+              _v3Header(view),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    Expanded(child: _search(height: 42)),
+                    _segment(view),
+                  ],
+                ),
+              ),
+              _textTabs(),
+              _strip(),
+            ] else ...[
+              FadeSwitcher(
+                child: selection == null
+                    ? PageHeader(
+                        key: const ValueKey(false),
+                        title: tr('追剧'),
+                        actions: [
+                          ?_refreshButtonFor(view, icon: false),
+                          _editButtonFor(view, icon: false),
+                        ],
+                      )
+                    : PageHeader(
+                        key: const ValueKey(true),
+                        title: tr('已选择 {0} 部', [selection.length]),
+                        actions: [
+                          _selectAll(view),
+                          _textButton(tr('完成'), _finishEditing),
+                        ],
+                      ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: _search(),
+              ),
+              ?_sources(view, inset: 16, scroll: true),
+              if (_v3 && selection == null) _tabsRow(inset: 16),
+            ],
           ],
         ),
       ),
@@ -740,25 +1077,31 @@ class _FollowPageState extends State<FollowPage> {
           if (view.shown.isEmpty)
             SliverFillRemaining(
               hasScrollBody: false,
-              child: FadeSwitcher(
-                scale: true,
-                child: StatusView(
-                  key: ValueKey(view.follows.isEmpty),
-                  title: view.follows.isEmpty ? tr('还没有追剧') : tr('没有匹配的追剧'),
-                  message: view.follows.isEmpty
-                      ? missingSourceHint(
-                              widget.store.missingSourceRecords().follows,
-                              tr('部追剧'),
-                            ) ??
-                            (widget.store.canBrowse
-                                ? null
-                                : tr('当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。'))
-                      : null,
-                  icon: view.follows.isEmpty
-                      ? Icons.bookmark_border_rounded
-                      : Icons.search_off_rounded,
-                ),
-              ),
+              child: _v3 && AppScope.formFactorOf(context) == FormFactor.phone
+                  ? _v3Empty(view)
+                  : FadeSwitcher(
+                      scale: true,
+                      child: StatusView(
+                        key: ValueKey(view.follows.isEmpty),
+                        title: view.follows.isEmpty
+                            ? tr('还没有追剧')
+                            : tr('没有匹配的追剧'),
+                        message: view.follows.isEmpty
+                            ? missingSourceHint(
+                                    widget.store.missingSourceRecords().follows,
+                                    tr('部追剧'),
+                                  ) ??
+                                  (widget.store.canBrowse
+                                      ? null
+                                      : tr(
+                                          '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。',
+                                        ))
+                            : null,
+                        icon: view.follows.isEmpty
+                            ? Icons.bookmark_border_rounded
+                            : Icons.search_off_rounded,
+                      ),
+                    ),
             )
           else ...[
             for (final (label, dramas) in sections) ...[

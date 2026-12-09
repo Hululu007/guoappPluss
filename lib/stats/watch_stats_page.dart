@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../app_language.dart';
 import '../local_store.dart';
-import '../models.dart';
 import '../ui/app_scope.dart';
 import '../ui/detail/detail_page.dart';
 import '../ui/shell/app_shell.dart';
+import '../ui/v3/v3_tokens.dart';
 import '../ui/widgets/cover_image.dart';
 import '../ui/widgets/focus_ring.dart';
 import '../ui/widgets/group_card.dart';
@@ -13,18 +13,40 @@ import '../ui/widgets/page_header.dart';
 import 'watch_log.dart';
 import 'watch_stats.dart';
 
-/// 观看统计页：总览、近 7 天、活跃日历、偏爱类型、活跃时段、看得最久。
-/// 数据全部来自本地历史与每日日志，不联网。
-class WatchStatsPage extends StatelessWidget {
+/// 观看统计页（短剧之家复刻）：本周/本月/今年分段、大数字+同比胶囊、
+/// 今天/日均/连续三小卡、趋势柱状图、追剧画像四宫格、蓝色偏爱条、
+/// 常看榜、观看日历、活跃时段。数据全部来自本地历史与每日日志。
+class WatchStatsPage extends StatefulWidget {
   const WatchStatsPage({super.key, required this.store});
 
   final LocalStore store;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: SafeArea(
-      bottom: false,
-      child: ListenableBuilder(
+  State<WatchStatsPage> createState() => _WatchStatsPageState();
+}
+
+enum _Period {
+  week('本周', '上周'),
+  month('本月', '上月'),
+  year('今年', '去年');
+
+  const _Period(this.label, this.prevLabel);
+  final String label;
+  final String prevLabel;
+}
+
+class _WatchStatsPageState extends State<WatchStatsPage> {
+  _Period _period = _Period.week;
+  int? _selectedBar;
+
+  LocalStore get store => widget.store;
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: glassOverlayTheme(context),
+    child: Scaffold(
+      appBar: GlassAppBar(title: tr('观看统计')),
+      body: ListenableBuilder(
         listenable: store,
         builder: (context, _) {
           final stats = WatchStats.of(
@@ -33,31 +55,26 @@ class WatchStatsPage extends StatelessWidget {
           );
           final log = WatchLog(store.preferences, profileId: store.profile.id);
           return ListView(
-            padding: const EdgeInsets.only(bottom: 32),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 32),
             children: [
-              PageHeader(title: tr('观看统计')),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 16,
-                  children: [
-                    _overview(context, stats, log),
-                    _recentWeek(context, log),
-                    _calendar(context, log),
-                    if (stats.categories.isNotEmpty)
-                      _categories(context, stats),
-                    _hours(context, stats),
-                    if (stats.top.isNotEmpty) _top(context, stats),
-                    Text(
-                      tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 14,
+                children: [
+                  _summary(context, log),
+                  _trend(context, log),
+                  _portrait(context, stats, log),
+                  if (stats.top.isNotEmpty) _top(context, stats),
+                  _calendar(context, log),
+                  _hours(context, stats),
+                  Text(
+                    tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
             ],
           );
@@ -66,124 +83,769 @@ class WatchStatsPage extends StatelessWidget {
     ),
   );
 
-  Widget _overview(BuildContext context, WatchStats stats, WatchLog log) {
-    final cells = <({String value, String label})>[
-      (
-        value: formatWatchDuration(stats.estimatedSeconds),
-        label: tr('累计观看（估算）'),
+  // ---- 周期口径：本周（周一至今）/ 本月（1 日至今）/ 今年（1 月 1 日至今）----
+  ({DateTime start, DateTime prevStart, int elapsedDays}) _range() {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return switch (_period) {
+      _Period.week => (
+        start: today.subtract(Duration(days: today.weekday - 1)),
+        prevStart: today.subtract(Duration(days: today.weekday - 1 + 7)),
+        elapsedDays: today.weekday,
       ),
-      (value: tr('{0} 部', [stats.dramaCount]), label: tr('看过的剧')),
-      (value: tr('{0} 集', [stats.episodeCount]), label: tr('累计集数')),
-      (value: tr('{0} 部', [stats.finishedCount]), label: tr('已看完')),
-      (value: tr('{0} 部', [stats.followingCount]), label: tr('追剧中')),
-      (value: tr('{0} 天', [log.streak()]), label: tr('连续观看')),
-    ];
-    return GroupCard(
-      padding: const EdgeInsets.all(16),
-      children: [
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth >= 560 ? 3 : 2;
-            final width = (constraints.maxWidth - (columns - 1) * 12) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 16,
-              children: [
-                for (final cell in cells)
-                  SizedBox(
-                    width: width,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 2,
-                      children: [
-                        Text(
-                          cell.value,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          cell.label,
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Theme.of(context)
-                                .colorScheme
-                                .onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            );
-          },
-        ),
-      ],
-    );
+      _Period.month => (
+        start: DateTime(today.year, today.month),
+        prevStart: DateTime(today.year, today.month - 1),
+        elapsedDays: today.day,
+      ),
+      _Period.year => (
+        start: DateTime(today.year),
+        prevStart: DateTime(today.year - 1),
+        elapsedDays: today.difference(DateTime(today.year)).inDays + 1,
+      ),
+    };
   }
 
-  Widget _recentWeek(BuildContext context, WatchLog log) {
-    final days = log.recentDays(7);
-    final maxSeconds = days.fold(0, (m, d) => d.seconds > m ? d.seconds : m);
-    final total = days.fold(0, (sum, d) => sum + d.seconds);
-    final colors = Theme.of(context).colorScheme;
-    const weekLabels = ['一', '二', '三', '四', '五', '六', '日'];
-    return _Section(
-      title: tr('近 7 天'),
-      trailing: total > 0 ? formatWatchDuration(total) : null,
-      child: SizedBox(
-        height: 120,
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+  int _sumBetween(WatchLog log, DateTime start, int days) {
+    final all = log.days;
+    var total = 0;
+    for (var i = 0; i < days; i++) {
+      total += all[WatchLog.dayKey(start.add(Duration(days: i)))] ?? 0;
+    }
+    return total;
+  }
+
+  String _durShort(int seconds) {
+    if (seconds <= 0) return tr('0分钟');
+    if (seconds < 60) return tr('不到1分钟');
+    final minutes = seconds ~/ 60;
+    if (minutes < 60) return tr('{0}分钟', [minutes]);
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    return rest == 0 ? tr('{0}小时', [hours]) : tr('{0}小时{1}分钟', [hours, rest]);
+  }
+
+  (String, String) _bigNumber(int seconds) {
+    if (seconds < 3600) {
+      return seconds > 0 && seconds < 60
+          ? (tr('不到1'), tr('分钟'))
+          : ('${seconds ~/ 60}', tr('分钟'));
+    }
+    final hours = seconds ~/ 3600;
+    final rest = (seconds % 3600) ~/ 60;
+    return ('$hours', rest == 0 ? tr('小时') : tr('小时 {0} 分钟', [rest]));
+  }
+
+  Widget _summary(BuildContext context, WatchLog log) {
+    final dark = glassDarkOf(context);
+    final range = _range();
+    final total = _sumBetween(log, range.start, range.elapsedDays);
+    final prev = _sumBetween(log, range.prevStart, range.elapsedDays);
+    final todaySeconds = log.secondsOn(DateTime.now());
+    final daily = range.elapsedDays == 0 ? 0 : total ~/ range.elapsedDays;
+    final (big, unit) = _bigNumber(total);
+    final up = prev == 0 ? total > 0 : total >= prev;
+    final compare = prev == 0
+        ? (total > 0
+              ? tr('{0}同期没有观看', [_period.prevLabel])
+              : tr('{0}同期也没有观看', [_period.prevLabel]))
+        : tr('较{0}同期 {1}{2}%', [
+            _period.prevLabel,
+            total >= prev ? '+' : '-',
+            ((total - prev).abs() * 100 / prev).round(),
+          ]);
+    final compareColor = up ? const Color(0xFF4ADE80) : const Color(0xFFF87171);
+    return GroupCard(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            for (final day in days)
-              Expanded(
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.end,
+            _segmented(context),
+            const SizedBox(height: 18),
+            Row(
+              spacing: 6,
+              children: [
+                Icon(
+                  Icons.schedule_rounded,
+                  size: 16,
+                  color: dark ? V3.textTertiary : null,
+                ),
+                Text(
+                  tr('{0}累计观看', [_period.label]),
+                  style: TextStyle(
+                    fontSize: 14,
+                    color: dark ? V3.textTertiary : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              spacing: 6,
+              children: [
+                Text(
+                  big,
+                  style: const TextStyle(
+                    fontSize: 44,
+                    fontWeight: FontWeight.w800,
+                    height: 1.1,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  unit,
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: dark ? V3.textTertiary : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                decoration: BoxDecoration(
+                  color: compareColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(
+                    color: compareColor.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   spacing: 6,
                   children: [
-                    Text(
-                      day.seconds > 0
-                          ? tr('{0}分', [(day.seconds / 60).round()])
-                          : '',
-                      style: TextStyle(
-                        fontSize: 11,
-                        color: colors.onSurfaceVariant,
-                      ),
-                    ),
-                    Container(
-                      width: 18,
-                      height: maxSeconds == 0
-                          ? 4
-                          : 4 + 64.0 * day.seconds / maxSeconds,
-                      decoration: BoxDecoration(
-                        color: day.seconds > 0
-                            ? colors.primary
-                            : colors.surfaceContainerHighest,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
+                    Icon(
+                      up
+                          ? Icons.trending_up_rounded
+                          : Icons.trending_down_rounded,
+                      size: 16,
+                      color: compareColor,
                     ),
                     Text(
-                      tr('周{0}', [weekLabels[day.day.weekday - 1]]),
+                      compare,
                       style: TextStyle(
-                        fontSize: 11,
-                        color: colors.onSurfaceVariant,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: compareColor,
                       ),
                     ),
                   ],
                 ),
               ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              spacing: 10,
+              children: [
+                _miniCard(
+                  context,
+                  Icons.calendar_today_rounded,
+                  const Color(0xFF0A84FF),
+                  tr('今天'),
+                  _durShort(todaySeconds),
+                ),
+                _miniCard(
+                  context,
+                  Icons.schedule_rounded,
+                  const Color(0xFF30D158),
+                  tr('日均'),
+                  _durShort(daily),
+                ),
+                _miniCard(
+                  context,
+                  Icons.bolt_rounded,
+                  const Color(0xFFFF9500),
+                  tr('连续观看'),
+                  tr('{0} 天', [log.streak()]),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _segmented(BuildContext context) {
+    final dark = glassDarkOf(context);
+    return Container(
+      height: 40,
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: dark
+            ? Colors.white.withValues(alpha: 0.08)
+            : Colors.black.withValues(alpha: 0.05),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        children: [
+          for (final period in _Period.values)
+            Expanded(
+              child: FocusRing(
+                radius: 13,
+                child: Material(
+                  color: period == _period
+                      ? (dark
+                            ? const Color(0xFF6E675F)
+                            : const Color(0xFFD8D2CC))
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(13),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => setState(() {
+                      _period = period;
+                      _selectedBar = null;
+                    }),
+                    child: Center(
+                      child: Text(
+                        tr(period.label),
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: period == _period
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: period == _period
+                              ? (dark ? Colors.white : Colors.black)
+                              : (dark ? V3.textTertiary : null),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniCard(
+    BuildContext context,
+    IconData icon,
+    Color color,
+    String label,
+    String value,
+  ) {
+    final dark = glassDarkOf(context);
+    return Expanded(
+      child: Container(
+        height: 64,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        decoration: BoxDecoration(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.04),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: dark
+                ? Colors.white.withValues(alpha: 0.10)
+                : Colors.black.withValues(alpha: 0.06),
+          ),
+        ),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 4,
+          children: [
+            Row(
+              spacing: 5,
+              children: [
+                Icon(icon, size: 15, color: color),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: dark ? V3.textTertiary : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+            ),
           ],
         ),
       ),
     );
   }
 
+  // ---- 趋势柱状图：本周 7 柱 / 本月逐日 / 今年 12 月，点柱看当天 ----
+  List<({String label, String detail, int seconds, bool current})> _bars(
+    WatchLog log,
+  ) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    const weekLabels = ['一', '二', '三', '四', '五', '六', '日'];
+    return switch (_period) {
+      _Period.week => [
+        for (var i = 0; i < 7; i++)
+          (
+            label: weekLabels[i],
+            detail: tr('周{0} · {1}', [
+              weekLabels[i],
+              _durShort(
+                log.secondsOn(
+                  today
+                      .subtract(Duration(days: today.weekday - 1))
+                      .add(Duration(days: i)),
+                ),
+              ),
+            ]),
+            seconds: log.secondsOn(
+              today
+                  .subtract(Duration(days: today.weekday - 1))
+                  .add(Duration(days: i)),
+            ),
+            current: i == today.weekday - 1,
+          ),
+      ],
+      _Period.month => [
+        for (
+          var day = 1;
+          day <= DateTime(today.year, today.month + 1, 0).day;
+          day++
+        )
+          (
+            label: day == 1 || day % 5 == 0 ? '$day' : '',
+            detail: tr('{0}月{1}日 · {2}', [
+              today.month,
+              day,
+              _durShort(log.secondsOn(DateTime(today.year, today.month, day))),
+            ]),
+            seconds: log.secondsOn(DateTime(today.year, today.month, day)),
+            current: day == today.day,
+          ),
+      ],
+      _Period.year => [
+        for (var month = 1; month <= 12; month++)
+          (
+            label: tr('{0}月', [month]),
+            detail: tr('{0}月 · {1}', [
+              month,
+              _durShort(
+                _sumBetween(
+                  log,
+                  DateTime(today.year, month),
+                  DateTime(today.year, month + 1, 0).day,
+                ),
+              ),
+            ]),
+            seconds: _sumBetween(
+              log,
+              DateTime(today.year, month),
+              DateTime(today.year, month + 1, 0).day,
+            ),
+            current: month == today.month,
+          ),
+      ],
+    };
+  }
+
+  Widget _trend(BuildContext context, WatchLog log) {
+    final dark = glassDarkOf(context);
+    final bars = _bars(log);
+    final maxSeconds = bars.fold(0, (m, b) => b.seconds > m ? b.seconds : m);
+    final selected = _selectedBar != null && _selectedBar! < bars.length
+        ? bars[_selectedBar!]
+        : null;
+    return GroupCard(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('{0}趋势', [_period.label]),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                Container(
+                  height: 24,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: dark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    selected?.detail ?? tr('点柱子看当天'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: dark ? V3.textTertiary : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            SizedBox(
+              height: 168,
+              child: Stack(
+                children: [
+                  for (final fraction in [0.0, 0.5, 1.0])
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 22 + fraction * 122,
+                      child: Divider(
+                        height: 1,
+                        color: (dark ? Colors.white : Colors.black).withValues(
+                          alpha: 0.08,
+                        ),
+                      ),
+                    ),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      for (final (index, bar) in bars.indexed)
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () => setState(() => _selectedBar = index),
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              spacing: 6,
+                              children: [
+                                Text(
+                                  bar.seconds > 0 && bar.seconds == maxSeconds
+                                      ? tr('{0}分', [(bar.seconds / 60).ceil()])
+                                      : '',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: dark ? V3.textTertiary : null,
+                                  ),
+                                ),
+                                Container(
+                                  width: switch (_period) {
+                                    _Period.week => 34,
+                                    _Period.month => 7,
+                                    _Period.year => 18,
+                                  },
+                                  height: maxSeconds == 0
+                                      ? 4
+                                      : 4 + 118.0 * bar.seconds / maxSeconds,
+                                  decoration: BoxDecoration(
+                                    gradient: bar.current
+                                        ? const LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              Colors.white,
+                                              Color(0xFFB8B2AA),
+                                            ],
+                                          )
+                                        : const LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            colors: [
+                                              Color(0xFF9A938C),
+                                              Color(0xFF5C564F),
+                                            ],
+                                          ),
+                                    borderRadius: const BorderRadius.vertical(
+                                      top: Radius.circular(6),
+                                    ),
+                                  ),
+                                ),
+                                SizedBox(
+                                  height: 16,
+                                  child: Text(
+                                    bar.label,
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: bar.current
+                                          ? FontWeight.w700
+                                          : FontWeight.w400,
+                                      color: bar.current
+                                          ? null
+                                          : (dark ? V3.textTertiary : null),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---- 追剧画像四宫格 + 偏爱类型蓝色条 ----
+  int _longestStreak(WatchLog log) {
+    final days =
+        log.days.entries
+            .where((e) => e.value > 0)
+            .map((e) => DateTime.tryParse(e.key))
+            .whereType<DateTime>()
+            .toList()
+          ..sort();
+    var best = 0;
+    var run = 0;
+    DateTime? previous;
+    for (final day in days) {
+      run = previous != null && day.difference(previous).inDays == 1
+          ? run + 1
+          : 1;
+      if (run > best) best = run;
+      previous = day;
+    }
+    return best;
+  }
+
+  Widget _portrait(BuildContext context, WatchStats stats, WatchLog log) {
+    final dark = glassDarkOf(context);
+    final range = _range();
+    final watchedInPeriod = store.history
+        .where((e) => !e.updatedAt.toLocal().isBefore(range.start))
+        .length;
+    final activeInPeriod = [
+      for (var i = 0; i < range.elapsedDays; i++)
+        if (log.secondsOn(range.start.add(Duration(days: i))) > 0) i,
+    ].length;
+    final cells = <(IconData, Color, String, String, String)>[
+      (
+        Icons.check_circle_rounded,
+        const Color(0xFF30D158),
+        '${stats.finishedCount}',
+        tr('部'),
+        tr('累计看完'),
+      ),
+      (
+        Icons.movie_rounded,
+        const Color(0xFF0A84FF),
+        '$watchedInPeriod',
+        tr('部'),
+        tr('{0}看过', [_period.label]),
+      ),
+      (
+        Icons.event_available_rounded,
+        const Color(0xFFBF5AF2),
+        '$activeInPeriod',
+        tr('天'),
+        tr('{0}活跃', [_period.label]),
+      ),
+      (
+        Icons.local_fire_department_rounded,
+        const Color(0xFFFF6B35),
+        '${_longestStreak(log)}',
+        tr('天'),
+        tr('最长连续'),
+      ),
+    ];
+    final categories = stats.categories.take(3).toList();
+    final categoryTotal = stats.categories.fold(0, (s, c) => s + c.seconds);
+    return GroupCard(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              tr('追剧画像'),
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 14),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - 10) / 2;
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final cell in cells)
+                      SizedBox(
+                        width: width,
+                        child: Container(
+                          height: 76,
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          decoration: BoxDecoration(
+                            color: dark
+                                ? Colors.white.withValues(alpha: 0.06)
+                                : Colors.black.withValues(alpha: 0.04),
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(
+                              color: dark
+                                  ? Colors.white.withValues(alpha: 0.10)
+                                  : Colors.black.withValues(alpha: 0.06),
+                            ),
+                          ),
+                          child: Row(
+                            spacing: 12,
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                decoration: BoxDecoration(
+                                  color: cell.$2.withValues(alpha: 0.18),
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                                child: Icon(cell.$1, size: 20, color: cell.$2),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 2,
+                                  children: [
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.baseline,
+                                      textBaseline: TextBaseline.alphabetic,
+                                      spacing: 4,
+                                      children: [
+                                        Text(
+                                          cell.$3,
+                                          style: const TextStyle(
+                                            fontSize: 22,
+                                            fontWeight: FontWeight.w800,
+                                            height: 1.1,
+                                          ),
+                                        ),
+                                        Text(
+                                          cell.$4,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            color: dark
+                                                ? V3.textTertiary
+                                                : null,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    Text(
+                                      cell.$5,
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        color: dark ? V3.textTertiary : null,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            if (categories.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('{0}偏爱类型', [_period.label]),
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    'Top 1',
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: dark ? V3.textTertiary : null,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 12),
+              for (final category in categories) ...[
+                Row(
+                  spacing: 10,
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: const BoxDecoration(
+                        color: Color(0xFF5B8DEF),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 64,
+                      child: Text(
+                        category.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: categoryTotal == 0
+                              ? 0
+                              : category.seconds / categoryTotal,
+                          minHeight: 8,
+                          backgroundColor: (dark ? Colors.white : Colors.black)
+                              .withValues(alpha: 0.10),
+                          color: const Color(0xFF5B8DEF),
+                        ),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 48,
+                      child: Text(
+                        categoryTotal == 0
+                            ? '0%'
+                            : '${(category.seconds * 100 / categoryTotal).round()}%',
+                        textAlign: TextAlign.end,
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: dark ? V3.textSecondary : null,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+              ],
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _calendar(BuildContext context, WatchLog log) {
-    // 近 12 周活跃日历：列为周，行为周一到周日。
     final today = DateTime.now();
     final base = DateTime(today.year, today.month, today.day);
     final monday = base.subtract(Duration(days: base.weekday - 1));
@@ -192,7 +854,7 @@ class WatchStatsPage extends StatelessWidget {
     final maxSeconds = all.values.fold(0, (m, v) => v > m ? v : m);
     final colors = Theme.of(context).colorScheme;
     return _Section(
-      title: tr('活跃日历'),
+      title: tr('观看日历'),
       trailing: tr('近 12 周 · {0} 天在看', [log.activeDays]),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -233,7 +895,8 @@ class WatchStatsPage extends StatelessWidget {
                                 color: future
                                     ? Colors.transparent
                                     : seconds > 0
-                                    ? colors.primary.withValues(alpha: level)
+                                    ? const Color(0xFF5B8DEF)
+                                          .withValues(alpha: level)
                                     : colors.surfaceContainerHighest,
                                 borderRadius: BorderRadius.circular(3),
                               ),
@@ -246,79 +909,6 @@ class WatchStatsPage extends StatelessWidget {
             ],
           );
         },
-      ),
-    );
-  }
-
-  Widget _categories(BuildContext context, WatchStats stats) {
-    final shown = stats.categories.take(6).toList();
-    final maxSeconds = shown.first.seconds;
-    final colors = Theme.of(context).colorScheme;
-    return _Section(
-      title: tr('偏爱类型'),
-      child: Column(
-        spacing: 12,
-        children: [
-          for (final category in shown)
-            Row(
-              spacing: 12,
-              children: [
-                SizedBox(
-                  width: 72,
-                  child: Text(
-                    category.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: LinearProgressIndicator(
-                      value: maxSeconds == 0
-                          ? 0
-                          : category.seconds / maxSeconds,
-                      minHeight: 10,
-                      backgroundColor: colors.surfaceContainerHighest,
-                    ),
-                  ),
-                ),
-                SizedBox(
-                  width: 108,
-                  child: Text(
-                    tr('{0} 部 · {1}', [
-                      category.dramas,
-                      formatWatchDuration(category.seconds),
-                    ]),
-                    textAlign: TextAlign.end,
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          if (stats.sources.length > 1)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Text(
-                tr('站源：{0}', [
-                  stats.sources
-                      .map(
-                        (s) =>
-                            '${SourceSite.byId(s.source).name} ${s.dramas} 部',
-                      )
-                      .join(' · '),
-                ]),
-                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-              ),
-            ),
-        ],
       ),
     );
   }
@@ -346,7 +936,7 @@ class WatchStatsPage extends StatelessWidget {
                         : 4 + 52.0 * stats.hours[hour] / maxCount,
                     decoration: BoxDecoration(
                       color: stats.hours[hour] > 0
-                          ? colors.primary
+                          ? const Color(0xFF5B8DEF)
                           : colors.surfaceContainerHighest,
                       borderRadius: BorderRadius.circular(3),
                     ),
@@ -360,9 +950,10 @@ class WatchStatsPage extends StatelessWidget {
   }
 
   Widget _top(BuildContext context, WatchStats stats) {
+    final dark = glassDarkOf(context);
     final colors = Theme.of(context).colorScheme;
     return _Section(
-      title: tr('看得最久'),
+      title: tr('{0}常看', [_period.label]),
       child: Column(
         children: [
           for (final (index, item) in stats.top.indexed)
@@ -375,68 +966,118 @@ class WatchStatsPage extends StatelessWidget {
                   (_) => DetailPage(store: store, drama: item.entry.drama),
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  padding: const EdgeInsets.symmetric(vertical: 7),
                   child: Row(
                     spacing: 12,
                     children: [
-                      SizedBox(
-                        width: 22,
-                        child: Text(
-                          '${index + 1}',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w700,
-                            color: index < 3
-                                ? colors.primary
-                                : colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
-                        child: SizedBox(
-                          width: 36,
-                          height: 48,
-                          child: CoverImage(
-                            drama: item.entry.drama,
-                            repository: AppScope.of(context).repository,
-                            placeholder: ColoredBox(
-                              color: colors.surfaceContainerHighest,
+                      Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: SizedBox(
+                              width: 54,
+                              height: 72,
+                              child: CoverImage(
+                                drama: item.entry.drama,
+                                repository: AppScope.of(context).repository,
+                                placeholder: ColoredBox(
+                                  color: colors.surfaceContainerHighest,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                          if (index == 0)
+                            Positioned(
+                              left: -6,
+                              top: -6,
+                              child: Container(
+                                width: 22,
+                                height: 22,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF5B544),
+                                  borderRadius: BorderRadius.circular(7),
+                                ),
+                                child: const Text(
+                                  '1',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.black,
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
-                          spacing: 2,
+                          spacing: 4,
                           children: [
                             Text(
                               item.entry.drama.title,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 15,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
                             Text(
-                              tr('看到第 {0} 集', [item.entry.episode]),
+                              item.entry.drama.episodes > 0
+                                  ? tr('看到第 {0} 集 · 共 {1} 集', [
+                                      item.entry.episode,
+                                      item.entry.drama.episodes,
+                                    ])
+                                  : tr('看到第 {0} 集', [item.entry.episode]),
                               style: TextStyle(
-                                fontSize: 12,
-                                color: colors.onSurfaceVariant,
+                                fontSize: 13,
+                                color: dark ? V3.textTertiary : null,
+                              ),
+                            ),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(999),
+                              child: LinearProgressIndicator(
+                                value: item.entry.drama.episodes > 0
+                                    ? (item.entry.episode /
+                                              item.entry.drama.episodes)
+                                          .clamp(0, 1)
+                                    : 0,
+                                minHeight: 5,
+                                backgroundColor:
+                                    (dark ? Colors.white : Colors.black)
+                                        .withValues(alpha: 0.10),
+                                color: const Color(0xFF5B8DEF),
                               ),
                             ),
                           ],
                         ),
                       ),
-                      Text(
-                        formatWatchDuration(item.seconds),
-                        style: TextStyle(
-                          fontSize: 13,
-                          color: colors.onSurfaceVariant,
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
                         ),
+                        decoration: BoxDecoration(
+                          color: dark
+                              ? Colors.white.withValues(alpha: 0.08)
+                              : Colors.black.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          _durShort(item.seconds),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        size: 18,
+                        color: dark ? V3.textTertiary : null,
                       ),
                     ],
                   ),
@@ -458,28 +1099,36 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => GroupCard(
-    padding: const EdgeInsets.all(16),
+    padding: const EdgeInsets.all(14),
     children: [
-      Row(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              title,
-              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-            ),
-          ),
-          if (trailing != null)
-            Text(
-              trailing!,
-              style: TextStyle(
-                fontSize: 12,
-                color: Theme.of(context).colorScheme.onSurfaceVariant,
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
+              if (trailing != null)
+                Text(
+                  trailing!,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          child,
         ],
       ),
-      const SizedBox(height: 14),
-      child,
     ],
   );
 }

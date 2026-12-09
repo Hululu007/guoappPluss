@@ -39,15 +39,16 @@ class SearchField extends StatelessWidget {
       hintText: hint,
       hintStyle: TextStyle(
         color: dark ? V3.textTertiary : skin.tertiaryText,
-        fontSize: 14,
+        fontSize: dark ? 15 : 14,
       ),
       isDense: true,
       filled: true,
-      fillColor: dark ? V3.glassCard : skin.chipFill,
+      // 参考图搜索框为深色胶囊（黑 40%），比玻璃卡更沉。
+      fillColor: dark ? V3.circleButton : skin.chipFill,
       contentPadding: EdgeInsets.zero,
       prefixIcon: Icon(
         Icons.search_rounded,
-        size: 20,
+        size: 21,
         color: dark ? V3.textSecondary : skin.secondaryText,
       ),
       border: OutlineInputBorder(
@@ -95,7 +96,7 @@ class SearchField extends StatelessWidget {
               onChanged: onChanged,
               onSubmitted: onSubmitted,
               textInputAction: TextInputAction.search,
-              style: const TextStyle(fontSize: 14),
+              style: const TextStyle(fontSize: 15),
               decoration: decoration,
             ),
     );

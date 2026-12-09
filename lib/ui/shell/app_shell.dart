@@ -511,13 +511,52 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       alignment: Alignment.topCenter,
                       child: FloatingTabBar(
                         names: [for (final tab in tabs) tab.name],
-                        labels: [for (final tab in tabs) tab.label],
+                        // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
+                        // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
+                        labels: [
+                          for (final tab in tabs)
+                            _v3Ui
+                                ? switch (tab) {
+                                    AppTab.explore => tr('发现'),
+                                    AppTab.follow => tr('追剧'),
+                                    AppTab.history => tr('最近观看'),
+                                    AppTab.mine => tr('设置'),
+                                  }
+                                : tab.label,
+                        ],
                         icons: [
-                          for (final tab in tabs) _badged(tab, Icon(tab.icon)),
+                          for (final tab in tabs)
+                            _badged(
+                              tab,
+                              Icon(
+                                _v3Ui
+                                    ? switch (tab) {
+                                        AppTab.explore =>
+                                          Icons.explore_outlined,
+                                        AppTab.follow =>
+                                          Icons.bookmark_border_rounded,
+                                        AppTab.history => Icons.history_rounded,
+                                        AppTab.mine => Icons.settings_outlined,
+                                      }
+                                    : tab.icon,
+                              ),
+                            ),
                         ],
                         selectedIcons: [
                           for (final tab in tabs)
-                            _badged(tab, Icon(tab.selectedIcon)),
+                            _badged(
+                              tab,
+                              Icon(
+                                _v3Ui
+                                    ? switch (tab) {
+                                        AppTab.explore => Icons.explore_rounded,
+                                        AppTab.follow => Icons.bookmark_rounded,
+                                        AppTab.history => Icons.history_rounded,
+                                        AppTab.mine => Icons.settings_rounded,
+                                      }
+                                    : tab.selectedIcon,
+                              ),
+                            ),
                         ],
                         selected: tabs.indexOf(_tab),
                         v3: _v3Ui,
@@ -1320,7 +1359,7 @@ class FloatingTabBar extends StatelessWidget {
   }
 
   Widget _v3Bar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 6, 16, 14),
+    padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
     child: Row(
       children: [
         Expanded(
@@ -1340,7 +1379,7 @@ class FloatingTabBar extends StatelessWidget {
           ),
         ),
         if (onSearch != null) ...[
-          const SizedBox(width: 12),
+          const SizedBox(width: 10),
           Material(
             color: const Color(0xE61E1713),
             shape: const CircleBorder(
@@ -1373,7 +1412,8 @@ class FloatingTabBar extends StatelessWidget {
 
   Widget _v3Item(int index) {
     final active = index == selected;
-    final color = active ? Colors.white : V3.textTertiary;
+    // 参考图：未选中图标/字为浅灰，选中白字压满高灰胶囊（上下各留 5）。
+    final color = active ? Colors.white : const Color(0xFFB9B1A8);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1381,38 +1421,35 @@ class FloatingTabBar extends StatelessWidget {
         onTap: () => onTap(index),
         splashColor: Colors.transparent,
         highlightColor: Colors.white.withValues(alpha: 0.05),
-        child: Center(
-          child: AnimatedContainer(
-            duration: V3.medium,
-            curve: V3.ease,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
-            decoration: ShapeDecoration(
-              // 选中态：浅色玻璃胶囊（参考图底栏选中块），非渐变。
-              color: active
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : Colors.transparent,
-              shape: const SquircleBorder(radius: V3.radiusChip),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                IconTheme(
-                  data: IconThemeData(size: 24, color: color),
-                  child: active ? selectedIcons[index] : icons[index],
+        child: AnimatedContainer(
+          duration: V3.medium,
+          curve: V3.ease,
+          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+          decoration: ShapeDecoration(
+            color: active
+                ? Colors.white.withValues(alpha: 0.20)
+                : Colors.transparent,
+            shape: const SquircleBorder(radius: V3.radiusChip),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              IconTheme(
+                data: IconThemeData(size: 25, color: color),
+                child: active ? selectedIcons[index] : icons[index],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                labels[index],
+                maxLines: 1,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.1,
+                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                  color: color,
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  labels[index],
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                    color: color,
-                  ),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

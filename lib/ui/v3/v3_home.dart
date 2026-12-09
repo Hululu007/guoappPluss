@@ -30,9 +30,9 @@ import 'v3_tokens.dart';
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
 /// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/换一换/榜单/画质圆形钮
-/// 与分类胶囊叠在封面上，搜索在底栏独立圆钮，
-/// 居中标题 + 题材集数 + 简介两行 + 指示器 + 白色「立即播放」胶囊）→
-/// 继续观看 → 热门剧（大数字排名）→ 为你推荐 → 分类板块 → 追剧速递；
+/// 叠在封面上，搜索在底栏独立圆钮，
+/// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
+/// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
 /// 板块标题粗体带 >，海报卡圆角 16。
 /// 电视端左侧导航在 shell，Hero 同样居中、板块横版卡、焦点白描边放大。
 /// 小玻璃件一律无实时模糊，只用半透明底，滚动与转场不掉帧。
@@ -325,13 +325,14 @@ class V3HomeState extends State<V3Home> {
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
-    final inset = V3.pageInset(form);
+    // 参考图手机左右边距约 16（令牌 pageInset 手机档 24 偏大，见汇报令牌建议）。
+    final inset = form == FormFactor.phone ? 16.0 : V3.pageInset(form);
     final cardWidth = switch (form) {
       // 手机按屏宽算：一屏约 3 张露边可滑（inset 两侧 + 2 个间距）。
       FormFactor.phone =>
-        ((MediaQuery.sizeOf(context).width - inset * 2 - 14 * 2) / 3.2).clamp(
-          100.0,
-          124.0,
+        ((MediaQuery.sizeOf(context).width - inset * 2 - 11 * 2) / 3.25).clamp(
+          98.0,
+          110.0,
         ),
       FormFactor.pad => 148.0,
       FormFactor.television => 300.0,
@@ -515,7 +516,7 @@ class V3HomeState extends State<V3Home> {
                                             store: widget.store,
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.mic_rounded,
                                           tooltip: tr('小智 · 找剧搭子'),
@@ -524,14 +525,14 @@ class V3HomeState extends State<V3Home> {
                                             store: widget.store,
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 5),
                                         V3CircleButton(
-                                          icon: Icons.refresh_rounded,
+                                          icon: Icons.shuffle_rounded,
                                           tooltip: tr('换一换'),
                                           onTap: () =>
                                               _shuffleHome(recommendAll.length),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.leaderboard_rounded,
                                           tooltip: _rankTab != null
@@ -545,9 +546,9 @@ class V3HomeState extends State<V3Home> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 5),
                                         V3CircleButton(
-                                          icon: Icons.high_quality_rounded,
+                                          icon: Icons.auto_awesome_rounded,
                                           tooltip: tr('播放设置'),
                                           onTap: () => openPage(
                                             context,
@@ -560,26 +561,6 @@ class V3HomeState extends State<V3Home> {
                                         ),
                                       ],
                                     ),
-                                    if (_categoryTabs.isNotEmpty)
-                                      Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                          16,
-                                          14,
-                                          0,
-                                          0,
-                                        ),
-                                        child: _CategoryRow(
-                                          tabs: _categoryTabs,
-                                          inset: inset,
-                                          onTap: (tab) => openPage(
-                                            context,
-                                            (_) => ExplorePage(
-                                              store: widget.store,
-                                              initialTabId: tab.id,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
                                   ],
                                 ),
                               ),
@@ -606,6 +587,103 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
+                    if (rankItems.isNotEmpty && _rankTab != null)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
+                          child: _Rail(
+                            title: tr('热门剧'),
+                            onTitleTap: () => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: _rankTab!.id,
+                              ),
+                            ),
+                            items: rankItems,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('热门剧'), drama),
+                            onOpen: _open,
+                            scoreOf: _tmdbScoreOf,
+                          ),
+                        ),
+                      ),
+                    for (final section in sections)
+                      if ((_sectionFeeds[section.tab.id]?.items ??
+                              const <Drama>[])
+                          .isNotEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                            child: _Rail(
+                              title: section.title,
+                              onTitleTap: () => openPage(
+                                context,
+                                (_) => ExplorePage(
+                                  store: widget.store,
+                                  initialTabId: section.tab.id,
+                                ),
+                              ),
+                              items: _unique(
+                                _sectionFeeds[section.tab.id]!.items,
+                              ).take(12).toList(),
+                              width: cardWidth,
+                              inset: inset,
+                              landscape: form == FormFactor.television,
+                              onCardFocus: (drama) =>
+                                  _cardFocused(section.title, drama),
+                              onOpen: _open,
+                              scoreOf: _tmdbScoreOf,
+                            ),
+                          ),
+                        ),
+                    if (form != FormFactor.television &&
+                        _categoryTabs.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 22, 0, 0),
+                          child: _CategoryRow(
+                            tabs: _categoryTabs,
+                            inset: inset,
+                            onTap: (tab) => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: tab.id,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    if (recommend.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                          child: _Rail(
+                            title: tr('为你推荐'),
+                            actionLabel: tr('换一换'),
+                            actionIcon: Icons.refresh_rounded,
+                            onAction: recommendAll.length > recommend.length
+                                ? () => setState(
+                                    () => _recommendOffset =
+                                        (_recommendOffset + 6) %
+                                        recommendAll.length,
+                                  )
+                                : null,
+                            items: recommend,
+                            width: cardWidth,
+                            inset: inset,
+                            landscape: form == FormFactor.television,
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('为你推荐'), drama),
+                            onOpen: _open,
+                            scoreOf: _tmdbScoreOf,
+                          ),
+                        ),
+                      ),
                     if (history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -629,7 +707,7 @@ class V3HomeState extends State<V3Home> {
                     if (_tmdbTrends.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('TMDB 每周趋势'),
                             items: [
@@ -652,92 +730,10 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (rankItems.isNotEmpty && _rankTab != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                          child: _Rail(
-                            title: tr('今日热门'),
-                            onTitleTap: () => openPage(
-                              context,
-                              (_) => ExplorePage(
-                                store: widget.store,
-                                initialTabId: _rankTab!.id,
-                              ),
-                            ),
-                            items: rankItems,
-                            width: cardWidth,
-                            inset: inset,
-                            landscape: form == FormFactor.television,
-                            onCardFocus: (drama) =>
-                                _cardFocused(tr('今日热门'), drama),
-                            rankOf: (drama) =>
-                                _explore.rankIn(_rankTab!, drama),
-                            bigRank: form != FormFactor.television,
-                            onOpen: _open,
-                            scoreOf: _tmdbScoreOf,
-                          ),
-                        ),
-                      ),
-                    if (recommend.isNotEmpty)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                          child: _Rail(
-                            title: tr('为你推荐'),
-                            actionLabel: tr('换一换'),
-                            actionIcon: Icons.refresh_rounded,
-                            onAction: recommendAll.length > recommend.length
-                                ? () => setState(
-                                    () => _recommendOffset =
-                                        (_recommendOffset + 6) %
-                                        recommendAll.length,
-                                  )
-                                : null,
-                            items: recommend,
-                            width: cardWidth,
-                            inset: inset,
-                            landscape: form == FormFactor.television,
-                            onCardFocus: (drama) =>
-                                _cardFocused(tr('为你推荐'), drama),
-                            onOpen: _open,
-                            scoreOf: _tmdbScoreOf,
-                          ),
-                        ),
-                      ),
-                    for (final section in sections)
-                      if ((_sectionFeeds[section.tab.id]?.items ??
-                              const <Drama>[])
-                          .isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
-                            child: _Rail(
-                              title: section.title,
-                              onTitleTap: () => openPage(
-                                context,
-                                (_) => ExplorePage(
-                                  store: widget.store,
-                                  initialTabId: section.tab.id,
-                                ),
-                              ),
-                              items: _unique(
-                                _sectionFeeds[section.tab.id]!.items,
-                              ).take(12).toList(),
-                              width: cardWidth,
-                              inset: inset,
-                              landscape: form == FormFactor.television,
-                              onCardFocus: (drama) =>
-                                  _cardFocused(section.title, drama),
-                              onOpen: _open,
-                              scoreOf: _tmdbScoreOf,
-                            ),
-                          ),
-                        ),
                     if (favorites.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 26, 0, 0),
+                          padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('追剧速递'),
                             onTitleTap: () =>
@@ -763,7 +759,7 @@ class V3HomeState extends State<V3Home> {
                         // 悬浮底栏高 64 + 上下 padding 20，再加安全区与间距，
                         // 最后一排卡片副标题不被底栏遮住。
                         height: form == FormFactor.phone
-                            ? 88 + 28 + MediaQuery.viewPaddingOf(context).bottom
+                            ? 88 + 16 + MediaQuery.viewPaddingOf(context).bottom
                             : form == FormFactor.television
                             ? 48
                             : 40,
@@ -1003,7 +999,7 @@ class _HeroCard extends StatelessWidget {
                   Positioned(
                     left: 0,
                     right: 0,
-                    bottom: television ? 16 : 12,
+                    bottom: television ? 16 : 13,
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -1017,24 +1013,23 @@ class _HeroCard extends StatelessWidget {
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 2,
+                                horizontal: 4.5,
                                 vertical: 6,
                               ),
                               child: AnimatedContainer(
                                 duration: V3.medium,
                                 curve: V3.ease,
-                                width: i == index ? 22 : 7,
-                                height: 3,
+                                width: i == index ? 16 : 6,
+                                height: 6,
                                 decoration: BoxDecoration(
                                   color: i == index
                                       ? Colors.white
-                                      : Colors.white.withValues(alpha: 0.35),
+                                      : Colors.white.withValues(alpha: 0.38),
                                   borderRadius: BorderRadius.circular(999),
                                 ),
                               ),
                             ),
                           ),
-                          if (i != items.length - 1) const SizedBox(width: 1),
                         ],
                       ],
                     ),
@@ -1045,7 +1040,7 @@ class _HeroCard extends StatelessWidget {
     final screenHeight = MediaQuery.sizeOf(context).height;
     return switch (form) {
       FormFactor.phone => SizedBox(
-        height: (screenHeight * 0.58).clamp(420.0, 560.0),
+        height: (screenHeight * 0.62).clamp(460.0, 600.0),
         child: card,
       ),
       FormFactor.pad => SizedBox(
@@ -1249,8 +1244,9 @@ class _HeroPage extends StatelessWidget {
     return parts.take(7).join('  ·  ');
   }
 
-  /// 手机/平板/窗口整幅 Hero：居中题材集数 + 大标题 + 简介两行 +
-  /// 白色「立即播放」大胶囊与收藏圆钮。
+  /// 手机/平板/窗口整幅 Hero（参考图）：居中大标题 → 题材·集数粗体 →
+  /// 简介两行 → 白色指示器（在 _HeroCard）；无播放/收藏按钮行，
+  /// 点按封面进详情（收藏在详情页）。
   Widget _cardPage(BuildContext context) => Stack(
     fit: StackFit.expand,
     children: [
@@ -1267,8 +1263,8 @@ class _HeroPage extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x6617120F), Color(0x0017120F), V3.bgPrimary],
-            stops: [0, 0.35, 1],
+            colors: [Color(0x4D17120F), Color(0x0017120F), V3.bgPrimary],
+            stops: [0, 0.42, 1],
           ),
         ),
       ),
@@ -1283,89 +1279,80 @@ class _HeroPage extends StatelessWidget {
         ),
       ),
       Positioned(
-        left: 20,
-        right: 20,
-        bottom: 40,
+        left: 16,
+        right: 16,
+        bottom: 38,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (_tags.isNotEmpty)
-              Text(
-                _tags.join('  ·  '),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w600,
-                  letterSpacing: 0.4,
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
-              ),
-            const SizedBox(height: 8),
             Text(
               drama.title,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: const TextStyle(
-                fontSize: 34,
-                height: 1.15,
+                fontSize: 29,
+                height: 1.18,
                 fontWeight: FontWeight.w800,
-                letterSpacing: -0.5,
+                letterSpacing: -0.3,
                 color: Colors.white,
                 shadows: [Shadow(color: Color(0x99000000), blurRadius: 18)],
               ),
             ),
-            if (drama.description.isNotEmpty) ...[
-              const SizedBox(height: 8),
+            if (_meta.isNotEmpty) ...[
+              const SizedBox(height: 7),
               Text(
-                drama.description,
-                maxLines: 2,
+                _meta,
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13.5,
-                  height: 1.4,
-                  color: Colors.white.withValues(alpha: 0.88),
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: 0.3,
+                  color: Colors.white,
+                  shadows: [Shadow(color: Color(0x80000000), blurRadius: 12)],
                 ),
               ),
             ],
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _HeroButton(
-                  icon: Icons.play_arrow_rounded,
-                  label: tr('立即播放'),
-                  primary: true,
-                  onTap: onPlay,
+            if (drama.description.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                child: Text(
+                  drama.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 14,
+                    height: 1.45,
+                    color: Colors.white.withValues(alpha: 0.92),
+                    shadows: const [
+                      Shadow(color: Color(0x80000000), blurRadius: 12),
+                    ],
+                  ),
                 ),
-                const SizedBox(width: 12),
-                V3CircleButton(
-                  icon: favorite
-                      ? Icons.favorite_rounded
-                      : Icons.favorite_border_rounded,
-                  tooltip: favorite ? tr('已收藏') : tr('加入收藏'),
-                  size: 46,
-                  onTap: () => onToggleFavorite?.call(),
-                ),
-              ],
-            ),
+              ),
+            ],
           ],
         ),
       ),
     ],
   );
 
-  List<String> get _tags => [
-    if (drama.badge.isNotEmpty) drama.badge,
-    if (drama.category.isNotEmpty) drama.category,
-    ...drama.tags.where((tag) => tag != drama.category).take(2),
-    if (tmdbScore case final score?) 'TMDB $score',
-    if (drama.score.isNotEmpty) '★ ${drama.score}',
-    if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
-  ].take(5).toList();
+  /// 题材 · 集数（参考图「年代 · 130 集」）；评分命中时附在题材后。
+  String get _meta => [
+    if (drama.category.isNotEmpty)
+      drama.category
+    else if (drama.tags.isNotEmpty)
+      drama.tags.first,
+    if (tmdbScore case final score?)
+      'TMDB $score'
+    else if (drama.score.isNotEmpty)
+      '★ ${drama.score}',
+    if (drama.episodes > 0) tr('{0} 集', [drama.episodes]),
+  ].join('  ·  ');
 }
 
 class _RailHeader extends StatelessWidget {
@@ -1540,7 +1527,7 @@ class _RailState extends State<_Rail> {
         ),
         const SizedBox(height: V3.railGap),
         SizedBox(
-          height: landscape ? width * 9 / 16 : width * 1.5 + 52,
+          height: landscape ? width * 9 / 16 : width * 1.5 + 66,
           child: ListView.separated(
             controller: _scroll,
             scrollDirection: Axis.horizontal,
@@ -1549,7 +1536,7 @@ class _RailState extends State<_Rail> {
             padding: EdgeInsets.only(right: inset),
             itemCount: items.length,
             separatorBuilder: (_, _) =>
-                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
+                SizedBox(width: landscape ? V3.cardGapTv : 11),
             itemBuilder: (context, i) => landscape
                 ? _LandscapeCard(
                     drama: items[i],
@@ -1639,7 +1626,7 @@ class _ContinueRailState extends State<_ContinueRail> {
         ),
         const SizedBox(height: V3.railGap),
         SizedBox(
-          height: landscape ? width * 9 / 16 : width * 1.5 + 52,
+          height: landscape ? width * 9 / 16 : width * 1.5 + 66,
           child: ListView.separated(
             controller: _scroll,
             scrollDirection: Axis.horizontal,
@@ -1647,7 +1634,7 @@ class _ContinueRailState extends State<_ContinueRail> {
             padding: EdgeInsets.only(right: inset),
             itemCount: entries.length,
             separatorBuilder: (_, _) =>
-                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
+                SizedBox(width: landscape ? V3.cardGapTv : 11),
             itemBuilder: (context, i) {
               final entry = entries[i];
               final total = entry.drama.episodes;
@@ -2059,12 +2046,12 @@ class _PosterCard extends StatelessWidget {
             padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
             child: Text(
               drama.title,
-              maxLines: 1,
+              maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 15,
                 fontWeight: FontWeight.w600,
-                height: 1.25,
+                height: 1.28,
                 color: V3.textPrimary,
               ),
             ),
@@ -2087,63 +2074,6 @@ class _PosterCard extends StatelessWidget {
   );
 }
 
-/// Hero 主按钮：白色大胶囊黑字「立即播放」（短剧之家标志件）。
-class _HeroButton extends StatelessWidget {
-  const _HeroButton({
-    required this.icon,
-    required this.label,
-    required this.primary,
-    required this.onTap,
-  });
-  final IconData icon;
-  final String label;
-  final bool primary;
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) => V3Pressable(
-    onTap: onTap,
-    focusRadius: V3.radiusButton,
-    child: DecoratedBox(
-      decoration: ShapeDecoration(
-        color: primary ? V3.pillWhite : V3.circleButton,
-        shape: SquircleBorder(
-          radius: V3.radiusButton,
-          side: primary
-              ? BorderSide.none
-              : const BorderSide(color: V3.glassCardBorder),
-        ),
-      ),
-      child: SizedBox(
-        height: 46,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 30),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                icon,
-                size: 22,
-                color: primary ? V3.onPillWhite : Colors.white,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                label,
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: primary ? V3.onPillWhite : Colors.white,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// TV Hero 主按钮：白色大胶囊黑字，焦点白描边放大。
 class _GradientPill extends StatelessWidget {
   const _GradientPill({
     required this.icon,

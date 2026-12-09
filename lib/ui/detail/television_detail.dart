@@ -831,8 +831,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         () => widget.onResume?.call(),
       ),
       (
-        followed ? Icons.favorite_rounded : Icons.add_rounded,
-        followed ? tr('已收藏') : tr('加入收藏'),
+        followed ? Icons.check_rounded : Icons.add_rounded,
+        followed ? tr('已追剧') : tr('加入追剧'),
         FontWeight.w500,
         22.0,
         false,

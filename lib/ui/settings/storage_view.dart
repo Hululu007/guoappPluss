@@ -247,14 +247,14 @@ class _StorageViewState extends State<StorageView> {
                 ),
               ),
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(
               title: tr('更改并迁移目录'),
               subtitle: admin ? tr('下载会先暂停，复制成功后清理旧目录') : tr('需要管理员'),
               enabled: admin,
               onTap: _move,
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(
               title: tr('恢复默认下载目录'),
               subtitle: !admin
@@ -265,7 +265,7 @@ class _StorageViewState extends State<StorageView> {
               enabled: admin && !isDefault,
               onTap: _restore,
             ),
-            const Divider(indent: 66, endIndent: 16),
+            const Divider(indent: 64, endIndent: 16),
             SettingsTile(title: tr('刷新用量'), onTap: _refresh),
           ],
         ),

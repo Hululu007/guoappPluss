@@ -752,25 +752,53 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Transform.translate(
-                offset: const Offset(0, 7),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: SizedBox(
-                    height: 20,
-                    child: _progress(context, thumb: 6, active: visible),
-                  ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    Expanded(
+                      child: SizedBox(
+                        height: 24,
+                        child: _progress(
+                          context,
+                          thumb: _v3 ? 9 : 6,
+                          active: visible,
+                        ),
+                      ),
+                    ),
+                    if (_v3) _clock(13, active: visible),
+                  ],
                 ),
               ),
+              const SizedBox(height: 6),
               SizedBox(
-                height: _v3 ? 52 : 44,
+                height: _v3 ? 48 : 44,
                 child: Builder(
                   builder: (context) {
-                    final controls = <Widget>[
+                    final leftControls = <Widget>[
                       _playButton(size: 40, iconSize: 26, bare: _v3),
-                      const SizedBox(width: 4),
-                      _clock(13, active: visible),
-                      const Spacer(),
+                      _icon(
+                        Icons.skip_previous_rounded,
+                        tr('上一集'),
+                        session.hasPrevious
+                            ? () => unawaited(session.previous())
+                            : null,
+                        size: 40,
+                        bare: _v3,
+                      ),
+                      _icon(
+                        Icons.skip_next_rounded,
+                        tr('下一集'),
+                        session.hasNext
+                            ? () => unawaited(session.next())
+                            : null,
+                        size: 40,
+                        bare: _v3,
+                      ),
+                      if (!_v3) _clock(13, active: visible),
+                    ];
+                    final rightControls = <Widget>[
                       if (session.danmakuSupported) ...[
                         _danmakuButton(context, bare: _v3),
                         _icon(
@@ -782,6 +810,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                         ),
                       ],
                       _icon(
+                        Icons.settings_rounded,
+                        tr('播放设置'),
+                        _openSettings,
+                        size: 40,
+                        bare: _v3,
+                      ),
+                      _icon(
                         Icons.fullscreen_rounded,
                         tr('全屏'),
                         widget.onFullscreen ?? () => _rotate(false),
@@ -790,18 +825,20 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       ),
                     ];
                     return _v3
-                        ? V3Glass(
-                            radius: V3.radiusPill,
-                            color: V3.glass,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              child: Row(children: controls),
-                            ),
+                        ? Row(
+                            children: [
+                              _capsule(leftControls),
+                              const Spacer(),
+                              _capsule(rightControls),
+                            ],
                           )
-                        : Row(children: controls);
+                        : Row(
+                            children: [
+                              ...leftControls,
+                              const Spacer(),
+                              ...rightControls,
+                            ],
+                          );
                   },
                 ),
               ),
@@ -937,7 +974,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         Positioned(
           left: left + 8,
           right: right + 8,
-          bottom: bottom + (_v3 ? 66 : 52),
+          bottom: bottom + (_v3 ? 58 : 52),
           height: 28,
           child: _progress(context, thumb: _v3 ? 9 : 8, active: visible),
         ),
@@ -945,40 +982,44 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           left: left,
           right: right,
           bottom: bottom,
-          height: _v3 ? 56 : 48,
+          height: 48,
           child: Builder(
             builder: (context) {
               // 双玻璃胶囊：左播放控制，右选集/清晰度/倍速/比例/投屏/退出；
               // 每个按钮都接真实功能（切集、面板、投屏、退出全屏）。
               final leftControls = <Widget>[
-                _playButton(size: 44, iconSize: 30, bare: _v3),
-                const SizedBox(width: 4),
-                _clock(13, active: visible),
-                const SizedBox(width: 8),
+                _playButton(size: 40, iconSize: 28, bare: _v3),
                 _icon(
                   Icons.skip_previous_rounded,
                   tr('上一集'),
                   session.hasPrevious
                       ? () => unawaited(session.previous())
                       : null,
-                  iconSize: 28,
+                  size: 40,
+                  iconSize: 26,
                   bare: _v3,
                 ),
                 _icon(
                   Icons.skip_next_rounded,
                   tr('下一集'),
                   session.hasNext ? () => unawaited(session.next()) : null,
-                  iconSize: 28,
+                  size: 40,
+                  iconSize: 26,
                   bare: _v3,
                 ),
+                const SizedBox(width: 6),
+                _clock(13, active: visible),
+                const SizedBox(width: 8),
               ];
               final rightControls = <Widget>[
-                _icon(
-                  Icons.playlist_play_rounded,
-                  tr('选集'),
-                  () => _openPanel(_Panel.episodes),
-                  iconSize: 28,
-                  bare: _v3,
+                CompositedTransformTarget(
+                  link: _links[_Panel.speed]!,
+                  child: _textButton(
+                    '${session.speed}x',
+                    tr('倍速'),
+                    ready ? () => _openPanel(_Panel.speed) : null,
+                    bold: true,
+                  ),
                 ),
                 CompositedTransformTarget(
                   link: _links[_Panel.quality]!,
@@ -990,14 +1031,30 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                         : null,
                   ),
                 ),
-                CompositedTransformTarget(
-                  link: _links[_Panel.speed]!,
-                  child: _textButton(
-                    '${session.speed}x',
-                    tr('倍速'),
-                    ready ? () => _openPanel(_Panel.speed) : null,
-                    bold: true,
+                if (_v3 && castSupported)
+                  _icon(
+                    Icons.cast_rounded,
+                    tr('投屏'),
+                    () => unawaited(startCast(context, session)),
+                    size: 40,
+                    bare: true,
                   ),
+                if (_v3 && session.danmakuSupported)
+                  _danmakuButton(context, bare: true),
+                _icon(
+                  Icons.tune_rounded,
+                  tr('播放设置'),
+                  () => _openPanel(_Panel.settings),
+                  size: 40,
+                  bare: _v3,
+                ),
+                _icon(
+                  Icons.grid_view_rounded,
+                  tr('选集'),
+                  () => _openPanel(_Panel.episodes),
+                  size: 40,
+                  iconSize: 24,
+                  bare: _v3,
                 ),
                 CompositedTransformTarget(
                   link: _links[_Panel.fit]!,
@@ -1005,6 +1062,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     Icons.aspect_ratio_rounded,
                     tr('画面比例 · {0}', [session.videoFit.label]),
                     () => _openPanel(_Panel.fit),
+                    size: 40,
                     color: session.videoFit == VideoFit.auto
                         ? null
                         : _v3
@@ -1013,17 +1071,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     bare: _v3,
                   ),
                 ),
-                if (_v3 && castSupported)
-                  _icon(
-                    Icons.cast_rounded,
-                    tr('投屏'),
-                    () => unawaited(startCast(context, session)),
-                    bare: true,
-                  ),
                 _icon(
                   Icons.fullscreen_exit_rounded,
                   tr('退出全屏'),
                   () => _rotate(true),
+                  size: 40,
                   bare: _v3,
                 ),
               ];
@@ -1047,7 +1099,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     radius: V3.radiusPill,
     color: V3.glass,
     child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
       child: Row(mainAxisSize: MainAxisSize.min, children: children),
     ),
   );

@@ -70,13 +70,13 @@ IconData settingsIconFor(String title) {
   return Icons.tune_rounded;
 }
 
-/// 行首彩色圆图标：直径 36，白图标。
+/// 行首彩色圆图标：直径 34（参考图 920px/2.6≈35），白图标。
 class SettingsIconBadge extends StatelessWidget {
   const SettingsIconBadge({
     super.key,
     required this.icon,
     required this.color,
-    this.size = 36,
+    this.size = 34,
   });
   final IconData icon;
   final Color color;
@@ -350,7 +350,7 @@ class SettingsTile extends StatelessWidget {
     return TileFocus(
       builder: (focusNode) => ListTile(
         focusNode: focusNode,
-        minTileHeight: subtitle == null ? 60 : 72,
+        minTileHeight: subtitle == null ? 56 : 68,
         contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
         horizontalTitleGap: 14,
         leading: SettingsIconBadge(
@@ -361,8 +361,7 @@ class SettingsTile extends StatelessWidget {
           title,
           style: TextStyle(
             fontSize: 16,
-            fontWeight: FontWeight.w600,
-            letterSpacing: -0.3,
+            fontWeight: FontWeight.w500,
             color: enabled ? primaryText : tertiaryText,
           ),
         ),
@@ -387,15 +386,12 @@ class SettingsTile extends StatelessWidget {
                       if (value case final value?)
                         Text(
                           value,
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: dark ? V3.textSecondary : tertiaryText,
-                          ),
+                          style: TextStyle(fontSize: 14, color: tertiaryText),
                         ),
                       if (onTap != null)
                         Icon(
                           Icons.chevron_right_rounded,
-                          size: 20,
+                          size: 18,
                           color: tertiaryText,
                         ),
                     ],
@@ -413,7 +409,7 @@ class SectionHeader extends StatelessWidget {
     required this.title,
     this.action,
     this.onAction,
-    this.padding = const EdgeInsets.fromLTRB(20, 12, 8, 0),
+    this.padding = const EdgeInsets.fromLTRB(20, 20, 8, 8),
   });
   final String title;
   final String? action;
@@ -426,47 +422,43 @@ class SectionHeader extends StatelessWidget {
     final dark = glassDarkOf(context);
     return Padding(
       padding: padding,
-      child: SizedBox(
-        height: 40,
-        child: Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    letterSpacing: 0.2,
-                    color: dark ? V3.textTertiary : skin.tertiaryText,
-                  ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: dark ? V3.textTertiary : skin.tertiaryText,
                 ),
               ),
             ),
-            if (action != null)
-              FocusRing(
-                radius: 999,
-                child: TextButton(
-                  onPressed: onAction,
-                  style: TextButton.styleFrom(
-                    foregroundColor: dark ? V3.textPrimary : skin.primaryText,
-                    backgroundColor: dark ? V3.glassCard : skin.chipFill,
-                    shape: const StadiumBorder(),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 6,
-                    ),
-                    textStyle: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
+          ),
+          if (action != null)
+            FocusRing(
+              radius: 999,
+              child: TextButton(
+                onPressed: onAction,
+                style: TextButton.styleFrom(
+                  foregroundColor: dark ? V3.textPrimary : skin.primaryText,
+                  backgroundColor: dark ? V3.glassCard : skin.chipFill,
+                  shape: const StadiumBorder(),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
                   ),
-                  child: Text(action!),
+                  textStyle: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
+                child: Text(action!),
               ),
-          ],
-        ),
+            ),
+        ],
       ),
     );
   }

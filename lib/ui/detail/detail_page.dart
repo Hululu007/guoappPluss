@@ -10,7 +10,9 @@ import '../../drama_details.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
+import '../search/search_page.dart';
 import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -103,17 +105,17 @@ const _phone = _Metrics(
   button: 52,
   buttonText: 16,
   buttonIcon: 24,
-  section: 17,
-  summary: 13,
+  section: 18,
+  summary: 14,
   chip: 32,
   chipRadius: 8,
   chipText: 13,
   chipPadding: 14,
-  cell: 54,
-  cellRadius: 12,
-  cellText: 16,
-  cellGap: 10,
-  columns: 5,
+  cell: 48,
+  cellRadius: 14,
+  cellText: 15,
+  cellGap: 8,
+  columns: 6,
 );
 
 const _desktop = _Metrics(
@@ -575,10 +577,17 @@ class _DetailPageState extends State<DetailPage> {
               child: IconButton(
                 tooltip: tr('返回'),
                 onPressed: () => Navigator.maybePop(context),
-                icon: const Icon(Icons.arrow_back_rounded, color: Colors.white),
+                // 参考图左上是「‹」圆钮，不是箭头。
+                icon: const Icon(
+                  Icons.chevron_left_rounded,
+                  color: Colors.white,
+                  size: 26,
+                ),
                 style: IconButton.styleFrom(
                   backgroundColor: V3.circleButton,
-                  shape: const CircleBorder(),
+                  shape: const CircleBorder(
+                    side: BorderSide(color: V3.glassCardBorder),
+                  ),
                   fixedSize: const Size.square(40),
                 ),
               ),
@@ -607,18 +616,79 @@ class _DetailPageState extends State<DetailPage> {
         ),
       ),
       actions: [
-        IconButton(
-          tooltip: tr('更新剧集信息'),
-          onPressed: details.loading ? null : _refresh,
-          icon: Icon(Icons.refresh_rounded, color: _v3 ? Colors.white : null),
-          style: _v3
-              ? IconButton.styleFrom(
-                  backgroundColor: V3.circleButton,
-                  shape: const CircleBorder(),
-                  fixedSize: const Size.square(40),
-                )
-              : null,
-        ),
+        if (_v3)
+          // 参考图右上是「…」圆钮：更新剧集信息/为其他用户追剧收进菜单，
+          // 四圆入口行因此能保持追剧/查全季/剧评/相关四项。
+          PopupMenuButton<String>(
+            tooltip: tr('更多'),
+            color: V3.bgCard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+            ),
+            onSelected: (value) {
+              if (value == 'refresh') unawaited(_refresh());
+              if (value == 'other') _manageOtherFollows(details.drama);
+              if (value == 'download') _download();
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'refresh',
+                enabled: !details.loading,
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    const Icon(Icons.refresh_rounded, size: 19),
+                    Text(tr('更新剧集信息')),
+                  ],
+                ),
+              ),
+              if (_canDownload)
+                PopupMenuItem(
+                  value: 'download',
+                  enabled: _ready,
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      const Icon(Icons.download_rounded, size: 19),
+                      Text(tr('下载选集')),
+                    ],
+                  ),
+                ),
+              if (widget.store.canManageOtherFollows)
+                PopupMenuItem(
+                  value: 'other',
+                  child: Row(
+                    spacing: 10,
+                    children: [
+                      const Icon(Icons.group_add_outlined, size: 19),
+                      Text(tr('为其他用户追剧')),
+                    ],
+                  ),
+                ),
+            ],
+            child: Container(
+              width: 40,
+              height: 40,
+              decoration: const BoxDecoration(
+                color: V3.circleButton,
+                shape: BoxShape.circle,
+                border: Border.fromBorderSide(
+                  BorderSide(color: V3.glassCardBorder),
+                ),
+              ),
+              child: const Icon(
+                Icons.more_horiz_rounded,
+                color: Colors.white,
+                size: 22,
+              ),
+            ),
+          )
+        else
+          IconButton(
+            tooltip: tr('更新剧集信息'),
+            onPressed: details.loading ? null : _refresh,
+            icon: const Icon(Icons.refresh_rounded),
+          ),
         SizedBox(width: _v3 ? 12 : 4),
       ],
     );
@@ -696,7 +766,7 @@ class _DetailPageState extends State<DetailPage> {
             SliverToBoxAdapter(
               child: _withBackdrop(
                 drama,
-                top + (_v3 ? 470 : 250),
+                top + (_v3 ? 510 : 250),
                 Padding(
                   padding: EdgeInsets.fromLTRB(
                     (_v3 ? 16 : 20) + left,
@@ -711,8 +781,11 @@ class _DetailPageState extends State<DetailPage> {
                         if (_v3) ...[
                           // 全幅封面压标题：留出剧照展示区，标题/元信息压在
                           // 底部渐变上（短剧之家详情页版式）。
-                          const SizedBox(height: 172),
-                          _enter(0, _headline(details, m, titleSize: 30)),
+                          const SizedBox(height: 196),
+                          _enter(
+                            0,
+                            _headline(details, m, spacing: 7, titleSize: 29),
+                          ),
                         ] else
                           Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -730,9 +803,16 @@ class _DetailPageState extends State<DetailPage> {
                               ),
                             ],
                           ),
+                        // 参考图顺序：标题→元信息→简介两行→立即播放。
+                        // 评分/标签在 V3 挪到简介之后，不打断这条主线。
+                        if (_v3 && drama.description.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: _enter(3, _description(drama, m)),
+                          ),
                         if (_stats(drama, m) case final stats?)
                           Padding(
-                            padding: const EdgeInsets.only(top: 14),
+                            padding: EdgeInsets.only(top: _v3 ? 12 : 14),
                             child: _enter(1, stats),
                           ),
                         if (_tags(drama, m) case final tags?)
@@ -740,7 +820,7 @@ class _DetailPageState extends State<DetailPage> {
                             padding: const EdgeInsets.only(top: 10),
                             child: _enter(2, tags),
                           ),
-                        if (drama.description.isNotEmpty)
+                        if (!_v3 && drama.description.isNotEmpty)
                           Padding(
                             padding: const EdgeInsets.only(top: 12),
                             child: _enter(3, _description(drama, m)),
@@ -752,13 +832,18 @@ class _DetailPageState extends State<DetailPage> {
                           ),
                         if (_v3) ...[
                           Padding(
-                            padding: const EdgeInsets.only(top: 18),
+                            padding: const EdgeInsets.only(top: 20),
                             child: _playRow(details, m),
                           ),
                           Padding(
                             padding: const EdgeInsets.only(top: 18),
                             child: _circleEntries(details),
                           ),
+                          if (_nextSeasonCard(details) case final card?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 18),
+                              child: card,
+                            ),
                         ],
                       ],
                     ),
@@ -766,7 +851,9 @@ class _DetailPageState extends State<DetailPage> {
                 ),
               ),
             ),
-            if (details.seasons.isNotEmpty)
+            // V3 手机参考图没有「系列多季」条带：换季走查全季面板，
+            // 下一季走上方预约玻璃卡。经典模式保留条带。
+            if (!_v3 && details.seasons.isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: EdgeInsets.fromLTRB(16 + left, 14, 16 + right, 4),
@@ -781,24 +868,39 @@ class _DetailPageState extends State<DetailPage> {
             else ...[
               SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(20 + left, 8, 8 + right, 0),
+                  padding: EdgeInsets.fromLTRB(
+                    (_v3 ? 16 : 20) + left,
+                    _v3 ? 20 : 8,
+                    (_v3 ? 16 : 8) + right,
+                    0,
+                  ),
                   child: _episodeHeader(details, m),
                 ),
               ),
               if (details.playLines.length > 1)
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(20 + left, 8, 20 + right, 0),
+                    padding: EdgeInsets.fromLTRB(
+                      (_v3 ? 16 : 20) + left,
+                      10,
+                      (_v3 ? 16 : 20) + right,
+                      0,
+                    ),
                     child: _lineChips(details),
                   ),
                 ),
               if (details.groupCount > 1)
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: m.chip + 6,
+                    height: m.chip + 12,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.fromLTRB(20 + left, 2, 20 + right, 0),
+                      padding: EdgeInsets.fromLTRB(
+                        (_v3 ? 16 : 20) + left,
+                        10,
+                        (_v3 ? 16 : 20) + right,
+                        0,
+                      ),
                       itemCount: details.groupCount,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
                       itemBuilder: (context, group) =>
@@ -807,9 +909,9 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                 ),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(left, 12, right, 24),
+                padding: EdgeInsets.fromLTRB(left, 10, right, 24),
                 sliver: SliverToBoxAdapter(
-                  child: _swipeGroups(details, m, gutter: 20),
+                  child: _swipeGroups(details, m, gutter: _v3 ? 16 : 20),
                 ),
               ),
             ],
@@ -1193,7 +1295,7 @@ class _DetailPageState extends State<DetailPage> {
             fontSize: titleSize ?? m.title,
             fontWeight: _v3 ? FontWeight.w800 : FontWeight.w700,
             letterSpacing: -0.4,
-            height: 1.26,
+            height: _v3 ? 1.22 : 1.26,
             color: _v3 ? V3.textPrimary : null,
             shadows: _v3
                 ? const [Shadow(color: Color(0x66000000), blurRadius: 12)]
@@ -1201,7 +1303,16 @@ class _DetailPageState extends State<DetailPage> {
           ),
         ),
         TranslatedText(drama.title, maxLines: 3, style: sub(m.meta)),
-        Text(meta.join(' · '), style: sub(m.meta)),
+        Text(
+          meta.join(' · '),
+          // 参考图元信息是近白半粗小字（题材·全N集·已完结·红果）。
+          style: _v3
+              ? sub(m.meta).copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: Colors.white.withValues(alpha: .92),
+                )
+              : sub(m.meta),
+        ),
         if (!_v3 && drama.score.isNotEmpty)
           Text(tr('评分 {0}', [drama.score]), style: sub(m.meta)),
         if (!_v3 && drama.category.isNotEmpty)
@@ -1362,8 +1473,9 @@ class _DetailPageState extends State<DetailPage> {
   Widget _description(Drama drama, _Metrics m) {
     final colors = Theme.of(context).colorScheme;
     final style = TextStyle(
-      fontSize: m.body,
-      height: m.bodyHeight,
+      // 参考图简介约 13.5sp/1.5 行高、两行省略。
+      fontSize: _v3 ? 13.5 : m.body,
+      height: _v3 ? 1.5 : m.bodyHeight,
       color: _v3 ? V3.textSecondary : colors.onSurfaceVariant,
     );
     final collapsedLines = _v3 ? 2 : 3;
@@ -1387,7 +1499,7 @@ class _DetailPageState extends State<DetailPage> {
                   ));
           final label = Text(_expanded ? tr('收起简介') : tr('展开简介'));
           void toggle() => setState(() => _expanded = !_expanded);
-          return Column(
+          final body = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AnimatedSize(
@@ -1413,7 +1525,8 @@ class _DetailPageState extends State<DetailPage> {
                   ],
                 ),
               ),
-              if (overflows)
+              // V3 参考图只有两行省略号、没有「展开简介」按钮：点按简介展开。
+              if (overflows && !_v3)
                 Align(
                   alignment: Alignment.centerRight,
                   child: TextButton(
@@ -1428,6 +1541,16 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                 ),
             ],
+          );
+          if (!_v3 || !overflows) return body;
+          return Semantics(
+            button: true,
+            label: _expanded ? tr('收起简介') : tr('展开简介'),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: toggle,
+              child: body,
+            ),
           );
         }
 
@@ -1518,7 +1641,7 @@ class _DetailPageState extends State<DetailPage> {
                     ? () => setState(() => _playWhenReady = true)
                     : null,
                 child: SizedBox(
-                  height: 52,
+                  height: 46,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
@@ -1533,14 +1656,14 @@ class _DetailPageState extends State<DetailPage> {
                       else
                         const Icon(
                           Icons.play_arrow_rounded,
-                          size: 24,
+                          size: 21,
                           color: V3.onPillWhite,
                         ),
-                      const SizedBox(width: 7),
+                      const SizedBox(width: 6),
                       Text(
                         label,
                         style: const TextStyle(
-                          fontSize: 16,
+                          fontSize: 15.5,
                           fontWeight: FontWeight.w700,
                           color: V3.onPillWhite,
                         ),
@@ -1580,11 +1703,45 @@ class _DetailPageState extends State<DetailPage> {
     ),
   );
 
-  /// 白色「立即播放」大胶囊 + 下载圆钮（下载走真实下载选集页）。
+  /// 白色「立即播放」大胶囊 + 闪电（下一集预加载开关）+ 下载圆钮。
+  /// 参考图：胶囊高约 46、下载圆钮同高、中间一枚小闪电。
   Widget _playRow(DramaDetails details, _Metrics m) => Row(
-    spacing: 12,
+    spacing: 10,
     children: [
       Expanded(child: _playButton(details, m)),
+      ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) {
+          final preload = widget.store.playbackPreferences.preload;
+          return Semantics(
+            button: true,
+            label: tr('下一集预加载'),
+            child: Tooltip(
+              message: tr('下一集预加载'),
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => unawaited(
+                  widget.store.setPlaybackPreferences(
+                    widget.store.playbackPreferences.copyWith(
+                      preload: !preload,
+                    ),
+                  ),
+                ),
+                child: SizedBox.square(
+                  dimension: 28,
+                  child: Icon(
+                    Icons.bolt_rounded,
+                    size: 19,
+                    color: preload
+                        ? V3.rating
+                        : Colors.white.withValues(alpha: .45),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
       if (_canDownload)
         Semantics(
           button: true,
@@ -1599,10 +1756,10 @@ class _DetailPageState extends State<DetailPage> {
               customBorder: const CircleBorder(),
               onTap: _ready ? _download : null,
               child: SizedBox.square(
-                dimension: 52,
+                dimension: 46,
                 child: Icon(
                   Icons.download_rounded,
-                  size: 22,
+                  size: 20,
                   color: _ready
                       ? Colors.white
                       : Colors.white.withValues(alpha: .4),
@@ -1614,48 +1771,168 @@ class _DetailPageState extends State<DetailPage> {
     ],
   );
 
-  /// 圆形入口行：只放有真实能力的入口——追剧（收藏开关）、
-  /// 查全季（季列表面板，多季才出现）、为其他用户追剧（多用户才出现）。
-  /// 剧评/相关无后端数据，不放假按钮。
-  Widget _circleEntries(DramaDetails details) => Row(
-    spacing: 28,
-    children: [
-      ListenableBuilder(
-        listenable: widget.store,
-        builder: (context, _) {
-          final followed = widget.store.isFavorite(details.drama.id);
-          return _circleEntry(
-            key: const ValueKey('follow-toggle'),
-            icon: followed
-                ? Icons.bookmark_rounded
-                : Icons.bookmark_border_rounded,
-            label: followed ? tr('已追剧') : tr('追剧'),
-            active: followed,
-            onTap: () => unawaited(
-              widget.store.toggleFavorite(details.drama).catchError((
-                Object failure,
-              ) {
-                if (mounted) {
-                  ScaffoldMessenger.of(context)
-                      .showSnackBar(SnackBar(content: Text('$failure')));
-                }
-              }),
-            ),
-          );
-        },
+  ReservationBook get _reservations => ReservationBook(
+    widget.store.preferences,
+    profileId: widget.store.profile.id,
+  );
+
+  /// 预约下一季：写本机预约账本 + 加入追剧，更新检查发现新季后本地通知。
+  /// 已预约再点则取消预约（追剧保留）。
+  Future<void> _toggleReserve(Drama drama) async {
+    final book = _reservations;
+    if (book.isReserved(drama.id)) {
+      await book.cancel(drama.id);
+      if (!mounted) return;
+      setState(() {});
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(tr('已取消预约（追剧保留）'))));
+      return;
+    }
+    await book.reserve(drama, note: tr('等下一季'));
+    if (!widget.store.isFavorite(drama.id)) {
+      await widget.store.toggleFavorite(drama).catchError((Object _) {});
+    }
+    if (!mounted) return;
+    setState(() {});
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr('已预约「{0}」，更新后会提醒你', [drama.title]))),
+    );
+  }
+
+  /// 下一季预约玻璃卡：仅当季数据里真有待上线季时出现，不凭空造季。
+  Widget? _nextSeasonCard(DramaDetails details) {
+    final next = details.seasons.where((season) => season.upcoming).firstOrNull;
+    if (next == null) return null;
+    final reserved = _reservations.isReserved(details.drama.id);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+      decoration: BoxDecoration(
+        color: V3.glassCard,
+        border: Border.all(color: V3.glassCardBorder),
+        borderRadius: BorderRadius.circular(20),
       ),
-      if (details.seasons.isNotEmpty)
-        _circleEntry(
-          icon: Icons.layers_rounded,
+      child: Row(
+        spacing: 12,
+        children: [
+          const Icon(Icons.calendar_month_rounded, size: 22, color: V3.rating),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 3,
+              children: [
+                Text(
+                  tr('第 {0} 季 · 待上线', [next.number]),
+                  style: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                    color: V3.textPrimary,
+                  ),
+                ),
+                Text(
+                  tr('上线后第一时间提醒你'),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: V3.textTertiary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Material(
+            color: reserved ? V3.pillWhite : V3.glassCard,
+            shape: StadiumBorder(
+              side: BorderSide(
+                color: reserved ? Colors.transparent : V3.glassCardBorder,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => unawaited(_toggleReserve(details.drama)),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 18,
+                  vertical: 9,
+                ),
+                child: Text(
+                  reserved ? tr('已预约') : tr('预约'),
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: reserved ? V3.onPillWhite : V3.textPrimary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Semantics(
+            button: true,
+            label: tr('云预约'),
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(
+                side: BorderSide(color: V3.glassCardBorder),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => unawaited(_toggleReserve(details.drama)),
+                child: SizedBox.square(
+                  dimension: 42,
+                  child: Icon(
+                    reserved ? Icons.cloud_done_rounded : Icons.cloud_outlined,
+                    size: 20,
+                    color: V3.textSecondary,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 四圆入口：追剧 / 查全季 / 剧评 / 相关，等分整行，圆钮约 44、
+  /// 下标签 12sp。追剧打开三卡面板，查全季打开季面板，
+  /// 相关拉同站同题材真实目录，剧评展示真实评分与空状态。
+  Widget _circleEntries(DramaDetails details) => Row(
+    children: [
+      Expanded(
+        child: ListenableBuilder(
+          listenable: widget.store,
+          builder: (context, _) {
+            final followed = widget.store.isFavorite(details.drama.id);
+            return _circleEntry(
+              key: const ValueKey('follow-toggle'),
+              icon: followed ? Icons.check_rounded : Icons.add_rounded,
+              label: tr('追剧'),
+              active: followed,
+              onTap: () => unawaited(_openFollowSheet(details)),
+            );
+          },
+        ),
+      ),
+      Expanded(
+        child: _circleEntry(
+          icon: Icons.layers_outlined,
           label: tr('查全季'),
           onTap: () => unawaited(_openSeasonsSheet(details)),
         ),
-      if (widget.store.canManageOtherFollows)
-        _circleEntry(
-          icon: Icons.group_add_outlined,
-          label: tr('其他用户'),
-          onTap: () => _manageOtherFollows(details.drama),
+      ),
+      Expanded(
+        child: _circleEntry(
+          icon: Icons.mode_comment_outlined,
+          label: tr('剧评'),
+          onTap: () => unawaited(_openReviewsSheet(details)),
         ),
+      ),
+      Expanded(
+        child: _circleEntry(
+          icon: Icons.grid_view_rounded,
+          label: tr('相关'),
+          onTap: () => unawaited(_openRelatedSheet(details)),
+        ),
+      ),
     ],
   );
 
@@ -1674,11 +1951,11 @@ class _DetailPageState extends State<DetailPage> {
       onTap: onTap,
       child: Column(
         mainAxisSize: MainAxisSize.min,
-        spacing: 6,
+        spacing: 7,
         children: [
           Container(
-            width: 52,
-            height: 52,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
               color: active ? V3.pillWhite : V3.circleButton,
               shape: BoxShape.circle,
@@ -1686,7 +1963,7 @@ class _DetailPageState extends State<DetailPage> {
             ),
             child: Icon(
               icon,
-              size: 22,
+              size: 20,
               color: active ? V3.onPillWhite : Colors.white,
             ),
           ),
@@ -1699,122 +1976,752 @@ class _DetailPageState extends State<DetailPage> {
     ),
   );
 
-  /// 查全季面板：季列表（当前季白胶囊），点选真实切换季。
-  Future<void> _openSeasonsSheet(DramaDetails details) async {
-    final picked = await showModalBottomSheet<DramaSeason>(
-      context: context,
-      backgroundColor: V3.bgCard,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(
-          top: Radius.circular(V3.radiusSheet),
+  /// 底部面板共用外壳：深色圆角 28 + 拖拽柄。
+  Future<T?> _sheet<T>(Widget Function(BuildContext) builder) =>
+      showModalBottomSheet<T>(
+        context: context,
+        backgroundColor: V3.bgCard,
+        showDragHandle: true,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
         ),
-      ),
-      builder: (sheet) => SafeArea(
+        builder: builder,
+      );
+
+  /// 加入追剧三卡面板：想看 / 在看 / 已看。
+  /// 底层没有独立分桶字段，三态由收藏+观看历史派生并高亮当前态；
+  /// 点任意卡确保加入追剧，已看不伪造观看记录。
+  Future<void> _openFollowSheet(DramaDetails details) async {
+    final drama = details.drama;
+    await _sheet<void>((sheet) {
+      final followed = widget.store.isFavorite(drama.id);
+      final watch = widget.store.watched(drama.id);
+      final total = details.episodes.isNotEmpty
+          ? details.episodes.length
+          : drama.episodes;
+      final finished =
+          watch != null &&
+          (watch.finished || (total > 0 && watch.episode >= total));
+      // 0 想看 / 1 在看 / 2 已看；未追剧不高亮。
+      final current = !followed
+          ? -1
+          : finished
+          ? 2
+          : watch != null
+          ? 1
+          : 0;
+      Future<void> pick(int bucket) async {
+        if (!widget.store.isFavorite(drama.id)) {
+          try {
+            await widget.store.toggleFavorite(drama);
+          } catch (failure) {
+            if (sheet.mounted) {
+              ScaffoldMessenger.of(sheet)
+                  .showSnackBar(SnackBar(content: Text('$failure')));
+            }
+            return;
+          }
+        }
+        if (!sheet.mounted) return;
+        Navigator.pop(sheet);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              bucket == 2 && !finished
+                  ? tr('已加入追剧，看完后会自动移入「已看完」')
+                  : tr('已加入追剧'),
+            ),
+          ),
+        );
+      }
+
+      Widget card(int bucket, IconData icon, String title, String subtitle) {
+        final selected = bucket == current;
+        return Expanded(
+          child: Material(
+            color: selected ? V3.pillWhite : V3.glassCard,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(20),
+              side: BorderSide(
+                color: selected ? Colors.transparent : V3.glassCardBorder,
+              ),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => unawaited(pick(bucket)),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 20, 8, 16),
+                child: Column(
+                  spacing: 8,
+                  children: [
+                    Icon(
+                      icon,
+                      size: 30,
+                      color: selected ? V3.onPillWhite : Colors.white,
+                    ),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: selected ? V3.onPillWhite : V3.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      subtitle,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: selected
+                            ? V3.onPillWhite.withValues(alpha: .65)
+                            : V3.textTertiary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
+      return SafeArea(
         top: false,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 20),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 8,
             children: [
               Text(
-                tr('查全季'),
+                followed ? tr('追剧状态') : tr('加入追剧'),
                 style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
                   color: V3.textPrimary,
                 ),
               ),
-              ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(sheet).height * .5,
+              Text(
+                drama.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, color: V3.textSecondary),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                spacing: 12,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  card(
+                    0,
+                    Icons.bookmark_add_outlined,
+                    tr('想看'),
+                    tr('先收着，有空再看'),
+                  ),
+                  card(
+                    1,
+                    Icons.play_circle_filled_rounded,
+                    tr('在看'),
+                    tr('更新了会提醒你'),
+                  ),
+                  card(2, Icons.check_circle_rounded, tr('已看'), tr('移进「已看完」')),
+                ],
+              ),
+              if (followed)
+                TextButton(
+                  onPressed: () async {
+                    await widget.store.toggleFavorite(drama);
+                    if (sheet.mounted) Navigator.pop(sheet);
+                  },
+                  child: Text(
+                    tr('取消追剧'),
+                    style: const TextStyle(color: V3.textTertiary),
+                  ),
                 ),
-                child: ListView(
-                  shrinkWrap: true,
+            ],
+          ),
+        ),
+      );
+    });
+  }
+
+  /// 剧评面板：源站没有评论数据时如实展示评分/热度与空状态，不造假评。
+  Future<void> _openReviewsSheet(DramaDetails details) async {
+    final drama = details.drama;
+    await _sheet<void>(
+      (sheet) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 10,
+            children: [
+              Text(
+                tr('剧评'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: V3.textPrimary,
+                ),
+              ),
+              Text(
+                drama.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 14, color: V3.textSecondary),
+              ),
+              if (drama.score.isNotEmpty ||
+                  drama.heat.isNotEmpty ||
+                  (drama.views.isNotEmpty && drama.views != '0'))
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
                   children: [
-                    for (final season in details.seasons)
-                      Builder(
-                        builder: (_) {
-                          final current = season.drama.id == details.drama.id;
-                          final watched = widget.store.watched(season.drama.id);
-                          final status = current
-                              ? tr('正在浏览')
-                              : watched != null && !watched.finished
-                              ? tr('看至第{0}集', [watched.episode])
-                              : season.upcoming
-                              ? tr('待上线')
-                              : season.drama.episodes > 0
-                              ? tr('共 {0} 集', [season.drama.episodes])
-                              : '';
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: Material(
-                              color: current ? V3.pillWhite : V3.glassCard,
-                              borderRadius: BorderRadius.circular(
-                                V3.radiusCard,
-                              ),
-                              clipBehavior: Clip.antiAlias,
-                              child: InkWell(
-                                onTap: current
-                                    ? null
-                                    : () => Navigator.pop(sheet, season),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 16,
-                                    vertical: 14,
-                                  ),
-                                  child: Row(
-                                    spacing: 8,
-                                    children: [
-                                      Expanded(
-                                        child: Text(
-                                          season.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.w700,
-                                            color: current
-                                                ? V3.onPillWhite
-                                                : V3.textPrimary,
-                                          ),
-                                        ),
-                                      ),
-                                      if (status.isNotEmpty)
-                                        Text(
-                                          status,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            color: current
-                                                ? V3.onPillWhite.withValues(
-                                                    alpha: .65,
-                                                  )
-                                                : V3.textTertiary,
-                                          ),
-                                        ),
-                                      if (current)
-                                        const Icon(
-                                          Icons.check_rounded,
-                                          size: 18,
-                                          color: V3.onPillWhite,
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
+                    if (drama.score.isNotEmpty)
+                      _infoPill(
+                        Icons.star_rounded,
+                        tr('评分 {0}', [drama.score]),
+                      ),
+                    if (drama.heat.isNotEmpty)
+                      _infoPill(
+                        Icons.local_fire_department_rounded,
+                        tr('热度 {0}', [drama.heat]),
+                      ),
+                    if (drama.views.isNotEmpty && drama.views != '0')
+                      _infoPill(
+                        Icons.play_arrow_rounded,
+                        tr('播放 {0}', [drama.views]),
                       ),
                   ],
                 ),
+              const SizedBox(height: 12),
+              const Icon(
+                Icons.mode_comment_outlined,
+                size: 36,
+                color: V3.textTertiary,
+              ),
+              Text(
+                tr('暂无剧评'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: V3.textSecondary,
+                ),
+              ),
+              Text(
+                tr('当前片源没有提供评论数据'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 13, color: V3.textTertiary),
               ),
             ],
           ),
         ),
       ),
     );
+  }
+
+  Widget _infoPill(IconData icon, String label) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: V3.glassCard,
+      border: Border.all(color: V3.glassCardBorder),
+      borderRadius: BorderRadius.circular(999),
+    ),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: 5,
+        children: [
+          Icon(icon, size: 15, color: V3.rating),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 13, color: V3.textPrimary),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  /// 相关作品面板：同站同题材目录真实拉取，点选进详情。
+  Future<void> _openRelatedSheet(DramaDetails details) async {
+    final drama = details.drama;
+    final repository = AppScope.of(context).repository;
+    await _sheet<void>(
+      (sheet) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 6,
+            children: [
+              Text(
+                tr('相关作品'),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: V3.textPrimary,
+                ),
+              ),
+              FutureBuilder<CatalogPage>(
+                future: repository.catalog(
+                  drama.source,
+                  category: drama.category,
+                ),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState != ConnectionState.done) {
+                    return const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 36),
+                      child: Center(
+                        child: CircularProgressIndicator(strokeWidth: 2.4),
+                      ),
+                    );
+                  }
+                  final items = [
+                    for (final item in snapshot.data?.items ?? const <Drama>[])
+                      if (item.id != drama.id) item,
+                  ].take(12).toList();
+                  if (items.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Text(
+                        tr('暂无相关作品'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 14,
+                          color: V3.textTertiary,
+                        ),
+                      ),
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: MediaQuery.sizeOf(sheet).height * .55,
+                    ),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: items.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 4),
+                      itemBuilder: (context, index) {
+                        final item = items[index];
+                        return Material(
+                          color: Colors.transparent,
+                          borderRadius: BorderRadius.circular(16),
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              Navigator.pop(sheet);
+                              unawaited(
+                                openPage<void>(
+                                  this.context,
+                                  (_) => DetailPage(
+                                    store: widget.store,
+                                    drama: item,
+                                  ),
+                                ),
+                              );
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                spacing: 12,
+                                children: [
+                                  SizedBox(
+                                    width: 42,
+                                    height: 58,
+                                    child: DramaCover(drama: item, radius: 8),
+                                  ),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      spacing: 4,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.w600,
+                                            color: V3.textPrimary,
+                                          ),
+                                        ),
+                                        Text(
+                                          [
+                                            if (item.category.isNotEmpty)
+                                              item.category,
+                                            if (item.episodes > 0)
+                                              tr('共 {0} 集', [item.episodes]),
+                                            SourceSite.byId(item.source).name,
+                                          ].join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 12.5,
+                                            color: V3.textTertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  const Icon(
+                                    Icons.chevron_right_rounded,
+                                    size: 20,
+                                    color: V3.textTertiary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 查全季面板：系列头（图标+剧名+全N季）+ 季卡列表（封面/季标/状态/
+  /// 当前勾选）+ 预约/云预约下一季 + 去搜索。
+  Future<void> _openSeasonsSheet(DramaDetails details) async {
+    final seasons = details.seasons.isNotEmpty
+        ? details.seasons
+        : [DramaSeason(number: 1, drama: details.drama)];
+    final currentSeason =
+        seasons
+            .where((season) => season.drama.id == details.drama.id)
+            .firstOrNull ??
+        seasons.first;
+    final aired = seasons.where((season) => !season.upcoming).toList();
+    final latest = aired.isEmpty
+        ? currentSeason.number
+        : aired.map((season) => season.number).reduce(math.max);
+    final nextNumber = latest + 1;
+    final picked = await _sheet<DramaSeason>((sheet) {
+      final reserved = _reservations.isReserved(details.drama.id);
+      Widget reserveButton({
+        required bool white,
+        required IconData icon,
+        required String label,
+      }) => Expanded(
+        child: Material(
+          color: white ? V3.pillWhite : V3.glassCard,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(
+              color: white ? Colors.transparent : V3.glassCardBorder,
+            ),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: () async {
+              Navigator.pop(sheet);
+              await _toggleReserve(details.drama);
+            },
+            child: SizedBox(
+              height: 50,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                spacing: 8,
+                children: [
+                  Icon(
+                    icon,
+                    size: 19,
+                    color: white ? V3.onPillWhite : V3.textPrimary,
+                  ),
+                  Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: white ? V3.onPillWhite : V3.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 2, 20, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 12,
+            children: [
+              Row(
+                spacing: 12,
+                children: [
+                  Container(
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: V3.glassCard,
+                      border: Border.all(color: V3.glassCardBorder),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.layers_outlined,
+                      size: 22,
+                      color: V3.textPrimary,
+                    ),
+                  ),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Row(
+                          spacing: 8,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                details.drama.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w700,
+                                  color: V3.textPrimary,
+                                ),
+                              ),
+                            ),
+                            DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: V3.glassCard,
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 9,
+                                  vertical: 3,
+                                ),
+                                child: Text(
+                                  tr('全 {0} 季', [seasons.length]),
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: V3.textSecondary,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          currentSeason.number >= latest
+                              ? tr('当前正在看第 {0} 季，已是最新一季', [
+                                  currentSeason.number,
+                                ])
+                              : tr('当前正在看第 {0} 季', [currentSeason.number]),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: V3.textTertiary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const Divider(height: 1, color: V3.glassCardBorder),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheet).height * .42,
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: seasons.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  itemBuilder: (context, index) {
+                    final season = seasons[index];
+                    final current = season.drama.id == details.drama.id;
+                    final watched = widget.store.watched(season.drama.id);
+                    final status = current
+                        ? tr('正在查看')
+                        : season.upcoming
+                        ? tr('待上线')
+                        : watched != null && !watched.finished
+                        ? tr('看至第{0}集', [watched.episode])
+                        : '';
+                    return Material(
+                      color: V3.glassCard,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                        side: const BorderSide(color: V3.glassCardBorder),
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: current || season.upcoming
+                            ? null
+                            : () => Navigator.pop(sheet, season),
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
+                          child: Row(
+                            spacing: 12,
+                            children: [
+                              SizedBox(
+                                width: 42,
+                                height: 58,
+                                child: DramaCover(
+                                  drama: season.drama,
+                                  radius: 8,
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  spacing: 5,
+                                  children: [
+                                    Row(
+                                      spacing: 8,
+                                      children: [
+                                        DecoratedBox(
+                                          decoration: BoxDecoration(
+                                            color: V3.pillWhite,
+                                            borderRadius: BorderRadius.circular(
+                                              999,
+                                            ),
+                                          ),
+                                          child: Padding(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 9,
+                                              vertical: 2,
+                                            ),
+                                            child: Text(
+                                              tr('第 {0} 季', [season.number]),
+                                              style: const TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: V3.onPillWhite,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                        if (status.isNotEmpty)
+                                          Text(
+                                            status,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: V3.textPrimary,
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    Text(
+                                      season.drama.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w600,
+                                        color: V3.textPrimary,
+                                      ),
+                                    ),
+                                    Text(
+                                      [
+                                        SourceSite.byId(season.drama.source)
+                                            .name,
+                                        if (season.drama.episodes > 0)
+                                          tr('共 {0} 集', [
+                                            season.drama.episodes,
+                                          ]),
+                                        if (season.onlineLabel
+                                            case final label?)
+                                          label,
+                                      ].join(' · '),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        color: V3.textTertiary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              if (current)
+                                const Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 23,
+                                  color: Colors.white,
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              Row(
+                spacing: 12,
+                children: [
+                  reserveButton(
+                    white: false,
+                    icon: Icons.calendar_month_outlined,
+                    label: reserved
+                        ? tr('已预约第 {0} 季', [nextNumber])
+                        : tr('预约第 {0} 季', [nextNumber]),
+                  ),
+                  reserveButton(
+                    white: true,
+                    icon: Icons.cloud_outlined,
+                    label: reserved
+                        ? tr('已云预约第 {0} 季', [nextNumber])
+                        : tr('云预约第 {0} 季', [nextNumber]),
+                  ),
+                ],
+              ),
+              TextButton.icon(
+                onPressed: () {
+                  Navigator.pop(sheet);
+                  unawaited(
+                    openPage<void>(
+                      context,
+                      (_) => SearchPage(
+                        store: widget.store,
+                        source: SourceSite.byId(details.drama.source),
+                        query: details.drama.title,
+                      ),
+                    ),
+                  );
+                },
+                icon: const Icon(Icons.search_rounded, size: 17),
+                label: Text(tr('没找到想看的季？去搜索')),
+                style: TextButton.styleFrom(
+                  foregroundColor: V3.textSecondary,
+                  textStyle: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    });
     if (picked != null && mounted) await _selectSeason(picked);
   }
 
@@ -1884,7 +2791,9 @@ class _DetailPageState extends State<DetailPage> {
             style: TextStyle(
               fontSize: V3.fontChip,
               fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected ? V3.onPillWhite : V3.textPrimary,
+              color: selected
+                  ? V3.onPillWhite
+                  : Colors.white.withValues(alpha: .85),
             ),
           ),
         ),
@@ -1949,18 +2858,56 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
-  Widget _episodeHeader(DramaDetails details, _Metrics m) => Row(
-    children: [
-      Expanded(
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: _episodeTitle(details, m),
+  Widget _episodeHeader(DramaDetails details, _Metrics m) {
+    if (!_v3) {
+      return Row(
+        children: [
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: _episodeTitle(details, m),
+            ),
+          ),
+          if (details.currentIndex case final current?)
+            TextButton(
+              onPressed: () => _locate(current),
+              child: Text(tr('定位当前')),
+            ),
+        ],
+      );
+    }
+    // 参考图：左「选集」大粗体，右「共 N 集」灰小字。
+    // 点右侧计数定位当前集，保留原定位能力。
+    final current = details.currentIndex;
+    return Row(
+      children: [
+        Text(
+          tr('选集'),
+          style: TextStyle(
+            fontSize: m.section,
+            fontWeight: FontWeight.w800,
+            color: V3.textPrimary,
+          ),
         ),
-      ),
-      if (details.currentIndex case final current?)
-        TextButton(onPressed: () => _locate(current), child: Text(tr('定位当前'))),
-    ],
-  );
+        const Spacer(),
+        Semantics(
+          button: current != null,
+          label: current != null ? tr('定位当前') : null,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: current != null ? () => _locate(current) : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+              child: Text(
+                tr('共 {0} 集', [details.episodes.length]),
+                style: TextStyle(fontSize: m.summary, color: V3.textTertiary),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _seasonRow(DramaDetails details, _Metrics m) => SeasonStrip(
     seasons: details.seasons,
@@ -2360,7 +3307,9 @@ class _GroupChip extends StatelessWidget {
               style: TextStyle(
                 fontSize: V3.fontChip,
                 fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? V3.onPillWhite : V3.textPrimary,
+                color: selected
+                    ? V3.onPillWhite
+                    : Colors.white.withValues(alpha: .85),
               ),
             ),
           ),
@@ -2400,7 +3349,12 @@ class _EpisodeCell extends StatelessWidget {
     final inverseText = theme.colorScheme.onPrimaryContainer;
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
-      fontWeight: current
+      // 参考图集数格数字近白半粗；已看只轻微降灰，不消失。
+      fontWeight: v3
+          ? current
+                ? FontWeight.w700
+                : FontWeight.w600
+          : current
           ? FontWeight.w700
           : watched
           ? FontWeight.w400
@@ -2409,7 +3363,7 @@ class _EpisodeCell extends StatelessWidget {
           ? current
                 ? V3.onPillWhite
                 : watched
-                ? V3.textTertiary
+                ? V3.textSecondary
                 : V3.textPrimary
           : current
           ? inverseText

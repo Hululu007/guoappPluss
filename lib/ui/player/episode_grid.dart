@@ -11,7 +11,6 @@ import '../widgets/cover_image.dart';
 
 const _cellHeight = 48.0;
 const _cellGap = 8.0;
-const _rowExtent = _cellHeight + _cellGap;
 const _listTop = 14.0;
 
 class EpisodeGrid extends StatefulWidget {
@@ -29,6 +28,8 @@ class EpisodeGrid extends StatefulWidget {
     this.downloading = const {},
     this.minCellWidth,
     this.inset = 16,
+    this.cellHeight = _cellHeight,
+    this.cellGap = _cellGap,
   });
   final List<Episode> episodes;
   final int current;
@@ -42,6 +43,10 @@ class EpisodeGrid extends StatefulWidget {
   final Set<int> downloading;
   final double? minCellWidth;
   final double inset;
+
+  /// 下载选集页格子更矮、间距更大（参考图 4 列白格）；播放面板用默认。
+  final double cellHeight;
+  final double cellGap;
 
   @override
   State<EpisodeGrid> createState() => _EpisodeGridState();
@@ -79,13 +84,16 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   }
 
   double get _top => _listTop + (_headerKey.currentContext?.size?.height ?? 0);
+  double get _gap => widget.cellGap;
+  double get _height => widget.cellHeight;
+  double get _rowExtent => _height + _gap;
 
   double get _cellWidth =>
-      (_gridWidth - widget.inset * 2 - _cellGap * (_columns - 1)) / _columns;
+      (_gridWidth - widget.inset * 2 - _gap * (_columns - 1)) / _columns;
 
   int? _hit(Offset point, {bool exact = false}) {
     if (_episodes.isEmpty || !_scroll.hasClients) return null;
-    final pitch = _cellWidth + _cellGap;
+    final pitch = _cellWidth + _gap;
     final x = point.dx - widget.inset;
     final y = point.dy + _scroll.offset - _top;
     if (exact &&
@@ -93,7 +101,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
             y < 0 ||
             x >= pitch * _columns ||
             x % pitch > _cellWidth ||
-            y % _rowExtent > _cellHeight)) {
+            y % _rowExtent > _height)) {
       return null;
     }
     final rows = (_episodes.length / _columns).ceil();
@@ -192,10 +200,10 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     final top = _top + widget.current ~/ _columns * _rowExtent;
     final position = _scroll.position;
     final view = position.viewportDimension;
-    if (top >= position.pixels && top + _cellHeight <= position.pixels + view) {
+    if (top >= position.pixels && top + _height <= position.pixels + view) {
       return;
     }
-    final target = (top - (view - _cellHeight) / 3).clamp(
+    final target = (top - (view - _height) / 3).clamp(
       position.minScrollExtent,
       position.maxScrollExtent,
     );
@@ -224,8 +232,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         null => 5,
         final minimum => max(
           1,
-          ((available + _cellGap) / ((named ? 280.0 : minimum) + _cellGap))
-              .floor(),
+          ((available + _gap) / ((named ? 280.0 : minimum) + _gap)).floor(),
         ),
       };
       if (_revealed != widget.current) {
@@ -241,12 +248,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         delegate: SliverChildBuilderDelegate(
           childCount: (_episodes.length / _columns).ceil(),
           (context, row) => Padding(
-            padding: const EdgeInsets.only(bottom: _cellGap),
+            padding: EdgeInsets.only(bottom: _gap),
             child: Material(
               type: MaterialType.transparency,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: _cellGap,
+                spacing: _gap,
                 children: [
                   for (
                     var index = row * _columns;
@@ -370,7 +377,9 @@ class _EpisodeCell extends StatelessWidget {
     final radius = BorderRadius.circular(14);
     final style = TextStyle(
       fontSize: 15,
-      fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+      fontWeight: current || selected == true
+          ? FontWeight.w700
+          : FontWeight.w500,
       color: foreground,
       fontFeatures: const [FontFeature.tabularFigures()],
     );

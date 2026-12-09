@@ -48,15 +48,15 @@ class V3SourceHeader extends StatelessWidget {
               color: V3.circleButton,
               borderColor: V3.glassCardBorder,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 132),
+                constraints: const BoxConstraints(maxWidth: 96),
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(13, 9, 8, 9),
+                  padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       const Icon(
                         Icons.public_rounded,
-                        size: 17,
+                        size: 16,
                         color: Colors.white,
                       ),
                       const SizedBox(width: 6),
@@ -66,7 +66,7 @@ class V3SourceHeader extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 14,
+                            fontSize: 13.5,
                             fontWeight: FontWeight.w600,
                             color: Colors.white,
                           ),
@@ -114,7 +114,7 @@ class V3CircleButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.tooltip,
-    this.size = 38,
+    this.size = 40,
   });
   final IconData icon;
   final VoidCallback onTap;

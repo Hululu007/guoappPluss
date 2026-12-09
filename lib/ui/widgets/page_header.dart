@@ -87,7 +87,7 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final bool showBack;
 
   @override
-  Size get preferredSize => const Size.fromHeight(64);
+  Size get preferredSize => const Size.fromHeight(56);
 
   @override
   Widget build(BuildContext context) {
@@ -96,11 +96,11 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     return SafeArea(
       bottom: false,
       child: SizedBox(
-        height: 64,
+        height: 56,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
           child: Row(
-            spacing: 12,
+            spacing: 14,
             children: [
               if (showBack && (onBack != null || canPop))
                 BarButton(
@@ -116,9 +116,8 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 22,
+                      fontSize: 20,
                       fontWeight: FontWeight.w800,
-                      letterSpacing: -0.4,
                       color: dark
                           ? V3.textPrimary
                           : appSkinOf(context).primaryText,

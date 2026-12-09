@@ -69,7 +69,7 @@ class SettingsCard extends StatelessWidget {
   Widget build(BuildContext context) => GroupCard(
     children: [
       for (final (index, child) in children.indexed) ...[
-        if (index > 0) const Divider(indent: 66, endIndent: 16),
+        if (index > 0) const Divider(indent: 64, endIndent: 16),
         child,
       ],
     ],
@@ -98,26 +98,50 @@ class SwitchTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
+    final skin = appSkinOf(context);
     return TileFocus(
-      builder: (focusNode) => SwitchListTile(
-        focusNode: focusNode,
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-        secondary: SettingsIconBadge(
-          icon: icon ?? settingsIconFor(title),
-          color: iconColor ?? settingsIconColor(title),
+      builder: (focusNode) => ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: subtitle == null && subtitleWidget == null ? 56 : 68,
         ),
-        title: Text(title),
-        subtitle: subtitleWidget ?? (subtitle == null ? null : Text(subtitle!)),
-        value: value,
-        onChanged: onChanged,
-        // 开关绿（短剧之家）；不依赖外层主题，单独使用也一致。
-        activeThumbColor: Colors.white,
-        activeTrackColor: V3.switchOn,
-        inactiveThumbColor: Colors.white,
-        inactiveTrackColor: dark
-            ? Colors.white.withValues(alpha: 0.24)
-            : Colors.black.withValues(alpha: 0.16),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        child: SwitchListTile(
+          focusNode: focusNode,
+          contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+          secondary: SettingsIconBadge(
+            icon: icon ?? settingsIconFor(title),
+            color: iconColor ?? settingsIconColor(title),
+          ),
+          title: Text(
+            title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: dark ? V3.textPrimary : skin.primaryText,
+            ),
+          ),
+          subtitle:
+              subtitleWidget ??
+              (subtitle == null
+                  ? null
+                  : Text(
+                      subtitle!,
+                      style: TextStyle(
+                        fontSize: 13,
+                        height: 1.45,
+                        color: dark ? V3.textTertiary : skin.tertiaryText,
+                      ),
+                    )),
+          value: value,
+          onChanged: onChanged,
+          // 开关绿（短剧之家）；不依赖外层主题，单独使用也一致。
+          activeThumbColor: Colors.white,
+          activeTrackColor: V3.switchOn,
+          inactiveThumbColor: Colors.white,
+          inactiveTrackColor: dark
+              ? Colors.white.withValues(alpha: 0.24)
+              : Colors.black.withValues(alpha: 0.16),
+          trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        ),
       ),
     );
   }

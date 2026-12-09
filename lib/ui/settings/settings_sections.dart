@@ -43,7 +43,7 @@ import 'webdav_card.dart';
 
 enum SettingsGroup {
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
-  playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
+  playback('播放偏好', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
   danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
   slacking('摸鱼', Icons.set_meal_rounded, Color(0xFF30D158)),
@@ -215,16 +215,11 @@ class SettingsSection extends StatelessWidget {
         saveSetting(context, () => store.setPlaybackPreferences(next));
     return [
       LiveSettingsCard(store: store),
+      _preferenceSummary(preferences),
+      _speedCard(preferences, savePreferences),
+      _qualityCard(preferences, savePreferences),
       SettingsCard(
         children: [
-          ValueTile<double>(
-            title: tr('默认倍速'),
-            subtitle: tr('与播放器内设置同步'),
-            options: {for (final speed in playbackSpeeds) speed: '${speed}x'},
-            value: preferences.speed,
-            onChanged: (speed) =>
-                savePreferences(preferences.copyWith(speed: speed)),
-          ),
           ValueTile<double>(
             title: tr('长按倍速'),
             subtitle: tr('按住画面或方向键时临时使用的倍速'),
@@ -239,20 +234,6 @@ class SettingsSection extends StatelessWidget {
             value: preferences.volumeBoost,
             onChanged: (value) =>
                 savePreferences(preferences.copyWith(volumeBoost: value)),
-          ),
-          ValueTile<int>(
-            title: tr('默认清晰度'),
-            subtitle: tr('指定清晰度不可用时，使用源站可用画质'),
-            options: {
-              for (final quality in {
-                ...DownloadPreferences.qualities,
-                preferences.quality,
-              }.toList()..sort((a, b) => b - a))
-                quality: quality == 0 ? tr('自动（优先高清）') : '${quality}P',
-            },
-            value: preferences.quality,
-            onChanged: (quality) =>
-                savePreferences(preferences.copyWith(quality: quality)),
           ),
           ValueTile<int>(
             title: tr('片头跳过'),
@@ -284,6 +265,10 @@ class SettingsSection extends StatelessWidget {
                 open(tr('本地 / 网址播放'), (_) => DirectPlayView(store: store)),
           ),
         ],
+      ),
+      SectionHeader(
+        title: tr('播放与内核'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
       ),
       SettingsCard(
         children: [
@@ -369,7 +354,11 @@ class SettingsSection extends StatelessWidget {
             ),
         ],
       ),
-      if ((Platform.isAndroid || Platform.isIOS) && !television)
+      if ((Platform.isAndroid || Platform.isIOS) && !television) ...[
+        SectionHeader(
+          title: tr('手势与操作'),
+          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+        ),
         SettingsCard(
           children: [
             SwitchTile(
@@ -427,6 +416,11 @@ class SettingsSection extends StatelessWidget {
             ),
           ],
         ),
+      ],
+      SectionHeader(
+        title: tr('全屏显示'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+      ),
       SettingsCard(
         children: [
           SwitchTile(
@@ -445,7 +439,11 @@ class SettingsSection extends StatelessWidget {
           ),
         ],
       ),
-      if (MediaControls.backgroundToggleSupported || !television)
+      if (MediaControls.backgroundToggleSupported || !television) ...[
+        SectionHeader(
+          title: tr('听剧与后台'),
+          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+        ),
         SettingsCard(
           children: [
             if (MediaControls.backgroundToggleSupported)
@@ -470,6 +468,7 @@ class SettingsSection extends StatelessWidget {
               ),
           ],
         ),
+      ],
       if ((Platform.isAndroid || Platform.isIOS) && !television)
         SettingsCard(
           children: [
@@ -510,6 +509,141 @@ class SettingsSection extends StatelessWidget {
           ],
         ),
     ];
+  }
+
+  // ---- 播放偏好卡（参考图：方案摘要三小卡 + 倍速/画质 chips 选中白底）----
+  String _speedLabel(double speed) =>
+      '${speed == speed.roundToDouble() ? speed.toInt() : speed}×';
+
+  String _qualityLabel(int quality) =>
+      quality == 0 ? tr('自动画质') : '${quality}P';
+
+  Widget _preferenceSummary(PlaybackPreferences preferences) => GroupCard(
+    padding: const EdgeInsets.all(14),
+    children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          _PrefHeader(
+            icon: Icons.play_circle_filled_rounded,
+            color: const Color(0xFF0A84FF),
+            title: tr('默认播放方案'),
+            subtitle: tr('新剧按此偏好起播，单剧调整会自动按剧记住'),
+          ),
+          Row(
+            spacing: 9,
+            children: [
+              _summaryCell(tr('默认倍速'), _speedLabel(preferences.speed)),
+              _summaryCell(tr('清晰度'), _qualityLabel(preferences.quality)),
+              _summaryCell(tr('自动连播'), tr('已开启')),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _summaryCell(String label, String value) => Expanded(
+    child: Container(
+      height: 56,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      decoration: BoxDecoration(
+        color: V3.glassCard,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: V3.glassCardBorder),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 2,
+        children: [
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 12, color: V3.textTertiary),
+          ),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _speedCard(
+    PlaybackPreferences preferences,
+    void Function(PlaybackPreferences) save,
+  ) => GroupCard(
+    padding: const EdgeInsets.all(14),
+    children: [
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: 14,
+        children: [
+          _PrefHeader(
+            icon: Icons.speed_rounded,
+            color: const Color(0xFF0A84FF),
+            title: tr('默认倍速'),
+            subtitle: tr('新打开的视频按这个倍速起播；播放页修改后会按剧记住'),
+            value: _speedLabel(preferences.speed),
+          ),
+          _PrefChips<double>(
+            options: {
+              for (final speed in playbackSpeeds) speed: _speedLabel(speed),
+            },
+            value: preferences.speed,
+            onChanged: (speed) => save(preferences.copyWith(speed: speed)),
+          ),
+        ],
+      ),
+    ],
+  );
+
+  Widget _qualityCard(
+    PlaybackPreferences preferences,
+    void Function(PlaybackPreferences) save,
+  ) {
+    final qualities = <int>{
+      0,
+      480,
+      720,
+      1080,
+      1440,
+      2160,
+      preferences.quality,
+    }.toList()..sort();
+    return GroupCard(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 14,
+          children: [
+            _PrefHeader(
+              icon: Icons.high_quality_rounded,
+              color: const Color(0xFFBF5AF2),
+              title: tr('默认画质'),
+              subtitle: tr('自动优先选高清；源站无该档位时自动回退至可用清晰度'),
+              value: _qualityLabel(preferences.quality),
+            ),
+            _PrefChips<int>(
+              options: {
+                for (final quality in qualities)
+                  quality: quality == 0 ? tr('自动') : '${quality}P',
+              },
+              value: preferences.quality,
+              onChanged: (quality) =>
+                  save(preferences.copyWith(quality: quality)),
+            ),
+          ],
+        ),
+      ],
+    );
   }
 
   List<Widget> _slacking(BuildContext context) => [
@@ -1159,4 +1293,140 @@ class _ProxyDialogState extends State<_ProxyDialog> {
       ),
     ],
   );
+}
+
+/// 播放偏好卡头：38 方圆角彩色图标 + 17 粗标题 + 13 灰副题 + 右值灰胶囊。
+class _PrefHeader extends StatelessWidget {
+  const _PrefHeader({
+    required this.icon,
+    required this.color,
+    required this.title,
+    required this.subtitle,
+    this.value,
+  });
+  final IconData icon;
+  final Color color;
+  final String title;
+  final String subtitle;
+  final String? value;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = glassDarkOf(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 12,
+      children: [
+        Container(
+          width: 38,
+          height: 38,
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: dark ? 0.22 : 0.14),
+            borderRadius: BorderRadius.circular(11),
+          ),
+          child: Icon(icon, size: 20, color: color),
+        ),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 3,
+            children: [
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              Text(
+                subtitle,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.4,
+                  color: dark ? V3.textTertiary : null,
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (value case final value?)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            decoration: BoxDecoration(
+              color: dark ? V3.glassCard : null,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              value,
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// 播放偏好 chips：高 36、圆角 12、间距 9；选中白底黑字，未选玻璃。
+class _PrefChips<T> extends StatelessWidget {
+  const _PrefChips({
+    required this.options,
+    required this.value,
+    required this.onChanged,
+  });
+  final Map<T, String> options;
+  final T value;
+  final ValueChanged<T> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = glassDarkOf(context);
+    return Wrap(
+      spacing: 9,
+      runSpacing: 9,
+      children: [
+        for (final option in options.entries)
+          FocusRing(
+            radius: 12,
+            child: Material(
+              color: option.key == value
+                  ? V3.pillWhite
+                  : dark
+                  ? V3.glassCard
+                  : Colors.black.withValues(alpha: 0.05),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(
+                  color: option.key == value
+                      ? Colors.transparent
+                      : dark
+                      ? V3.glassCardBorder
+                      : Colors.black.withValues(alpha: 0.08),
+                ),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onChanged(option.key),
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  alignment: Alignment.center,
+                  child: Text(
+                    option.value,
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: option.key == value
+                          ? V3.onPillWhite
+                          : dark
+                          ? V3.textPrimary
+                          : null,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
 }

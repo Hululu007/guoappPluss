@@ -24,13 +24,13 @@ class BarButton extends StatelessWidget {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
     final television = AppScope.of(context).television;
-    final size = television ? 40.0 : 44.0;
+    final size = television ? 40.0 : 38.0;
     return FocusRing(
       radius: 999,
       child: IconButton(
         tooltip: tooltip,
         onPressed: onPressed,
-        icon: Icon(icon, size: television ? 20 : 22),
+        icon: Icon(icon, size: 20),
         style: IconButton.styleFrom(
           fixedSize: Size.square(size),
           minimumSize: Size.square(size),

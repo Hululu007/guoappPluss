@@ -28,7 +28,7 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
       : Scaffold(
           appBar: GlassAppBar(title: SettingsGroup.users.label),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
             children: [
               UsersView(
                 store: store,
@@ -74,7 +74,7 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
     child: Scaffold(
       appBar: GlassAppBar(title: SettingsGroup.proxy.label),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
         children: [
           SettingsSection(
             group: SettingsGroup.proxy,
@@ -274,7 +274,7 @@ class _SettingsPageState extends State<SettingsPage> {
         body: ListenableBuilder(
           listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
           builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
             children: [
               SettingsCard(
                 children: [
@@ -303,7 +303,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Scaffold(
         appBar: GlassAppBar(title: group.label),
         body: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
           children: [_section(group)],
         ),
       ),
