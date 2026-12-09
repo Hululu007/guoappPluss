@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../app_language.dart';
+import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
@@ -19,6 +21,10 @@ import 'player_surface.dart';
 import 'player_video.dart';
 
 enum _Menu { speed, quality, fit }
+
+const _gradient = LinearGradient(
+  colors: [Color(0xFF9B5CFF), Color(0xFF4F7CFF)],
+);
 
 final _arrows = {
   LogicalKeyboardKey.arrowUp,
@@ -53,6 +59,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _speed = FocusNode();
   final _quality = FocusNode();
   final _fit = FocusNode();
+  final _episodesButton = FocusNode();
+  final _panelFocus = FocusNode(debugLabel: 'tv-player-episodes');
   final _retry = FocusNode();
   final _options = <FocusNode>[];
   final _links = {for (final menu in _Menu.values) menu: LayerLink()};
@@ -64,6 +72,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   bool _visible = true;
   bool _failed = false;
   _Menu? _menu;
+  bool _panel = false;
+  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 清晰度
+  int _lineIndex = 0;
+  int _panelIndex = 0;
+  int _panelTop = 0;
+  int _panelRows = 5;
+  int _qualityIndex = 0;
   Duration? _seekTarget;
   Duration _seekFrom = Duration.zero;
   int _seekOffset = 0;
@@ -101,6 +116,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _speed,
       _quality,
       _fit,
+      _episodesButton,
+      _panelFocus,
       _retry,
       ..._options,
     ]) {
@@ -132,6 +149,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final failed = _session.error != null;
     if (failed == _failed) return;
     _failed = failed;
+    if (failed && _panel) setState(() => _panel = false);
     _closeMenu(refocus: false);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -149,6 +167,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (!mounted ||
           !_visible ||
           _menu != null ||
+          _panel ||
           !_session.player.state.playing ||
           _session.error != null) {
         return;
@@ -160,14 +179,19 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   void _hide() {
     _hideTimer?.cancel();
     _surface.requestFocus();
-    setState(() => _visible = false);
+    setState(() {
+      _visible = false;
+      _panel = false;
+    });
   }
 
   void _reveal({bool force = false}) {
     if (_visible && !force) return _scheduleHide();
     setState(() => _visible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _visible && _menu == null) _play.requestFocus();
+      if (mounted && _visible && _menu == null && !_panel) {
+        _play.requestFocus();
+      }
     });
     _scheduleHide();
   }
@@ -175,6 +199,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   void _back() {
     if (_menu != null) {
       _closeMenu();
+    } else if (_panel) {
+      _closePanel();
     } else if (_visible) {
       _hide();
     }
@@ -183,6 +209,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   void _tapSurface() {
     if (_menu != null) {
       _closeMenu();
+    } else if (_panel) {
+      _closePanel();
     } else if (_visible) {
       _hide();
     } else {
@@ -192,6 +220,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   void _doubleTapSurface() {
     if (_menu != null) _closeMenu();
+    if (_panel) _closePanel();
     _session.togglePlayback();
   }
 
@@ -292,6 +321,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _speed,
     _quality,
     if (!_session.audio) _fit,
+    _episodesButton,
   ];
 
   bool _enabled(FocusNode node) =>
@@ -301,7 +331,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _quality && _session.ready && !_session.local ||
       node == _play ||
       node == _fit ||
-      node == _danmaku;
+      node == _danmaku ||
+      node == _episodesButton && _session.detail.episodes.isNotEmpty;
 
   void _moveInRow(FocusNode from, int direction) {
     final row = _row;
@@ -338,7 +369,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _options.add(FocusNode());
     }
     _hideTimer?.cancel();
-    setState(() => _menu = menu);
+    setState(() {
+      _menu = menu;
+      _panel = false;
+    });
     final index = values.indexOf(_selected(menu));
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menu == menu) {
@@ -366,6 +400,164 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         },
       ),
     );
+  }
+
+  // 选集面板底部：多线路时接真实片源切换（detail.playLines +
+  // session.switchLine），单线路只展示片源名；清晰度接播放计划
+  // qualities（自动 + 各档），无数据时只展示当前清晰度。
+  List<int> get _qualityValues => _session.local || _session.qualities.isEmpty
+      ? const []
+      : [0, ..._session.qualities];
+
+  void _openPanel() {
+    final episodes = _session.detail.episodes;
+    if (episodes.isEmpty) return;
+    _hideTimer?.cancel();
+    final row = _session.index ~/ 2;
+    final maxTop = math.max(0, (episodes.length + 1) ~/ 2 - _panelRows);
+    setState(() {
+      _panel = true;
+      _visible = true;
+      _menu = null;
+      _panelZone = 0;
+      _lineIndex = math.max(
+        0,
+        _session.detail.playLines.indexWhere(
+          (line) => line.id == _session.detail.lineId,
+        ),
+      );
+      _panelIndex = _session.index;
+      _panelTop = (row - _panelRows ~/ 2).clamp(0, maxTop);
+      _qualityIndex = math.max(0, _qualityValues.indexOf(_session.quality));
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _panel) _panelFocus.requestFocus();
+    });
+  }
+
+  /// 关闭面板并还焦：默认回「选集」按钮，选集播放后回播放键。
+  void _closePanel({FocusNode? target}) {
+    if (!_panel) return;
+    setState(() => _panel = false);
+    (target ?? _episodesButton).requestFocus();
+    _scheduleHide();
+  }
+
+  void _pickEpisode(int index) {
+    if (index != _session.index) unawaited(_session.play(index));
+    _closePanel(target: _play);
+  }
+
+  bool get _hasLines => _session.detail.playLines.length > 1;
+
+  void _pickLine(int index) {
+    final lines = _session.detail.playLines;
+    if (index < 0 || index >= lines.length) return;
+    _session.switchLine(lines[index].id);
+    setState(() {
+      _lineIndex = index;
+      _panelIndex = _session.index.clamp(
+        0,
+        _session.detail.episodes.length - 1,
+      );
+    });
+  }
+
+  void _pickQuality(int value) {
+    if (value == _session.quality) return;
+    unawaited(_change(() => _session.setQuality(value)));
+  }
+
+  KeyEventResult _panelKey(LogicalKeyboardKey key, bool down) {
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      if (down) _closePanel();
+      return KeyEventResult.handled;
+    }
+    if (_confirms.contains(key)) {
+      if (down) {
+        switch (_panelZone) {
+          case 1:
+            _pickLine(_lineIndex);
+          case 2:
+            if (_qualityValues.isNotEmpty) {
+              _pickQuality(
+                _qualityValues[_qualityIndex.clamp(
+                  0,
+                  _qualityValues.length - 1,
+                )],
+              );
+            }
+          default:
+            _pickEpisode(_panelIndex);
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (!_arrows.contains(key)) return KeyEventResult.ignored;
+    final count = _session.detail.episodes.length;
+    setState(() {
+      if (_panelZone != 0) {
+        final isLine = _panelZone == 1;
+        final length = isLine
+            ? _session.detail.playLines.length
+            : _qualityValues.length;
+        var index = isLine ? _lineIndex : _qualityIndex;
+        switch (key) {
+          case LogicalKeyboardKey.arrowLeft:
+            index = math.max(0, index - 1);
+          case LogicalKeyboardKey.arrowRight:
+            index = math.min(length - 1, index + 1);
+          case LogicalKeyboardKey.arrowUp:
+            _panelZone = isLine || !_hasLines ? 0 : 1;
+          case LogicalKeyboardKey.arrowDown:
+            if (isLine && _qualityValues.isNotEmpty) _panelZone = 2;
+          default:
+            break;
+        }
+        if (isLine) {
+          _lineIndex = index;
+        } else {
+          _qualityIndex = index;
+        }
+        return;
+      }
+      switch (key) {
+        case LogicalKeyboardKey.arrowLeft:
+          _panelIndex = math.max(0, _panelIndex - 1);
+        case LogicalKeyboardKey.arrowRight:
+          _panelIndex = math.min(count - 1, _panelIndex + 1);
+        case LogicalKeyboardKey.arrowUp:
+          if (_panelIndex >= 2) _panelIndex -= 2;
+        case LogicalKeyboardKey.arrowDown:
+          if (_panelIndex + 2 < count) {
+            _panelIndex += 2;
+          } else if (_panelIndex ~/ 2 < (count - 1) ~/ 2) {
+            _panelIndex = count - 1;
+          } else if (_hasLines) {
+            _panelZone = 1;
+            _lineIndex = math.max(
+              0,
+              _session.detail.playLines.indexWhere(
+                (line) => line.id == _session.detail.lineId,
+              ),
+            );
+          } else if (_qualityValues.isNotEmpty) {
+            _panelZone = 2;
+            _qualityIndex = math.max(
+              0,
+              _qualityValues.indexOf(_session.quality),
+            );
+          }
+        default:
+          break;
+      }
+      final row = _panelIndex ~/ 2;
+      if (row < _panelTop) _panelTop = row;
+      if (row >= _panelTop + _panelRows) {
+        _panelTop = row - _panelRows + 1;
+      }
+    });
+    return KeyEventResult.handled;
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent event) {
@@ -398,7 +590,18 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _step(-10);
         return KeyEventResult.handled;
     }
+    if (key == LogicalKeyboardKey.contextMenu) {
+      if (down && _menu == null) {
+        if (_panel) {
+          _closePanel();
+        } else {
+          _openPanel();
+        }
+      }
+      return KeyEventResult.handled;
+    }
     if (_menu case final menu?) return _menuKey(menu, key);
+    if (_panel) return _panelKey(key, down);
     final horizontal = key == LogicalKeyboardKey.arrowLeft
         ? -1
         : key == LogicalKeyboardKey.arrowRight
@@ -466,7 +669,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         builder: (context, _) {
           final failed = _session.error != null;
           return PopScope(
-            canPop: failed || !_visible && _menu == null,
+            canPop: failed || !_visible && _menu == null && !_panel,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) _back();
             },
@@ -528,6 +731,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         child: _controls(context),
                       ),
                     ),
+                    if (_panel && !failed) _episodePanel(),
                     if (_session.saveWarning case final warning?)
                       _saveWarning(warning),
                     if (_session.error case final error?)
@@ -657,6 +861,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     () => _openMenu(_Menu.fit),
                   ),
                 ),
+              _pill(
+                _episodesButton,
+                tr('选集'),
+                tr('选集'),
+                _openPanel,
+                icon: Icons.format_list_bulleted_rounded,
+              ),
             ],
           ),
         ),
@@ -1007,6 +1218,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     String label,
     VoidCallback onPressed, {
     Color? color,
+    IconData? icon,
   }) {
     const shape = StadiumBorder();
     return _control(
@@ -1020,14 +1232,22 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         padding: const EdgeInsets.symmetric(horizontal: 18),
         alignment: Alignment.center,
         decoration: _look(focused, enabled, shape, .14),
-        child: Text(
-          text,
-          style: TextStyle(
-            color: _ink(focused, enabled, color),
-            fontSize: 17,
-            fontWeight: FontWeight.w700,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: [
+            if (icon != null)
+              Icon(icon, size: 19, color: _ink(focused, enabled, color)),
+            Text(
+              text,
+              style: TextStyle(
+                color: _ink(focused, enabled, color),
+                fontSize: 17,
+                fontWeight: FontWeight.w700,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -1126,6 +1346,354 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                 },
               ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _episodePanel() {
+    final episodes = _session.detail.episodes;
+    final named = episodesNamed(episodes);
+    final rows = (episodes.length + 1) ~/ 2;
+    const cellHeight = 46.0;
+    const gap = 8.0;
+    return Positioned(
+      right: 32,
+      top: 84,
+      bottom: 118,
+      width: 356,
+      child: _MenuEnter(
+        key: const ValueKey('episodes'),
+        child: Focus(
+          focusNode: _panelFocus,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
+            decoration: BoxDecoration(
+              color: const Color(0xE61A1A24),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: Colors.white.withValues(alpha: .1)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x80000000),
+                  blurRadius: 32,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  spacing: 10,
+                  children: [
+                    Text(
+                      tr('选集'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Spacer(),
+                    if (_panelTop > 0)
+                      const Text(
+                        '▲',
+                        style: TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                    Text(
+                      tr('共 {0} 集', [episodes.length]),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: .65),
+                        fontSize: 15,
+                      ),
+                    ),
+                    if (_panelTop + _panelRows < rows)
+                      const Text(
+                        '▼',
+                        style: TextStyle(color: Colors.white54, fontSize: 10),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final visible = math.max(
+                        1,
+                        ((constraints.maxHeight + gap) / (cellHeight + gap))
+                            .floor(),
+                      );
+                      _panelRows = visible;
+                      var top = _panelTop.clamp(0, math.max(0, rows - visible));
+                      final focusRow = _panelIndex ~/ 2;
+                      if (focusRow < top) top = focusRow;
+                      if (focusRow >= top + visible) {
+                        top = focusRow - visible + 1;
+                      }
+                      _panelTop = top;
+                      return Column(
+                        spacing: gap,
+                        children: [
+                          for (
+                            var row = top;
+                            row < math.min(rows, top + visible);
+                            row++
+                          )
+                            Row(
+                              spacing: 10,
+                              children: [
+                                for (var column = 0; column < 2; column++)
+                                  Expanded(
+                                    child: row * 2 + column < episodes.length
+                                        ? _episodeCell(
+                                            row * 2 + column,
+                                            named: named,
+                                            height: cellHeight,
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ),
+                              ],
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Divider(height: 1, color: Colors.white.withValues(alpha: .1)),
+                const SizedBox(height: 12),
+                Row(
+                  spacing: 10,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Text(
+                        tr('片源'),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .65),
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _hasLines
+                          ? Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final (index, line)
+                                    in _session.detail.playLines.indexed)
+                                  _panelChip(
+                                    line.name,
+                                    selected: line.id == _session.detail.lineId,
+                                    focused:
+                                        _panelZone == 1 && _lineIndex == index,
+                                    onTap: () {
+                                      setState(() => _panelZone = 1);
+                                      _panelFocus.requestFocus();
+                                      _pickLine(index);
+                                    },
+                                  ),
+                              ],
+                            )
+                          : Align(
+                              alignment: Alignment.centerLeft,
+                              child: _panelChip(
+                                SourceSite.byId(_session.detail.drama.source)
+                                    .name,
+                                selected: true,
+                                focused: false,
+                              ),
+                            ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  spacing: 10,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Text(
+                        tr('清晰度'),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .65),
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    Expanded(
+                      child: _qualityValues.isEmpty
+                          ? Align(
+                              alignment: Alignment.centerLeft,
+                              child: _panelChip(
+                                _session.qualityLabel,
+                                selected: true,
+                                focused: false,
+                              ),
+                            )
+                          : Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                for (final (index, value)
+                                    in _qualityValues.indexed)
+                                  _panelChip(
+                                    value == 0 ? tr('自动') : '${value}P',
+                                    selected: value == _session.quality,
+                                    focused:
+                                        _panelZone == 2 &&
+                                        _qualityIndex == index,
+                                    onTap: () {
+                                      setState(() {
+                                        _panelZone = 2;
+                                        _qualityIndex = index;
+                                      });
+                                      _panelFocus.requestFocus();
+                                      _pickQuality(value);
+                                    },
+                                  ),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _panelChip(
+    String text, {
+    required bool selected,
+    required bool focused,
+    VoidCallback? onTap,
+  }) {
+    final chip = AnimatedScale(
+      scale: focused ? 1.08 : 1,
+      duration: Motion.of(context, const Duration(milliseconds: 120)),
+      curve: Motion.enter,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? null : Colors.white.withValues(alpha: .08),
+          gradient: selected ? _gradient : null,
+          borderRadius: BorderRadius.circular(999),
+          border: focused ? Border.all(color: Colors.white, width: 2) : null,
+        ),
+        child: Text(
+          text,
+          style: TextStyle(
+            color: selected
+                ? Colors.white
+                : Colors.white.withValues(alpha: .85),
+            fontSize: 15,
+            fontWeight: selected || focused ? FontWeight.w700 : FontWeight.w500,
+          ),
+        ),
+      ),
+    );
+    return onTap == null
+        ? chip
+        : Semantics(
+            label: text,
+            selected: selected,
+            button: true,
+            excludeSemantics: true,
+            child: GestureDetector(onTap: onTap, child: chip),
+          );
+  }
+
+  Widget _episodeCell(
+    int index, {
+    required bool named,
+    required double height,
+  }) {
+    final episode = _session.detail.episodes[index];
+    final current = index == _session.index;
+    final focused = _panelZone == 0 && _panelIndex == index;
+    final watched = index < _session.index;
+    return Semantics(
+      label: episode.label,
+      selected: current,
+      button: true,
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: () => _pickEpisode(index),
+        child: AnimatedScale(
+          scale: focused ? 1.04 : 1,
+          duration: Motion.of(context, const Duration(milliseconds: 120)),
+          curve: Motion.enter,
+          child: Container(
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: current ? null : Colors.white.withValues(alpha: .07),
+              gradient: current ? _gradient : null,
+              borderRadius: BorderRadius.circular(10),
+              border: focused
+                  ? Border.all(
+                      color: current
+                          ? Colors.white
+                          : Theme.of(context).colorScheme.primary,
+                      width: 2,
+                    )
+                  : null,
+              boxShadow: focused
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x73000000),
+                        blurRadius: 18,
+                        offset: Offset(0, 6),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              spacing: 5,
+              children: [
+                if (current)
+                  const Icon(
+                    Icons.play_arrow_rounded,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                Flexible(
+                  child: Text(
+                    named ? episode.label : '${episode.number}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: current
+                          ? Colors.white
+                          : watched
+                          ? Colors.white.withValues(alpha: .45)
+                          : Colors.white.withValues(alpha: .88),
+                      fontSize: named ? 15 : 17,
+                      fontWeight: current || focused
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (episode.vip)
+                  const Text(
+                    'VIP',
+                    style: TextStyle(
+                      color: Color(0xFFF5C451),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+              ],
+            ),
+          ),
         ),
       ),
     );

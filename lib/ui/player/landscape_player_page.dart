@@ -23,6 +23,7 @@ import 'cast_page.dart';
 import 'danmaku_overlay.dart';
 import 'danmaku_settings.dart';
 import '../widgets/follow_button.dart';
+import '../widgets/play_line_chips.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
@@ -1307,6 +1308,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               ],
             ),
+            if (episodes && session.detail.playLines.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: PlayLineChips(
+                  lines: session.detail.playLines,
+                  currentId: session.detail.lineId,
+                  onSelected: session.switchLine,
+                ),
+              ),
             Expanded(
               child: episodes
                   ? EpisodeGrid(

@@ -22,14 +22,19 @@ import '../widgets/follow_button.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
+import '../v3/v3_header.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
+import '../xiaozhi/xiaozhi_panel.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
 
 class ExplorePage extends StatefulWidget {
-  const ExplorePage({super.key, required this.store});
+  const ExplorePage({super.key, required this.store, this.initialTabId});
   final LocalStore store;
+
+  /// 打开时先选中的分类 tab（首页分类入口直达）；为空按默认推荐/全部。
+  final String? initialTabId;
 
   @override
   State<ExplorePage> createState() => ExplorePageState();
@@ -52,11 +57,16 @@ class ExplorePageState extends State<ExplorePage> {
   bool _paged = false;
   bool _dragging = false;
   String _shown = '';
+  bool _initialTabApplied = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _explore ??= ExploreFeed(AppScope.of(context).repository, widget.store);
+    if (_explore == null) {
+      _explore = ExploreFeed(AppScope.of(context).repository, widget.store);
+      final initial = widget.initialTabId;
+      if (initial != null) _explore!.select(initial);
+    }
   }
 
   @override
@@ -174,6 +184,18 @@ class ExplorePageState extends State<ExplorePage> {
     builder: (context, _) {
       final explore = _explore!;
       final source = explore.source;
+      // 分类 tab 异步加载，首页直达的分类出现后再补选一次。
+      final initialTab = widget.initialTabId;
+      if (!_initialTabApplied && initialTab != null) {
+        if (explore.tab.id == initialTab) {
+          _initialTabApplied = true;
+        } else if (explore.tabs.any((tab) => tab.id == initialTab)) {
+          _initialTabApplied = true;
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => explore.select(initialTab),
+          );
+        }
+      }
       final form = AppScope.formFactorOf(context);
       final television = form == FormFactor.television;
       final desktop = form == FormFactor.window;
@@ -214,8 +236,13 @@ class ExplorePageState extends State<ExplorePage> {
       final tabs = ListenableBuilder(
         listenable: _translationListenable,
         builder: (context, _) => Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: form == FormFactor.phone ? 0 : inset,
+          padding: EdgeInsets.only(
+            left: widget.store.v3Ui && form == FormFactor.phone
+                ? inset - 4
+                : form == FormFactor.phone
+                ? 0
+                : inset,
+            right: form == FormFactor.phone ? 0 : inset,
           ),
           child: CategoryTabs<String>(
             key: _tabsKey,
@@ -224,6 +251,7 @@ class ExplorePageState extends State<ExplorePage> {
                 ChoiceOption(tab.id, _tabLabel(tab)),
             ],
             selected: explore.tab.id,
+            v3: widget.store.v3Ui,
             pager: _paged ? _pagerFor(explore) : null,
             onSelected: _selectTab,
             onShowAll: _pickCategory,
@@ -240,41 +268,77 @@ class ExplorePageState extends State<ExplorePage> {
                   alignment: Alignment.bottomCenter,
                   child: ListenableBuilder(
                     listenable: widget.store,
-                    builder: (context, _) => SourceBar(
-                      source: source.name,
-                      searchController: _search,
-                      recentSearches: widget.store.recentSearches,
-                      onForgetSearch: (query) => widget.store
-                          .forgetSearch(query)
-                          .catchError((Object _) {}),
-                      onSwitchSource: (anchor) =>
-                          pickSource(anchor, widget.store),
-                      onOpenSearch: () =>
-                          openSearch(context, widget.store, source),
-                      onSearchSubmitted: (query) =>
-                          _searchSubmitted(source, query),
-                      leading: [
-                        if (widget.store.blurCoversButton)
-                          if (CoverBlurScope.of(context) case final blur?)
-                            BarButton(
-                              icon: blur.mode != CoverBlur.off
-                                  ? Icons.visibility_off_rounded
-                                  : Icons.visibility_rounded,
-                              tooltip: blur.mode != CoverBlur.off
-                                  ? tr('显示封面')
-                                  : tr('模糊封面'),
-                              onPressed: blur.onToggle,
+                    builder: (context, _) => widget.store.v3Ui
+                        ? Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: V3SourceHeader(
+                              inset: inset,
+                              sourceName: source.name,
+                              onSwitchSource: (anchor) =>
+                                  pickSource(anchor, widget.store),
+                              onSearch: () =>
+                                  openSearch(context, widget.store, source),
+                              onXiaozhi: () => showXiaozhiPanel(
+                                context,
+                                store: widget.store,
+                              ),
+                              actions: [
+                                if (widget.store.blurCoversButton)
+                                  if (CoverBlurScope.of(context)
+                                      case final blur?)
+                                    BarButton(
+                                      icon: blur.mode != CoverBlur.off
+                                          ? Icons.visibility_off_rounded
+                                          : Icons.visibility_rounded,
+                                      tooltip: blur.mode != CoverBlur.off
+                                          ? tr('显示封面')
+                                          : tr('模糊封面'),
+                                      onPressed: blur.onToggle,
+                                    ),
+                                if (desktop)
+                                  BarButton(
+                                    icon: Icons.refresh_rounded,
+                                    tooltip: tr('刷新'),
+                                    onPressed: explore.refresh,
+                                  ),
+                              ],
                             ),
-                      ],
-                      actions: [
-                        if (desktop)
-                          BarButton(
-                            icon: Icons.refresh_rounded,
-                            tooltip: tr('刷新'),
-                            onPressed: explore.refresh,
+                          )
+                        : SourceBar(
+                            source: source.name,
+                            searchController: _search,
+                            recentSearches: widget.store.recentSearches,
+                            onForgetSearch: (query) => widget.store
+                                .forgetSearch(query)
+                                .catchError((Object _) {}),
+                            onSwitchSource: (anchor) =>
+                                pickSource(anchor, widget.store),
+                            onOpenSearch: () =>
+                                openSearch(context, widget.store, source),
+                            onSearchSubmitted: (query) =>
+                                _searchSubmitted(source, query),
+                            leading: [
+                              if (widget.store.blurCoversButton)
+                                if (CoverBlurScope.of(context) case final blur?)
+                                  BarButton(
+                                    icon: blur.mode != CoverBlur.off
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded,
+                                    tooltip: blur.mode != CoverBlur.off
+                                        ? tr('显示封面')
+                                        : tr('模糊封面'),
+                                    onPressed: blur.onToggle,
+                                  ),
+                            ],
+                            actions: [
+                              if (desktop)
+                                BarButton(
+                                  icon: Icons.refresh_rounded,
+                                  tooltip: tr('刷新'),
+                                  onPressed: explore.refresh,
+                                ),
+                            ],
                           ),
-                      ],
-                    ),
                   ),
                 ),
               if (!television) tabs,
@@ -504,7 +568,9 @@ class ExplorePageState extends State<ExplorePage> {
         ? const SizedBox(key: ValueKey('none'), width: double.infinity)
         : Padding(
             key: hero.key,
-            padding: EdgeInsets.fromLTRB(inset, phone ? 12 : 16, inset, 0),
+            padding: phone
+                ? EdgeInsets.zero
+                : EdgeInsets.fromLTRB(inset, 16, inset, 0),
             child: hero,
           );
     final scroll = CustomScrollView(
@@ -549,7 +615,12 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         ),
         SliverPadding(
-          padding: EdgeInsets.fromLTRB(inset, 8, inset, television ? 27 : 16),
+          padding: EdgeInsets.fromLTRB(
+            inset,
+            8,
+            inset,
+            television ? 27 : (phone ? 96 : 16),
+          ),
           sliver: SliverToBoxAdapter(child: FeedFooter(feed: feed)),
         ),
       ],
@@ -609,7 +680,19 @@ class ExplorePageState extends State<ExplorePage> {
         onDetail: () => _open(drama),
       );
     }
-    if (explore.featuredIn(tab) case final drama?) {
+    if (explore.featuredsIn(tab) case final featureds
+        when featureds.isNotEmpty) {
+      void play(Drama drama) => _open(drama, autoplay: true);
+      void detail(Drama drama) => _open(drama);
+      if (AppScope.formFactorOf(context) == FormFactor.phone) {
+        return _HeroCarousel(
+          key: ValueKey(('carousel', tab.id)),
+          dramas: featureds,
+          onPlay: play,
+          onDetail: detail,
+        );
+      }
+      final drama = featureds.first;
       return ExploreHero(
         key: ValueKey(('featured', drama.id)),
         drama: drama,
@@ -619,11 +702,84 @@ class ExplorePageState extends State<ExplorePage> {
           if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
         ].join(' · '),
         action: tr('立即观看'),
-        onPlay: () => _open(drama, autoplay: true),
-        onDetail: () => _open(drama),
+        onPlay: () => play(drama),
+        onDetail: () => detail(drama),
       );
     }
     return null;
+  }
+}
+
+/// 手机首页「今日推荐」：多张全幅海报定时轮播，背景与文案分开淡入淡出，
+/// 按钮固定不动；只有一张时等价于原来的静态 hero。
+class _HeroCarousel extends StatefulWidget {
+  const _HeroCarousel({
+    super.key,
+    required this.dramas,
+    required this.onPlay,
+    required this.onDetail,
+  });
+  final List<Drama> dramas;
+  final void Function(Drama drama) onPlay;
+  final void Function(Drama drama) onDetail;
+
+  /// 每张海报停留时长。
+  static const interval = Duration(seconds: 5);
+
+  @override
+  State<_HeroCarousel> createState() => _HeroCarouselState();
+}
+
+class _HeroCarouselState extends State<_HeroCarousel> {
+  int _index = 0;
+  Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    _restart();
+  }
+
+  @override
+  void didUpdateWidget(covariant _HeroCarousel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.dramas.length != widget.dramas.length ||
+        oldWidget.dramas.firstOrNull?.id != widget.dramas.firstOrNull?.id) {
+      _index = 0;
+      _restart();
+    }
+  }
+
+  void _restart() {
+    _timer?.cancel();
+    _timer = null;
+    if (widget.dramas.length < 2) return;
+    _timer = Timer.periodic(_HeroCarousel.interval, (_) {
+      if (!mounted) return;
+      setState(() => _index = (_index + 1) % widget.dramas.length);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final drama = widget.dramas[math.min(_index, widget.dramas.length - 1)];
+    return ExploreHero(
+      drama: drama,
+      kicker: tr('今日推荐'),
+      meta: [
+        if (drama.category.isNotEmpty) drama.category,
+        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      ].join(' · '),
+      action: tr('立即观看'),
+      onPlay: () => widget.onPlay(drama),
+      onDetail: () => widget.onDetail(drama),
+    );
   }
 }
 

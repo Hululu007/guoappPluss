@@ -11,6 +11,7 @@ import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/playback_handle.dart';
@@ -20,11 +21,14 @@ import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/pill_button.dart';
+import '../widgets/play_line_chips.dart';
 import '../widgets/follow_button.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/status_view.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/translated_text.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
@@ -168,10 +172,14 @@ class DetailPage extends StatefulWidget {
     required this.store,
     required this.drama,
     this.autoplay = false,
+    this.initialEpisode,
   });
   final LocalStore store;
   final Drama drama;
   final bool autoplay;
+
+  /// autoplay 时直接播指定集（集号，从 1 开始）；为空按观看进度续播。
+  final int? initialEpisode;
 
   @override
   State<DetailPage> createState() => _DetailPageState();
@@ -194,6 +202,7 @@ class _DetailPageState extends State<DetailPage> {
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
   bool _preopenScheduled = false;
+  bool _playWhenReady = false;
   Object? _exceedsKey;
   bool _exceedsCached = false;
   PlaybackHandle? _watched;
@@ -221,6 +230,8 @@ class _DetailPageState extends State<DetailPage> {
     _groupScroll.dispose();
     super.dispose();
   }
+
+  bool get _v3 => widget.store.v3Ui;
 
   bool get _canDownload =>
       AppScope.of(context).repository.supportsDownloads &&
@@ -252,6 +263,8 @@ class _DetailPageState extends State<DetailPage> {
       details.episodes,
       warning: details.warning,
       seasons: details.seasons,
+      playLines: details.playLines,
+      lineId: details.lineId,
     );
   }
 
@@ -277,7 +290,26 @@ class _DetailPageState extends State<DetailPage> {
     _handle?.session.syncSeasons(seasons);
     _watched?.session.syncSeasons(seasons);
     _preopen();
+    if (_playWhenReady && !_details!.loading) {
+      _playWhenReady = false;
+      _autoplayPending = false;
+      if (_ready && _details!.allowed) {
+        unawaited(_play(_initialIndex, resume: widget.initialEpisode == null));
+        return;
+      }
+    }
     unawaited(_autoplay());
+  }
+
+  int get _initialIndex {
+    final target = widget.initialEpisode;
+    if (target != null) {
+      final index = _details!.episodes.indexWhere(
+        (episode) => episode.number == target,
+      );
+      if (index >= 0) return index;
+    }
+    return _details!.resumeIndex;
   }
 
   Future<void> _autoplay() async {
@@ -287,7 +319,10 @@ class _DetailPageState extends State<DetailPage> {
     if (_ready && details.allowed) {
       if (_direct) await _awaitVideoSize();
       if (!mounted) return;
-      final watched = await _play(details.resumeIndex, resume: true);
+      final watched = await _play(
+        _initialIndex,
+        resume: widget.initialEpisode == null,
+      );
       if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
       if (_direct && watched) {
         Navigator.pop(context);
@@ -365,10 +400,10 @@ class _DetailPageState extends State<DetailPage> {
       routeAnimation.addStatusListener(onStatus);
       return;
     }
-    final index = details.resumeIndex;
+    final index = _initialIndex;
     _handle = _open(
       index,
-      position: _startAt(index, resume: true),
+      position: _startAt(index, resume: widget.initialEpisode == null),
       autoplay: false,
     );
   }
@@ -447,6 +482,10 @@ class _DetailPageState extends State<DetailPage> {
       if (!mounted) return true;
     }
     if (AppScope.of(context).television) _focusWatched(details);
+    // 返回详情后重新预开下一集句柄，下一次点播放不用从零解析。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _preopen();
+    });
     return true;
   }
 
@@ -524,13 +563,31 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   PreferredSizeWidget _appBar(DramaDetails details, double height) {
-    final colors = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    // 顶栏永不铺实心色：剧照从下面的渐变接上来，滚动态只叠一层很淡的深色薄雾，
+    // 保证返回/刷新图标有对比度，又不出现「贴一张白纸」的硬边。
     return AppBar(
       toolbarHeight: height,
-      backgroundColor: WidgetStateColor.resolveWith(
-        (states) => states.contains(WidgetState.scrolledUnder)
-            ? colors.surfaceContainer
-            : Colors.transparent,
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      flexibleSpace: IgnorePointer(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              stops: const [0, 1],
+              colors: [
+                Colors.black.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.16,
+                ),
+                Colors.black.withValues(alpha: 0),
+              ],
+            ),
+          ),
+        ),
       ),
       actions: [
         IconButton(
@@ -570,6 +627,18 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// V3 玻璃信息层：详情头部信息收进毛玻璃面板（合并方案）。
+  Widget _glassWrap(Widget child) => _v3
+      ? V3Glass(
+          radius: V3.radiusSheet,
+          // 大面积面板不做实时模糊：盖在已模糊的剧照上再 blur 一层只增
+          // 转场掉帧，观感几乎无差；半透明底+描边保留玻璃感。
+          blur: 0,
+          color: Colors.white.withValues(alpha: 0.07),
+          child: Padding(padding: const EdgeInsets.all(18), child: child),
+        )
+      : child;
+
   Widget _enter(int index, Widget child) => EnterOnce(
     id: 'section-$index',
     played: _played,
@@ -599,51 +668,53 @@ class _DetailPageState extends State<DetailPage> {
                 top + 250,
                 Padding(
                   padding: EdgeInsets.fromLTRB(
-                    20 + left,
+                    (_v3 ? 16 : 20) + left,
                     top + 4,
-                    20 + right,
+                    (_v3 ? 16 : 20) + right,
                     0,
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        spacing: 16,
-                        children: [
-                          _cover(drama, m),
-                          Expanded(
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 6),
-                              child: _enter(
-                                0,
-                                _followingHeadline(details, m, 6),
+                  child: _glassWrap(
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          spacing: 16,
+                          children: [
+                            _cover(drama, m),
+                            Expanded(
+                              child: Padding(
+                                padding: const EdgeInsets.only(top: 6),
+                                child: _enter(
+                                  0,
+                                  _followingHeadline(details, m, 6),
+                                ),
                               ),
                             ),
+                          ],
+                        ),
+                        if (_stats(drama, m) case final stats?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 14),
+                            child: _enter(1, stats),
                           ),
-                        ],
-                      ),
-                      if (_stats(drama, m) case final stats?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 14),
-                          child: _enter(1, stats),
-                        ),
-                      if (_tags(drama, m) case final tags?)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 10),
-                          child: _enter(2, tags),
-                        ),
-                      if (drama.description.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12),
-                          child: _enter(3, _description(drama, m)),
-                        ),
-                      if (details.warning.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 4),
-                          child: _warning(details.warning, m),
-                        ),
-                    ],
+                        if (_tags(drama, m) case final tags?)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 10),
+                            child: _enter(2, tags),
+                          ),
+                        if (drama.description.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 12),
+                            child: _enter(3, _description(drama, m)),
+                          ),
+                        if (details.warning.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: _warning(details.warning, m),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -667,10 +738,21 @@ class _DetailPageState extends State<DetailPage> {
                   child: _episodeHeader(details, m),
                 ),
               ),
+              if (details.playLines.length > 1)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(20 + left, 8, 20 + right, 0),
+                    child: PlayLineChips(
+                      lines: details.playLines,
+                      currentId: details.lineId,
+                      onSelected: _selectLine,
+                    ),
+                  ),
+                ),
               if (details.groupCount > 1)
                 SliverToBoxAdapter(
                   child: SizedBox(
-                    height: m.chip + 2,
+                    height: m.chip + 6,
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       padding: EdgeInsets.fromLTRB(20 + left, 2, 20 + right, 0),
@@ -695,33 +777,61 @@ class _DetailPageState extends State<DetailPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           DockedPlaybackBar(store: widget.store),
-          Material(
-            color: Theme.of(context).colorScheme.surfaceContainerLow,
-            child: SafeArea(
+          if (_v3)
+            SafeArea(
               top: false,
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
-                child: Row(
-                  spacing: 12,
-                  children: [
-                    if (_canDownload)
-                      FocusRing(
-                        radius: m.button / 2,
-                        child: IconButton.filledTonal(
-                          tooltip: tr('下载选集'),
-                          onPressed: _ready ? _download : null,
-                          style: IconButton.styleFrom(
-                            minimumSize: Size.square(m.button),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 14),
+                child: V3Glass(
+                  radius: 28,
+                  blur: 12,
+                  color: V3.bgSecondary.withValues(alpha: 0.62),
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: Row(
+                      spacing: 12,
+                      children: [
+                        if (_canDownload)
+                          Semantics(
+                            button: true,
+                            label: tr('下载选集'),
+                            child: CircleAction(
+                              icon: Icons.download_rounded,
+                              onTap: _ready ? _download : null,
+                            ),
                           ),
-                          icon: const Icon(Icons.download_rounded),
+                        Expanded(child: _playButton(details, m)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            )
+          else
+            Material(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 16),
+                  child: Row(
+                    spacing: 12,
+                    children: [
+                      if (_canDownload)
+                        Semantics(
+                          button: true,
+                          label: tr('下载选集'),
+                          child: CircleAction(
+                            icon: Icons.download_rounded,
+                            onTap: _ready ? _download : null,
+                          ),
                         ),
-                      ),
-                    Expanded(child: _playButton(details, m)),
-                  ],
+                      Expanded(child: _playButton(details, m)),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -738,53 +848,55 @@ class _DetailPageState extends State<DetailPage> {
     final gap = desktop ? 40.0 : 32.0;
     final side = desktop ? 420.0 : 380.0;
     final drama = details.drama;
-    final info = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          spacing: desktop ? 20 : 18,
-          children: [
-            _cover(drama, m),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: _enter(0, _followingHeadline(details, m, 4)),
-              ),
-            ),
-          ],
-        ),
-        if (_stats(drama, m) case final stats?)
-          Padding(
-            padding: EdgeInsets.only(top: desktop ? 18 : 16),
-            child: _enter(1, stats),
-          ),
-        if (_tags(drama, m) case final tags?)
-          Padding(
-            padding: const EdgeInsets.only(top: 10),
-            child: _enter(2, tags),
-          ),
-        Padding(
-          padding: EdgeInsets.only(top: desktop ? 22 : 20),
-          child: Row(
-            spacing: 12,
+    final info = _glassWrap(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: desktop ? 20 : 18,
             children: [
-              Expanded(child: _playButton(details, m)),
-              if (_canDownload) _downloadButton(m),
+              _cover(drama, m),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: _enter(0, _followingHeadline(details, m, 4)),
+                ),
+              ),
             ],
           ),
-        ),
-        if (drama.description.isNotEmpty)
+          if (_stats(drama, m) case final stats?)
+            Padding(
+              padding: EdgeInsets.only(top: desktop ? 18 : 16),
+              child: _enter(1, stats),
+            ),
+          if (_tags(drama, m) case final tags?)
+            Padding(
+              padding: const EdgeInsets.only(top: 10),
+              child: _enter(2, tags),
+            ),
           Padding(
             padding: EdgeInsets.only(top: desktop ? 22 : 20),
-            child: _enter(3, _description(drama, m)),
+            child: Row(
+              spacing: 12,
+              children: [
+                Expanded(child: _playButton(details, m)),
+                if (_canDownload) _downloadButton(m),
+              ],
+            ),
           ),
-        if (details.warning.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: _warning(details.warning, m),
-          ),
-      ],
+          if (drama.description.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(top: desktop ? 22 : 20),
+              child: _enter(3, _description(drama, m)),
+            ),
+          if (details.warning.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: _warning(details.warning, m),
+            ),
+        ],
+      ),
     );
     final episodeList = details.episodes.isEmpty
         ? SizedBox(
@@ -800,6 +912,15 @@ class _DetailPageState extends State<DetailPage> {
                 height: desktop ? 44 : 48,
                 child: _episodeHeader(details, m),
               ),
+              if (details.playLines.length > 1)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: PlayLineChips(
+                    lines: details.playLines,
+                    currentId: details.lineId,
+                    onSelected: _selectLine,
+                  ),
+                ),
               if (details.groupCount > 1)
                 Padding(
                   padding: const EdgeInsets.only(top: 6),
@@ -907,6 +1028,7 @@ class _DetailPageState extends State<DetailPage> {
             : null,
         onEpisode: _play,
         onSeason: (season) => unawaited(_selectSeason(season)),
+        onLine: _selectLine,
         onDescription: () => showDialog<void>(
           context: context,
           builder: (_) => _DescriptionDialog(drama: details.drama),
@@ -918,10 +1040,14 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  /// 播放准备幕布。
+  ///
+  /// 与播放页的 `PlaybackLoading` 使用同一套暗底与剧照，避免「灰幕 → 黑屏」
+  /// 两次等待之间出现颜色闪现；幕布本身不再做全屏实时模糊，低端机省一次每帧重绘。
   Widget _transition(Drama drama) {
-    final theme = Theme.of(context);
-    final surface = theme.colorScheme.surface;
+    const shade = Color(0xFF05070A);
     return Scaffold(
+      backgroundColor: shade,
       extendBodyBehindAppBar: true,
       appBar: AppBar(backgroundColor: Colors.transparent),
       body: Stack(
@@ -929,12 +1055,13 @@ class _DetailPageState extends State<DetailPage> {
         children: [
           CoverBackdrop(
             drama: drama,
-            sigma: 36,
-            opacity: theme.brightness == Brightness.dark ? 0.55 : 0.45,
-            overlay: LinearGradient(
+            sigma: 18,
+            opacity: 0.9,
+            overlay: const LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [surface.withValues(alpha: .2), surface],
+              stops: [0, 0.55, 1],
+              colors: [Color(0x8C05070A), Color(0xD905070A), Color(0xFF05070A)],
             ),
           ),
           Center(
@@ -953,12 +1080,24 @@ class _DetailPageState extends State<DetailPage> {
                     style: const TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    tr('正在准备播放…'),
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Colors.white.withValues(alpha: 0.55),
                     ),
                   ),
                   const SizedBox(height: 20),
                   const SizedBox.square(
                     dimension: 24,
-                    child: CircularProgressIndicator(strokeWidth: 2.5),
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2.5,
+                      color: Colors.white,
+                    ),
                   ),
                 ],
               ),
@@ -1000,9 +1139,11 @@ class _DetailPageState extends State<DetailPage> {
     );
     final meta = [
       SourceSite.byId(drama.source).name,
-      if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      // V3 下集数/评分在下方 stats 行统一展示，头部不再重复一遍。
+      if (!_v3 && drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
       if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
         drama.releaseLabel,
+      if (_v3 && drama.category.isNotEmpty) drama.category,
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1014,15 +1155,17 @@ class _DetailPageState extends State<DetailPage> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontSize: m.title,
-            fontWeight: FontWeight.w800,
-            height: 1.3,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            height: 1.26,
           ),
         ),
         TranslatedText(drama.title, maxLines: 3, style: sub(m.meta)),
         Text(meta.join(' · '), style: sub(m.meta)),
-        if (drama.score.isNotEmpty)
+        if (!_v3 && drama.score.isNotEmpty)
           Text(tr('评分 {0}', [drama.score]), style: sub(m.meta)),
-        if (drama.category.isNotEmpty) Text(drama.category, style: sub(m.meta)),
+        if (!_v3 && drama.category.isNotEmpty)
+          Text(drama.category, style: sub(m.meta)),
         if (drama.source == 'huangdou')
           Text(
             drama.vipStatus == null
@@ -1081,6 +1224,56 @@ class _DetailPageState extends State<DetailPage> {
       );
 
   Widget? _stats(Drama drama, _Metrics m) {
+    if (_v3 && drama.score.isNotEmpty) {
+      final rest = [
+        if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
+        if (drama.views.isNotEmpty && drama.views != '0')
+          tr('播放 {0}', [drama.views]),
+        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      ].join(' · ');
+      return Row(
+        children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: V3.accentGradient,
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(Icons.star_rounded, size: 14, color: Colors.white),
+                  const SizedBox(width: 4),
+                  Text(
+                    drama.score,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (rest.isNotEmpty) ...[
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                rest,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: m.note,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+          ],
+        ],
+      );
+    }
     final stats = [
       if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
       if (drama.views.isNotEmpty && drama.views != '0')
@@ -1098,7 +1291,6 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget? _tags(Drama drama, _Metrics m) {
     if (drama.tags.isEmpty) return null;
-    final colors = Theme.of(context).colorScheme;
     return Wrap(
       spacing: 6,
       runSpacing: 6,
@@ -1106,11 +1298,11 @@ class _DetailPageState extends State<DetailPage> {
         for (final tag in drama.tags.take(12))
           DecoratedBox(
             decoration: BoxDecoration(
-              color: colors.surfaceContainerHighest,
-              borderRadius: BorderRadius.circular(6),
+              color: appSkinOf(context).chipFill,
+              borderRadius: BorderRadius.circular(999),
             ),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+              padding: const EdgeInsets.fromLTRB(12, 5, 12, 6),
               child: TranslatedText(
                 tag,
                 builder: (translation) => Text(
@@ -1241,51 +1433,101 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget _playButton(DramaDetails details, _Metrics m) {
-    final label = details.watch != null && details.episodes.isNotEmpty
+    final loading = details.loading && details.episodes.isEmpty;
+    final label = loading
+        ? tr('加载剧集…')
+        : details.watch != null && details.episodes.isNotEmpty
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
         : tr('立即播放');
+    if (_v3) {
+      return FocusRing(
+        radius: 999,
+        child: Semantics(
+          button: true,
+          label: label,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: V3.accentGradient,
+              borderRadius: BorderRadius.circular(999),
+              boxShadow: [
+                BoxShadow(
+                  color: V3.accentSolid.withValues(alpha: 0.42),
+                  blurRadius: 20,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                key: const ValueKey('detail-play'),
+                borderRadius: BorderRadius.circular(999),
+                // 加载中点击不丢意图：记下来，剧集就绪自动开播。
+                onTap: _ready
+                    ? () => _play(details.resumeIndex, resume: true)
+                    : loading
+                    ? () => setState(() => _playWhenReady = true)
+                    : null,
+                child: SizedBox(
+                  height: 52,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      if (loading)
+                        const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2.2,
+                            color: Colors.white,
+                          ),
+                        )
+                      else
+                        const Icon(
+                          Icons.play_arrow_rounded,
+                          size: 22,
+                          color: Colors.white,
+                        ),
+                      const SizedBox(width: 7),
+                      Text(
+                        label,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return FocusRing(
-      radius: m.button / 2,
-      child: FilledButton.icon(
+      radius: 999,
+      child: PillButton(
         key: const ValueKey('detail-play'),
+        label: label,
+        icon: Icons.play_arrow_rounded,
+        expand: true,
         onPressed: _ready
             ? () => _play(details.resumeIndex, resume: true)
+            : loading
+            ? () => setState(() => _playWhenReady = true)
             : null,
-        style: FilledButton.styleFrom(
-          minimumSize: Size(0, m.button),
-          iconSize: m.buttonIcon,
-          textStyle: TextStyle(
-            fontSize: m.buttonText,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        icon: const Icon(Icons.play_arrow_rounded),
-        label: FadeSwitcher(
-          child: Text(
-            label,
-            key: ValueKey(label),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-        ),
       ),
     );
   }
 
   Widget _downloadButton(_Metrics m) => FocusRing(
-    radius: m.button / 2,
-    child: FilledButton.tonalIcon(
+    radius: 999,
+    child: PillButton(
+      label: tr('下载选集'),
+      icon: Icons.download_rounded,
+      style: PillStyle.secondary,
       onPressed: _ready ? _download : null,
-      style: FilledButton.styleFrom(
-        minimumSize: Size(0, m.button),
-        iconSize: m.buttonIcon - 2,
-        textStyle: TextStyle(
-          fontSize: m.buttonText - 1,
-          fontWeight: FontWeight.w600,
-        ),
-      ),
-      icon: const Icon(Icons.download_rounded),
-      label: Text(tr('下载选集')),
     ),
   );
 
@@ -1365,6 +1607,15 @@ class _DetailPageState extends State<DetailPage> {
     onSelected: (season) => unawaited(_selectSeason(season)),
   );
 
+  void _selectLine(String lineId) {
+    final details = _details!;
+    if (lineId == details.lineId) return;
+    // 预开的播放句柄绑的是旧线路选集，作废重开。
+    _handle?.dispose();
+    _handle = null;
+    details.selectLine(lineId);
+  }
+
   Future<void> _selectSeason(DramaSeason season) async {
     final details = _details!;
     if (season.drama.id == details.drama.id) return;
@@ -1389,7 +1640,7 @@ class _DetailPageState extends State<DetailPage> {
       children: [
         Expanded(
           child: SizedBox(
-            height: m.chip + 2,
+            height: m.chip + 6,
             child: ListView.separated(
               controller: _groupScroll,
               scrollDirection: Axis.horizontal,
@@ -1661,6 +1912,7 @@ class _DetailPageState extends State<DetailPage> {
         metrics: m,
         current: index == current,
         watched: current != null && index < current,
+        v3: _v3,
         onPressed: () => _play(index),
       );
     }
@@ -1703,44 +1955,16 @@ class _GroupChip extends StatelessWidget {
   final VoidCallback onPressed;
 
   @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final m = metrics;
-    final shape = RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(m.chipRadius),
-    );
-    final padding = EdgeInsets.symmetric(horizontal: m.chipPadding);
-    final size = Size(0, m.chip);
-    return FocusRing(
-      radius: m.chipRadius,
-      child: selected
-          ? FilledButton.tonal(
-              onPressed: onPressed,
-              style: FilledButton.styleFrom(
-                shape: shape,
-                padding: padding,
-                minimumSize: size,
-                textStyle: TextStyle(
-                  fontSize: m.chipText,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              child: Text(label),
-            )
-          : OutlinedButton(
-              onPressed: onPressed,
-              style: OutlinedButton.styleFrom(
-                shape: shape,
-                padding: padding,
-                minimumSize: size,
-                foregroundColor: colors.onSurfaceVariant,
-                side: BorderSide(color: colors.outlineVariant),
-                textStyle: TextStyle(fontSize: m.chipText),
-              ),
-              child: Text(label),
-            ),
-    );
-  }
+  Widget build(BuildContext context) => FocusRing(
+    radius: metrics.chipRadius,
+    child: PillButton(
+      label: label,
+      dense: true,
+      // 选中态是白底反色，未选是半透明玻璃胶囊
+      style: selected ? PillStyle.primary : PillStyle.chip,
+      onPressed: onPressed,
+    ),
+  );
 }
 
 class _EpisodeCell extends StatelessWidget {
@@ -1752,32 +1976,37 @@ class _EpisodeCell extends StatelessWidget {
     required this.current,
     required this.watched,
     required this.onPressed,
+    this.v3 = false,
   });
   final Episode episode;
   final bool named;
   final _Metrics metrics;
   final bool current;
   final bool watched;
+  final bool v3;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final colors = theme.colorScheme;
+    final skin = appSkinOf(context);
     final dark = theme.brightness == Brightness.dark;
     final radius = BorderRadius.circular(metrics.cellRadius);
+    // 当前集与主按钮同一套：强调色的容器档，深色浅色都自动配对，不再写死黑白。
+    final inverseFill = theme.colorScheme.primaryContainer;
+    final inverseText = theme.colorScheme.onPrimaryContainer;
     final style = TextStyle(
       fontSize: named && metrics.columns == 0 ? 14 : metrics.cellText,
       fontWeight: current
-          ? FontWeight.w800
+          ? FontWeight.w600
           : watched
           ? FontWeight.w400
-          : FontWeight.w600,
+          : FontWeight.w500,
       color: current
-          ? colors.onPrimaryContainer
+          ? (v3 ? Colors.white : inverseText)
           : watched
-          ? colors.onSurfaceVariant
-          : colors.onSurface,
+          ? skin.tertiaryText
+          : skin.primaryText,
     );
     return FocusRing(
       radius: metrics.cellRadius,
@@ -1789,14 +2018,21 @@ class _EpisodeCell extends StatelessWidget {
         ].join(tr('，')),
         excludeSemantics: true,
         child: Material(
-          color: current ? colors.primaryContainer : colors.surfaceContainer,
-          borderRadius: radius,
+          color: current && !v3 ? inverseFill : Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: current ? BorderSide.none : BorderSide(color: skin.border),
+          ),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onPressed,
             child: Stack(
               fit: StackFit.expand,
               children: [
+                if (current && v3)
+                  const DecoratedBox(
+                    decoration: BoxDecoration(gradient: V3.accentGradient),
+                  ),
                 if (named)
                   Padding(
                     padding: EdgeInsets.fromLTRB(

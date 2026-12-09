@@ -1,18 +1,32 @@
 import 'package:flutter/material.dart';
 
+import '../theme/app_skin.dart';
 import 'focus_ring.dart';
 
+/// 分组卡片：全站设置、统计、下载等信息面板的统一容器。
+///
+/// 圆角 24 + 8% 描边，无投影，靠明度差分层。
 class GroupCard extends StatelessWidget {
-  const GroupCard({super.key, required this.children});
+  const GroupCard({super.key, required this.children, this.padding});
   final List<Widget> children;
+  final EdgeInsets? padding;
 
   @override
-  Widget build(BuildContext context) => Material(
-    color: Theme.of(context).colorScheme.surfaceContainer,
-    borderRadius: BorderRadius.circular(20),
-    clipBehavior: Clip.antiAlias,
-    child: Column(children: children),
-  );
+  Widget build(BuildContext context) {
+    final skin = appSkinOf(context);
+    return Material(
+      color: skin.card,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSkin.radiusCard),
+        side: BorderSide(color: skin.border),
+      ),
+      child: Padding(
+        padding: padding ?? EdgeInsets.zero,
+        child: Column(children: children),
+      ),
+    );
+  }
 }
 
 class SettingsTile extends StatelessWidget {
@@ -21,6 +35,7 @@ class SettingsTile extends StatelessWidget {
     required this.title,
     this.subtitle,
     this.icon,
+    this.iconColor,
     this.value,
     this.trailing,
     this.onTap,
@@ -29,6 +44,9 @@ class SettingsTile extends StatelessWidget {
   final String title;
   final String? subtitle;
   final IconData? icon;
+
+  /// 分类色只给设置页左侧图标，功能按钮保持中性玻璃。
+  final Color? iconColor;
   final String? value;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -36,7 +54,7 @@ class SettingsTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
+    final skin = appSkinOf(context);
     return TileFocus(
       builder: (focusNode) => ListTile(
         focusNode: focusNode,
@@ -46,16 +64,37 @@ class SettingsTile extends StatelessWidget {
         leading: icon == null
             ? null
             : Container(
-                width: 40,
-                height: 40,
+                width: 36,
+                height: 36,
                 decoration: BoxDecoration(
-                  color: colors.secondaryContainer,
+                  color: iconColor ?? skin.chipFill,
                   shape: BoxShape.circle,
                 ),
-                child: Icon(icon, size: 22, color: colors.onSecondaryContainer),
+                child: Icon(
+                  icon,
+                  size: 19,
+                  color: iconColor == null ? skin.chipText : Colors.white,
+                ),
               ),
-        title: Text(title),
-        subtitle: subtitle == null ? null : Text(subtitle!),
+        title: Text(
+          title,
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            letterSpacing: -0.3,
+            color: enabled ? skin.primaryText : skin.tertiaryText,
+          ),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(
+                subtitle!,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.45,
+                  color: skin.tertiaryText,
+                ),
+              ),
         trailing:
             trailing ??
             (value == null && onTap == null
@@ -67,13 +106,16 @@ class SettingsTile extends StatelessWidget {
                       if (value case final value?)
                         Text(
                           value,
-                          style: Theme.of(context).textTheme.bodyMedium
-                              ?.copyWith(color: colors.onSurfaceVariant),
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: skin.tertiaryText,
+                          ),
                         ),
                       if (onTap != null)
                         Icon(
                           Icons.chevron_right_rounded,
-                          color: colors.onSurfaceVariant,
+                          size: 20,
+                          color: skin.tertiaryText,
                         ),
                     ],
                   )),
@@ -98,29 +140,36 @@ class SectionHeader extends StatelessWidget {
   final EdgeInsets padding;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: padding,
-    child: SizedBox(
-      height: 40,
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium
-                    ?.copyWith(fontSize: 18, fontWeight: FontWeight.w700),
+  Widget build(BuildContext context) {
+    final skin = appSkinOf(context);
+    return Padding(
+      padding: padding,
+      child: SizedBox(
+        height: 40,
+        child: Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.2,
+                    color: skin.tertiaryText,
+                  ),
+                ),
               ),
             ),
-          ),
-          if (action != null)
-            FocusRing(
-              radius: 999,
-              child: TextButton(onPressed: onAction, child: Text(action!)),
-            ),
-        ],
+            if (action != null)
+              FocusRing(
+                radius: 999,
+                child: TextButton(onPressed: onAction, child: Text(action!)),
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

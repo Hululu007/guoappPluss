@@ -8,11 +8,15 @@ import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
+import '../../follow_notifications.dart';
 import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
+import '../v3/v3_home.dart';
+import '../v3/v3_tokens.dart';
 import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
@@ -21,13 +25,13 @@ import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../modules/module_install.dart';
 import '../widgets/bar_button.dart';
+import '../theme/app_skin.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/source_bar.dart';
 
 enum AppTab {
-  explore('发现', Icons.explore_outlined, Icons.explore),
+  explore('首页', Icons.home_outlined, Icons.home_rounded),
   follow('追剧', Icons.bookmark_border_rounded, Icons.bookmark_rounded),
   history('历史', Icons.history_rounded, Icons.history_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
@@ -39,14 +43,26 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
-Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) =>
-    Navigator.of(
-      context,
-      rootNavigator: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone || FormFactor.television => true,
-        FormFactor.pad || FormFactor.window => false,
-      },
-    ).push(MaterialPageRoute<T>(builder: builder));
+DateTime? _lastPagePush;
+
+/// 打开二级页。400ms 内的重复触发直接忽略：卡片连点/遥控连发确认键
+/// 曾叠出两个详情页，返回要退两次，用户感觉「点一次进两层」。
+Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) {
+  final now = DateTime.now();
+  final last = _lastPagePush;
+  if (last != null &&
+      now.difference(last) < const Duration(milliseconds: 400)) {
+    return Future<T?>.value(null);
+  }
+  _lastPagePush = now;
+  return Navigator.of(
+    context,
+    rootNavigator: switch (AppScope.formFactorOf(context)) {
+      FormFactor.phone || FormFactor.television => true,
+      FormFactor.pad || FormFactor.window => false,
+    },
+  ).push(MaterialPageRoute<T>(builder: builder));
+}
 
 class ShellForeground extends InheritedWidget {
   const ShellForeground({
@@ -112,8 +128,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _followEntry = FocusNode();
   final _mineEntry = FocusNode();
   final _header = FocusNode();
-  final _televisionTabs = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
+  final _v3Home = GlobalKey<V3HomeState>();
   static const _revealVelocity = 400.0;
   final _barsShown = ValueNotifier(true);
   final _scrollClock = Stopwatch()..start();
@@ -150,6 +166,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         await offerRestoredModules(context, widget.store);
       } catch (_) {}
       if (!mounted) return;
+      unawaited(_openPendingFollow());
       _startupTimer = Timer(const Duration(seconds: 2), () {
         if (!mounted) return;
         unawaited(runStartupChecks(context, widget.store));
@@ -189,6 +206,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       case AppLifecycleState.resumed:
         _downloads?.setForeground(true);
         _followUpdater?.trigger(delay: const Duration(seconds: 3));
+        unawaited(_openPendingFollow());
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
       case AppLifecycleState.paused:
@@ -231,6 +249,24 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         tab,
   ];
 
+  /// 点击追剧更新通知进来：能找到剧就直达详情，新季等不在追剧列表里的
+  /// 先落到追剧页看角标。
+  Future<void> _openPendingFollow() async {
+    final id = await FollowNotifier.takePendingDramaId();
+    if (id == null || !mounted) return;
+    final drama = widget.store.favorites
+        .where((item) => item.id == id)
+        .firstOrNull;
+    if (drama == null) {
+      _select(AppTab.follow);
+      return;
+    }
+    await openPage<void>(
+      context,
+      (_) => DetailPage(store: widget.store, drama: drama),
+    );
+  }
+
   void _select(AppTab tab) {
     _barsShown.value = true;
     _visitedTabs.add(tab);
@@ -264,13 +300,18 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return false;
   }
 
+  bool get _v3Ui => widget.store.v3Ui;
+
   void _tap(AppTab tab) {
     if (tab != _tab) return _select(tab);
     final navigator = _navigator;
     if (navigator != null && navigator.canPop()) {
       return navigator.popUntil((route) => route.isFirst);
     }
-    if (tab == AppTab.explore) return _explore.currentState?.reselect();
+    if (tab == AppTab.explore) {
+      if (_v3Ui) return _v3Home.currentState?.reselect();
+      return _explore.currentState?.reselect();
+    }
     for (final position in _tabScrolls[tab.index].positions) {
       if (position.pixels <= position.minScrollExtent) continue;
       unawaited(
@@ -318,7 +359,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _armExit();
       return;
     }
-    if (_tab == AppTab.explore) _explore.currentState?.refresh();
+    if (_tab == AppTab.explore) {
+      if (_v3Ui) {
+        _v3Home.currentState?.refresh();
+      } else {
+        _explore.currentState?.refresh();
+      }
+    }
     _select(home);
     if (television) _tabFocus[home.index].requestFocus();
   }
@@ -338,7 +385,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _root(AppTab tab) => switch (tab) {
-    AppTab.explore => ExplorePage(key: _explore, store: widget.store),
+    AppTab.explore =>
+      _v3Ui
+          ? V3Home(key: _v3Home, store: widget.store)
+          : ExplorePage(key: _explore, store: widget.store),
     AppTab.follow => FollowPage(
       store: widget.store,
       updater: _followUpdater,
@@ -418,6 +468,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         FormFactor.phone => ShellBars(
           notifier: _barsShown,
           child: Scaffold(
+            // V3 首页内容滑到悬浮玻璃底栏下，透出毛玻璃模糊。
+            extendBody: _v3Ui && _tab == AppTab.explore,
             body: NotificationListener<ScrollNotification>(
               onNotification: _scrolled,
               child: pages,
@@ -434,22 +486,19 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   if (!covered)
                     HideOnScroll(
                       alignment: Alignment.topCenter,
-                      child: NavigationBar(
-                        height: 72,
-                        selectedIndex: tabs.indexOf(_tab),
-                        onDestinationSelected: (index) => _tap(tabs[index]),
-                        destinations: [
-                          for (final tab in tabs)
-                            NavigationDestination(
-                              key: ValueKey('nav-${tab.name}'),
-                              icon: _badged(tab, Icon(tab.icon)),
-                              selectedIcon: _badged(
-                                tab,
-                                Icon(tab.selectedIcon),
-                              ),
-                              label: tab.label,
-                            ),
+                      child: FloatingTabBar(
+                        names: [for (final tab in tabs) tab.name],
+                        labels: [for (final tab in tabs) tab.label],
+                        icons: [
+                          for (final tab in tabs) _badged(tab, Icon(tab.icon)),
                         ],
+                        selectedIcons: [
+                          for (final tab in tabs)
+                            _badged(tab, Icon(tab.selectedIcon)),
+                        ],
+                        selected: tabs.indexOf(_tab),
+                        v3: _v3Ui,
+                        onTap: (index) => _tap(tabs[index]),
                       ),
                     ),
                 ],
@@ -458,44 +507,40 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         ),
         FormFactor.pad || FormFactor.window => _wide(pages),
+        // TV 左侧导航栏 + 右侧内容区。子页 covered 时整栏隐藏，
+        // 内容全宽（与原顶栏 covered 时隐藏一致），左栏不可聚焦。
         FormFactor.television => Scaffold(
-          body: SafeArea(
-            child: Column(
-              children: [
-                if (!covered)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      televisionInset,
-                      27,
-                      televisionInset,
-                      8,
-                    ),
-                    child: Focus(
-                      focusNode: _header,
-                      canRequestFocus: false,
-                      skipTraversal: true,
-                      onFocusChange: (focused) =>
-                          setState(() => _headerFocused = focused),
-                      onKeyEvent: (_, event) {
-                        final entry = switch (_tab) {
-                          AppTab.follow => _followEntry,
-                          AppTab.mine => _mineEntry,
-                          AppTab.explore || AppTab.history => null,
-                        };
-                        if (event is KeyUpEvent ||
-                            event.logicalKey != LogicalKeyboardKey.arrowDown ||
-                            entry?.context == null) {
-                          return KeyEventResult.ignored;
-                        }
-                        revealFocus(entry!);
-                        return KeyEventResult.handled;
-                      },
-                      child: _televisionHeader(),
-                    ),
-                  ),
-                Expanded(child: pages),
-              ],
-            ),
+          body: Row(
+            children: [
+              if (!covered)
+                Focus(
+                  focusNode: _header,
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onFocusChange: (focused) =>
+                      setState(() => _headerFocused = focused),
+                  onKeyEvent: (_, event) {
+                    // 左栏按右进入内容：追剧/我的有固定入口焦点，
+                    // 其余页交给方向遍历找右侧最近的可聚焦项。
+                    final entry = switch (_tab) {
+                      AppTab.follow => _followEntry,
+                      AppTab.mine => _mineEntry,
+                      AppTab.explore || AppTab.history => null,
+                    };
+                    if (event is KeyUpEvent ||
+                        event.logicalKey != LogicalKeyboardKey.arrowRight ||
+                        entry?.context == null) {
+                      return KeyEventResult.ignored;
+                    }
+                    revealFocus(entry!);
+                    return KeyEventResult.handled;
+                  },
+                  child: _televisionNav(),
+                ),
+              Expanded(
+                child: SafeArea(left: covered, child: pages),
+              ),
+            ],
           ),
         ),
       },
@@ -506,34 +551,96 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
 
-  Widget _televisionHeader() {
+  /// TV 左侧导航栏：品牌区 + 竖排导航项，搜索/站源沉底。
+  /// 整栏就是原顶栏的 _header 焦点作用域——栏内上下移动即切 tab
+  /// （见 _followFocus），按右进内容，内容里按返回先回左栏
+  /// （见 _back），语义与顶栏时代一致，只是方向从横排变竖排。
+  Widget _televisionNav() {
     final visibleTabs = _tabs;
-    final tabs = Row(
-      key: _televisionTabs,
-      spacing: 6,
-      children: [
-        for (final tab in visibleTabs)
-          _TelevisionTab(
-            tab: tab,
-            selected: tab == _tab,
-            autofocus: tab == visibleTabs.first,
-            focusNode: _tabFocus[tab.index],
-            onTap: () => _select(tab),
-          ),
-      ],
-    );
     final store = widget.store;
-    if (!store.canBrowse || store.source.isEmpty) {
-      return SizedBox(height: 48, child: tabs);
-    }
-    final source = SourceSite.byId(store.source);
-    return SourceBar(
-      source: source.name,
-      televisionLeading: tabs,
-      onSwitchSource: (anchor) => pickSource(anchor, store),
-      onOpenSearch: () => openSearch(context, store, source),
-      onSearchSubmitted: (query) =>
-          openSearch(context, store, source, query: query),
+    final source = store.canBrowse && store.source.isNotEmpty
+        ? SourceSite.byId(store.source)
+        : null;
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _v3Ui ? V3.bgSecondary : colors.surfaceContainer,
+        border: Border(
+          right: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        right: false,
+        child: SizedBox(
+          width: 188,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 28, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 0, 0, 30),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      ShaderMask(
+                        shaderCallback: (bounds) =>
+                            V3.accentGradient.createShader(bounds),
+                        child: Text(
+                          tr('糖果TV'),
+                          style: const TextStyle(
+                            fontSize: 26,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.5,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        tr('好剧 · 好时光'),
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final tab in visibleTabs) ...[
+                  _TelevisionTab(
+                    tab: tab,
+                    selected: tab == _tab,
+                    autofocus: tab == visibleTabs.first,
+                    focusNode: _tabFocus[tab.index],
+                    badged: _badged,
+                    onTap: () => _select(tab),
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                const Spacer(),
+                if (source != null) ...[
+                  _TelevisionNavAction(
+                    icon: Icons.search_rounded,
+                    label: tr('搜索'),
+                    onTap: () => openSearch(context, store, source),
+                  ),
+                  const SizedBox(height: 8),
+                  Builder(
+                    builder: (anchor) => _TelevisionNavAction(
+                      icon: Icons.public_rounded,
+                      label: source.name,
+                      onTap: () => pickSource(anchor, store),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 
@@ -544,6 +651,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       body: Row(
         children: [
           _SideBar(
+            v3: _v3Ui,
             tabs: _tabs,
             selected: _tab,
             expanded: expanded,
@@ -629,6 +737,7 @@ class _TabFade extends StatelessWidget {
 class _SideBar extends StatefulWidget {
   const _SideBar({
     required this.tabs,
+    this.v3 = false,
     required this.selected,
     required this.expanded,
     required this.badged,
@@ -641,6 +750,9 @@ class _SideBar extends StatefulWidget {
   final Widget Function(AppTab tab, Widget icon) badged;
   final ValueChanged<AppTab> onSelect;
   final VoidCallback? onToggle;
+
+  /// V3 侧栏：深底 + 选中紫蓝渐变胶囊（合并方案 PC/平板）。
+  final bool v3;
 
   @override
   State<_SideBar> createState() => _SideBarState();
@@ -661,7 +773,9 @@ class _SideBarState extends State<_SideBar> {
     final onToggle = widget.onToggle;
     final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
     return Material(
-      color: Theme.of(context).colorScheme.surfaceContainer,
+      color: widget.v3
+          ? V3.bgSecondary
+          : Theme.of(context).colorScheme.surfaceContainer,
       child: SafeArea(
         right: false,
         child: AnimatedContainer(
@@ -703,6 +817,7 @@ class _SideBarState extends State<_SideBar> {
                 ),
                 for (final tab in widget.tabs)
                   _SideItem(
+                    v3: widget.v3,
                     tab: tab,
                     selected: tab == widget.selected,
                     expanded: expanded,
@@ -722,6 +837,7 @@ class _SideBarState extends State<_SideBar> {
 class _SideItem extends StatelessWidget {
   const _SideItem({
     required this.tab,
+    this.v3 = false,
     required this.selected,
     required this.expanded,
     required this.metrics,
@@ -731,6 +847,7 @@ class _SideItem extends StatelessWidget {
   final AppTab tab;
   final bool selected;
   final bool expanded;
+  final bool v3;
   final _SideMetrics metrics;
   final Widget Function(AppTab tab, Widget icon) badged;
   final VoidCallback onTap;
@@ -739,7 +856,9 @@ class _SideItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
-    final color = selected
+    final color = v3
+        ? (selected ? Colors.white : V3.textTertiary)
+        : selected
         ? colors.onSecondaryContainer
         : colors.onSurfaceVariant;
     final icon = badged(
@@ -760,7 +879,12 @@ class _SideItem extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       decoration: ShapeDecoration(
         shape: const StadiumBorder(),
-        color: selected ? colors.secondaryContainer : Colors.transparent,
+        color: selected && v3
+            ? null
+            : selected
+            ? colors.secondaryContainer
+            : Colors.transparent,
+        gradient: selected && v3 ? V3.accentGradient : null,
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -852,45 +976,276 @@ class _DownloadBadge extends StatelessWidget {
   );
 }
 
+/// TV 左栏导航项：图标 + 文字，选中紫蓝渐变胶囊；
+/// 焦点态由 FocusRing 描边 + 放大表示（栏内移动即选中，见 _followFocus）。
 class _TelevisionTab extends StatelessWidget {
   const _TelevisionTab({
     required this.tab,
     required this.selected,
     required this.autofocus,
     required this.focusNode,
+    required this.badged,
     required this.onTap,
   });
   final AppTab tab;
   final bool selected;
   final bool autofocus;
   final FocusNode focusNode;
+  final Widget Function(AppTab tab, Widget icon) badged;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final colors = Theme.of(context).colorScheme;
+    final foreground = selected ? Colors.white : colors.onSurfaceVariant;
     return Semantics(
       selected: selected,
-      child: FocusPill(
-        focusNode: focusNode,
-        selected: selected,
-        textStyle: theme.textTheme.titleMedium?.copyWith(
-          fontSize: 16,
-          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-          color: theme.colorScheme.onSurfaceVariant,
+      child: FocusRing(
+        radius: 26,
+        child: AnimatedContainer(
+          duration: Motion.of(context, Motion.medium),
+          curve: Motion.standard,
+          decoration: ShapeDecoration(
+            shape: const StadiumBorder(),
+            color: selected ? null : Colors.transparent,
+            gradient: selected ? V3.accentGradient : null,
+          ),
+          child: Material(
+            type: MaterialType.transparency,
+            shape: const StadiumBorder(),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              key: ValueKey('nav-${tab.name}'),
+              focusNode: focusNode,
+              autofocus: autofocus,
+              focusColor: Colors.transparent,
+              onTap: onTap,
+              child: SizedBox(
+                height: 52,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  child: Row(
+                    children: [
+                      badged(
+                        tab,
+                        Icon(
+                          selected ? tab.selectedIcon : tab.icon,
+                          size: 22,
+                          color: foreground,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        tab.label,
+                        style: TextStyle(
+                          fontSize: 17,
+                          fontWeight: selected
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: foreground,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
+      ),
+    );
+  }
+}
+
+/// TV 左栏底部动作项（搜索 / 切换站源）：与导航项同形，但永不选中。
+class _TelevisionNavAction extends StatelessWidget {
+  const _TelevisionNavAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final foreground = Theme.of(context).colorScheme.onSurfaceVariant;
+    return FocusRing(
+      radius: 26,
+      child: Material(
+        type: MaterialType.transparency,
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          key: ValueKey('nav-${tab.name}'),
-          focusNode: focusNode,
-          autofocus: autofocus,
           focusColor: Colors.transparent,
           onTap: onTap,
-          child: Container(
-            height: 40,
-            padding: const EdgeInsets.symmetric(horizontal: 18),
-            alignment: Alignment.center,
-            child: Text(tab.label),
+          child: SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18),
+              child: Row(
+                children: [
+                  Icon(icon, size: 22, color: foreground),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w500,
+                        color: foreground,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 手机端浮动胶囊导航：64 高、32 圆角、距底 12，选中态是白色药丸 + 反色文字。
+/// 全站只保留这一种底部导航形态，读写逻辑仍走 AppShell 的 _tab / _tap。
+class FloatingTabBar extends StatelessWidget {
+  const FloatingTabBar({
+    super.key,
+    required this.names,
+    required this.labels,
+    required this.icons,
+    required this.selectedIcons,
+    required this.selected,
+    required this.onTap,
+    this.v3 = false,
+  });
+
+  /// V3 样式：悬浮毛玻璃胶囊，图标 + 文字竖排，选中紫色（规范 2.5）。
+  final bool v3;
+  final List<String> names;
+  final List<String> labels;
+  final List<Widget> icons;
+  final List<Widget> selectedIcons;
+  final int selected;
+  final ValueChanged<int> onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    if (v3) return _v3Bar(context);
+    final skin = appSkinOf(context);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: skin.card,
+          borderRadius: BorderRadius.circular(32),
+          border: Border.all(color: skin.border),
+        ),
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              for (var index = 0; index < labels.length; index++)
+                Expanded(child: _item(context, skin, index)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _item(BuildContext context, AppSkin skin, int index) {
+    final active = index == selected;
+    final colors = Theme.of(context).colorScheme;
+    final activeFill = colors.primaryContainer;
+    final activeInk = colors.onPrimaryContainer;
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: Material(
+        color: active ? activeFill : Colors.transparent,
+        borderRadius: BorderRadius.circular(26),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          key: ValueKey('nav-${names[index]}'),
+          onTap: () => onTap(index),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 6,
+              children: [
+                IconTheme(
+                  data: IconThemeData(
+                    size: 22,
+                    color: active ? activeInk : skin.tertiaryText,
+                  ),
+                  child: active ? selectedIcons[index] : icons[index],
+                ),
+                if (active)
+                  Text(
+                    labels[index],
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: skin.background,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _v3Bar(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(18, 6, 18, 14),
+    child: V3Glass(
+      radius: 34,
+      color: V3.bgSecondary.withValues(alpha: 0.62),
+      child: SizedBox(
+        height: 68,
+        child: Row(
+          children: [
+            for (var index = 0; index < labels.length; index++)
+              Expanded(child: _v3Item(index)),
+          ],
+        ),
+      ),
+    ),
+  );
+
+  Widget _v3Item(int index) {
+    final active = index == selected;
+    final color = active ? V3.accentSolid : V3.textTertiary;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: ValueKey('nav-${names[index]}'),
+        onTap: () => onTap(index),
+        splashColor: Colors.transparent,
+        highlightColor: Colors.white.withValues(alpha: 0.05),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            IconTheme(
+              data: IconThemeData(size: 24, color: color),
+              child: active ? selectedIcons[index] : icons[index],
+            ),
+            const SizedBox(height: 3),
+            Text(
+              labels[index],
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                color: color,
+              ),
+            ),
+          ],
         ),
       ),
     );

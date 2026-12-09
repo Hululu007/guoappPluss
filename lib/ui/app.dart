@@ -8,6 +8,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_build.dart';
 import '../app_device.dart';
+import '../app_flavor.dart';
 import '../app_language.dart';
 import '../background_downloads.dart';
 import '../background_playback.dart';
@@ -25,6 +26,7 @@ import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
 import 'theme/system_color.dart';
+import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
@@ -57,7 +59,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool)? _themeKey;
+  (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
@@ -367,13 +369,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       );
     }
     _resetRoutes(store);
-    final formFactor = switch (store?.displayMode) {
-      'television' => FormFactor.television,
-      'phone' => FormFactor.phone,
-      'pad' => FormFactor.pad,
-      'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
-      _ => widget.television ? FormFactor.television : null,
-    };
+    final formFactor = isTelevisionFlavor
+        ? FormFactor.television
+        : switch (store?.displayMode) {
+            'television' => FormFactor.television,
+            'phone' => FormFactor.phone,
+            'pad' => FormFactor.pad,
+            'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
+            _ => widget.television ? FormFactor.television : null,
+          };
     final television = formFactor == FormFactor.television;
     if (television != _television) {
       unawaited(AppDevice.setTelevisionMode(television));
@@ -400,19 +404,23 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final systemColor = (store?.followSystemColor ?? true)
         ? _systemColor
         : null;
-    final seed =
-        systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
+    final v3 = store?.v3Ui ?? false;
+    final seed = v3
+        ? V3.accentSolid
+        : systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    if ((seed, television, pureBlack) != _themeKey) {
-      _themeKey = (seed, television, pureBlack);
+    if ((seed, television, pureBlack, v3) != _themeKey) {
+      _themeKey = (seed, television, pureBlack, v3);
       _themes = (
         AppTheme.build(seed, Brightness.light, television: television),
-        AppTheme.build(
-          seed,
-          Brightness.dark,
-          television: television,
-          pureBlack: pureBlack,
-        ),
+        v3
+            ? AppTheme.buildV3(television)
+            : AppTheme.build(
+                seed,
+                Brightness.dark,
+                television: television,
+                pureBlack: pureBlack,
+              ),
       );
     }
     if (television != _syncedHighlightTelevision) {
@@ -433,7 +441,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       theme: _themes.$1,
       darkTheme: _themes.$2,
-      themeMode: AppTheme.mode(store?.themeMode ?? 'system'),
+      themeMode: v3
+          ? ThemeMode.dark
+          : AppTheme.mode(store?.themeMode ?? 'system'),
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
         value: AppTheme.systemBars(Theme.of(context).brightness),
         child: Listener(
@@ -507,31 +517,43 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 }
 
+/// 初始化等待占位：纯色底（与原生启动主题同色，避免闪烁），无启动动画；
+/// 初始化完成直接进首页。仅启动失败时显示错误与重试。
 class _BootScreen extends StatelessWidget {
   const _BootScreen({this.error, this.onRetry});
   final String? error;
   final VoidCallback? onRetry;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    body: Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          spacing: 24,
-          children: [
-            if (error == null) const CircularProgressIndicator(),
-            Text(
-              error ?? tr('正在打开{0}', [appName]),
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.titleMedium,
+  Widget build(BuildContext context) {
+    final error = this.error;
+    return ColoredBox(
+      color: V3.bgPrimary,
+      child: error == null
+          ? const SizedBox.expand()
+          : Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 48),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      error,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 13,
+                        height: 1.5,
+                        color: V3.textSecondary,
+                      ),
+                    ),
+                    if (onRetry != null) ...[
+                      const SizedBox(height: 16),
+                      TextButton(onPressed: onRetry, child: Text(tr('重新打开'))),
+                    ],
+                  ],
+                ),
+              ),
             ),
-            if (error != null && onRetry != null)
-              FilledButton(onPressed: onRetry, child: Text(tr('重新打开'))),
-          ],
-        ),
-      ),
-    ),
-  );
+    );
+  }
 }

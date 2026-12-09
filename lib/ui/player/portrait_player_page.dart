@@ -17,6 +17,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/follow_button.dart';
+import '../widgets/play_line_chips.dart';
 import 'danmaku_overlay.dart';
 import 'episode_grid.dart';
 import 'fade_presence.dart';
@@ -28,6 +29,7 @@ import 'player_lock.dart';
 import 'player_surface.dart';
 import 'player_input.dart';
 import 'player_video.dart';
+import '../v3/v3_tokens.dart';
 import 'swipe_controls.dart';
 
 const _maskHeight = 68.0;
@@ -638,6 +640,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
+  bool get _v3 => widget.store.v3Ui;
+
   Widget _controls(BuildContext context) {
     final session = _session;
     final live = MediaQuery.paddingOf(context);
@@ -679,6 +683,20 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 height: 56,
                 child: _header(),
               ),
+              if (_v3)
+                Positioned(
+                  left: left + 12,
+                  right: right + 12,
+                  bottom: bottom + 8,
+                  height: 108,
+                  child: IgnorePointer(
+                    child: V3Glass(
+                      radius: 24,
+                      color: Colors.black.withValues(alpha: 0.34),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ),
               Positioned(
                 key: const ValueKey('progress'),
                 left: left + 16,
@@ -713,7 +731,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     style: IconButton.styleFrom(
                       backgroundColor: Colors.white.withValues(alpha: .14),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
                       ),
                     ),
                   ),
@@ -730,8 +748,18 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       width: 72,
                       height: 72,
                       decoration: BoxDecoration(
-                        color: Colors.black.withValues(alpha: .35),
+                        gradient: _v3 ? V3.accentGradient : null,
+                        color: _v3 ? null : Colors.black.withValues(alpha: .35),
                         shape: BoxShape.circle,
+                        boxShadow: _v3
+                            ? [
+                                BoxShadow(
+                                  color: V3.accentSolid.withValues(alpha: .5),
+                                  blurRadius: 28,
+                                  offset: const Offset(0, 10),
+                                ),
+                              ]
+                            : null,
                       ),
                       child: Icon(
                         Icons.play_arrow_rounded,
@@ -1004,8 +1032,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       data: SliderTheme.of(context).copyWith(
         trackHeight: dragging ? 6 : 3,
         padding: EdgeInsets.zero,
-        activeTrackColor: colors.primary,
-        thumbColor: colors.primary,
+        activeTrackColor: _v3 ? V3.accentSolid : colors.primary,
+        thumbColor: _v3 ? V3.accentSolid : colors.primary,
         inactiveTrackColor: Colors.white.withValues(alpha: .25),
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
         thumbShape: RoundSliderThumbShape(
@@ -1062,8 +1090,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final count = _session.detail.episodes.length;
     final status = _status(drama);
     return Material(
-      color: Colors.white.withValues(alpha: .14),
-      borderRadius: BorderRadius.circular(12),
+      color: Colors.white.withValues(alpha: _v3 ? .10 : .14),
+      borderRadius: BorderRadius.circular(_v3 ? 999 : 12),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: _openEpisodes,
@@ -1262,10 +1290,25 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
             child: ListenableBuilder(
               listenable: _session,
               builder: (context, _) => EpisodeGrid(
-                header: !_selecting && _session.detail.seasons.isNotEmpty
-                    ? _seasonBar(context)
-                    : null,
-                episodes: episodes,
+                header: _selecting
+                    ? null
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (_session.detail.playLines.length > 1)
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                              child: PlayLineChips(
+                                lines: _session.detail.playLines,
+                                currentId: _session.detail.lineId,
+                                onSelected: _session.switchLine,
+                              ),
+                            ),
+                          if (_session.detail.seasons.isNotEmpty)
+                            _seasonBar(context),
+                        ],
+                      ),
+                episodes: _session.detail.episodes,
                 current: _session.index,
                 selecting: _selecting,
                 selected: _selected,
