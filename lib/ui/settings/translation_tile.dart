@@ -35,9 +35,8 @@ class _TranslationTileState extends State<TranslationTile> {
       }
       await widget.store.setTranslateContent(true);
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(tr('翻译模型已就绪'))));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(tr('翻译模型已就绪'))));
       }
     } finally {
       _enabling = false;
@@ -55,25 +54,26 @@ class _TranslationTileState extends State<TranslationTile> {
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: contentTranslation.downloadStarted,
     builder: (context, started, _) => SwitchTile(
-        title: tr('翻译站源内容'),
-        icon: Icons.translate_rounded,
-        subtitleWidget: started == null
-            ? Text(tr('在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型'))
-            : _Elapsed(started: started, template: '正在下载翻译模型（约 30 MB），已用时 {0}'),
-        value: started != null || widget.store.translateContent,
-        onChanged: (value) {
-          if (started != null) {
-            final download = contentTranslation.ongoingDownload;
-            if (download != null) _showProgress(context, download);
-            return;
-          }
-          saveSetting(
-            context,
-            () => value
-                ? _enable(context)
-                : widget.store.setTranslateContent(false),
-          );
-        },
+      title: tr('翻译站源内容'),
+      icon: Icons.translate_rounded,
+      subtitleWidget: started == null
+          ? Text(tr('在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型'))
+          : _Elapsed(started: started, template: '正在下载翻译模型（约 30 MB），已用时 {0}'),
+      value: started != null || widget.store.translateContent,
+      onChanged: (value) {
+        if (started != null) {
+          final download = contentTranslation.ongoingDownload;
+          if (download != null) _showProgress(context, download);
+          return;
+        }
+        saveSetting(
+          context,
+          () => value
+              ? _enable(context)
+              : widget.store.setTranslateContent(false),
+        );
+      },
+    ),
   );
 }
 

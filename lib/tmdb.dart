@@ -43,9 +43,8 @@ class TmdbTrend {
   String get scoreLabel =>
       voteAverage > 0 ? voteAverage.toStringAsFixed(1) : '';
 
-  String get posterUrl => posterPath.isEmpty
-      ? ''
-      : 'https://image.tmdb.org/t/p/w500$posterPath';
+  String get posterUrl =>
+      posterPath.isEmpty ? '' : 'https://image.tmdb.org/t/p/w500$posterPath';
 
   String get backdropUrl => backdropPath.isEmpty
       ? ''
@@ -70,8 +69,8 @@ class TmdbTrend {
   static TmdbTrend? fromJson(Map<String, dynamic> json) {
     final mediaType = json['media_type'] as String? ?? '';
     if (mediaType != 'movie' && mediaType != 'tv') return null;
-    final title =
-        (json['title'] as String? ?? json['name'] as String? ?? '').trim();
+    final title = (json['title'] as String? ?? json['name'] as String? ?? '')
+        .trim();
     final poster = json['poster_path'] as String? ?? '';
     if (title.isEmpty || poster.isEmpty) return null;
     final date =
@@ -121,9 +120,10 @@ class TmdbService {
   static String _inflightKey = '';
 
   /// 片名归一化：小写、去空白与常见标点，用于趋势与站源条目匹配评分。
-  static String normalizeTitle(String title) => title
-      .toLowerCase()
-      .replaceAll(RegExp(r'[\s《》「」『』【】\[\]()（）:：·・\-—_.,，。!！?？\'’"]'), '');
+  static String normalizeTitle(String title) => title.toLowerCase().replaceAll(
+    RegExp(r'[\s《》「」『』【】\[\]()（）:：·・\-—_.,，。!！?？\u0027\u2019\u0022]'),
+    '',
+  );
 
   /// 按片名在趋势里找评分（中文名或原名命中才算，不猜）。
   static String? matchedScore(List<TmdbTrend> trends, String title) {
