@@ -1,4 +1,4 @@
-package com.guoapp;
+package com.jiaguoliang.candy.runtime.jar;
 
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;

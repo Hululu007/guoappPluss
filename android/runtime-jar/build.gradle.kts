@@ -73,7 +73,7 @@ android {
     sourceSets {
         getByName("main") {
             java {
-                // catvod 宿主 API + 兼容 PackageManager：与宿主同一份源码，
+                // catvod 宿主 API：与宿主同一份源码，
                 // 不复制，避免两边 API 面漂移。模块形态下爬虫 jar 链接
                 // 这里的 catvod 副本（宿主子优先加载器保证）。
                 srcDir("../app/src/main/java")

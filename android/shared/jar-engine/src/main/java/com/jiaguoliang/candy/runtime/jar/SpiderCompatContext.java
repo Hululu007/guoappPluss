@@ -9,8 +9,6 @@ import android.content.pm.PackageManager;
 import android.content.res.AssetManager;
 import android.content.res.Resources;
 
-import com.guoapp.SpiderCompatPackageManager;
-
 import java.io.File;
 
 /**
