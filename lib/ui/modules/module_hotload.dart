@@ -53,8 +53,15 @@ class ModuleDirectories {
     required this.archivePaths,
     required this.installedPath,
     this.androidSpidersPath = '',
+    this.customArchivePath = '',
   });
+
+  /// 扫描目录：第一项永远是默认目录，自定义路径（如有）在其后叠加，
+  /// 兜底目录最后。默认目录不会因为设置了自定义路径而被替换掉。
   final List<String> archivePaths;
+
+  /// 用户自定义的模块加载路径，空表示未设置。
+  final String customArchivePath;
   final String installedPath;
 
   /// 安卓 Java/Python 爬虫的内部目录（jar 与脚本），非安卓为空。
@@ -64,20 +71,45 @@ class ModuleDirectories {
 /// 安卓公共下载目录里的模块包目录，与原生 saveArchive/listModuleArchives 一致。
 const androidModuleArchivePath = '/storage/emulated/0/Download/Candy/modules';
 
-Future<ModuleDirectories> moduleDirectories() async {
+/// 界面显示用的相对提示：安卓内部存储根目录统一显示为「根目录/…」，
+/// 例如默认目录显示「根目录/Download/Candy/modules/」，
+/// 复制到剪贴板和实际扫描用的仍是完整绝对路径。
+String moduleArchiveDisplayPath(String path) {
+  var value = path.trim();
+  if (value.isEmpty) return value;
+  const roots = ['/storage/emulated/0', '/sdcard'];
+  for (final root in roots) {
+    if (value == root) {
+      value = '根目录';
+      break;
+    }
+    if (value.startsWith('$root/')) {
+      value = '根目录${value.substring(root.length)}';
+      break;
+    }
+  }
+  if (!value.endsWith('/')) value = '$value/';
+  return value;
+}
+
+Future<ModuleDirectories> moduleDirectories({String customPath = ''}) async {
   final support = await getApplicationSupportDirectory();
   final archives = <String>[];
+  final custom = customPath.trim();
   if (Platform.isAndroid) {
     archives.add(androidModuleArchivePath);
+    if (custom.isNotEmpty && !archives.contains(custom)) archives.add(custom);
     // 兜底目录：MediaStore 保存失败时 saveModuleArchive 写这里，
     // 热加载也必须扫它，否则写进去的包永远扫不到。
     final fallback = (await moduleArchiveDirectory()).path;
     if (!archives.contains(fallback)) archives.add(fallback);
   } else {
     archives.add((await moduleArchiveDirectory()).path);
+    if (custom.isNotEmpty && !archives.contains(custom)) archives.add(custom);
   }
   return ModuleDirectories(
     archivePaths: archives,
+    customArchivePath: custom,
     installedPath: '${support.path}/modules',
     androidSpidersPath: Platform.isAndroid
         ? '${support.path}/android-spiders'
@@ -137,7 +169,18 @@ Future<void> openModuleArchiveAccess() async {
   await _channel.invokeMethod<String>('openModuleArchiveAccess');
 }
 
-Future<List<ModuleArchiveFile>> listModuleArchives() async {
+Future<List<ModuleArchiveFile>> listModuleArchives({
+  String customPath = '',
+}) async {
+  // 自定义路径叠加扫描：默认目录照常扫，自定义目录里的包一并列出。
+  // 没开「所有文件访问」时自定义目录可能读不到，静默跳过不影响默认目录。
+  List<ModuleArchiveFile> fromCustom = const [];
+  final custom = customPath.trim();
+  if (custom.isNotEmpty) {
+    try {
+      fromCustom = scanModuleArchiveDirectory(Directory(custom));
+    } catch (_) {}
+  }
   if (Platform.isAndroid) {
     final rows = await _channel.invokeListMethod<dynamic>('listModuleArchives');
     final fromChannel = [
@@ -160,11 +203,16 @@ Future<List<ModuleArchiveFile>> listModuleArchives() async {
     try {
       fromFallback = scanModuleArchiveDirectory(await moduleArchiveDirectory());
     } catch (_) {}
-    return mergeModuleArchives([...fromChannel, ...fromFallback]);
+    return mergeModuleArchives([
+      ...fromChannel,
+      ...fromCustom,
+      ...fromFallback,
+    ]);
   }
-  return mergeModuleArchives(
-    scanModuleArchiveDirectory(await moduleArchiveDirectory()),
-  );
+  return mergeModuleArchives([
+    ...scanModuleArchiveDirectory(await moduleArchiveDirectory()),
+    ...fromCustom,
+  ]);
 }
 
 /// 读取模块包内容：安卓的 MediaStore 条目走通道，其余直接读文件。
@@ -179,4 +227,32 @@ Future<Uint8List> readModuleArchiveBytes(ModuleArchiveFile file) async {
     return Uint8List.fromList(base64Decode(data));
   }
   return File(file.location).readAsBytes();
+}
+
+/// 删除一个模块包文件（默认目录/自定义目录里的 zip 本身，
+/// 不影响已安装的模块）。MediaStore 条目走原生通道删除。
+Future<void> deleteModuleArchive(ModuleArchiveFile file) async {
+  if (Platform.isAndroid) {
+    final done = await _channel.invokeMethod<bool>('deleteModuleArchive', {
+      'location': file.location,
+    });
+    if (done == true) return;
+    throw const FormatException('模块包删除失败');
+  }
+  await File(file.location).delete();
+}
+
+/// 通过系统分享面板分享选中的模块包。仅安卓有原生实现；
+/// 返回 false 表示当前平台不支持，调用方退回复制路径。
+Future<bool> shareModuleArchives(List<ModuleArchiveFile> files) async {
+  if (!Platform.isAndroid || files.isEmpty) return false;
+  try {
+    return await _channel.invokeMethod<bool>('shareModuleArchives', {
+          'locations': [for (final file in files) file.location],
+          'names': [for (final file in files) file.name],
+        }) ??
+        false;
+  } catch (_) {
+    return false;
+  }
 }

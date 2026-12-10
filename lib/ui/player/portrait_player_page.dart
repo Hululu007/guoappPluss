@@ -796,7 +796,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Positioned(
           left: left,
           right: right,
-          bottom: bottom + (_v3 ? 396 : 140),
+          bottom: bottom + (_v3 ? 330 : 140),
           child: FadePresence(
             scaleFrom: .9,
             child: _dragging
@@ -924,9 +924,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   /// 竖屏底部控制区（参考图）：进度大白圆点+时间、双玻璃胶囊
-  /// （左播放/上集/下集，右弹幕/小窗/设置/全屏）、剧名、选集条、
-  /// 上一集深色/下一集白色大按钮、四方卡、投屏胶囊。
-  /// 评论/有声书无数据源，方卡后两格用真实的弹幕/投屏/小窗/设置。
+  /// （左播放/上集/下集，右小窗/全屏）、选集条、
+  /// 上一集深色/下一集白色大按钮、四方卡、投屏胶囊。剧名只在顶部栏，
+  /// 倍速/清晰度/弹幕/设置只在四方卡，胶囊里不再重复。
   Widget _bottomCard(
     BuildContext context, {
     required double left,
@@ -1006,81 +1006,20 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 ),
               ]),
               const Spacer(),
-              _capsule([
-                if (session.danmakuSupported)
-                  _capsuleIcon(
-                    session.danmakuEnabled
-                        ? Icons.subtitles_rounded
-                        : Icons.subtitles_off_rounded,
-                    tr('弹幕'),
-                    () => unawaited(
-                      session.toggleDanmaku().catchError((Object _) {
-                        _saveFailed();
-                      }),
+              if (widget.onMiniWindow != null || widget.onFullscreen != null)
+                _capsule([
+                  if (widget.onMiniWindow case final onMiniWindow?)
+                    _capsuleIcon(
+                      Icons.picture_in_picture_alt_rounded,
+                      tr('小窗'),
+                      onMiniWindow,
                     ),
-                    color: session.danmakuEnabled ? V3.switchOn : null,
-                  ),
-                if (widget.onMiniWindow case final onMiniWindow?)
-                  _capsuleIcon(
-                    Icons.picture_in_picture_alt_rounded,
-                    tr('小窗'),
-                    onMiniWindow,
-                  ),
-                _capsuleIcon(
-                  Icons.tune_rounded,
-                  tr('播放设置'),
-                  () => unawaited(_openSettings()),
-                ),
-                if (widget.onFullscreen case final onFullscreen?)
-                  _capsuleIcon(Icons.fullscreen_rounded, tr('全屏'), () {
-                    setState(_wake);
-                    onFullscreen();
-                  }),
-              ]),
-            ],
-          ),
-          Row(
-            spacing: 12,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 3,
-                  children: [
-                    Text(
-                      session.detail.drama.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 19,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      tr('第 {0} 集 / 共 {1} 集 · 自动连播', [
-                        session.episode.number,
-                        session.detail.episodes.length,
-                      ]),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: .62),
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              IconButton(
-                onPressed: () => unawaited(_openSettings()),
-                icon: const Icon(Icons.tune_rounded, size: 20),
-                color: Colors.white,
-                tooltip: tr('播放设置'),
-                style: IconButton.styleFrom(
-                  backgroundColor: V3.circleButton,
-                  shape: const CircleBorder(),
-                  fixedSize: const Size.square(40),
-                ),
-              ),
+                  if (widget.onFullscreen case final onFullscreen?)
+                    _capsuleIcon(Icons.fullscreen_rounded, tr('全屏'), () {
+                      setState(_wake);
+                      onFullscreen();
+                    }),
+                ]),
             ],
           ),
           SizedBox(height: 44, child: _episodeStripV3()),
@@ -1146,10 +1085,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 )
               else
                 _squareCard(
-                  icon: Icons.settings_rounded,
-                  label: tr('设置'),
-                  value: tr('播放设置'),
-                  onTap: () => unawaited(_openSettings()),
+                  icon: Icons.grid_view_rounded,
+                  label: tr('选集'),
+                  value: tr('当前第 {0} 集', [session.episode.number]),
+                  onTap: _openEpisodes,
                 ),
               if (!castSupported && widget.onMiniWindow != null)
                 _squareCard(

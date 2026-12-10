@@ -1048,13 +1048,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   size: 40,
                   bare: _v3,
                 ),
-                _icon(
-                  Icons.grid_view_rounded,
+                _textButton(
+                  tr('选集'),
                   tr('选集'),
                   () => _openPanel(_Panel.episodes),
-                  size: 40,
-                  iconSize: 24,
-                  bare: _v3,
+                  bold: true,
                 ),
                 CompositedTransformTarget(
                   link: _links[_Panel.fit]!,

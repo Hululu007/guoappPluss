@@ -19,6 +19,7 @@ import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'cast_page.dart';
 import 'danmaku_overlay.dart';
+import 'episode_grid.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
@@ -86,6 +87,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   int _streakTaps = 0;
   bool _holding = false;
   bool _visible = true;
+  bool _episodesOpen = false;
   bool _overBar = false;
   bool _pointer = false;
   _Popup? _popup;
@@ -161,7 +163,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   bool get _controlsVisible =>
       !_session.locked &&
-      (_visible || _session.paused || _session.stalled || !_session.ready);
+      (_visible ||
+          _episodesOpen ||
+          _session.paused ||
+          _session.stalled ||
+          !_session.ready);
 
   bool get _lockable => widget.touch && widget.fullscreen && !desktopPlatform;
 
@@ -189,6 +195,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       final state = _session.player.state;
       if (!mounted ||
           _overBar ||
+          _episodesOpen ||
           _popup != null ||
           _seekValue != null ||
           !state.playing ||
@@ -563,6 +570,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 },
               ),
             ),
+            if (_episodesOpen) ...[
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _toggleEpisodes,
+                ),
+              ),
+              _episodesPanel(context),
+            ],
             if (popup != null && widget.touch)
               GestureDetector(behavior: HitTestBehavior.opaque, onTap: _close),
             if (popup != null)
@@ -725,28 +741,85 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 _toolbar(context, constraints.maxWidth, visible),
           ),
         ),
-        if (widget.fullscreen &&
-            (_session.preferences.showClock ||
-                _session.preferences.showNetworkSpeed))
-          Positioned(
-            top: 12,
-            right: 20,
-            child: IgnorePointer(
-              child: Row(
-                spacing: 12,
-                children: [
-                  if (_session.preferences.showNetworkSpeed)
-                    NetworkSpeedText(
-                      session: _session,
-                      active: visible,
-                      style: _statusStyle,
+        if (widget.fullscreen) ...[
+          const IgnorePointer(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: SizedBox(
+                width: double.infinity,
+                height: 110,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xB3000000), Color(0x00000000)],
                     ),
-                  if (_session.preferences.showClock)
-                    ClockText(style: _statusStyle, active: visible),
-                ],
+                  ),
+                ),
               ),
             ),
           ),
+          Positioned(
+            left: 12,
+            right: 20,
+            top: 8,
+            height: 56,
+            child: Row(
+              children: [
+                _icon(
+                  Icons.arrow_back_rounded,
+                  tr('退出全屏'),
+                  widget.onFullscreen,
+                ),
+                const SizedBox(width: 4),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _session.detail.drama.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          shadows: [
+                            Shadow(color: Color(0x66000000), blurRadius: 2),
+                          ],
+                        ),
+                      ),
+                      Text(
+                        _session.episode.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .78),
+                          fontSize: 12,
+                          shadows: const [
+                            Shadow(color: Color(0x66000000), blurRadius: 2),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_session.preferences.showNetworkSpeed) ...[
+                  NetworkSpeedText(
+                    session: _session,
+                    active: visible,
+                    style: _statusStyle,
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                if (_session.preferences.showClock)
+                  ClockText(style: _statusStyle, active: visible),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -873,6 +946,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       return true;
     }
 
+    final showEpisodes = fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
     final showWide = !widget.touch && !widget.fullscreen && fits(_iconSlot);
@@ -941,6 +1015,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             ),
         ],
         const Spacer(),
+        if (showEpisodes)
+          _icon(Icons.grid_view_rounded, tr('选集'), _toggleEpisodes),
         if (showQuality)
           _popupTarget(
             _Popup.quality,
@@ -1036,6 +1112,98 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           animated: true,
         ),
       ],
+    );
+  }
+
+  void _toggleEpisodes() {
+    _close();
+    setState(() => _episodesOpen = !_episodesOpen);
+    if (_episodesOpen) {
+      _hideTimer?.cancel();
+      if (!_visible) setState(() => _visible = true);
+    } else {
+      widget.onSurface();
+      _scheduleHide();
+    }
+  }
+
+  /// 横屏/全屏选集侧栏：不用退回竖屏即可换集、换线。
+  Widget _episodesPanel(BuildContext context) {
+    final session = _session;
+    final width = MediaQuery.sizeOf(context).width;
+    return Positioned(
+      top: 0,
+      right: 0,
+      bottom: 0,
+      width: width < 420 ? width * .86 : 360,
+      child: Material(
+        color: const Color(0xF2141414),
+        child: SafeArea(
+          left: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr('选集 · 共 {0} 集', [session.detail.episodes.length]),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: _toggleEpisodes,
+                      icon: const Icon(Icons.close_rounded),
+                      color: Colors.white,
+                      tooltip: tr('关闭'),
+                    ),
+                  ],
+                ),
+              ),
+              if (session.detail.playLines.length > 1)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final line in session.detail.playLines)
+                        ChoiceChip(
+                          label: Text(line.name),
+                          selected: line.id == session.detail.lineId,
+                          onSelected: (_) => session.switchLine(line.id),
+                        ),
+                    ],
+                  ),
+                ),
+              Expanded(
+                child: EpisodeGrid(
+                  episodes: session.detail.episodes,
+                  current: session.index,
+                  selecting: false,
+                  selected: const {},
+                  touch: widget.touch,
+                  onSelectionChanged: () {},
+                  onPick: (index) {
+                    _toggleEpisodes();
+                    if (index != session.index) {
+                      unawaited(session.play(index));
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 

@@ -41,4 +41,19 @@ void main() {
     final found = scanModuleArchiveDirectory(root);
     expect(found.map((e) => e.name).toSet(), {'top.zip', 'inner.ZIP'});
   });
+
+  test('display path shows storage root hint with trailing slash', () {
+    expect(
+      moduleArchiveDisplayPath('/storage/emulated/0/Download/Candy/modules'),
+      '根目录/Download/Candy/modules/',
+    );
+    expect(
+      moduleArchiveDisplayPath('/storage/emulated/0/Download/模块/'),
+      '根目录/Download/模块/',
+    );
+    expect(
+      moduleArchiveDisplayPath('/home/user/modules'),
+      '/home/user/modules/',
+    );
+  });
 }

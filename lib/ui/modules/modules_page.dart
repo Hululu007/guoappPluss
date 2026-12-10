@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -95,6 +96,7 @@ class _ModulesPageState extends State<ModulesPage>
   String _archiveAccess = 'media';
   ModuleDirectories? _directories;
   bool _scanningArchives = false;
+  final _archiveSelected = <String>{};
   var _revision = 0;
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
@@ -145,15 +147,19 @@ class _ModulesPageState extends State<ModulesPage>
     setState(() => _scanningArchives = true);
     try {
       final access = await moduleArchiveAccess();
-      final files = await listModuleArchives();
+      final customPath = _store.customModuleArchivePath;
+      final files = await listModuleArchives(customPath: customPath);
       ModuleDirectories? directories;
       try {
-        directories = await moduleDirectories();
+        directories = await moduleDirectories(customPath: customPath);
       } catch (_) {}
       if (!mounted) return;
       setState(() {
         _archiveAccess = access;
         _archives = files;
+        _archiveSelected.removeWhere(
+          (location) => !files.any((file) => file.location == location),
+        );
         _directories = directories ?? _directories;
         _archiveError = null;
       });
@@ -1389,16 +1395,34 @@ class _ModulesPageState extends State<ModulesPage>
             onTap: _scanningArchives ? null : _scanArchives,
           ),
           for (final path
-              in directories?.archivePaths ?? const ['Download/Candy/modules'])
+              in directories?.archivePaths ?? const [androidModuleArchivePath])
             SettingsTile(
               icon: Icons.folder_open_rounded,
-              title: tr('热加载扫描目录（点按复制）'),
-              subtitle: path,
-              onTap: () {
-                Clipboard.setData(ClipboardData(text: path));
-                _show(tr('路径已复制'));
-              },
+              title: path == androidModuleArchivePath
+                  ? tr('默认扫描目录（点按复制完整路径）')
+                  : path == directories?.customArchivePath
+                  ? tr('自定义扫描目录（点按复制完整路径）')
+                  : tr('热加载扫描目录（点按复制完整路径）'),
+              // 界面只显示相对提示，复制出去的是完整绝对路径。
+              subtitle: moduleArchiveDisplayPath(path),
+              trailing: IconButton(
+                icon: const Icon(Icons.copy_rounded),
+                tooltip: tr('复制路径'),
+                onPressed: () => _copyPath(path),
+              ),
+              onTap: () => _copyPath(path),
             ),
+          SettingsTile(
+            icon: Icons.drive_folder_upload_rounded,
+            title: tr('自定义模块加载路径'),
+            subtitle: _store.customModuleArchivePath.isEmpty
+                ? tr('未设置：只扫描默认目录。设置后默认目录仍保留，两个目录一起扫描')
+                : tr('当前：{0}（默认目录仍保留，一起扫描）', [
+                    moduleArchiveDisplayPath(_store.customModuleArchivePath),
+                  ]),
+            enabled: enabled,
+            onTap: enabled ? _editCustomArchivePath : null,
+          ),
           if (directories != null)
             SettingsTile(
               icon: Icons.inventory_2_rounded,
@@ -1408,12 +1432,12 @@ class _ModulesPageState extends State<ModulesPage>
               subtitle: directories.androidSpidersPath.isEmpty
                   ? directories.installedPath
                   : '${directories.installedPath}\n${directories.androidSpidersPath}',
-              onTap: () {
-                Clipboard.setData(
-                  ClipboardData(text: directories.installedPath),
-                );
-                _show(tr('路径已复制'));
-              },
+              trailing: IconButton(
+                icon: const Icon(Icons.copy_rounded),
+                tooltip: tr('复制路径'),
+                onPressed: () => _copyPath(directories.installedPath),
+              ),
+              onTap: () => _copyPath(directories.installedPath),
             ),
         ],
       ),
@@ -1427,7 +1451,8 @@ class _ModulesPageState extends State<ModulesPage>
                   [installedCount],
                 ),
         )
-      else if (files != null)
+      else if (files != null) ...[
+        _archiveToolbar(files, enabled),
         SettingsCard(
           children: [
             for (final file in files)
@@ -1439,23 +1464,287 @@ class _ModulesPageState extends State<ModulesPage>
                   if (installed.contains(_archiveId(file))) tr('已安装，会覆盖更新'),
                 ].join(' · '),
                 enabled: enabled,
-                onTap: enabled ? () => _installArchive(file) : null,
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: const Icon(Icons.system_update_alt_rounded),
+                      tooltip: tr('安装'),
+                      onPressed: enabled ? () => _installArchive(file) : null,
+                    ),
+                    Checkbox(
+                      value: _archiveSelected.contains(file.location),
+                      onChanged: enabled
+                          ? (value) => setState(() {
+                              if (value == true) {
+                                _archiveSelected.add(file.location);
+                              } else {
+                                _archiveSelected.remove(file.location);
+                              }
+                            })
+                          : null,
+                    ),
+                  ],
+                ),
+                onTap: enabled
+                    ? () => setState(() {
+                        if (!_archiveSelected.remove(file.location)) {
+                          _archiveSelected.add(file.location);
+                        }
+                      })
+                    : null,
               ),
           ],
         ),
-      if (files != null && files.length > 1)
-        SettingsCard(
+      ],
+    ]);
+  }
+
+  Future<void> _copyPath(String path) async {
+    await Clipboard.setData(ClipboardData(text: path));
+    _show(tr('路径已复制：{0}', [path]));
+  }
+
+  Future<void> _editCustomArchivePath() async {
+    final controller = TextEditingController(
+      text: _store.customModuleArchivePath,
+    );
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('自定义模块加载路径')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            SettingsTile(
-              icon: Icons.system_update_alt_rounded,
-              title: tr('安装全部（{0} 个）', [files.length]),
-              subtitle: tr('逐个安装，已安装的同名模块会被覆盖'),
-              enabled: enabled,
-              onTap: enabled ? () => _installArchives(files) : null,
+            Text(
+              tr(
+                '默认目录 {0} 始终保留扫描；这里再加一个目录，两个目录里的模块包一起列出。安卓请填完整路径，例如 /storage/emulated/0/Download/模块。',
+                [moduleArchiveDisplayPath(androidModuleArchivePath)],
+              ),
+            ),
+            const SizedBox(height: 12),
+            FormTextField(
+              controller: controller,
+              autofocus: true,
+              decoration: InputDecoration(
+                labelText: tr('自定义路径'),
+                hintText: '/storage/emulated/0/Download/Candy/modules',
+              ),
             ),
           ],
         ),
-    ]);
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: () async {
+                final picked = await FilePicker.getDirectoryPath(
+                  dialogTitle: tr('选择模块加载文件夹'),
+                );
+                if (picked != null && picked.isNotEmpty) {
+                  controller.text = picked;
+                }
+              },
+              child: Text(tr('选择目录')),
+            ),
+          ),
+          if (_store.customModuleArchivePath.isNotEmpty)
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                onPressed: () => Navigator.pop(dialog, 'clear'),
+                child: Text(tr('清除')),
+              ),
+            ),
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialog, 'save'),
+              child: Text(tr('保存')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (action == null) return;
+    await _store.setCustomModuleArchivePath(
+      action == 'clear' ? '' : controller.text,
+    );
+    _show(
+      _store.customModuleArchivePath.isEmpty
+          ? tr('已清除自定义路径，只扫描默认目录')
+          : tr('自定义路径已保存：{0}', [
+              moduleArchiveDisplayPath(_store.customModuleArchivePath),
+            ]),
+    );
+    await _scanArchives();
+  }
+
+  List<ModuleArchiveFile> _selectedArchives(List<ModuleArchiveFile> files) => [
+    for (final file in files)
+      if (_archiveSelected.contains(file.location)) file,
+  ];
+
+  Widget _archiveToolbar(List<ModuleArchiveFile> files, bool enabled) {
+    final selected = _selectedArchives(files);
+    final allSelected = files.isNotEmpty && selected.length == files.length;
+    Widget button(IconData icon, String label, VoidCallback? onPressed) =>
+        FocusRing(
+          radius: 20,
+          child: OutlinedButton.icon(
+            onPressed: onPressed,
+            icon: Icon(icon, size: 18),
+            label: Text(label),
+          ),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          button(
+            allSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
+            allSelected ? tr('取消全选') : tr('全选'),
+            enabled
+                ? () => setState(() {
+                    if (allSelected) {
+                      _archiveSelected.clear();
+                    } else {
+                      _archiveSelected.addAll(files.map((f) => f.location));
+                    }
+                  })
+                : null,
+          ),
+          Text(tr('已选 {0} 个', [selected.length])),
+          button(
+            Icons.system_update_alt_rounded,
+            tr('安装所选'),
+            enabled && selected.isNotEmpty
+                ? () => _installArchives(selected)
+                : null,
+          ),
+          button(
+            Icons.archive_rounded,
+            tr('导出压缩包'),
+            enabled && selected.isNotEmpty
+                ? () => _exportArchives(selected)
+                : null,
+          ),
+          button(
+            Icons.share_rounded,
+            tr('分享'),
+            enabled && selected.isNotEmpty
+                ? () => _shareArchives(selected)
+                : null,
+          ),
+          button(
+            Icons.delete_outline_rounded,
+            tr('删除所选'),
+            enabled && selected.isNotEmpty
+                ? () => _deleteArchives(selected)
+                : null,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 把勾选的模块包打成一个 zip，落回默认扫描目录，可整包拷走/分享。
+  Future<void> _exportArchives(List<ModuleArchiveFile> files) => _run(() async {
+    final entries = <String, Uint8List>{};
+    for (final file in files) {
+      var name = file.name;
+      var suffix = 2;
+      while (entries.containsKey(name)) {
+        name = file.name.replaceFirst(
+          RegExp(r'\.zip$', caseSensitive: false),
+          ' (${suffix++}).zip',
+        );
+      }
+      entries[name] = await readModuleArchiveBytes(file);
+    }
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final bundle =
+        'candy-modules-${now.year}${two(now.month)}${two(now.day)}'
+        '-${two(now.hour)}${two(now.minute)}.zip';
+    final path = await saveModuleArchive(buildStoreZip(entries), bundle);
+    await _scanArchives();
+    if (mounted) {
+      await _showArchivePath(tr('已导出 {0} 个模块包', [files.length]), path);
+    }
+  });
+
+  Future<void> _shareArchives(List<ModuleArchiveFile> files) async {
+    if (await shareModuleArchives(files)) return;
+    // 非安卓没有系统分享面板：退回复制完整路径。
+    await Clipboard.setData(
+      ClipboardData(text: files.map((file) => file.location).join('\n')),
+    );
+    _show(tr('当前平台不支持直接分享，已复制 {0} 个模块包的路径', [files.length]));
+  }
+
+  Future<void> _deleteArchives(List<ModuleArchiveFile> files) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('删除这 {0} 个模块包？', [files.length])),
+        content: Text(
+          tr('只删除目录里的 .zip 文件，已安装的模块不受影响。\n{0}', [
+            files.map((file) => file.name).join('\n'),
+          ]),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(tr('删除')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) return;
+    await _run(() async {
+      var deleted = 0;
+      final failures = <String>[];
+      for (final file in files) {
+        try {
+          await deleteModuleArchive(file);
+          deleted++;
+          _archiveSelected.remove(file.location);
+        } catch (failure) {
+          failures.add(tr('{0}：{1}', [file.name, failure]));
+        }
+      }
+      _show(
+        [
+          tr('已删除 {0} 个模块包', [deleted]),
+          if (failures.isNotEmpty)
+            tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
+        ].join(tr('，')),
+      );
+      await _scanArchives();
+    });
   }
 
   String _archiveId(ModuleArchiveFile file) {

@@ -47,6 +47,14 @@ class UpdaterBridge(
                     call.argument<String>("location"),
                     result,
                 )
+                "deleteModuleArchive" -> deleteModuleArchive(
+                    call.argument<String>("location"),
+                    result,
+                )
+                "shareModuleArchives" -> shareModuleArchives(
+                    call.argument<List<String>>("locations"),
+                    result,
+                )
                 "moduleArchiveAccess" -> result.success(moduleArchiveAccess())
                 "openModuleArchiveAccess" -> openModuleArchiveAccess(result)
                 else -> result.notImplemented()
@@ -337,6 +345,71 @@ class UpdaterBridge(
             result.success(Base64.encodeToString(bytes, Base64.DEFAULT))
         } catch (error: Exception) {
             result.error("read_failed", error.message ?: "无法读取模块包", null)
+        }
+    }
+
+    private fun deleteModuleArchive(location: String?, result: MethodChannel.Result) {
+        if (location.isNullOrBlank()) {
+            result.error("missing_archive", "缺少模块包位置", null)
+            return
+        }
+        try {
+            val done = if (location.startsWith("content://")) {
+                activity.contentResolver.delete(Uri.parse(location), null, null) > 0
+            } else {
+                File(location).let { it.isFile && it.delete() }
+            }
+            result.success(done)
+        } catch (error: Exception) {
+            result.error("delete_failed", error.message ?: "无法删除模块包", null)
+        }
+    }
+
+    private fun shareModuleArchives(
+        locations: List<String>?,
+        result: MethodChannel.Result,
+    ) {
+        if (locations.isNullOrEmpty()) {
+            result.error("missing_archive", "没有要分享的模块包", null)
+            return
+        }
+        try {
+            val uris = ArrayList<Uri>()
+            for (location in locations) {
+                val uri = if (location.startsWith("content://")) {
+                    Uri.parse(location)
+                } else {
+                    val file = File(location)
+                    if (!file.isFile) continue
+                    FileProvider.getUriForFile(
+                        activity,
+                        "${activity.packageName}.updates",
+                        file,
+                    )
+                }
+                uris.add(uri)
+            }
+            if (uris.isEmpty()) {
+                result.error("missing_archive", "模块包不存在或无法读取", null)
+                return
+            }
+            val intent = if (uris.size == 1) {
+                Intent(Intent.ACTION_SEND)
+                    .setType("application/zip")
+                    .putExtra(Intent.EXTRA_STREAM, uris[0])
+            } else {
+                Intent(Intent.ACTION_SEND_MULTIPLE)
+                    .setType("application/zip")
+                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+            }
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            activity.startActivity(
+                Intent.createChooser(intent, "分享模块包")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("share_failed", error.message ?: "无法打开系统分享", null)
         }
     }
 

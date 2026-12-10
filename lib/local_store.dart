@@ -802,6 +802,20 @@ class LocalStore extends ChangeNotifier {
     await preferences.remove('lastCatvodImport');
   }
 
+  /// 热加载自定义模块加载路径（空 = 只用默认目录）。
+  /// 默认目录始终保留扫描，自定义路径是叠加的第二个扫描目录。
+  String get customModuleArchivePath =>
+      preferences.getString('customModuleArchivePath')?.trim() ?? '';
+
+  Future<void> setCustomModuleArchivePath(String value) async {
+    final path = value.trim();
+    if (path.isEmpty) {
+      await preferences.remove('customModuleArchivePath');
+    } else {
+      await preferences.setString('customModuleArchivePath', path);
+    }
+  }
+
   bool get playerWide => preferences.getBool('playerWide') ?? false;
   double get playerVolume => preferences.getDouble('playerVolume') ?? 100;
   ({double left, double top, double extent})? get miniWindow {
