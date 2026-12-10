@@ -1,6 +1,11 @@
 package com.github.catvod.crawler;
 
+import android.app.Activity;
 import android.content.Context;
+
+import com.github.catvod.net.Net;
+
+import okhttp3.Dns;
 
 import java.util.HashMap;
 import java.util.List;
@@ -17,6 +22,26 @@ public class Spider {
 
     /** 站点配置里的 ext 原文（init 时传入）。 */
     protected String extend = "";
+
+    /** 宿主网络句柄（部分 jar 直接读 Spider.net）。 */
+    public Net net = new Net();
+
+    protected SpiderApi api;
+
+    /** 宿主注入 SpiderApi（日志/代理地址/批量请求）。 */
+    public void initApi(SpiderApi api) {
+        this.api = api;
+    }
+
+    /** 当前 Activity；糖果桥只持有 ApplicationContext，返回 null。 */
+    public Activity getActivity() {
+        return null;
+    }
+
+    /** 安全 DNS（部分 jar 静态调用）；糖果用系统 DNS。 */
+    public static Dns safeDns() {
+        return Dns.SYSTEM;
+    }
 
     public void init(Context context, String extend) throws Exception {
         this.extend = extend == null ? "" : extend;

@@ -1,10 +1,14 @@
 package com.guoapp
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.github.catvod.crawler.SpiderApi
 import com.github.catvod.utils.Path
 import com.github.catvod.utils.Prefers
 import com.google.gson.Gson
@@ -43,6 +47,15 @@ import java.util.concurrent.atomic.AtomicInteger
 class SpiderBridge(context: Context, messenger: BinaryMessenger) {
 
     private val appContext: Context = context.applicationContext
+
+    /**
+     * 传给 jar 爬虫 init 的兼容 Context：不少 csp jar 在 Init 里校验宿主
+     * 包名/App 名称白名单（只认 FongMi/TVBox 等影视仓包名与「影视」等
+     * App 名，糖果包名不在表内会被判「包名不匹配」直接 return false）。
+     * 这里只覆写 getPackageName 与 ApplicationInfo 标签做兼容呈现，
+     * 文件/偏好/系统服务仍走真实 appContext，不改 App 本身身份。
+     */
+    private val spiderContext: Context by lazy { SpiderCompatContext(appContext) }
     private val channel = MethodChannel(messenger, CHANNEL_NAME)
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gson = Gson()
@@ -259,11 +272,15 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
 
     private fun initJava(instance: Any, ext: String) {
         val clazz = instance.javaClass
+        // 先注入 SpiderApi：部分 jar 的 init/homeContent 会直接用 api.log 等，
+        // 宿主没给会 NPE 或 NoClassDefFoundError。
+        findMethod(clazz, "initApi", arrayOf(SpiderApi::class.java))
+            ?.let { runCatching { invoke(instance, it, arrayOf<Any?>(SpiderApi())) } }
         val attempts: List<Pair<Array<Class<*>>, Array<Any?>>> = listOf(
             arrayOf<Class<*>>(Context::class.java, String::class.java) to
-                arrayOf<Any?>(appContext, ext),
+                arrayOf<Any?>(spiderContext, ext),
             arrayOf<Class<*>>(String::class.java) to arrayOf<Any?>(ext),
-            arrayOf<Class<*>>(Context::class.java) to arrayOf<Any?>(appContext),
+            arrayOf<Class<*>>(Context::class.java) to arrayOf<Any?>(spiderContext),
             emptyArray<Class<*>>() to emptyArray<Any?>(),
         )
         for ((types, values) in attempts) {
@@ -497,5 +514,26 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
             "homeContent", "homeVideoContent", "categoryContent",
             "detailContent", "searchContent", "playerContent",
         )
+    }
+}
+
+/** 见 SpiderBridge.spiderContext 说明：仅兼容呈现包名与 App 标签。 */
+private class SpiderCompatContext(base: Context) : ContextWrapper(base) {
+    override fun getPackageName(): String = COMPAT_PACKAGE
+
+    override fun getPackageManager(): PackageManager =
+        SpiderCompatPackageManager(super.getPackageManager(), super.getPackageName())
+
+    override fun getApplicationInfo(): ApplicationInfo {
+        val info = ApplicationInfo(super.getApplicationInfo())
+        info.packageName = COMPAT_PACKAGE
+        info.nonLocalizedLabel = COMPAT_LABEL
+        info.labelRes = 0
+        return info
+    }
+
+    private companion object {
+        const val COMPAT_PACKAGE = "com.fongmi.android.tv"
+        const val COMPAT_LABEL = "影视"
     }
 }
