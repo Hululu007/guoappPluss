@@ -14,6 +14,12 @@
 	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>全端同步需要在同一 Wi-Fi 下找到你的电视和手机，同步观看记录。</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>小智语音输入需要用麦克风把你说的话转成文字找剧，不录音保存。</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>小智语音输入需要把你说的话识别成文字找剧。</string>
 	<key>CFBundleName</key>
 	<string>duanju_app</string>
 	<key>CFBundlePackageType</key>

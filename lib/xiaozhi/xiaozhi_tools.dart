@@ -6,6 +6,7 @@ import '../local_store.dart';
 import '../models.dart';
 import 'xiaozhi_memory.dart';
 import 'xiaozhi_search.dart';
+import 'xiaozhi_taste.dart';
 
 /// MCP 工具结果：text 发服务端模型；cards/open/action 是本地副作用。
 class XiaozhiToolResult {
@@ -42,9 +43,29 @@ class XiaozhiTools {
 
   bool get _incognito => store.incognitoBrowse != 'off';
 
+  /// 当前口味画像：收藏+播放（完播/弃剧）+搜索+明确表态+拒绝记录。
+  /// 无痕模式不读任何记录，画像为空、推荐退回热门试探。
+  XiaozhiTasteProfile tasteProfile() {
+    if (_incognito) return XiaozhiTasteProfile.build();
+    final explicit = memory.explicitTaste;
+    return XiaozhiTasteProfile.build(
+      favorites: store.favorites,
+      history: store.history,
+      recentSearches: store.recentSearches,
+      rejected: memory.rejected,
+      explicitLikes: explicit.likes,
+      explicitAvoids: explicit.avoids,
+    );
+  }
+
   Future<XiaozhiToolResult> call(String name, Map<String, dynamic> args) async {
-    // 工具执行前快照记忆，拼进结果文本；无痕不注入。
-    final context = _incognito ? '' : memory.contextLine();
+    // 工具执行前快照记忆+口味依据，拼进结果文本；无痕不注入。
+    final context = _incognito
+        ? ''
+        : [
+            memory.contextLine(),
+            tasteProfile().summaryLine(),
+          ].where((line) => line.isNotEmpty).join('\n');
     final result = switch (name) {
       'self.drama.search' => await _search(args['keyword']?.toString() ?? ''),
       'self.drama.recommend' => await _recommend(),
@@ -104,7 +125,22 @@ class XiaozhiTools {
   }
 
   Future<XiaozhiToolResult> _search(String keyword) async {
-    final rows = await search.search(keyword);
+    var rows = await search.search(keyword);
+    // 搜的是题材（不是剧名）时，同一题材里把更对他口味的排前面；
+    // 明确不喜欢的题材不出现在推荐位，但点名搜剧名不拦。
+    final normalized = XiaozhiSearch.normalizeKeyword(keyword);
+    final profile = tasteProfile();
+    if (profile.hasSignal &&
+        XiaozhiTasteProfile.knownTags.contains(normalized)) {
+      final order = {for (var i = 0; i < rows.length; i++) rows[i].id: i};
+      rows = [...rows]
+        ..sort((a, b) {
+          final byScore = profile.score(b).compareTo(profile.score(a));
+          return byScore != 0
+              ? byScore
+              : (order[a.id] ?? 0).compareTo(order[b.id] ?? 0);
+        });
+    }
     return XiaozhiToolResult(
       _describe(rows, '搜索“$keyword”'),
       cards: rows,
@@ -113,34 +149,42 @@ class XiaozhiTools {
   }
 
   Future<XiaozhiToolResult> _recommend() async {
-    final rows = await recommendRows();
+    final profile = tasteProfile();
+    final rows = await recommendRows(profile: profile);
+    final reasons = [
+      for (final drama in rows.take(2))
+        if (profile.reasonsFor(drama).isNotEmpty)
+          '《${drama.title}》对味的点：${profile.reasonsFor(drama).join('、')}',
+    ];
     return XiaozhiToolResult(
-      _describe(rows, '按你的口味推荐'),
+      [
+        _describe(rows, profile.hasSignal ? '按你的口味推荐' : '热门试探推荐'),
+        if (reasons.isNotEmpty)
+          '${reasons.join('；')}。主推第一部，用朋友调侃的口吻说清为什么对他胃口，'
+              '理由只能用上面这些，不要编剧情/评分，也不要提画像算法。',
+        if (!profile.hasSignal && rows.isNotEmpty)
+          '还不了解他的口味，别装懂：就说先按热门给他试探，顺手问一句爱看什么题材。',
+      ].join('\n'),
       cards: rows,
-      label: '按你的口味推荐',
+      label: profile.hasSignal ? '按你的口味推荐' : '热门推荐',
     );
   }
 
-  /// 口味加权建池：本机收藏/历史标签 + 站源推荐 + 榜单，排除已看。
-  Future<List<Drama>> recommendRows({int limit = 8}) async {
-    final watchedIds = {for (final e in store.history) e.drama.id};
-    final taste = <String, int>{};
-    void weigh(Drama drama, int weight) {
-      for (final tag in [...drama.tags, drama.category]) {
-        if (tag.isNotEmpty) taste[tag] = (taste[tag] ?? 0) + weight;
+  /// 精准推荐：画像定方向，候选池 = 站源推荐 + 他爱看题材的定向搜索
+  /// + 榜单兜底；排序排除已看/被拒/明确不喜欢，刚推过的降权，
+  /// 再做多样性，避免八部一个味。宁可少推，不拿避雷题材凑数。
+  Future<List<Drama>> recommendRows({
+    int limit = 8,
+    XiaozhiTasteProfile? profile,
+  }) async {
+    final taste = profile ?? tasteProfile();
+    final pool = <String, Drama>{};
+    void addAll(Iterable<Drama> rows) {
+      for (final drama in rows) {
+        if (drama.id.isNotEmpty) pool[drama.id] = drama;
       }
     }
 
-    if (!_incognito) {
-      for (final drama in store.favorites) {
-        weigh(drama, 3);
-      }
-      for (final entry in store.history.take(30)) {
-        weigh(entry.drama, 2);
-      }
-    }
-    final pool = <String, Drama>{};
-    // 站源推荐（仅 recommends 源，逐源容错）。
     final recommendSources = store.sources.where((s) => s.recommends).take(4);
     await Future.wait([
       for (final site in recommendSources)
@@ -149,35 +193,39 @@ class XiaozhiTools {
             final page = await repository
                 .recommendations(site.id, 'find_drama')
                 .timeout(const Duration(seconds: 8));
-            for (final drama in page.items) {
-              pool[drama.id] = drama;
-            }
+            addAll(page.items);
+          } catch (_) {}
+        }(),
+      // 按他最爱看的两个题材定向扩池，池子里才有真正对味的候选。
+      for (final tag in taste.topLikes.take(2))
+        () async {
+          try {
+            addAll(await search.search(tag, limit: 8));
           } catch (_) {}
         }(),
     ]);
-    if (pool.length < limit) {
-      for (final drama in await trendingRows(limit: 20)) {
-        pool[drama.id] = drama;
-      }
+    if (pool.length < limit * 2) {
+      addAll(await trendingRows(limit: 20));
     }
-    int score(Drama drama) {
-      var value = 0;
-      for (final tag in [...drama.tags, drama.category]) {
-        value += taste[tag] ?? 0;
-      }
-      return value;
-    }
-
-    // “换一批”不要原样再推同一批：刚推过的排后面，池子不够时才补位。
-    final pushedIds = {for (final d in memory.pushed) d.id};
-    final rows = pool.values.where((d) => !watchedIds.contains(d.id)).toList()
-      ..sort((a, b) {
-        final pushed = (pushedIds.contains(a.id) ? 1 : 0).compareTo(
-          pushedIds.contains(b.id) ? 1 : 0,
-        );
-        return pushed != 0 ? pushed : score(b).compareTo(score(a));
-      });
-    return rows.take(limit).toList();
+    return taste.rank(
+      pool.values.toList(),
+      excludeIds: _incognito
+          ? const {}
+          : {
+              for (final entry in store.history) entry.drama.id,
+              for (final drama in memory.rejected) drama.id,
+            },
+      excludeTitles: _incognito
+          ? const {}
+          : {
+              for (final entry in store.history)
+                XiaozhiTasteProfile.titleKeyOf(entry.drama.title),
+              for (final drama in memory.rejected)
+                XiaozhiTasteProfile.titleKeyOf(drama.title),
+            },
+      pushedIds: {for (final drama in memory.pushed) drama.id},
+      limit: limit,
+    );
   }
 
   Future<List<Drama>> trendingRows({int limit = 8}) async {

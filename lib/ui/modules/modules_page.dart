@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
+import '../../app_permissions.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
@@ -180,6 +181,9 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _grantArchiveAccess() async {
     await openModuleArchiveAccess();
+    // 去系统设置开了全部文件访问，回到软件自动重扫，不用再点一次。
+    await AppPermissions.waitForResume();
+    if (mounted) await _scanArchives();
   }
 
   Future<void> _refresh() async {

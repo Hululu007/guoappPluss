@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_language.dart';
+import '../../app_permissions.dart';
 import '../../current_playback.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -97,6 +98,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
   bool _statusError = false;
   bool _ready = false;
   bool _busy = false;
+  bool _listening = false;
   String _pendingAfterBind = '';
 
   bool get _bound => _device.bound;
@@ -109,6 +111,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
 
   @override
   void dispose() {
+    if (_listening) unawaited(SpeechInput.cancel());
     unawaited(_agent?.close());
     _input.dispose();
     _scroll.dispose();
@@ -312,6 +315,69 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
     }
     // 正在看回写记忆。
     _memory.rememberViewing(session.detail.drama, session.episode.number);
+  }
+
+  /// 语音输入：先确保麦克风权限（没给就申请，被拒引导去设置，
+  /// 授权回来自动继续听），识别出的文字直接当一句话发给小智。
+  Future<void> _toggleVoice() async {
+    if (_listening) {
+      await SpeechInput.stop();
+      return;
+    }
+    final allowed = await AppPermissions.ensure(
+      context,
+      AppPermission.microphone,
+      title: '需要麦克风权限',
+      reason:
+          '小智语音输入要用到麦克风：把你说的话转成文字找剧，不录音保存。'
+          '\n\n点「去开启」跳到系统设置，打开糖果的麦克风权限后返回，这里会自动继续听你说话。',
+    );
+    if (!mounted) return;
+    if (!allowed) {
+      _say(tr('没有麦克风权限就没法语音说话，打字也一样能找剧。'));
+      return;
+    }
+    if (!await SpeechInput.available()) {
+      if (mounted) _say(tr('这台设备没有语音识别服务，打字跟小智聊也行。'));
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _listening = true);
+    _setStatus(tr('正在听，你说…'), _connected, false);
+    try {
+      await SpeechInput.start(_onSpeechEvent);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _listening = false);
+      _say(tr('语音识别没启动起来，先打字也行。'));
+    }
+  }
+
+  void _onSpeechEvent(String type, String text, int code) {
+    if (!mounted) return;
+    switch (type) {
+      case 'partial':
+        if (text.isNotEmpty) {
+          _input.value = TextEditingValue(
+            text: text,
+            selection: TextSelection.collapsed(offset: text.length),
+          );
+        }
+      case 'final':
+        setState(() => _listening = false);
+        if (text.trim().isNotEmpty) {
+          unawaited(_send(text));
+        } else {
+          _say(tr('没听清，再说一遍试试'));
+        }
+      case 'error':
+        setState(() => _listening = false);
+        final message = SpeechInput.errorMessage(code);
+        if (message.isNotEmpty) _say(message);
+      case 'end':
+        // final/error 会紧跟其后，这里只等结果不抢先收尾。
+        break;
+    }
   }
 
   Future<void> _send(String raw) async {
@@ -894,12 +960,31 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
     child: Row(
       children: [
+        if (SpeechInput.supported) ...[
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: _listening
+                  ? const Color(0xFFFF4D4F)
+                  : Colors.white.withValues(alpha: 0.07),
+              shape: BoxShape.circle,
+            ),
+            child: IconButton(
+              tooltip: _listening ? tr('停止听') : tr('语音输入'),
+              icon: Icon(
+                _listening ? Icons.stop_rounded : Icons.mic_rounded,
+                color: Colors.white,
+              ),
+              onPressed: () => unawaited(_toggleVoice()),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
         Expanded(
           child: TextField(
             controller: _input,
             style: const TextStyle(color: V3.textPrimary),
             decoration: InputDecoration(
-              hintText: tr('跟小智说一句，比如：推荐一部玄幻的'),
+              hintText: _listening ? tr('正在听，你说…') : tr('跟小智说一句，比如：推荐一部玄幻的'),
               hintStyle: const TextStyle(color: V3.textTertiary),
               filled: true,
               fillColor: Colors.white.withValues(alpha: 0.07),

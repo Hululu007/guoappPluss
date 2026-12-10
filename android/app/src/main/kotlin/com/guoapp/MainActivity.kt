@@ -84,6 +84,7 @@ class MainActivity : FlutterActivity() {
     private var deviceChannel: MethodChannel? = null
     private var updater: UpdaterBridge? = null
     private var followNotifications: FollowNotificationBridge? = null
+    private var permissions: PermissionBridge? = null
     private var spiderBridge: SpiderBridge? = null
     private var runtimeChannel: RuntimeChannel? = null
     private var televisionMode = false
@@ -389,6 +390,8 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        permissions?.dispose()
+        permissions = null
         exoPlayer?.dispose()
         exoPlayer = null
         pictureInPictureReceiver?.let { unregisterReceiver(it) }
@@ -452,6 +455,11 @@ class MainActivity : FlutterActivity() {
         mediaControls = MediaControls(this, flutterEngine.dartExecutor.binaryMessenger)
         updater = UpdaterBridge(this, flutterEngine.dartExecutor.binaryMessenger)
         followNotifications = FollowNotificationBridge(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
+        permissions?.dispose()
+        permissions = PermissionBridge(
             this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
@@ -753,6 +761,10 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == PermissionBridge.REQUEST) {
+            this.permissions?.onRequestPermissionsResult()
+            return
+        }
         // 媒体/追剧任一入口刚授予通知权限，都重发被系统吞掉的媒体通知。
         if (requestCode == MediaControls.PERMISSION_REQUEST ||
             requestCode == FOLLOW_NOTIFICATION_PERMISSION_REQUEST

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
+import 'app_permissions.dart';
 import 'boss_key.dart';
 import 'crash_reporter.dart';
 import 'core_bridge.dart';
@@ -203,6 +204,12 @@ class _AppBootstrapState extends State<AppBootstrap>
       setState(() {
         store = local;
         repository.access = local;
+      });
+      // 首次启动把麦克风/通知/存储权限一次申请齐；没给的使用时再申请。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(
+          AppPermissions.requestOnStartupOnce(television: device.television),
+        );
       });
     } catch (failure) {
       if (mounted) setState(() => error = failure);

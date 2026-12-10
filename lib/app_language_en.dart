@@ -10,8 +10,7 @@ const englishTexts = <String, String>{
   'Java 爬虫（csp_）已不支持，已跳过该站点':
       'Java (csp_) spiders are no longer supported; site skipped',
   '不是 Python 爬虫站点': 'Not a Python spider site',
-  '该站点播放地址依赖本地代理（已移除），暂不支持':
-      'This site\'s playback URL relies on the removed local proxy and is not supported',
+  '该站点播放地址依赖本地代理（已移除），暂不支持': 'This site\'s playback URL relies on the removed local proxy and is not supported',
   '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。': 'This is a FongMi Python spider (Android only): third-party code with network and file access. Only install trusted sources.',
   '运行配置里的 .py 爬虫，新旧版脚本同一引擎':
       'Runs .py spiders from configs; old and new scripts share one engine',
@@ -35,18 +34,14 @@ const englishTexts = <String, String>{
       'Module install failed; continuing with the built-in engine: {0}',
   '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。': 'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '运行时': 'Runtimes',
-  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。':
-      'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
-  '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
-      'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
+  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。': 'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
+  '还没有已安装的站源模块，去在线仓库、内置或热加载里装。': 'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
   '内置站源': 'Bundled source',
   '当前站源': 'Current source',
   '已禁用': 'Disabled',
   '卸载 {0}？': 'Uninstall {0}?',
-  '卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。':
-      'This source will stop working after uninstalling. Follows, watch history and downloads are kept and reappear after reinstalling.',
-  '这是内置站源，卸载后会恢复随包内置的版本。':
-      'This is a bundled source; uninstalling restores the version shipped with the app.',
+  '卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。': 'This source will stop working after uninstalling. Follows, watch history and downloads are kept and reappear after reinstalling.',
+  '这是内置站源，卸载后会恢复随包内置的版本。': 'This is a bundled source; uninstalling restores the version shipped with the app.',
   '{0} 已卸载': '{0} uninstalled',
   '站点': 'Sites',
   '配置': 'Configs',
@@ -1609,4 +1604,28 @@ const englishTexts = <String, String>{
   '周六': 'Sat',
   '周日': 'Sun',
   '需先打开小窗贴边隐藏': 'Turn on mini-window edge hide first',
+  '需要麦克风权限': 'Microphone permission needed',
+  '小智语音输入要用到麦克风：把你说的话转成文字找剧，不录音保存。\n\n点「去开启」跳到系统设置，打开糖果的麦克风权限后返回，这里会自动继续听你说话。': 'Xiaozhi voice input needs the microphone to turn what you say into text for finding dramas. Nothing is recorded or saved.\n\nTap "Open settings", allow microphone access for Candy, then come back and it will start listening automatically.',
+  '去开启': 'Open settings',
+  '稍后再说': 'Later',
+  '没有麦克风权限就没法语音说话，打字也一样能找剧。': 'Without microphone access you can\'t talk by voice, but typing works just as well.',
+  '这台设备没有语音识别服务，打字跟小智聊也行。': 'This device has no speech recognition service; typing to Xiaozhi works too.',
+  '正在听，你说…': 'Listening, go ahead…',
+  '语音识别没启动起来，先打字也行。': 'Voice recognition didn\'t start; typing works too.',
+  '没听清，再说一遍试试': 'Didn\'t catch that, try saying it again',
+  '还没有麦克风权限，点麦克风按钮授权后就能说话': 'Microphone access is not granted yet; tap the mic button to allow it and talk',
+  '语音识别正忙，稍等一下再试': 'Speech recognition is busy, try again in a moment',
+  '语音识别服务连不上，检查网络或先打字':
+      'Can\'t reach the speech service; check your network or type instead',
+  '麦克风没声音，检查一下是不是被别的软件占着':
+      'No sound from the microphone; check whether another app is using it',
+  '语音识别没成功，先打字也行': 'Voice recognition didn\'t work; typing works too',
+  '语音输入': 'Voice input',
+  '停止听': 'Stop listening',
+  '无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。同 Wi-Fi 走局域网直连，不在同一网络走中继。': 'No sign-up: enter the same sync code on each device to sync history, follows and favorites both ways, including deletions. Same Wi-Fi syncs directly; otherwise it uses the relay.',
+  '手机扫码或在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。': 'Scan with your phone, or enter this code under Settings → Backup → Sync code on the other device. The code is a key; do not share it.',
+  '启动、回前台、记录变更和定时自动同步，电视无需手动操作':
+      'Syncs on launch, resume, changes and on a timer; no manual steps on TV',
+  '自动同步已开启': 'Auto sync on',
+  '自动同步已关闭': 'Auto sync off',
 };

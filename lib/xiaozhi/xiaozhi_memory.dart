@@ -72,6 +72,62 @@ class XiaozhiMemory {
     );
   }
 
+  /// 推了被拒的剧（新到旧）：推荐时排除本体、题材降权，越拒越懂他。
+  List<Drama> get rejected {
+    final raw = store.get('rejected');
+    if (raw is! List) return const [];
+    return [
+      for (final row in raw)
+        if (row is Map) Drama.fromJson(Map<String, dynamic>.from(row)),
+    ];
+  }
+
+  void rememberRejected(Drama drama) {
+    if (drama.id.isEmpty) return;
+    final kept = [
+      drama,
+      for (final row in rejected)
+        if (row.id != drama.id) row,
+    ].take(24).toList();
+    unawaited(
+      store.update({
+        'rejected': [for (final row in kept) row.toJson()],
+      }),
+    );
+  }
+
+  /// 明确表态过的题材喜好（“我爱看穿越”“讨厌虐的”），长期保留。
+  ({Map<String, double> likes, Map<String, double> avoids})
+  get explicitTaste {
+    Map<String, double> read(String key) {
+      final raw = store.get(key);
+      if (raw is! Map) return const {};
+      return {
+        for (final entry in raw.entries)
+          if (entry.value is num)
+            entry.key.toString(): (entry.value as num).toDouble(),
+      };
+    }
+
+    return (likes: read('tasteLikes'), avoids: read('tasteAvoids'));
+  }
+
+  void rememberExplicitTaste(String tag, {required bool like}) {
+    final clean = tag.trim();
+    if (clean.isEmpty) return;
+    final taste = explicitTaste;
+    final likes = Map<String, double>.of(taste.likes);
+    final avoids = Map<String, double>.of(taste.avoids);
+    if (like) {
+      likes[clean] = ((likes[clean] ?? 0) + 1).clamp(0, 3).toDouble();
+      avoids.remove(clean);
+    } else {
+      avoids[clean] = ((avoids[clean] ?? 0) + 1).clamp(0, 3).toDouble();
+      likes.remove(clean);
+    }
+    unawaited(store.update({'tasteLikes': likes, 'tasteAvoids': avoids}));
+  }
+
   void rememberQuery(String keyword) {
     final clean = keyword.trim();
     if (clean.isEmpty) return;
@@ -141,7 +197,7 @@ class XiaozhiMemory {
     return current?.drama ?? list.firstOrNull;
   }
 
-  /// 清空聊天上下文；绑定与正在看保留。
+  /// 清空聊天上下文；绑定、正在看、口味与拒绝记录保留（越用越懂他）。
   Future<void> clearChat() =>
       store.remove(['turns', 'pushed', 'query', 'anchor', 'chat']);
 

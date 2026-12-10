@@ -1,0 +1,104 @@
+name: Rerun on runner starvation
+
+# Build app packages 的 macOS job（ios/macos）偶尔 15 分钟抢不到
+# GitHub-hosted runner 被系统取消（零步骤、annotation 为
+# "The job was not acquired by Runner of type hosted..."），
+# 连带 release 被跳过，整版发不出去。这不是代码失败，
+# 重跑失败 job 即可恢复。这里自动重跑，最多 3 次；
+# 只要有 job 是真失败（跑了步骤且 conclusion=failure）就不重跑，
+# 避免把真问题反复重试掩盖掉。
+
+on:
+  workflow_run:
+    workflows: ['Build app packages']
+    types: [completed]
+
+permissions:
+  actions: write
+
+concurrency:
+  group: rerun-runner-cancel-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.run_attempt < 4
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: 判定是否为 runner 抢不到并重跑
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys, time
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          run_id = os.environ["RUN_ID"]
+
+          def gh_api(path, method="GET"):
+              cmd = ["gh", "api", path]
+              if method != "GET":
+                  cmd += ["-X", method]
+              out = subprocess.run(cmd, capture_output=True, text=True)
+              return out.returncode, out.stdout, out.stderr
+
+          rc, out, err = gh_api(
+              f"repos/{repo}/actions/runs/{run_id}/jobs?per_page=100")
+          if rc != 0:
+              print(f"拉取 jobs 失败: {err}")
+              sys.exit(1)
+          jobs = json.loads(out)["jobs"]
+          for j in jobs:
+              print(j["name"], j.get("conclusion"),
+                    "steps=", len(j.get("steps") or []))
+
+          real_failures = [j for j in jobs if j.get("conclusion") == "failure"]
+          starved = [j for j in jobs
+                     if j.get("conclusion") == "cancelled"
+                     and not (j.get("steps") or [])]
+          if real_failures:
+              print("有真失败 job，不自动重跑:",
+                    [j["name"] for j in real_failures])
+              sys.exit(0)
+          if not starved:
+              print("没有零步骤被取消的 job，不自动重跑")
+              sys.exit(0)
+
+          # 再核对 annotation，确认是抢不到 runner 而非其他取消原因；
+          # annotation 拉不到时以零步骤取消为准，不阻塞恢复。
+          confirmed = False
+          for j in starved:
+              rc, out, _ = gh_api(
+                  f"repos/{repo}/check-runs/{j['id']}/annotations")
+              if rc != 0:
+                  confirmed = True
+                  continue
+              for a in json.loads(out):
+                  if "not acquired by Runner" in (a.get("message") or ""):
+                      confirmed = True
+          if not confirmed:
+              print("annotation 未确认 runner 抢不到，不自动重跑")
+              sys.exit(0)
+
+          print("确认 runner 抢不到:",
+                [j["name"] for j in starved],
+                f"第 {os.environ['ATTEMPT']} 次尝试，等 3 分钟后重跑失败 job")
+          time.sleep(180)
+          rc, out, err = gh_api(
+              f"repos/{repo}/actions/runs/{run_id}/rerun-failed-jobs",
+              method="POST")
+          if rc != 0:
+              print(f"rerun-failed-jobs 失败({err.strip()})，退回整轮重跑")
+              rc, out, err = gh_api(
+                  f"repos/{repo}/actions/runs/{run_id}/rerun",
+                  method="POST")
+              if rc != 0:
+                  print(f"整轮重跑也失败: {err}")
+                  sys.exit(1)
+          print("已触发重跑")
+          PY

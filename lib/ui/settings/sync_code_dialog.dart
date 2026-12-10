@@ -8,7 +8,9 @@ import '../../local_store.dart';
 import '../../sync_code.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/focus_ring.dart';
+import '../app_scope.dart';
 import '../widgets/group_card.dart';
+import '../widgets/qr_code_view.dart';
 
 /// 全端免注册同步码：生成码/输入码配对，历史/追剧/收藏双向同步。
 Future<void> showSyncCodeDialog(
@@ -28,7 +30,7 @@ class _SyncCodeDialog extends StatefulWidget {
 }
 
 class _SyncCodeDialogState extends State<_SyncCodeDialog> {
-  late final _service = SyncCodeService(widget.store);
+  late final _service = SyncCodeService.shared(widget.store);
   final _input = TextEditingController();
   final _relay = TextEditingController();
   var _busy = false;
@@ -45,7 +47,7 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
   void dispose() {
     _input.dispose();
     _relay.dispose();
-    unawaited(_service.stopListening());
+    // 监听由自动同步控制器常驻持有，关页面不停——电视零操作靠它。
     super.dispose();
   }
 
@@ -71,7 +73,6 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
         relayUrl: _relay.text.trim(),
       ),
     );
-    await _service.stopListening();
     await _service.startListening();
     if (mounted) setState(() {});
   }
@@ -80,16 +81,21 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final config = widget.store.syncCodeConfig;
+    final television = AppScope.of(context).television;
     return AlertDialog(
       title: Text(tr('全端同步码')),
       content: SizedBox(
-        width: 420,
+        width: television ? 640 : 420,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(tr('无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。')),
+              Text(
+                tr(
+                  '无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。同 Wi-Fi 走局域网直连，不在同一网络走中继。',
+                ),
+              ),
               const SizedBox(height: 16),
               if (config.paired) ...[
                 Text(tr('本机同步码'), style: theme.textTheme.labelLarge),
@@ -119,11 +125,38 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                     ),
                   ),
                 ),
+                const SizedBox(height: 12),
+                Center(
+                  child: QrCodeView(
+                    data: syncPairingPayload(
+                      code: config.code,
+                      relayUrl: config.relayUrl,
+                    ),
+                    size: television ? 240 : 168,
+                  ),
+                ),
                 const SizedBox(height: 8),
                 Text(
-                  tr('在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。'),
+                  tr('手机扫码或在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。'),
                   style: theme.textTheme.bodySmall,
                   textAlign: TextAlign.center,
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(tr('自动同步')),
+                  subtitle: Text(tr('启动、回前台、记录变更和定时自动同步，电视无需手动操作')),
+                  value: config.autoSync,
+                  onChanged: _busy
+                      ? null
+                      : (value) => _run(() async {
+                          await widget.store.setSyncCodeConfig(
+                            widget.store.syncCodeConfig.copyWith(
+                              autoSync: value,
+                            ),
+                          );
+                          if (mounted) setState(() {});
+                          return value ? tr('自动同步已开启') : tr('自动同步已关闭');
+                        }),
                 ),
                 if (config.lastSyncAt > 0) ...[
                   const SizedBox(height: 4),
@@ -149,7 +182,7 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                 autofocus: !config.paired,
                 textCapitalization: TextCapitalization.characters,
                 textInputAction: TextInputAction.done,
-                inputFormatters: [LengthLimitingTextInputFormatter(12)],
+                inputFormatters: [LengthLimitingTextInputFormatter(512)],
                 decoration: InputDecoration(
                   labelText: tr('输入同步码（如 ABCDE-FGHJK）'),
                 ),
@@ -253,14 +286,15 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
   }
 
   void _join() {
-    final code = normalizeSyncCode(_input.text);
-    if (code == null) {
+    final pairing = parseSyncPairing(_input.text);
+    if (pairing == null) {
       setState(() => _message = tr('同步码格式不对，应为 10 位字母数字'));
       return;
     }
+    if (pairing.relayUrl.isNotEmpty) _relay.text = pairing.relayUrl;
     unawaited(
       _run(() async {
-        await _pair(code);
+        await _pair(pairing.code);
         final result = await _service.syncNow();
         return tr('配对并同步完成：局域网 {0} 台{1}。', [
           result.peers,

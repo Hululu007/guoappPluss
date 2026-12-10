@@ -3,6 +3,7 @@ import '../local_store.dart';
 import '../models.dart';
 import 'xiaozhi_memory.dart';
 import 'xiaozhi_search.dart';
+import 'xiaozhi_taste.dart';
 import 'xiaozhi_tools.dart';
 
 /// 本地指令层结果：handled=false 表示没接住，整句上云。
@@ -206,6 +207,11 @@ class XiaozhiLocal {
     final text = XiaozhiSearch.fixHomophones(raw.trim());
     if (text.isEmpty) return const XiaozhiLocalResult.pass();
 
+    // 明确表态口味（“讨厌虐的/别推霸总/我爱看穿越”）：先记进画像，
+    // 以后推荐真避开/真对着推；无痕不记。没带题材的“我喜欢你”不接。
+    final explicit = await _explicitTaste(text);
+    if (explicit != null) return explicit;
+
     // 复杂条件长句整句上云，靠记忆回注理解。
     final complex =
         text.length > 12 &&
@@ -348,11 +354,16 @@ class XiaozhiLocal {
       if (CurrentPlayback.session != null) {
         return const XiaozhiLocalResult.handled(say: '好，那就不动它，接着看。');
       }
+      // 被拒的这部记下来：本体不再推，同题材降权，越换越准。
+      final refused = memory.lastDiscussed();
+      if (refused != null && store.incognitoBrowse == 'off') {
+        memory.rememberRejected(refused);
+      }
       final rows = await tools.recommendRows();
       if (rows.isNotEmpty) {
         memory.rememberPushed(rows);
         return XiaozhiLocalResult.handled(
-          say: '好，换几部新的，看看合不合口味。',
+          say: '行，这批算我看走眼，换几部不一样的，这次对着你口味挑的。',
           cards: rows,
           label: '换一批',
         );
@@ -422,13 +433,18 @@ class XiaozhiLocal {
       }
     }
     if (RegExp(r'(猜我喜欢|按我口味|按我的口味|随便来点|随便推荐)').hasMatch(text)) {
-      final rows = await tools.recommendRows();
+      final profile = tools.tasteProfile();
+      final rows = await tools.recommendRows(profile: profile);
       if (rows.isNotEmpty) {
         memory.rememberPushed(rows);
         return XiaozhiLocalResult.handled(
-          say: '按你平时的口味挑了几部，看看第一部。',
+          say: profile.hasSignal
+              ? '这题我会，你平时就吃${profile.topLikes.take(2).join('、')}这套，'
+                    '对着挑了几部，第一部我最看好。'
+              : '说实话我还不咋了解你口味，先按热门给你试探几部，'
+                    '你告诉我爱看啥，下次保证对味。',
           cards: rows,
-          label: '按你的口味推荐',
+          label: profile.hasSignal ? '按你的口味推荐' : '热门推荐',
         );
       }
     }
@@ -448,6 +464,69 @@ class XiaozhiLocal {
     }
 
     return const XiaozhiLocalResult.pass();
+  }
+
+  /// 句子里提到的题材标签（长词优先，口语词转标签）。
+  static String? _tasteTagOf(String text) {
+    const spoken = {
+      '霸总': '总裁',
+      '虐': '虐恋',
+      '甜': '甜宠',
+      '爽': '爽剧',
+      '磕糖': '甜宠',
+      '嗑糖': '甜宠',
+      '发刀': '虐恋',
+      '火葬场': '追妻',
+      '仙侠': '修仙',
+      '宫廷': '宫斗',
+    };
+    final tags = [...XiaozhiTasteProfile.knownTags]
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final tag in tags) {
+      if (text.contains(tag)) return tag;
+    }
+    for (final entry in spoken.entries) {
+      if (text.contains(entry.key)) return entry.value;
+    }
+    return null;
+  }
+
+  Future<XiaozhiLocalResult?> _explicitTaste(String text) async {
+    final dislike = RegExp(
+      r'(不喜欢|不爱看|讨厌|别推|不要推|不要看|不想看|不看|拒绝|受不了|看不下去)',
+    ).hasMatch(text);
+    final like =
+        !dislike &&
+        RegExp(r'(我喜欢|就喜欢|我爱看|爱看|就爱|喜欢看|好这口|就好这口)').hasMatch(text);
+    if (!dislike && !like) return null;
+    final tag = _tasteTagOf(text);
+    if (tag == null) return null;
+    if (store.incognitoBrowse == 'off') {
+      memory.rememberExplicitTaste(tag, like: like);
+    }
+    if (dislike) {
+      final rows = await tools.recommendRows();
+      if (rows.isNotEmpty) memory.rememberPushed(rows);
+      return XiaozhiLocalResult.handled(
+        say: rows.isEmpty
+            ? '记下了，$tag以后不推了，我这人记性好得很。'
+            : '记下了，$tag以后不推了。给你换了几部对味的，瞅瞅。',
+        cards: rows,
+        label: '避开$tag',
+      );
+    }
+    final rows = await tools.search.search(tag);
+    if (rows.isNotEmpty) {
+      memory.rememberQuery(tag);
+      memory.rememberPushed(rows);
+    }
+    return XiaozhiLocalResult.handled(
+      say: rows.isEmpty
+          ? '记下了，你就吃$tag这套，下次给你对着推。'
+          : '就知道你吃$tag这套，给你整了几部，第一个我先替你看好。',
+      cards: rows,
+      label: '$tag推荐',
+    );
   }
 
   int? _pickIndex(String text) {

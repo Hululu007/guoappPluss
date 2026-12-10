@@ -139,6 +139,102 @@ void main() {
     expect(fetched?.history.single.drama.id, 'hongguo:1');
     expect(fetched?.favorites.single.id, 'hongguo:2');
     expect(seenAuth, 'Bearer ${syncAuthToken(code)}');
+    // 上传的是密文信封，中继看不到剧名。
+    expect(stored, isNot(contains('剧1')));
+    expect(stored, contains('"v":2'));
+  });
+
+  test('配对载荷：电视二维码带齐同步码与中继，裸码也能解析', () {
+    final payload = syncPairingPayload(
+      code: 'ABCDEFGHJK',
+      relayUrl: 'https://relay.example.com',
+    );
+    final parsed = parseSyncPairing(payload);
+    expect(parsed?.code, 'ABCDEFGHJK');
+    expect(parsed?.relayUrl, 'https://relay.example.com');
+    expect(parseSyncPairing('abcde-fghjk')?.code, 'ABCDEFGHJK');
+    expect(parseSyncPairing('https://example.com'), isNull);
+  });
+
+  test('中继密文信封：往返一致、篡改被拦、旧明文可读', () {
+    final code = generateSyncCode();
+    final snapshot = SyncSnapshot(
+      history: [watch('1', now)],
+      favorites: const [],
+      followStates: const {},
+      meta: const SyncMeta(),
+    );
+    final sealed = encryptRelaySnapshot(code, snapshot);
+    expect(sealed, isNot(contains('剧1')));
+    expect(
+      decryptRelaySnapshot(code, sealed).history.single.drama.id,
+      'hongguo:1',
+    );
+    final tampered = sealed.replaceFirst(
+      RegExp(r'"data":"[A-Za-z0-9+/]'),
+      '"data":"A',
+    );
+    // 首字符恰为 A 时改第二个字符，确保真篡改。
+    final body = tampered == sealed
+        ? sealed.replaceFirst('"mac":"', '"mac":"A')
+        : tampered;
+    expect(() => decryptRelaySnapshot(code, body), throwsStateError);
+    expect(
+      decryptRelaySnapshot(code, snapshot.encode()).history.single.drama.id,
+      'hongguo:1',
+    );
+  });
+
+  test('中继条件写：ETag 对上才写，冲突抛 SyncRelayConflict', () async {
+    final code = generateSyncCode();
+    String? stored;
+    final relay = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => relay.close(force: true));
+    relay.listen((request) async {
+      if (request.method == 'GET') {
+        if (stored == null) {
+          request.response.statusCode = HttpStatus.notFound;
+        } else {
+          request.response.headers.set(HttpHeaders.etagHeader, '"v1"');
+          request.response.write(stored);
+        }
+      } else if (request.method == 'PUT') {
+        final ifMatch = request.headers.value(HttpHeaders.ifMatchHeader);
+        final ifNone = request.headers.value(HttpHeaders.ifNoneMatchHeader);
+        await request.drain<void>();
+        if ((ifNone == '*' && stored != null) ||
+            (ifMatch != null && ifMatch != '"v1"')) {
+          request.response.statusCode = HttpStatus.preconditionFailed;
+        } else {
+          stored = 'x';
+          request.response.headers.set(HttpHeaders.etagHeader, '"v1"');
+        }
+      }
+      await request.response.close();
+    });
+    final relayUrl = 'http://127.0.0.1:${relay.port}';
+    final empty = SyncSnapshot.empty();
+    await pushRelaySnapshot(
+      relayUrl: relayUrl,
+      code: code,
+      snapshot: empty,
+      ifNoneMatch: true,
+    );
+    expect(
+      () => pushRelaySnapshot(
+        relayUrl: relayUrl,
+        code: code,
+        snapshot: empty,
+        ifNoneMatch: true,
+      ),
+      throwsA(isA<SyncRelayConflict>()),
+    );
+    await pushRelaySnapshot(
+      relayUrl: relayUrl,
+      code: code,
+      snapshot: empty,
+      ifMatch: '"v1"',
+    );
   });
 
   test('中继地址校验：公网 http 拒绝', () {
