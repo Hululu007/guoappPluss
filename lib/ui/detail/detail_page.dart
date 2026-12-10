@@ -573,7 +573,9 @@ class _DetailPageState extends State<DetailPage> {
       toolbarHeight: height,
       leading: _v3
           ? Padding(
-              padding: const EdgeInsets.only(left: 12),
+              padding: EdgeInsets.only(
+                left: 12 + MediaQuery.viewPaddingOf(context).left,
+              ),
               child: IconButton(
                 tooltip: tr('返回'),
                 onPressed: () => Navigator.maybePop(context),
@@ -593,7 +595,7 @@ class _DetailPageState extends State<DetailPage> {
               ),
             )
           : null,
-      leadingWidth: _v3 ? 64 : null,
+      leadingWidth: _v3 ? 64 + MediaQuery.viewPaddingOf(context).left : null,
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       elevation: 0,
@@ -689,7 +691,9 @@ class _DetailPageState extends State<DetailPage> {
             onPressed: details.loading ? null : _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
-        SizedBox(width: _v3 ? 12 : 4),
+        SizedBox(
+          width: (_v3 ? 12 : 4) + MediaQuery.viewPaddingOf(context).right,
+        ),
       ],
     );
   }
@@ -719,11 +723,12 @@ class _DetailPageState extends State<DetailPage> {
             overlay: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              stops: _v3 ? const [0, 0.45, 1] : const [0, 0.92],
+              stops: _v3 ? const [0, 0.38, 0.72, 1] : const [0, 0.92],
               colors: _v3
                   ? [
-                      Colors.black.withValues(alpha: 0.25),
-                      Colors.black.withValues(alpha: 0.35),
+                      Colors.black.withValues(alpha: 0.3),
+                      Colors.black.withValues(alpha: 0.3),
+                      Colors.black.withValues(alpha: 0.72),
                       surface,
                     ]
                   : [surface.withValues(alpha: 0), surface],
@@ -781,7 +786,10 @@ class _DetailPageState extends State<DetailPage> {
                         if (_v3) ...[
                           // 全幅封面压标题：留出剧照展示区，标题/元信息压在
                           // 底部渐变上（短剧之家详情页版式）。
-                          const SizedBox(height: 196),
+                          SizedBox(
+                            height: (MediaQuery.sizeOf(context).height * 0.16)
+                                .clamp(72.0, 150.0),
+                          ),
                           _enter(
                             0,
                             _headline(details, m, spacing: 7, titleSize: 29),
@@ -832,11 +840,11 @@ class _DetailPageState extends State<DetailPage> {
                           ),
                         if (_v3) ...[
                           Padding(
-                            padding: const EdgeInsets.only(top: 20),
+                            padding: const EdgeInsets.only(top: 14),
                             child: _playRow(details, m),
                           ),
                           Padding(
-                            padding: const EdgeInsets.only(top: 18),
+                            padding: const EdgeInsets.only(top: 12),
                             child: _circleEntries(details),
                           ),
                           if (_nextSeasonCard(details) case final card?)
@@ -909,7 +917,12 @@ class _DetailPageState extends State<DetailPage> {
                   ),
                 ),
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(left, 10, right, 24),
+                padding: EdgeInsets.fromLTRB(
+                  left,
+                  10,
+                  right,
+                  24 + padding.bottom,
+                ),
                 sliver: SliverToBoxAdapter(
                   child: _swipeGroups(details, m, gutter: _v3 ? 16 : 20),
                 ),
@@ -959,9 +972,23 @@ class _DetailPageState extends State<DetailPage> {
     final left = padding.left;
     final right = padding.right;
     final bottom = padding.bottom;
-    final inset = desktop ? 32.0 : 24.0;
-    final gap = desktop ? 40.0 : 32.0;
-    final side = desktop ? 420.0 : 380.0;
+    // 横屏矮屏（手机横放/模拟器）左栏收窄，给选集区让宽度。
+    final short = MediaQuery.sizeOf(context).height < 540;
+    final inset = short
+        ? 20.0
+        : desktop
+        ? 32.0
+        : 24.0;
+    final gap = short
+        ? 24.0
+        : desktop
+        ? 40.0
+        : 32.0;
+    final side = short
+        ? 300.0
+        : desktop
+        ? 420.0
+        : 380.0;
     final drama = details.drama;
     final info = _glassWrap(
       Column(
@@ -1375,12 +1402,23 @@ class _DetailPageState extends State<DetailPage> {
           ),
         );
 
+  /// 播放量格式化：12345678 → 1234.6万，1.2亿同理；非数字原样。
+  String _formatViews(String raw) {
+    final value = int.tryParse(raw.replaceAll(',', ''));
+    if (value == null) return raw;
+    String trim(double v) =>
+        v.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '');
+    if (value >= 100000000) return '${trim(value / 100000000)}亿';
+    if (value >= 10000) return '${trim(value / 10000)}万';
+    return '$value';
+  }
+
   Widget? _stats(Drama drama, _Metrics m) {
     if (_v3 && drama.score.isNotEmpty) {
       final rest = [
         if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
         if (drama.views.isNotEmpty && drama.views != '0')
-          tr('播放 {0}', [drama.views]),
+          tr('播放 {0}', [_formatViews(drama.views)]),
       ].join(' · ');
       return Row(
         children: [
@@ -1429,7 +1467,7 @@ class _DetailPageState extends State<DetailPage> {
     final stats = [
       if (drama.onlineDate.isNotEmpty) tr('{0} 上线', [drama.onlineDate]),
       if (drama.views.isNotEmpty && drama.views != '0')
-        tr('播放 {0}', [drama.views]),
+        tr('播放 {0}', [_formatViews(drama.views)]),
     ];
     if (stats.isEmpty) return null;
     return Text(
@@ -1443,12 +1481,16 @@ class _DetailPageState extends State<DetailPage> {
 
   Widget? _tags(Drama drama, _Metrics m) {
     if (drama.tags.isEmpty) return null;
-    return Wrap(
-      spacing: 6,
-      runSpacing: 6,
-      children: [
-        for (final tag in drama.tags.take(12))
-          DecoratedBox(
+    // 标签限一行横滑（最多 8 个），不再多行撑高把四圆入口挤出首屏。
+    return SizedBox(
+      height: 30,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: drama.tags.take(8).length,
+        separatorBuilder: (_, _) => const SizedBox(width: 6),
+        itemBuilder: (context, i) {
+          final tag = drama.tags[i];
+          return DecoratedBox(
             decoration: BoxDecoration(
               color: _v3 ? V3.glassCard : appSkinOf(context).chipFill,
               border: _v3 ? Border.all(color: V3.glassCardBorder) : null,
@@ -1460,13 +1502,21 @@ class _DetailPageState extends State<DetailPage> {
                 tag,
                 builder: (translation) => Text(
                   '$tag · $translation',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: m.tag),
                 ),
-                placeholder: Text(tag, style: TextStyle(fontSize: m.tag)),
+                placeholder: Text(
+                  tag,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: m.tag),
+                ),
               ),
             ),
-          ),
-      ],
+          );
+        },
+      ),
     );
   }
 
@@ -1708,7 +1758,18 @@ class _DetailPageState extends State<DetailPage> {
   Widget _playRow(DramaDetails details, _Metrics m) => Row(
     spacing: 10,
     children: [
-      Expanded(child: _playButton(details, m)),
+      Expanded(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
+            child: SizedBox(
+              width: double.infinity,
+              child: _playButton(details, m),
+            ),
+          ),
+        ),
+      ),
       ListenableBuilder(
         listenable: widget.store,
         builder: (context, _) {
@@ -2195,7 +2256,7 @@ class _DetailPageState extends State<DetailPage> {
                     if (drama.views.isNotEmpty && drama.views != '0')
                       _infoPill(
                         Icons.play_arrow_rounded,
-                        tr('播放 {0}', [drama.views]),
+                        tr('播放 {0}', [_formatViews(drama.views)]),
                       ),
                   ],
                 ),

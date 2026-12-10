@@ -568,6 +568,25 @@ class V3HomeState extends State<V3Home> {
                         ],
                       ),
                     ),
+                    // 分类胶囊紧跟 Hero 首屏可见，不再沉到板块下方。
+                    if (form != FormFactor.television &&
+                        _categoryTabs.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 14, 0, 0),
+                          child: _CategoryRow(
+                            tabs: _categoryTabs,
+                            inset: inset,
+                            onTap: (tab) => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: tab.id,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     if (form == FormFactor.television &&
                         _categoryTabs.isNotEmpty)
                       SliverToBoxAdapter(
@@ -640,24 +659,6 @@ class V3HomeState extends State<V3Home> {
                             ),
                           ),
                         ),
-                    if (form != FormFactor.television &&
-                        _categoryTabs.isNotEmpty)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 22, 0, 0),
-                          child: _CategoryRow(
-                            tabs: _categoryTabs,
-                            inset: inset,
-                            onTap: (tab) => openPage(
-                              context,
-                              (_) => ExplorePage(
-                                store: widget.store,
-                                initialTabId: tab.id,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
                     if (recommend.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -759,7 +760,10 @@ class V3HomeState extends State<V3Home> {
                         // 悬浮底栏高 64 + 上下 padding 20，再加安全区与间距，
                         // 最后一排卡片副标题不被底栏遮住。
                         height: form == FormFactor.phone
-                            ? 88 + 16 + MediaQuery.viewPaddingOf(context).bottom
+                            ? 64 +
+                                  10 +
+                                  MediaQuery.viewPaddingOf(context).bottom +
+                                  36
                             : form == FormFactor.television
                             ? 48
                             : 40,
@@ -1109,8 +1113,13 @@ class _HeroPage extends StatelessWidget {
             gradient: LinearGradient(
               begin: Alignment.topCenter,
               end: Alignment.bottomCenter,
-              colors: [Color(0x3317120F), Color(0x0017120F), V3.bgPrimary],
-              stops: [0, 0.4, 1],
+              colors: [
+                Color(0x4017120F),
+                Color(0x0017120F),
+                Color(0x9917120F),
+                V3.bgPrimary,
+              ],
+              stops: [0, 0.35, 0.72, 1],
             ),
           ),
         ),
@@ -1263,8 +1272,13 @@ class _HeroPage extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [Color(0x4D17120F), Color(0x0017120F), V3.bgPrimary],
-            stops: [0, 0.42, 1],
+            colors: [
+              Color(0x5917120F),
+              Color(0x0017120F),
+              Color(0xA617120F),
+              V3.bgPrimary,
+            ],
+            stops: [0, 0.34, 0.7, 1],
           ),
         ),
       ),
@@ -1279,9 +1293,9 @@ class _HeroPage extends StatelessWidget {
         ),
       ),
       Positioned(
-        left: 16,
-        right: 16,
-        bottom: 38,
+        left: 28,
+        right: 28,
+        bottom: 42,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -1290,13 +1304,20 @@ class _HeroPage extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 29,
+              style: TextStyle(
+                // 长标题降字号，避免末行只剩一个孤字。
+                fontSize: drama.title.length > 16
+                    ? 23
+                    : drama.title.length > 11
+                    ? 26
+                    : 29,
                 height: 1.18,
                 fontWeight: FontWeight.w800,
                 letterSpacing: -0.3,
                 color: Colors.white,
-                shadows: [Shadow(color: Color(0x99000000), blurRadius: 18)],
+                shadows: const [
+                  Shadow(color: Color(0x99000000), blurRadius: 18),
+                ],
               ),
             ),
             if (_meta.isNotEmpty) ...[

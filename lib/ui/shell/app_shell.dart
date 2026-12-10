@@ -648,7 +648,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: SafeArea(
         right: false,
         child: SizedBox(
-          width: _v3Ui ? 104 : 188,
+          width: _v3Ui ? 88 : 188,
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               _v3Ui ? 10 : 16,
@@ -670,7 +670,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         tr('糖果TV'),
                         maxLines: 1,
                         style: TextStyle(
-                          fontSize: _v3Ui ? 19 : 26,
+                          fontSize: _v3Ui ? 17 : 26,
                           fontWeight: FontWeight.w800,
                           letterSpacing: 0.5,
                           color: _v3Ui ? Colors.white : null,
@@ -728,7 +728,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _wide(Widget pages) {
-    final roomy = MediaQuery.sizeOf(context).width >= 840;
+    final size = MediaQuery.sizeOf(context);
+    // 横屏矮屏强制收窄左栏，不占内容宽度。
+    final roomy = size.width >= 840 && size.height >= 540;
     final expanded = roomy && widget.store.sideBarExpanded;
     return Scaffold(
       body: Row(
@@ -778,11 +780,18 @@ typedef _SideMetrics = ({
   EdgeInsets labelPadding,
 });
 
-_SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
-    desktop
+_SideMetrics _sideMetrics({
+  required bool desktop,
+  required bool expanded,
+  bool compact = false,
+}) => desktop
     ? (
-        width: expanded ? 240 : 80,
-        inset: 12,
+        width: expanded
+            ? 240
+            : compact
+            ? 64
+            : 80,
+        inset: compact ? 8 : 12,
         top: 12,
         menuGap: 8,
         spacing: 4,
@@ -792,8 +801,12 @@ _SideMetrics _sideMetrics({required bool desktop, required bool expanded}) =>
         labelPadding: const EdgeInsets.fromLTRB(17, 0, 16, 0),
       )
     : (
-        width: expanded ? 232 : 88,
-        inset: 16,
+        width: expanded
+            ? 232
+            : compact
+            ? 64
+            : 88,
+        inset: compact ? 8 : 16,
         top: 8,
         menuGap: 12,
         spacing: 4,
@@ -854,7 +867,11 @@ class _SideBarState extends State<_SideBar> {
     _roomy = roomy;
     final expanded = widget.expanded;
     final onToggle = widget.onToggle;
-    final metrics = _sideMetrics(desktop: desktop, expanded: expanded);
+    final metrics = _sideMetrics(
+      desktop: desktop,
+      expanded: expanded,
+      compact: MediaQuery.sizeOf(context).height < 540,
+    );
     return Material(
       color: widget.v3
           ? V3.bgPrimary
@@ -1293,8 +1310,14 @@ class FloatingTabBar extends StatelessWidget {
   Widget build(BuildContext context) {
     if (v3) return _v3Bar(context);
     final skin = appSkinOf(context);
+    final viewPadding = MediaQuery.viewPaddingOf(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+      padding: EdgeInsets.fromLTRB(
+        16 + viewPadding.left,
+        6,
+        16 + viewPadding.right,
+        12 + viewPadding.bottom,
+      ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: skin.card,
@@ -1358,57 +1381,66 @@ class FloatingTabBar extends StatelessWidget {
     );
   }
 
-  Widget _v3Bar(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
-    child: Row(
-      children: [
-        Expanded(
-          child: V3Glass(
-            radius: 999,
-            color: const Color(0xE61E1713),
-            borderColor: V3.glassCardBorder,
-            child: SizedBox(
-              height: 64,
-              child: Row(
-                children: [
-                  for (var index = 0; index < labels.length; index++)
-                    Expanded(child: _v3Item(index)),
-                ],
-              ),
-            ),
-          ),
-        ),
-        if (onSearch != null) ...[
-          const SizedBox(width: 10),
-          Material(
-            color: const Color(0xE61E1713),
-            shape: const CircleBorder(
-              side: BorderSide(color: V3.glassCardBorder),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: const ValueKey('nav-search'),
-              onTap: onSearch,
-              splashColor: Colors.transparent,
-              highlightColor: Colors.white.withValues(alpha: 0.06),
+  Widget _v3Bar(BuildContext context) {
+    final viewPadding = MediaQuery.viewPaddingOf(context);
+    return Padding(
+      // 虚拟键/挖孔安全区：底栏不压系统手势条，横屏不压刘海侧。
+      padding: EdgeInsets.fromLTRB(
+        14 + viewPadding.left,
+        6,
+        14 + viewPadding.right,
+        10 + viewPadding.bottom,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: V3Glass(
+              radius: 999,
+              color: const Color(0xE61E1713),
+              borderColor: V3.glassCardBorder,
               child: SizedBox(
-                width: 64,
                 height: 64,
-                child: Tooltip(
-                  message: tr('搜索'),
-                  child: const Icon(
-                    Icons.search_rounded,
-                    size: 27,
-                    color: Colors.white,
-                  ),
+                child: Row(
+                  children: [
+                    for (var index = 0; index < labels.length; index++)
+                      Expanded(child: _v3Item(index)),
+                  ],
                 ),
               ),
             ),
           ),
+          if (onSearch != null) ...[
+            const SizedBox(width: 10),
+            Material(
+              color: const Color(0xE61E1713),
+              shape: const CircleBorder(
+                side: BorderSide(color: V3.glassCardBorder),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('nav-search'),
+                onTap: onSearch,
+                splashColor: Colors.transparent,
+                highlightColor: Colors.white.withValues(alpha: 0.06),
+                child: SizedBox(
+                  width: 64,
+                  height: 64,
+                  child: Tooltip(
+                    message: tr('搜索'),
+                    child: const Icon(
+                      Icons.search_rounded,
+                      size: 27,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   Widget _v3Item(int index) {
     final active = index == selected;
