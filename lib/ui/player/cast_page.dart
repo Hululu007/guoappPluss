@@ -513,10 +513,7 @@ class _CastPageState extends State<CastPage> {
                                 ),
                             ],
                           ),
-                        FilledButton.tonal(
-                          onPressed: _leaving ? null : _exit,
-                          child: Text(tr('结束投屏')),
-                        ),
+                        // 结束投屏只走左上返回键，不再重复放按钮。
                         if (!_started && !_busy)
                           FilledButton(
                             onPressed: _leaving

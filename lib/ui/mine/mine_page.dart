@@ -118,7 +118,7 @@ class MinePage extends StatelessWidget {
   Widget _entries(BuildContext context) {
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计/本机用户）→
-    // 播放（播放偏好/手势与操作/弹幕）→ 娱乐 → 设置。模块/预约等糖果
+    // 播放（播放偏好/弹幕）→ 娱乐 → 设置。模块/预约等糖果
     // 独有入口保留在组内（手机预约走星座卡统计条，宽屏保留行入口）。
     final groups = <(String, List<_Entry>)>[
       (
@@ -139,7 +139,8 @@ class MinePage extends StatelessWidget {
             v3: _v3,
             onTap: () => _openStats(context),
           ),
-          if (_v3)
+          // 宽屏顶部已有用户卡（同为打开本机用户），行入口只在手机保留。
+          if (_v3 && phone)
             _Entry(
               icon: Icons.people_outline_rounded,
               title: tr('本机用户'),
@@ -174,13 +175,6 @@ class MinePage extends StatelessWidget {
               icon: Icons.play_circle_outline_rounded,
               title: tr('播放偏好'),
               color: const Color(0xFF34C759),
-              v3: _v3,
-              onTap: () => _openSettings(context, SettingsGroup.playback),
-            ),
-            _Entry(
-              icon: Icons.touch_app_outlined,
-              title: tr('手势与操作'),
-              color: const Color(0xFF38BDF8),
               v3: _v3,
               onTap: () => _openSettings(context, SettingsGroup.playback),
             ),

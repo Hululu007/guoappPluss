@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"net"
 	"net/url"
 	"os"
@@ -988,10 +989,21 @@ func (engine *nativeEngine) catvodSites(ctx context.Context, address, text strin
 	return map[string]any{"sites": config.Sites}, nil
 }
 
+// catvodModuleID 与 Dart androidSpiderSiteId 同规则：纯 ASCII 且不
+// 超长的 key 保持旧 id；归一有损（非 ASCII 中文 key 全变 '-'、超长
+// 截断、归一为空）时追加原 key 的 FNV-1a 哈希后缀，避免摸鱼等配置
+// 里大量中文 key 全部撞成 catvod-site 互相覆盖。
 func catvodModuleID(siteKey string) string {
+	if siteKey == "" {
+		return "catvod-site"
+	}
 	var builder strings.Builder
 	builder.WriteString("catvod-")
+	lossy := false
 	for _, char := range strings.ToLower(siteKey) {
+		if char > 0x7f {
+			lossy = true
+		}
 		if char >= 'a' && char <= 'z' || char >= '0' && char <= '9' ||
 			char == '_' || char == '-' {
 			builder.WriteRune(char)
@@ -1001,12 +1013,21 @@ func catvodModuleID(siteKey string) string {
 	}
 	id := strings.Trim(builder.String(), "-")
 	if len(id) > 32 {
-		id = strings.Trim(id[:32], "-")
+		lossy = true
 	}
-	if id == "catvod" {
-		id = "catvod-site"
+	if !lossy && id != "catvod" {
+		return id
 	}
-	return id
+	hash := fnv.New32a()
+	_, _ = hash.Write([]byte(siteKey))
+	base := id
+	if base == "catvod" {
+		base = "catvod-site"
+	}
+	if len(base) > 23 {
+		base = strings.Trim(base[:23], "-")
+	}
+	return fmt.Sprintf("%s-%08x", base, hash.Sum32())
 }
 
 // prepareCatvodSite 安装单个站点：JS 爬虫下载代码，type4 用内置适配器生成，

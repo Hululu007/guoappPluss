@@ -278,6 +278,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = playerTheme(context);
+    final panel = _roomy && (!_wide || _selecting);
     final surface = Theme(
       data: dark,
       child: ClipRRect(
@@ -296,13 +297,14 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             onWheel: (event) => _inputs.wheel(event, context),
             onPointerDown: (event) => _inputs.pointerDown(event, context),
             onMiniWindow: widget.onMiniWindow,
+            // 常驻选集侧栏可见时工具栏不再放选集键（侧栏含线路切换）。
+            episodesButton: _filled || !panel,
             onSurface: _focus.requestFocus,
             onSay: _say,
           ),
         ),
       ),
     );
-    final panel = _roomy && (!_wide || _selecting);
     return PopScope(
       canPop: !_playback.locked && !_fullscreen && !_selecting && !_wide,
       onPopInvokedWithResult: (didPop, _) {
@@ -429,6 +431,25 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   Widget _episodeList() => EpisodeGrid(
+    header: _playback.detail.playLines.length > 1
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final line in _playback.detail.playLines)
+                  ChoiceChip(
+                    label: Text(line.name),
+                    selected: line.id == _playback.detail.lineId,
+                    showCheckmark: false,
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => _playback.switchLine(line.id),
+                  ),
+              ],
+            ),
+          )
+        : null,
     episodes: _episodes,
     current: _playback.index,
     selecting: _selecting,

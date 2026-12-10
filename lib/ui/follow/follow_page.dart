@@ -395,10 +395,11 @@ class _FollowPageState extends State<FollowPage> {
     );
   }
 
-  List<Widget> _editActions(_View view) => [
+  // 宽屏头部已有 × 退出编辑，不再重复放「完成」；电视无 ×，保留。
+  List<Widget> _editActions(_View view, {bool done = true}) => [
     _selectAll(view),
     _unfollowButton(view),
-    _textButton(tr('完成'), _finishEditing),
+    if (done) _textButton(tr('完成'), _finishEditing),
   ];
 
   Widget _title(String text, double size) => Semantics(
@@ -931,7 +932,7 @@ class _FollowPageState extends State<FollowPage> {
                                 28,
                               ),
                             ),
-                            ..._editActions(view),
+                            ..._editActions(view, done: false),
                           ],
                         ),
                 ),

@@ -7,8 +7,6 @@ import 'follow_state.dart';
 import 'local_store.dart';
 import 'models.dart';
 
-const episodeGroupSize = 30;
-
 class DramaDetails extends ChangeNotifier {
   DramaDetails(this.repository, this.store, Drama drama)
     : _drama = repository.catalogUpdates.current(drama),
@@ -72,11 +70,7 @@ class DramaDetails extends ChangeNotifier {
   List<Episode> episodesIn(int group) =>
       _episodes.skip(group * episodeGroupSize).take(episodeGroupSize).toList();
 
-  String groupLabel(int group) {
-    final start = group * episodeGroupSize;
-    final end = (start + episodeGroupSize).clamp(0, _episodes.length) - 1;
-    return '${_episodes[start].number}-${_episodes[end].number}';
-  }
+  String groupLabel(int group) => episodeGroupLabel(_episodes, group);
 
   void selectGroup(int group) {
     if (group == _group || group < 0 || group >= groupCount) return;

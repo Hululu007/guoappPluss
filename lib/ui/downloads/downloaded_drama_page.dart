@@ -371,9 +371,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.store, widget.downloads, _updater]),
     builder: (context, _) {
-      final item = downloadedDramas(
-        widget.downloads.jobs,
-      ).where((entry) => entry.drama.id == widget.drama.id).firstOrNull;
+      final item = downloadedDramas(widget.downloads.jobs)
+          .where((entry) => entry.drama.id == widget.drama.id)
+          .firstOrNull;
       final selection = item == null
           ? null
           : _selection?.intersection({for (final job in item.episodes) job.id});
@@ -666,10 +666,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                                 if (Platform.isAndroid)
                                   _exportButton(item, selection),
                                 _deleteButton(item, selection),
-                                _textButton(
-                                  tr('完成'),
-                                  () => setState(() => _selection = null),
-                                ),
+                                // 头部 × 已退出编辑，不再重复放「完成」。
                               ],
                             )
                           : Row(

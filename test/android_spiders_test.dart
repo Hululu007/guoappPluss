@@ -85,6 +85,16 @@ void main() {
       expect(androidSpiderSiteId('My Site!'), 'catvod-my-site');
       expect(androidSpiderSiteId(''), 'catvod-site');
       expect(androidSpiderSiteId('a' * 40).length, lessThanOrEqualTo(32));
+      // 中文 key 归一有损，追加 FNV-1a 哈希后缀互不碰撞
+      // （摸鱼配置 21 个中文 key 曾全撞 catvod-site）。
+      expect(androidSpiderSiteId('凝光'), 'catvod-site-4fd5ed2d');
+      expect(androidSpiderSiteId('素笺'), 'catvod-site-5155f289');
+      expect(androidSpiderSiteId('凝光'), isNot(androidSpiderSiteId('素笺')));
+      // 超长 key 同前缀靠哈希后缀区分。
+      expect(
+        androidSpiderSiteId('${'a' * 40}b'),
+        isNot(androidSpiderSiteId('${'a' * 40}c')),
+      );
     });
 
     test('ext 透传形态', () {
@@ -369,7 +379,7 @@ void main() {
 
     test('prepare→install→内容调用→刷新→卸载全链', () async {
       final module = await service.prepare(javaRaw());
-      expect(module.token, 'android-spider:catvod-demo');
+      expect(module.token, startsWith('android-spider:catvod-demo:'));
       expect(module.runtime, androidSpiderJavaRuntime);
       expect(module.description, contains('仅装信任来源'));
       expect(module.installed, isFalse);
@@ -536,6 +546,18 @@ void main() {
       // 再 prepare 一站走已校验缓存，不再下载。
       await batch.prepare(raw(99));
       expect(downloads, 1);
+    });
+
+    test('同一站点并发 prepare 两次 token 不互覆', () async {
+      final modules = await Future.wait([
+        service.prepare(javaRaw()),
+        service.prepare(javaRaw()),
+      ]);
+      expect(modules[0].token, isNot(modules[1].token));
+      // 两次 install 都应成功（同 id 覆盖），不报「安装已过期」。
+      expect(await service.install(modules[0].token), 'catvod-demo');
+      expect(await service.install(modules[1].token), 'catvod-demo');
+      expect(service.installed.length, 1);
     });
 
     test('持久化重载', () async {

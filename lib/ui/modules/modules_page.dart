@@ -1405,11 +1405,7 @@ class _ModulesPageState extends State<ModulesPage>
                   : tr('热加载扫描目录（点按复制完整路径）'),
               // 界面只显示相对提示，复制出去的是完整绝对路径。
               subtitle: moduleArchiveDisplayPath(path),
-              trailing: IconButton(
-                icon: const Icon(Icons.copy_rounded),
-                tooltip: tr('复制路径'),
-                onPressed: () => _copyPath(path),
-              ),
+              // 整行点按即复制，不再另放复制图标按钮。
               onTap: () => _copyPath(path),
             ),
           SettingsTile(
@@ -1432,11 +1428,7 @@ class _ModulesPageState extends State<ModulesPage>
               subtitle: directories.androidSpidersPath.isEmpty
                   ? directories.installedPath
                   : '${directories.installedPath}\n${directories.androidSpidersPath}',
-              trailing: IconButton(
-                icon: const Icon(Icons.copy_rounded),
-                tooltip: tr('复制路径'),
-                onPressed: () => _copyPath(directories.installedPath),
-              ),
+              // 整行点按即复制，不再另放复制图标按钮。
               onTap: () => _copyPath(directories.installedPath),
             ),
         ],
@@ -1844,16 +1836,12 @@ class _ModulesPageState extends State<ModulesPage>
     onPressed: _busy ? null : _compare,
   );
 
+  // 热加载页签内已有「扫描目录」行（同为重新扫描），顶部只给在线仓库刷新。
   Widget? _refreshButton() => switch (_tabs.index) {
     1 => BarButton(
       icon: Icons.refresh_rounded,
       tooltip: tr('刷新'),
       onPressed: _index == null && _indexError == null ? null : _loadIndex,
-    ),
-    _ when _tabs.index == _tabLabels.length - 1 => BarButton(
-      icon: Icons.refresh_rounded,
-      tooltip: tr('刷新'),
-      onPressed: _scanningArchives ? null : _scanArchives,
     ),
     _ => null,
   };

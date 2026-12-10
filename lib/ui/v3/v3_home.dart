@@ -30,7 +30,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
-/// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/换一换/榜单/画质圆形钮
+/// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/换一换/画质圆形钮
 /// 叠在封面上，搜索在底栏独立圆钮，
 /// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
 /// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
@@ -521,7 +521,7 @@ class V3HomeState extends State<V3Home> {
                                       // 顶部圆形图标组逐个接真实功能：
                                       // 设备互联=同步码配对、小智面板、
                                       // 换一换=轮换推荐+Hero 下一页、
-                                      // 榜单=榜单分类（无榜单进发现）、
+                                      // 榜单/分类走 Hero 下分类胶囊与板块标题，不在顶栏重复、
                                       // 画质=播放设置（清晰度/解码）。
                                       actions: [
                                         V3CircleButton(
@@ -548,20 +548,21 @@ class V3HomeState extends State<V3Home> {
                                           onTap: () =>
                                               _shuffleHome(recommendAll.length),
                                         ),
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
-                                          icon: Icons.leaderboard_rounded,
-                                          tooltip: _rankTab != null
-                                              ? tr('榜单')
-                                              : tr('发现'),
-                                          onTap: () => openPage(
-                                            context,
-                                            (_) => ExplorePage(
-                                              store: widget.store,
-                                              initialTabId: _rankTab?.id,
+                                        // 分类胶囊行已有榜单/全部分类入口，顶栏不再
+                                        // 重复放榜单钮；无分类行时保留作发现入口。
+                                        if (_categoryTabs.isEmpty) ...[
+                                          const SizedBox(width: 5),
+                                          V3CircleButton(
+                                            icon: Icons.leaderboard_rounded,
+                                            tooltip: tr('发现'),
+                                            onTap: () => openPage(
+                                              context,
+                                              (_) => ExplorePage(
+                                                store: widget.store,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                        ],
                                         const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.auto_awesome_rounded,
@@ -753,11 +754,8 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('追剧速递'),
+                            // 只保留标题 > 进追剧 tab，右侧不再重复放「全部」。
                             onTitleTap: () =>
-                                AppShellState.of(context)
-                                    ?.selectTab(AppTab.follow),
-                            actionLabel: tr('全部'),
-                            onAction: () =>
                                 AppShellState.of(context)
                                     ?.selectTab(AppTab.follow),
                             items: favorites,

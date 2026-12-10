@@ -61,3 +61,25 @@ List<CatvodConfigGroup> groupCatvodConfigs({
   });
   return groups;
 }
+
+/// 同配置更新的增删同步：已装站点里属于 [configUrl]、但新配置
+/// 站点 id 集合 [currentSiteIds] 里已没有的，就是配置方删掉的旧站，
+/// 应随本次导入/刷新移除（参考 FongMi 换配置即换站点列表）。
+/// 不同配置地址的站点一律保留、并存不误删；粘贴 JSON 导入没有
+/// 地址身份（[configUrl] 为空）不判定，避免误删其他粘贴导入的站；
+/// 新配置站点为空视为配置异常，同样不删，防一次坏配置清空站点。
+/// 是否勾选安装不影响判定：只看新配置里还有没有这个站。
+List<SourceModule> staleCatvodSites({
+  required List<SourceModule> installed,
+  required String configUrl,
+  required Set<String> currentSiteIds,
+}) {
+  if (configUrl.isEmpty || currentSiteIds.isEmpty) return const [];
+  return [
+    for (final module in installed)
+      if (module.isCatvod &&
+          module.configUrl == configUrl &&
+          !currentSiteIds.contains(module.id))
+        module,
+  ];
+}

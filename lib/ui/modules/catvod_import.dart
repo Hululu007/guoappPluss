@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../android_spiders.dart';
 import '../../app_language.dart';
+import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../source_modules.dart';
@@ -52,6 +54,9 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
   var _busy = false;
   var _error = '';
   var _loadedInput = '';
+
+  // 同地址旧配置里、新配置已没有的站点：安装完成后同步移除。
+  var _stale = const <SourceModule>[];
   var _history = const <String>[];
 
   // 批量安装进度：done/total 含成功与失败，current 为正在处理的站名。
@@ -79,6 +84,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
       setState(() {
         _sites = null;
         _selected.clear();
+        _stale = const [];
         _error = '';
       });
     }
@@ -108,8 +114,25 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
         url: isUrl ? input : '',
         text: isUrl ? '' : input,
       );
+      // 同配置增删同步：先算出该地址旧站里新配置已没有的，
+      // 界面先标记提示，安装完成后再移除；不同配置并存不误删。
+      var stale = const <SourceModule>[];
+      if (isUrl) {
+        try {
+          stale = staleCatvodSites(
+            installed: await widget.repository.modules(),
+            configUrl: input,
+            currentSiteIds: {
+              for (final site in sites) androidSpiderSiteId(site.key),
+            },
+          );
+        } catch (_) {
+          stale = const [];
+        }
+      }
       if (!mounted) return;
       setState(() {
+        _stale = stale;
         _loadedInput = input;
         _sites = sites;
         _selected
@@ -203,12 +226,32 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     await Future.wait([
       for (var i = 0; i < 6 && i < sites.length; i++) worker(),
     ]);
+    // 增删同步收尾：取消安装不删旧站；正常装完（含个别失败）
+    // 移除同配置已消失的旧站，不同配置的站点不受影响。
+    var removedStale = 0;
+    final staleFailures = <String>[];
+    if (!_cancelRequested) {
+      for (final stale in _stale) {
+        try {
+          await widget.repository.uninstallModule(stale.id);
+          removedStale++;
+        } catch (failure) {
+          staleFailures.add('${stale.name}：$failure');
+        }
+      }
+    }
     if (!mounted) return;
     final cancelled = _cancelRequested && _installDone < sites.length;
     final shownFailures = failures.take(5).join(tr('；'));
     final message = [
       tr('已安装 {0} 个站源', [_installSucceeded]),
       if (_installSucceeded > 0) tr('回首页点站源名即可切换'),
+      if (removedStale > 0) tr('已移除该配置消失的 {0} 个旧站', [removedStale]),
+      if (staleFailures.isNotEmpty)
+        tr('{0} 个旧站移除失败：{1}', [
+          staleFailures.length,
+          staleFailures.take(3).join(tr('；')),
+        ]),
       if (cancelled) tr('已取消，剩余 {0} 个未安装', [sites.length - _installDone]),
       if (failures.isNotEmpty)
         tr('{0} 个失败：{1}', [
@@ -344,6 +387,14 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
                 ),
               ],
               if (sites != null) ...[
+                if (_stale.isNotEmpty)
+                  Text(
+                    tr('该配置原有 {0} 个站点新配置已没有，安装后将移除：{1}', [
+                      _stale.length,
+                      _stale.take(5).map((site) => site.name).join(tr('、')),
+                    ]),
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
                 Text(
                   tr('共 {0} 个站点，可安装 {1} 个', [
                     sites.length,

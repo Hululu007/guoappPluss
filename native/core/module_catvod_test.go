@@ -198,6 +198,17 @@ func TestCatvodConfigClassify(t *testing.T) {
 	if id := catvodModuleID("My Site!"); id != "catvod-my-site" {
 		t.Fatalf("module id = %s", id)
 	}
+	// 中文 key 归一有损，哈希后缀与 Dart androidSpiderSiteId 对齐，
+	// 不再全部撞成 catvod-site。
+	if id := catvodModuleID("凝光"); id != "catvod-site-4fd5ed2d" {
+		t.Fatalf("chinese module id = %s", id)
+	}
+	if catvodModuleID("凝光") == catvodModuleID("素笺") {
+		t.Fatal("chinese keys collide")
+	}
+	if catvodModuleID("") != "catvod-site" {
+		t.Fatal("empty key id changed")
+	}
 }
 
 func TestResolveCatvodExt(t *testing.T) {

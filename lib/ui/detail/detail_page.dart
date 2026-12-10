@@ -657,7 +657,6 @@ class _DetailPageState extends State<DetailPage> {
             onSelected: (value) {
               if (value == 'refresh') unawaited(_refresh());
               if (value == 'other') _manageOtherFollows(details.drama);
-              if (value == 'download') _download();
               if (value == 'switch') unawaited(_switchSource(details.drama));
             },
             itemBuilder: (_) => [
@@ -682,18 +681,7 @@ class _DetailPageState extends State<DetailPage> {
                   ],
                 ),
               ),
-              if (_canDownload)
-                PopupMenuItem(
-                  value: 'download',
-                  enabled: _ready,
-                  child: Row(
-                    spacing: 10,
-                    children: [
-                      const Icon(Icons.download_rounded, size: 19),
-                      Text(tr('下载选集')),
-                    ],
-                  ),
-                ),
+              // 下载选集只留播放行右侧圆钮，菜单里不再重复。
               if (widget.store.canManageOtherFollows)
                 PopupMenuItem(
                   value: 'other',
@@ -1129,7 +1117,9 @@ class _DetailPageState extends State<DetailPage> {
     final episodes = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (details.seasons.isNotEmpty)
+        // V3 宽屏换季走信息栏「查全季」面板，不再同时摆系列多季条带
+        // （与手机 V3 一致）；经典模式无四圆入口，保留条带。
+        if (!_v3 && details.seasons.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: _seasonRow(details, m),
@@ -1529,16 +1519,21 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   Widget? _tags(Drama drama, _Metrics m) {
-    if (drama.tags.isEmpty) return null;
+    // 题材已在标题元信息里，标签行不再重复同一词。
+    final tags = [
+      for (final tag in drama.tags)
+        if (tag != drama.category) tag,
+    ];
+    if (tags.isEmpty) return null;
     // 标签限一行横滑（最多 8 个），不再多行撑高把四圆入口挤出首屏。
     return SizedBox(
       height: 30,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        itemCount: drama.tags.take(8).length,
+        itemCount: tags.take(8).length,
         separatorBuilder: (_, _) => const SizedBox(width: 6),
         itemBuilder: (context, i) {
-          final tag = drama.tags[i];
+          final tag = tags[i];
           return DecoratedBox(
             decoration: BoxDecoration(
               color: _v3 ? V3.glassCard : appSkinOf(context).chipFill,
@@ -1969,29 +1964,6 @@ class _DetailPageState extends State<DetailPage> {
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: reserved ? V3.onPillWhite : V3.textPrimary,
-                  ),
-                ),
-              ),
-            ),
-          ),
-          Semantics(
-            button: true,
-            label: tr('云预约'),
-            child: Material(
-              color: Colors.transparent,
-              shape: const CircleBorder(
-                side: BorderSide(color: V3.glassCardBorder),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                customBorder: const CircleBorder(),
-                onTap: () => unawaited(_toggleReserve(details.drama)),
-                child: SizedBox.square(
-                  dimension: 42,
-                  child: Icon(
-                    reserved ? Icons.cloud_done_rounded : Icons.cloud_outlined,
-                    size: 20,
-                    color: V3.textSecondary,
                   ),
                 ),
               ),
@@ -2508,7 +2480,7 @@ class _DetailPageState extends State<DetailPage> {
   }
 
   /// 查全季面板：系列头（图标+剧名+全N季）+ 季卡列表（封面/季标/状态/
-  /// 当前勾选）+ 预约/云预约下一季 + 去搜索。
+  /// 当前勾选）+ 预约下一季（只留一个预约钮，不再与云预约重复）+ 去搜索。
   Future<void> _openSeasonsSheet(DramaDetails details) async {
     final seasons = details.seasons.isNotEmpty
         ? details.seasons
@@ -2793,13 +2765,6 @@ class _DetailPageState extends State<DetailPage> {
                     label: reserved
                         ? tr('已预约第 {0} 季', [nextNumber])
                         : tr('预约第 {0} 季', [nextNumber]),
-                  ),
-                  reserveButton(
-                    white: true,
-                    icon: Icons.cloud_outlined,
-                    label: reserved
-                        ? tr('已云预约第 {0} 季', [nextNumber])
-                        : tr('云预约第 {0} 季', [nextNumber]),
                   ),
                 ],
               ),
@@ -3394,7 +3359,7 @@ class _GroupChip extends StatelessWidget {
         ),
       );
     }
-    // 选集分段胶囊（1-30/31-60…）：选中白底黑字，未选玻璃胶囊。
+    // 选集分段胶囊（1-20/21-40…）：选中白底黑字，未选玻璃胶囊。
     return FocusRing(
       radius: V3.radiusChip,
       child: Material(

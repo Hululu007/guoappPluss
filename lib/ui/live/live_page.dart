@@ -160,12 +160,14 @@ class _LivePageState extends State<LivePage> {
                               _toast(tr('订阅已刷新'));
                             },
                     ),
-                    IconButton(
-                      tooltip: tr('订阅管理'),
-                      icon: const Icon(Icons.playlist_add_rounded),
-                      color: V3.textSecondary,
-                      onPressed: _openManage,
-                    ),
+                    // 空状态已有「添加订阅」大按钮（同一入口），顶部不再重复。
+                    if (_live.subscriptions.isNotEmpty)
+                      IconButton(
+                        tooltip: tr('订阅管理'),
+                        icon: const Icon(Icons.playlist_add_rounded),
+                        color: V3.textSecondary,
+                        onPressed: _openManage,
+                      ),
                   ],
                 ),
                 Padding(

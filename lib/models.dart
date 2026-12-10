@@ -370,6 +370,18 @@ class Episode {
   String get label => named ? title.trim() : tr('第 {0} 集', [number]);
 }
 
+/// 选集分组大小：详情/竖屏/横屏/TV 统一 1-20、21-40… 分组切换。
+const episodeGroupSize = 20;
+
+int episodeGroupCount(int count) =>
+    count <= 0 ? 0 : (count + episodeGroupSize - 1) ~/ episodeGroupSize;
+
+String episodeGroupLabel(List<Episode> episodes, int group) {
+  final start = group * episodeGroupSize;
+  final end = (start + episodeGroupSize).clamp(0, episodes.length) - 1;
+  return '${episodes[start].number}-${episodes[end].number}';
+}
+
 final _episodesNamedCache = Expando<bool>();
 
 bool episodesNamed(List<Episode> episodes) {

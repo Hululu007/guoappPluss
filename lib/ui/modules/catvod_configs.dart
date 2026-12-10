@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../android_spiders.dart';
 import '../../app_language.dart';
 import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
@@ -139,12 +140,42 @@ class _CatvodConfigsDialogState extends State<_CatvodConfigsDialog> {
         if (item['updated'] == true) updated++;
         if ('${item['error'] ?? ''}'.isNotEmpty) failed++;
       }
+      // 增删同步：拉一次新配置，新配置已没有的旧站移除；
+      // 配置拉不到/为空不删，防坏配置清空；只动本配置的站。
+      var removedStale = 0;
+      if (group.address.isNotEmpty) {
+        try {
+          final current = await widget.repository.catvodSites(
+            url: group.address,
+          );
+          final stale = staleCatvodSites(
+            installed: group.sites,
+            configUrl: group.address,
+            currentSiteIds: {
+              for (final site in current) androidSpiderSiteId(site.key),
+            },
+          );
+          for (final site in stale) {
+            try {
+              await widget.repository.uninstallModule(site.id);
+              removedStale++;
+            } catch (_) {
+              failed++;
+            }
+          }
+        } catch (_) {
+          // 配置拉取失败保留现有站点，下次刷新再同步。
+        }
+      }
       _show(
-        updated > 0
-            ? tr('已更新 {0} 个爬虫站源', [updated])
-            : failed > 0
-            ? tr('{0} 个爬虫检查失败，保留现有版本', [failed])
-            : tr('爬虫站源已是最新'),
+        [
+          updated > 0
+              ? tr('已更新 {0} 个爬虫站源', [updated])
+              : failed > 0
+              ? tr('{0} 个爬虫检查失败，保留现有版本', [failed])
+              : tr('爬虫站源已是最新'),
+          if (removedStale > 0) tr('已移除该配置消失的 {0} 个旧站', [removedStale]),
+        ].join(tr('，')),
       );
     } catch (failure) {
       _show('$failure');

@@ -106,9 +106,9 @@ class _DownloadsPageState extends State<DownloadsPage>
   }
 
   void _control(DownloadJob job) => _run(
-    () => AppScope.of(
-      context,
-    ).repository.controlDownloads(job.active ? 'pause' : 'resume', id: job.id),
+    () =>
+        AppScope.of(context).repository
+            .controlDownloads(job.active ? 'pause' : 'resume', id: job.id),
   );
 
   void _controlAll(String command, List<DownloadJob> jobs) => _run(() async {
@@ -560,10 +560,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                               children: [
                                 _selectAll(view),
                                 ..._selectionActions(view),
-                                _textButton(
-                                  tr('完成'),
-                                  () => setState(() => _selection = null),
-                                ),
+                                // 头部 × 已退出编辑，不再重复放「完成」。
                               ],
                             )
                           : _pendingTab && view.pending.isNotEmpty

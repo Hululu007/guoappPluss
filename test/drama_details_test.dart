@@ -29,14 +29,15 @@ void main() {
     expect(details.loading, isFalse);
     expect(details.drama.tags, ['甜宠']);
     expect(details.episodes, hasLength(80));
-    expect(details.groupCount, 3);
+    expect(details.groupCount, 4);
     expect(details.group, 1);
-    expect(details.groupLabel(2), '61-80');
-    expect(details.groupEpisodes.first.number, 31);
+    expect(details.groupLabel(1), '21-40');
+    expect(details.groupLabel(3), '61-80');
+    expect(details.groupEpisodes.first.number, 21);
     expect(details.currentIndex, 34);
     expect(details.resumeIndex, 34);
 
-    details.selectGroup(2);
+    details.selectGroup(3);
     expect(details.groupEpisodes.map((episode) => episode.number).last, 80);
   });
 

@@ -741,7 +741,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   tr('小窗'),
                   onMiniWindow,
                 ),
-              _icon(Icons.settings_rounded, tr('播放设置'), _openSettings),
+              // 播放设置只在底部右胶囊，顶栏不重复。
             ],
           ),
         ),
@@ -985,8 +985,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           height: 48,
           child: Builder(
             builder: (context) {
-              // 双玻璃胶囊：左播放控制，右选集/清晰度/倍速/比例/投屏/退出；
-              // 每个按钮都接真实功能（切集、面板、投屏、退出全屏）。
+              // 双玻璃胶囊：左播放控制，右倍速/清晰度/投屏/选集/比例；
+              // 每个按钮都接真实功能（切集、面板、投屏）。
               final leftControls = <Widget>[
                 _playButton(size: 40, iconSize: 28, bare: _v3),
                 _icon(
@@ -1039,15 +1039,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     size: 40,
                     bare: true,
                   ),
-                if (_v3 && session.danmakuSupported)
-                  _danmakuButton(context, bare: true),
-                _icon(
-                  Icons.tune_rounded,
-                  tr('播放设置'),
-                  () => _openPanel(_Panel.settings),
-                  size: 40,
-                  bare: _v3,
-                ),
+                // 弹幕开关/弹幕设置/播放设置只在顶栏，底胶囊不重复。
                 _textButton(
                   tr('选集'),
                   tr('选集'),
@@ -1069,13 +1061,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                     bare: _v3,
                   ),
                 ),
-                _icon(
-                  Icons.fullscreen_exit_rounded,
-                  tr('退出全屏'),
-                  () => _rotate(true),
-                  size: 40,
-                  bare: _v3,
-                ),
+                // 退出全屏只在顶栏返回键，底胶囊不重复。
               ];
               return Row(
                 children: [

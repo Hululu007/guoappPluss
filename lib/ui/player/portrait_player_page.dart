@@ -924,7 +924,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   /// 竖屏底部控制区（参考图）：进度大白圆点+时间、双玻璃胶囊
-  /// （左播放/上集/下集，右小窗/全屏）、选集条、
+  /// （左播放，右小窗/全屏；上/下集只在大按钮，不在胶囊重复）、选集条、
   /// 上一集深色/下一集白色大按钮、四方卡、投屏胶囊。剧名只在顶部栏，
   /// 倍速/清晰度/弹幕/设置只在四方卡，胶囊里不再重复。
   Widget _bottomCard(
@@ -981,26 +981,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       ? () {
                           setState(_wake);
                           session.togglePlayback();
-                        }
-                      : null,
-                ),
-                _capsuleIcon(
-                  Icons.skip_previous_rounded,
-                  tr('上一集'),
-                  session.hasPrevious
-                      ? () {
-                          setState(_wake);
-                          unawaited(session.previous());
-                        }
-                      : null,
-                ),
-                _capsuleIcon(
-                  Icons.skip_next_rounded,
-                  tr('下一集'),
-                  session.hasNext
-                      ? () {
-                          setState(_wake);
-                          unawaited(session.next());
                         }
                       : null,
                 ),
@@ -1084,26 +1064,20 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                   ),
                 )
               else
+                // 无弹幕时第三卡放画面比例：选集已有上方选集条，不重复。
                 _squareCard(
-                  icon: Icons.grid_view_rounded,
-                  label: tr('选集'),
-                  value: tr('当前第 {0} 集', [session.episode.number]),
-                  onTap: _openEpisodes,
-                ),
-              if (!castSupported && widget.onMiniWindow != null)
-                _squareCard(
-                  icon: Icons.headphones_rounded,
-                  label: tr('小窗'),
-                  value: tr('小窗播放'),
-                  onTap: widget.onMiniWindow!,
-                )
-              else
-                _squareCard(
-                  icon: Icons.settings_rounded,
-                  label: tr('设置'),
-                  value: tr('播放设置'),
+                  icon: Icons.aspect_ratio_rounded,
+                  label: tr('画面比例'),
+                  value: session.videoFit.label,
                   onTap: () => unawaited(_openSettings()),
                 ),
+              // 第四卡恒为设置：小窗已在右胶囊（iOS 无投屏时也不重复放小窗卡）。
+              _squareCard(
+                icon: Icons.settings_rounded,
+                label: tr('设置'),
+                value: tr('播放设置'),
+                onTap: () => unawaited(_openSettings()),
+              ),
             ],
           ),
           if (castSupported)

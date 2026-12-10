@@ -29,4 +29,37 @@ void main() {
     expect(groups[1].displayName, 'two.example.com');
     expect(groups.last.address, '');
   });
+
+  test('同配置增删同步：消失的旧站移除，不同配置并存不误删', () {
+    final installed = [
+      site('catvod-keep', 'http://one.example.com/tv'),
+      site('catvod-gone', 'http://one.example.com/tv', runtime: 'catvod-java'),
+      site('catvod-other', 'http://two.example.com/tv'),
+      site('catvod-paste', ''),
+      site('hongguo', 'http://one.example.com/tv', runtime: 'js'),
+    ];
+    final stale = staleCatvodSites(
+      installed: installed,
+      configUrl: 'http://one.example.com/tv',
+      currentSiteIds: {'catvod-keep', 'catvod-new'},
+    );
+    expect(stale.map((m) => m.id), ['catvod-gone']);
+    // 粘贴导入无地址身份、新配置为空（坏配置）都不删。
+    expect(
+      staleCatvodSites(
+        installed: installed,
+        configUrl: '',
+        currentSiteIds: {'catvod-keep'},
+      ),
+      isEmpty,
+    );
+    expect(
+      staleCatvodSites(
+        installed: installed,
+        configUrl: 'http://one.example.com/tv',
+        currentSiteIds: const {},
+      ),
+      isEmpty,
+    );
+  });
 }

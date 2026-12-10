@@ -50,6 +50,7 @@ class PlayerSurface extends StatefulWidget {
     this.onWheel,
     this.onPointerDown,
     this.onMiniWindow,
+    this.episodesButton = true,
     required this.onSurface,
     required this.onSay,
   });
@@ -63,6 +64,9 @@ class PlayerSurface extends StatefulWidget {
   final bool Function(PointerSignalEvent)? onWheel;
   final bool Function(PointerDownEvent)? onPointerDown;
   final VoidCallback? onMiniWindow;
+
+  /// 外层已有常驻选集侧栏时关掉工具栏选集键，避免同屏两个选集入口。
+  final bool episodesButton;
   final VoidCallback onSurface;
   final ValueChanged<String> onSay;
 
@@ -936,7 +940,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       fontFeatures: const [FontFeature.tabularFigures()],
     );
     final speed = '${_session.speed}x';
-    var room = width - _iconSlot * 4 - 8 - _textWidth(clockSample, clockStyle);
+    // 固定占位：上集/播放/下集 +（非全屏时）全屏键；全屏退出在顶栏返回键。
+    var room =
+        width -
+        _iconSlot * (widget.fullscreen ? 3 : 4) -
+        8 -
+        _textWidth(clockSample, clockStyle);
     bool fits(double slot) {
       if (room < slot) {
         room = 0;
@@ -946,7 +955,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       return true;
     }
 
-    final showEpisodes = fits(_iconSlot);
+    final showEpisodes = widget.episodesButton && fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
     final showWide = !widget.touch && !widget.fullscreen && fits(_iconSlot);
@@ -1103,14 +1112,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             widget.onWide,
             color: widget.wide ? colors.primary : null,
           ),
-        _icon(
-          widget.fullscreen
-              ? Icons.fullscreen_exit_rounded
-              : Icons.fullscreen_rounded,
-          widget.fullscreen ? tr('退出全屏') : tr('全屏'),
-          widget.onFullscreen,
-          animated: true,
-        ),
+        if (!widget.fullscreen)
+          _icon(
+            Icons.fullscreen_rounded,
+            tr('全屏'),
+            widget.onFullscreen,
+            animated: true,
+          ),
       ],
     );
   }

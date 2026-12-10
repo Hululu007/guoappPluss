@@ -126,14 +126,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         0,
         _details.playLines.indexWhere((line) => line.id == _details.lineId),
       );
-  bool get _ranged => _episodes.length > 40;
+  bool get _ranged => _episodes.length > episodeGroupSize;
 
-  int get _rangeSize {
-    final count = _episodes.length;
-    if (count <= 40) return math.max(count, 1);
-    if (count <= 200) return 20;
-    return math.max(100, (count / 1000).ceil() * 100);
-  }
+  int get _rangeSize => episodeGroupSize;
 
   int get _rangeCount => (_episodes.length / _rangeSize).ceil();
   int get _start => _range * _rangeSize;
@@ -616,7 +611,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (count > 0) tr('全 {0} 集', [count]),
       if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
         drama.releaseLabel,
-      SourceSite.byId(drama.source).name,
+      // 站源名只在下方「片源」胶囊显示，元信息行不再重复。
     ].join(' · ');
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -683,7 +678,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   style: _text(17, 24, V3.textTertiary),
                 ),
               ],
-              if (drama.tags.isNotEmpty) ...[
+              if (drama.tags.any((tag) => tag != drama.category)) ...[
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 28,
@@ -692,7 +687,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     runSpacing: 8,
                     clipBehavior: Clip.hardEdge,
                     children: [
-                      for (final tag in drama.tags.take(12))
+                      for (final tag
+                          in drama.tags
+                              .where((tag) => tag != drama.category)
+                              .take(12))
                         DecoratedBox(
                           decoration: BoxDecoration(
                             color: V3.glassCard,

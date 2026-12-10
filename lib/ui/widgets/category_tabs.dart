@@ -243,39 +243,45 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       child: Row(
         children: [
           Expanded(
-            child: SingleChildScrollView(
-              controller: _scroll,
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-              child: Row(
-                children: [
-                  for (final option in widget.options)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: KeyedSubtree(
-                        key: _keys.putIfAbsent(option.value, GlobalKey.new),
-                        child: FocusRing(
-                          radius: 999,
-                          child: GlassChip(
-                            label: option.label,
-                            selected: option.value == widget.selected,
-                            onTap: () => widget.onSelected(option.value),
+            child: NotificationListener<ScrollMetricsNotification>(
+              onNotification: _metricsChanged,
+              child: SingleChildScrollView(
+                controller: _scroll,
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                child: Row(
+                  children: [
+                    for (final option in widget.options)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: KeyedSubtree(
+                          key: _keys.putIfAbsent(option.value, GlobalKey.new),
+                          child: FocusRing(
+                            radius: 999,
+                            child: GlassChip(
+                              label: option.label,
+                              selected: option.value == widget.selected,
+                              onTap: () => widget.onSelected(option.value),
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),
-          if (widget.onShowAll case final onShowAll?)
-            Builder(
-              builder: (anchor) => BarButton(
-                icon: Icons.grid_view_rounded,
-                tooltip: tr('全部分类'),
-                onPressed: () => onShowAll(anchor),
+          // 分类行放得下时不放「全部分类」钮，避免与已可见的胶囊重复；
+          // 横滑溢出时才出现（与经典模式一致）。
+          if (_overflows)
+            if (widget.onShowAll case final onShowAll?)
+              Builder(
+                builder: (anchor) => BarButton(
+                  icon: Icons.grid_view_rounded,
+                  tooltip: tr('全部分类'),
+                  onPressed: () => onShowAll(anchor),
+                ),
               ),
-            ),
         ],
       ),
     );

@@ -422,20 +422,37 @@ bool jarContainsClassesDex(List<int> bytes) {
 
 /// 站点 id：与 Go catvodModuleID 同规则（catvod-<key 归一>，≤32），
 /// 保证同一站点 JS/Java 形态切换时 id 不变、记录可延续。
+/// 非 ASCII key（摸鱼等配置大量中文 key）归一后全是 '-'，旧规则
+/// 全部撞成 catvod-site：批量并发 prepare 共用同一 token 互相覆盖，
+/// install 消费后其余报「安装已过期」，且装上的也只剩最后一个。
+/// 故归一有损（非 ASCII / 超长截断 / 归一为空）时追加原 key 的
+/// FNV-1a 哈希后缀区分；纯 ASCII 且不超长的 key 保持旧 id 不变。
 String androidSpiderSiteId(String siteKey) {
+  if (siteKey.isEmpty) return 'catvod-site';
   final buffer = StringBuffer('catvod-');
-  for (final char in siteKey.toLowerCase().split('')) {
-    final code = char.codeUnitAt(0);
+  var lossy = false;
+  for (final rune in siteKey.toLowerCase().runes) {
     final keep =
-        (code >= 0x61 && code <= 0x7a) ||
-        (code >= 0x30 && code <= 0x39) ||
-        char == '_' ||
-        char == '-';
-    buffer.write(keep ? char : '-');
+        (rune >= 0x61 && rune <= 0x7a) ||
+        (rune >= 0x30 && rune <= 0x39) ||
+        rune == 0x5f ||
+        rune == 0x2d;
+    if (rune > 0x7f) lossy = true;
+    buffer.write(keep ? String.fromCharCode(rune) : '-');
   }
   var id = buffer.toString().replaceAll(RegExp(r'^-+|-+$'), '');
-  if (id.length > 32) id = id.substring(0, 32).replaceAll(RegExp(r'-+$'), '');
-  return id == 'catvod' ? 'catvod-site' : id;
+  if (id.length > 32) lossy = true;
+  if (!lossy && id != 'catvod') return id;
+  var hash = 0x811c9dc5;
+  for (final byte in utf8.encode(siteKey)) {
+    hash ^= byte;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  var base = id == 'catvod' ? 'catvod-site' : id;
+  if (base.length > 23) {
+    base = base.substring(0, 23).replaceAll(RegExp(r'-+$'), '');
+  }
+  return '$base-${hash.toRadixString(16).padLeft(8, '0')}';
 }
 
 /// ext 透传形态：字符串原样、对象/数组序列化、缺失为空串。
@@ -892,6 +909,11 @@ class AndroidSpiderService {
   /// prepare 暂存待确认安装的站点，install(token) 后落盘。
   final _pending = <String, AndroidSpiderSite>{};
 
+  /// token 序号：同一站点被并发 prepare 两次（配置里 key 重复等）
+  /// 时 token 也必须唯一，否则后者覆盖前者、前者 install 时
+  /// 暂存已被消费，误报「安装已过期」。
+  var _pendingSeq = 0;
+
   /// 同一 jar 并发下载去重：125 站批量导入时 100 个 Java 站共用一份
   /// spider jar，只下载一次，其余等同一 Future，避免同名 .tmp 互相覆盖。
   final _jarInFlight = <String, Future<String>>{};
@@ -973,7 +995,7 @@ class AndroidSpiderService {
     }
     final site = await _download(raw, kind);
     await _validate(site);
-    final token = '$androidSpiderTokenPrefix${site.id}';
+    final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
     _pending[token] = site;
     final existing = _sites.any((item) => item.id == site.id);
     return site.module(installed: existing, token: token);
@@ -994,7 +1016,11 @@ class AndroidSpiderService {
     }
     _sites = [
       for (final item in _sites)
-        if (item.id != site.id) item,
+        // 同 id 覆盖；同 siteKey 的旧 id（如中文 key 旧版撞成的
+        // catvod-site）一并清掉，重导入后不残留重复站点。
+        if (item.id != site.id &&
+            (site.siteKey.isEmpty || item.siteKey != site.siteKey))
+          item,
       site,
     ];
     await _save();

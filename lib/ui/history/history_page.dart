@@ -270,10 +270,11 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  List<Widget> _editActions(_View view) => [
+  // 宽屏头部已有 × 退出编辑，不再重复放「完成」；电视无 ×，保留。
+  List<Widget> _editActions(_View view, {bool done = true}) => [
     _selectAll(view),
     _deleteButton(view),
-    _textButton(tr('完成'), _finishEditing),
+    if (done) _textButton(tr('完成'), _finishEditing),
   ];
 
   Widget _title(_View view, double size) => Semantics(
@@ -293,19 +294,23 @@ class _HistoryPageState extends State<HistoryPage> {
     ),
   );
 
-  Widget _trailing(_View view, Widget search, {double spacing = 8}) =>
-      FadeSwitcher(
-        duration: Motion.short,
-        alignment: AlignmentDirectional.centerEnd,
-        child: Row(
-          key: ValueKey(view.selection == null),
-          mainAxisSize: MainAxisSize.min,
-          spacing: spacing,
-          children: view.selection == null
-              ? [search, ..._browseActions(view)]
-              : _editActions(view),
-        ),
-      );
+  Widget _trailing(
+    _View view,
+    Widget search, {
+    double spacing = 8,
+    bool done = true,
+  }) => FadeSwitcher(
+    duration: Motion.short,
+    alignment: AlignmentDirectional.centerEnd,
+    child: Row(
+      key: ValueKey(view.selection == null),
+      mainAxisSize: MainAxisSize.min,
+      spacing: spacing,
+      children: view.selection == null
+          ? [search, ..._browseActions(view)]
+          : _editActions(view, done: done),
+    ),
+  );
 
   Widget _sourceChip(String id, String label, _View view) {
     final selected = view.source == id;
@@ -791,6 +796,7 @@ class _HistoryPageState extends State<HistoryPage> {
                         width: (constraints.maxWidth - 400).clamp(160.0, 280.0),
                         child: _search(),
                       ),
+                      done: false,
                     ),
                   ],
                 ),
