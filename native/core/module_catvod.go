@@ -13,9 +13,12 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	_ "embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -650,6 +653,248 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 	site.Supported = true
 }
 
+// catvodUserAgents 接口导入 UA 轮换表。饭太硬/摸鱼/爸爸等接口只对影视类
+// 客户端下发配置：FongMi/TVBox 基于 OkHttp，默认 UA 为 okhttp/x.y.z，
+// 服务端多以此识别（实测摸鱼接口 okhttp UA 返回 JSON、浏览器 UA 返回
+// 落地页；饭太硬返回图片尾部藏 base64 的配置）。依次尝试：老 TVBox 的 OkHttp 3.12.11（服务端
+// 识别最严、兼容最广，首选）、新版 OkHttp、旧版 OkHttp、Dalvik（安卓原生）、浏览器 UA（个别站反之）。
+var catvodUserAgents = []string{
+	"okhttp/3.12.11",
+	"okhttp/4.12.0",
+	"okhttp/3.12.13",
+	"Dalvik/2.1.0 (Linux; U; Android 13; TV Build/TQ3A.230901.001)",
+	"Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+}
+
+var catvodBase64Run = regexp.MustCompile(`[A-Za-z0-9+/=_-]{200,}`)
+
+// decodeCatvodConfig 把接口返回体还原成配置 JSON：支持明文 JSON、
+// 整段 base64、图片尾部拼接 base64（饭太硬式伪装）。无法识别返回 nil。
+func decodeCatvodConfig(raw []byte) []byte {
+	trimmed := bytes.TrimSpace(bytes.TrimPrefix(raw, []byte{0xEF, 0xBB, 0xBF}))
+	if config := parseCatvodConfigJSON(trimmed); config != nil {
+		return config
+	}
+	// 明文 JSON 前可能有垃圾字节/注释行，截取首个 { 起再试。
+	if index := bytes.IndexByte(trimmed, '{'); index > 0 {
+		if config := parseCatvodConfigJSON(trimmed[index:]); config != nil {
+			return config
+		}
+	}
+	// AES 型 TVBox 配置（2423/2324 前缀）：先还原再按明文解析。
+	if decrypted := decryptCatvod2423(trimmed); decrypted != nil {
+		if config := decodeCatvodConfig(decrypted); config != nil {
+			return config
+		}
+	}
+	// base64：取最长连续段（图片伪装时配置在尾部），解码后须是带 sites 的 JSON。
+	var longest []byte
+	for _, run := range catvodBase64Run.FindAll(raw, -1) {
+		if len(run) > len(longest) {
+			longest = run
+		}
+	}
+	if len(longest) == 0 {
+		return nil
+	}
+	text := strings.NewReplacer("-", "+", "_", "/").Replace(string(longest))
+	if remainder := len(text) % 4; remainder != 0 {
+		text += strings.Repeat("=", 4-remainder)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(text)
+	if err != nil {
+		return nil
+	}
+	return parseCatvodConfigJSON(bytes.TrimSpace(decoded))
+}
+
+func parseCatvodConfigJSON(raw []byte) []byte {
+	var config catvodConfig
+	if json.Unmarshal(raw, &config) == nil && len(config.Sites) > 0 {
+		return raw
+	}
+	// 参考服务器 FixJson：去掉整行 // 注释再试（社区配置常带注释）。
+	lines := strings.Split(string(raw), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "//") {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	cleaned := []byte(strings.Join(kept, "\n"))
+	if json.Unmarshal(cleaned, &config) != nil || len(config.Sites) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+var catvodBsPrefix = regexp.MustCompile(`[A-Za-z0-9]{8}\*\*(.*)`)
+
+// decryptCatvod2423 还原 AES 型 TVBox 配置（自写实现，格式为社区通用约定）：
+// 可选 "[8位字母数字]**" + base64 外层；内层以 2423 开头、2324 分隔：
+// 2423 与 2324 之间是密钥 hex，2324 后是密文 hex，末尾 26 位 hex 是 IV；
+// 密钥/IV hex 解码后不足 16 字节以 '0' 右补。AES-128-CBC + PKCS7。
+// 不是该格式或解密失败返回 nil。
+func decryptCatvod2423(raw []byte) []byte {
+	text := strings.ReplaceAll(string(raw), "\n", "")
+	if match := catvodBsPrefix.FindStringSubmatch(text); match != nil {
+		if decoded, err := base64.StdEncoding.DecodeString(
+			strings.TrimSpace(match[1])); err == nil {
+			text = string(decoded)
+		}
+	}
+	text = strings.TrimSpace(text)
+	if !strings.HasPrefix(text, "2423") {
+		return nil
+	}
+	parts := strings.SplitN(text, "2324", 2)
+	if len(parts) < 2 || len(parts[1]) <= 26 {
+		return nil
+	}
+	cipherHex := parts[1][:len(parts[1])-26]
+	data, err := hex.DecodeString(cipherHex)
+	if err != nil || len(data) == 0 || len(data)%aes.BlockSize != 0 {
+		return nil
+	}
+	ivHex := text[len(text)-26:]
+	iv, err := hex.DecodeString(ivHex)
+	if err != nil {
+		return nil
+	}
+	iv = padCatvodKey(iv)
+	keyHex := parts[0][strings.LastIndex(parts[0], "2423")+4:]
+	key, err := hex.DecodeString(keyHex)
+	if err != nil {
+		return nil
+	}
+	key = padCatvodKey(key)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		return nil
+	}
+	plain := make([]byte, len(data))
+	cipher.NewCBCDecrypter(block, iv).CryptBlocks(plain, data)
+	// PKCS7 去填充。
+	if len(plain) == 0 {
+		return nil
+	}
+	padding := int(plain[len(plain)-1])
+	if padding == 0 || padding > aes.BlockSize || padding > len(plain) {
+		return nil
+	}
+	for _, value := range plain[len(plain)-padding:] {
+		if int(value) != padding {
+			return nil
+		}
+	}
+	return plain[:len(plain)-padding]
+}
+
+func padCatvodKey(value []byte) []byte {
+	if len(value) >= 16 {
+		return value[:16]
+	}
+	padded := make([]byte, 16)
+	copy(padded, value)
+	for index := len(value); index < 16; index++ {
+		padded[index] = '0'
+	}
+	return padded
+}
+
+// normalizeCatvodURL 中文 URL 逐段编码：路径每段单独 percent-encode，
+// 已编码的 %XX 原样保留防双重编码；查询串同样处理。无法解析原样返回。
+func normalizeCatvodURL(address string) string {
+	// 参考服务器 cleanUrl：先去掉 URL 内全部空白。
+	address = strings.Join(strings.Fields(address), "")
+	parsed, err := url.Parse(address)
+	if err != nil || parsed.Host == "" {
+		return address
+	}
+	segments := strings.Split(parsed.EscapedPath(), "/")
+	for index, segment := range segments {
+		segments[index] = escapeCatvodSegment(segment)
+	}
+	parsed.RawPath = strings.Join(segments, "/")
+	if decoded, err := url.PathUnescape(parsed.RawPath); err == nil {
+		parsed.Path = decoded
+	}
+	if parsed.RawQuery != "" {
+		parsed.RawQuery = escapeCatvodSegment(parsed.RawQuery)
+	}
+	return parsed.String()
+}
+
+func escapeCatvodSegment(segment string) string {
+	var builder strings.Builder
+	for index := 0; index < len(segment); index++ {
+		char := segment[index]
+		// 已有 %XX 编码原样保留，避免 %E4%B8%AD 变 %25E4%25B8%25AD。
+		if char == '%' && index+2 < len(segment) &&
+			isHexDigit(segment[index+1]) && isHexDigit(segment[index+2]) {
+			builder.WriteString(segment[index : index+3])
+			index += 2
+			continue
+		}
+		if char < 128 {
+			builder.WriteByte(char)
+			continue
+		}
+		// 非 ASCII 字节逐个 percent-encode（UTF-8 字节流）。
+		builder.WriteString(fmt.Sprintf("%%%02X", char))
+	}
+	return builder.String()
+}
+
+func isHexDigit(char byte) bool {
+	return char >= '0' && char <= '9' || char >= 'a' && char <= 'f' ||
+		char >= 'A' && char <= 'F'
+}
+
+// fetchCatvodConfig 拉取接口配置：多 UA 轮换，直到拿到可解析的配置。
+// 全部失败时返回最后一次错误；拿到响应但不是配置（如落地页）也换 UA 重试。
+func (engine *nativeEngine) fetchCatvodConfig(ctx context.Context, address string) ([]byte, error) {
+	var lastErr error
+	for _, userAgent := range catvodUserAgents {
+		raw, err := engine.fetchLimitedUA(ctx, normalizeCatvodURL(address), catvodConfigBytes, userAgent)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		if config := decodeCatvodConfig(raw); config != nil {
+			return config, nil
+		}
+		lastErr = errors.New("接口未下发配置（可能需要影视类客户端标识）")
+	}
+	return nil, lastErr
+}
+
+// fetchCatvodCode 下载爬虫代码（JS）：同样多 UA 轮换，HTTP 失败换 UA 重试，
+// 拿到疑似 HTML 落地页也换 UA（代码文件不应是网页）。
+func (engine *nativeEngine) fetchCatvodCode(ctx context.Context, address string) ([]byte, error) {
+	var lastErr error
+	for _, userAgent := range catvodUserAgents {
+		raw, err := engine.fetchLimitedUA(ctx, normalizeCatvodURL(address), moduleEntryBytes, userAgent)
+		if err != nil {
+			lastErr = err
+			if ctx.Err() != nil {
+				break
+			}
+			continue
+		}
+		trimmed := bytes.TrimSpace(raw)
+		if len(trimmed) > 0 && trimmed[0] != '<' {
+			return raw, nil
+		}
+		lastErr = errors.New("接口未下发爬虫代码（可能需要影视类客户端标识）")
+	}
+	return nil, lastErr
+}
+
 // catvodSites 解析 FongMi/TVBox 配置（地址或粘贴文本），列出站点与支持情况。
 func (engine *nativeEngine) catvodSites(ctx context.Context, address, text string) (map[string]any, error) {
 	raw := []byte(strings.TrimSpace(text))
@@ -661,10 +906,13 @@ func (engine *nativeEngine) catvodSites(ctx context.Context, address, text strin
 			return nil, errors.New("请填写配置地址，或粘贴配置 JSON")
 		}
 		base = parsed
-		raw, err = engine.fetchLimited(ctx, parsed.String(), catvodConfigBytes)
+		raw, err = engine.fetchCatvodConfig(ctx, parsed.String())
 		if err != nil {
 			return nil, fmt.Errorf("下载配置失败：%w", err)
 		}
+	} else if decoded := decodeCatvodConfig(raw); decoded != nil {
+		// 粘贴的也可能是 base64/图片伪装配置，统一还原。
+		raw = decoded
 	}
 	var config catvodConfig
 	if err := json.Unmarshal(raw, &config); err != nil {
@@ -734,7 +982,7 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
 	} else {
 		var err error
-		code, err = engine.fetchLimited(ctx, site.API, moduleEntryBytes)
+		code, err = engine.fetchCatvodCode(ctx, site.API)
 		if err != nil {
 			return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
 		}
@@ -866,7 +1114,7 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		ConfigURL:   manifest.Catvod.ConfigURL,
 	}
 	if site.ConfigURL != "" {
-		raw, err := engine.fetchLimited(ctx, site.ConfigURL, catvodConfigBytes)
+		raw, err := engine.fetchCatvodConfig(ctx, site.ConfigURL)
 		if err != nil {
 			return result, fmt.Errorf("拉取订阅配置失败：%w", err)
 		}
@@ -910,7 +1158,7 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		code = []byte(catvodType4Adapter)
 	} else {
 		var err error
-		code, err = engine.fetchLimited(ctx, site.API, moduleEntryBytes)
+		code, err = engine.fetchCatvodCode(ctx, site.API)
 		if err != nil {
 			return result, fmt.Errorf("下载爬虫失败：%w", err)
 		}

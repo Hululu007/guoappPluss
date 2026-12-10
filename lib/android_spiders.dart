@@ -46,6 +46,302 @@ const androidSpiderJarMaxBytes = 64 << 20;
 const androidSpiderScriptMaxBytes = 4 << 20;
 const androidSpiderCoverMaxBytes = 8 << 20;
 
+/// 接口导入 UA 轮换表（与 Go 核心 catvodUserAgents 对齐）：饭太硬/摸鱼/
+/// 爸爸等接口只对影视类客户端下发配置，FongMi/TVBox 基于 OkHttp，
+/// 默认 UA 为 okhttp/x.y.z，服务端多以此识别。依次尝试老 TVBox 的
+/// OkHttp 3.12.11（首选）、新版 OkHttp、旧版 OkHttp、Dalvik、浏览器 UA。
+const androidSpiderUserAgents = [
+  'okhttp/3.12.11',
+  'okhttp/4.12.0',
+  'okhttp/3.12.13',
+  'Dalvik/2.1.0 (Linux; U; Android 13; TV Build/TQ3A.230901.001)',
+  'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+      '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
+];
+
+/// 把接口返回体还原成配置 JSON 文本：明文 JSON、整段 base64、
+/// 图片尾部拼接 base64（饭太硬式伪装）。无法识别返回 null。
+/// 与 Go 核心 decodeCatvodConfig 行为对齐。
+String? decodeAndroidSpiderConfig(List<int> bytes) {
+  String? parse(String text) {
+    for (final candidate in [
+      text,
+      // 参考服务器 FixJson：去掉整行 // 注释再试。
+      text
+          .split('\n')
+          .where((line) => !line.trimLeft().startsWith('//'))
+          .join('\n'),
+    ]) {
+      try {
+        final decoded = jsonDecode(candidate);
+        if (decoded is Map &&
+            decoded['sites'] is List &&
+            (decoded['sites'] as List).isNotEmpty) {
+          return candidate;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  final text = utf8.decode(bytes, allowMalformed: true).trim();
+  final direct = parse(text);
+  if (direct != null) return direct;
+  final brace = text.indexOf('{');
+  if (brace > 0) {
+    final sliced = parse(text.substring(brace));
+    if (sliced != null) return sliced;
+  }
+  final decrypted = decryptAndroidSpider2423(text);
+  if (decrypted != null) {
+    final restored = decodeAndroidSpiderConfig(utf8.encode(decrypted));
+    if (restored != null) return restored;
+  }
+  String? longest;
+  for (final match in RegExp(
+    r'[A-Za-z0-9+/=_-]{200,}',
+  ).allMatches(String.fromCharCodes(bytes.map((b) => b < 128 ? b : 32)))) {
+    final run = match.group(0)!;
+    if (longest == null || run.length > longest.length) longest = run;
+  }
+  if (longest == null) return null;
+  var normalized = longest.replaceAll('-', '+').replaceAll('_', '/');
+  final remainder = normalized.length % 4;
+  if (remainder != 0) normalized += '=' * (4 - remainder);
+  try {
+    return parse(utf8.decode(base64Decode(normalized)).trim());
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 中文 URL 逐段编码：路径/查询逐段 percent-encode，已编码 %XX
+/// 原样保留防双重编码。
+String normalizeAndroidSpiderUrl(String url) {
+  final uri = Uri.tryParse(url.replaceAll(RegExp(r'\s+'), ''));
+  if (uri == null || uri.host.isEmpty) return url;
+  String escape(String segment) {
+    final buffer = StringBuffer();
+    final bytes = utf8.encode(segment);
+    for (var i = 0; i < bytes.length; i++) {
+      final byte = bytes[i];
+      if (byte == 0x25 &&
+          i + 2 < bytes.length &&
+          _isHexByte(bytes[i + 1]) &&
+          _isHexByte(bytes[i + 2])) {
+        buffer.write(String.fromCharCodes(bytes.sublist(i, i + 3)));
+        i += 2;
+      } else if (byte < 128) {
+        buffer.writeCharCode(byte);
+      } else {
+        buffer.write(
+          '%${byte.toRadixString(16).toUpperCase().padLeft(2, '0')}',
+        );
+      }
+    }
+    return buffer.toString();
+  }
+
+  final path = uri.pathSegments.map(escape).join('/');
+  final query = uri.hasQuery ? '?${escape(uri.query)}' : '';
+  final fragment = uri.hasFragment ? '#${escape(uri.fragment)}' : '';
+  return '${uri.scheme}://${uri.authority}/$path$query$fragment';
+}
+
+bool _isHexByte(int byte) =>
+    byte >= 0x30 && byte <= 0x39 ||
+    byte >= 0x61 && byte <= 0x66 ||
+    byte >= 0x41 && byte <= 0x46;
+
+/// AES 型 TVBox 配置还原（2423/2324 前缀，自写实现）：可选
+/// "[8位]**"+base64 外层；2423..2324 间为密钥 hex，2324 后密文
+/// hex，末尾 26 位 hex 为 IV；密钥/IV 不足 16 字节以 '0' 右补。
+/// AES-128-CBC + PKCS7。不是该格式返回 null。
+String? decryptAndroidSpider2423(String raw) {
+  var text = raw.replaceAll('\n', '');
+  final bs = RegExp(r'[A-Za-z0-9]{8}\*\*(.*)').firstMatch(text);
+  if (bs != null) {
+    try {
+      text = utf8.decode(base64Decode(bs.group(1)!.trim()));
+    } catch (_) {}
+  }
+  text = text.trim();
+  if (!text.startsWith('2423')) return null;
+  final split = text.indexOf('2324');
+  if (split < 0) return null;
+  final rest = text.substring(split + 4);
+  if (rest.length <= 26) return null;
+  List<int>? hex(String value) {
+    if (value.length.isOdd) return null;
+    final out = <int>[];
+    for (var i = 0; i < value.length; i += 2) {
+      final byte = int.tryParse(value.substring(i, i + 2), radix: 16);
+      if (byte == null) return null;
+      out.add(byte);
+    }
+    return out;
+  }
+
+  List<int> pad(List<int> value) => value.length >= 16
+      ? value.sublist(0, 16)
+      : [...value, ...List.filled(16 - value.length, 0x30)];
+
+  final data = hex(rest.substring(0, rest.length - 26));
+  final iv = hex(text.substring(text.length - 26));
+  final keyHex = text
+      .substring(0, split)
+      .substring(text.substring(0, split).lastIndexOf('2423') + 4);
+  final key = hex(keyHex);
+  if (data == null || iv == null || key == null) return null;
+  if (data.isEmpty || data.length % 16 != 0) return null;
+  final plain = _aes128CbcDecrypt(data, pad(key), pad(iv));
+  if (plain == null) return null;
+  try {
+    return utf8.decode(plain);
+  } catch (_) {
+    return null;
+  }
+}
+
+// 纯 Dart AES-128-CBC 解密（无第三方依赖，S 盒由 GF(2^8) 求逆生成）。
+List<int>? _aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
+  int gfMul(int a, int b) {
+    var result = 0;
+    while (b != 0) {
+      if (b & 1 != 0) result ^= a;
+      a = (a << 1) ^ (a & 0x80 != 0 ? 0x11b : 0);
+      b >>= 1;
+    }
+    return result & 0xff;
+  }
+
+  int gfInv(int a) {
+    if (a == 0) return 0;
+    var result = 1;
+    for (var i = 0; i < 254; i++) {
+      result = gfMul(result, a);
+    }
+    return result;
+  }
+
+  int rotl8(int v, int n) => ((v << n) | (v >> (8 - n))) & 0xff;
+  final sbox = List<int>.generate(256, (i) {
+    final inv = gfInv(i);
+    return (inv ^
+            rotl8(inv, 1) ^
+            rotl8(inv, 2) ^
+            rotl8(inv, 3) ^
+            rotl8(inv, 4) ^
+            0x63) &
+        0xff;
+  });
+  final invSbox = List<int>.filled(256, 0);
+  for (var i = 0; i < 256; i++) {
+    invSbox[sbox[i]] = i;
+  }
+  // 密钥扩展 44 字。
+  final words = List<List<int>>.generate(
+    4,
+    (i) => key.sublist(i * 4, i * 4 + 4),
+  );
+  var rcon = 1;
+  for (var i = 4; i < 44; i++) {
+    var temp = List<int>.from(words[i - 1]);
+    if (i % 4 == 0) {
+      temp = [
+        sbox[temp[1]] ^ rcon,
+        sbox[temp[2]],
+        sbox[temp[3]],
+        sbox[temp[0]],
+      ];
+      rcon = gfMul(rcon, 2);
+    }
+    words.add([for (var j = 0; j < 4; j++) words[i - 4][j] ^ temp[j]]);
+  }
+  List<int> roundKey(int round) => [
+    for (var c = 0; c < 4; c++) ...words[round * 4 + c],
+  ];
+  List<int> decryptBlock(List<int> block) {
+    // state 按列主序：state[r + 4c]。
+    var state = List<int>.from(block);
+    void addRoundKey(int round) {
+      final rk = roundKey(round);
+      for (var i = 0; i < 16; i++) {
+        state[i] ^= rk[i];
+      }
+    }
+
+    void invShiftRows() {
+      final old = List<int>.from(state);
+      for (var r = 0; r < 4; r++) {
+        for (var c = 0; c < 4; c++) {
+          state[r + 4 * c] = old[r + 4 * ((c - r) % 4)];
+        }
+      }
+    }
+
+    void invSubBytes() {
+      for (var i = 0; i < 16; i++) {
+        state[i] = invSbox[state[i]];
+      }
+    }
+
+    void invMixColumns() {
+      for (var c = 0; c < 4; c++) {
+        final a = state.sublist(c * 4, c * 4 + 4);
+        state[c * 4] =
+            gfMul(a[0], 14) ^
+            gfMul(a[1], 11) ^
+            gfMul(a[2], 13) ^
+            gfMul(a[3], 9);
+        state[c * 4 + 1] =
+            gfMul(a[0], 9) ^
+            gfMul(a[1], 14) ^
+            gfMul(a[2], 11) ^
+            gfMul(a[3], 13);
+        state[c * 4 + 2] =
+            gfMul(a[0], 13) ^
+            gfMul(a[1], 9) ^
+            gfMul(a[2], 14) ^
+            gfMul(a[3], 11);
+        state[c * 4 + 3] =
+            gfMul(a[0], 11) ^
+            gfMul(a[1], 13) ^
+            gfMul(a[2], 9) ^
+            gfMul(a[3], 14);
+      }
+    }
+
+    addRoundKey(10);
+    for (var round = 9; round >= 1; round--) {
+      invShiftRows();
+      invSubBytes();
+      addRoundKey(round);
+      invMixColumns();
+    }
+    invShiftRows();
+    invSubBytes();
+    addRoundKey(0);
+    return state;
+  }
+
+  final plain = <int>[];
+  var previous = iv;
+  for (var offset = 0; offset < data.length; offset += 16) {
+    final block = data.sublist(offset, offset + 16);
+    final decrypted = decryptBlock(block);
+    plain.addAll([for (var i = 0; i < 16; i++) decrypted[i] ^ previous[i]]);
+    previous = block;
+  }
+  if (plain.isEmpty) return null;
+  final padding = plain.last;
+  if (padding == 0 || padding > 16 || padding > plain.length) return null;
+  for (var i = plain.length - padding; i < plain.length; i++) {
+    if (plain[i] != padding) return null;
+  }
+  return plain.sublist(0, plain.length - padding);
+}
+
 /// 站点种类：'java'（csp_*）/ 'python'（.py）/ ''（非安卓爬虫）。
 /// 与 Go 核心 catvodSiteKind 对齐。
 String androidSpiderKindOf(Map<String, dynamic> raw) {
@@ -802,38 +1098,48 @@ class AndroidSpiderService {
       }
       return bytes;
     }
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 15);
-    try {
-      final request = await client.getUrl(Uri.parse(url));
-      request.headers.set(
-        HttpHeaders.userAgentHeader,
-        'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
-        '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36',
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 60),
-      );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw AndroidSpiderFailure(tr('下载失败（HTTP {0}）', [response.statusCode]));
-      }
-      final builder = BytesBuilder(copy: false);
-      await for (final chunk in response.timeout(const Duration(seconds: 60))) {
-        builder.add(chunk);
-        if (builder.length > maxBytes) {
-          throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
+    // 多 UA 轮换：接口站常按影视类 UA 下发配置/jar/脚本，
+    // 某个 UA 被拒（非 2xx/连接失败）就换下一个，全失败才报错。
+    AndroidSpiderFailure? lastFailure;
+    for (final userAgent in androidSpiderUserAgents) {
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 15);
+      try {
+        final request = await client.getUrl(
+          Uri.parse(normalizeAndroidSpiderUrl(url)),
+        );
+        request.headers.set(HttpHeaders.userAgentHeader, userAgent);
+        final response = await request.close().timeout(
+          const Duration(seconds: 60),
+        );
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          await response.drain<void>().catchError((_) {});
+          lastFailure = AndroidSpiderFailure(
+            tr('下载失败（HTTP {0}）', [response.statusCode]),
+          );
+          continue;
         }
+        final builder = BytesBuilder(copy: false);
+        await for (final chunk in response.timeout(
+          const Duration(seconds: 60),
+        )) {
+          builder.add(chunk);
+          if (builder.length > maxBytes) {
+            throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
+          }
+        }
+        return builder.takeBytes();
+      } on AndroidSpiderFailure {
+        rethrow;
+      } on TimeoutException {
+        lastFailure = AndroidSpiderFailure(tr('下载超时，请检查网络后重试'));
+      } on SocketException {
+        lastFailure = AndroidSpiderFailure(tr('无法连接下载地址，请检查网络'));
+      } finally {
+        client.close(force: true);
       }
-      return builder.takeBytes();
-    } on AndroidSpiderFailure {
-      rethrow;
-    } on TimeoutException {
-      throw AndroidSpiderFailure(tr('下载超时，请检查网络后重试'));
-    } on SocketException {
-      throw AndroidSpiderFailure(tr('无法连接下载地址，请检查网络'));
-    } finally {
-      client.close(force: true);
     }
+    throw lastFailure ?? AndroidSpiderFailure(tr('下载失败，请检查网络后重试'));
   }
 
   Map<String, Object?> _channelArgs(
@@ -1045,7 +1351,10 @@ class AndroidSpiderService {
     final bytes = await _fetch(site.configUrl, 4 << 20);
     final Object? decoded;
     try {
-      decoded = jsonDecode(utf8.decode(bytes));
+      // 订阅配置可能是 base64/图片伪装格式，统一还原后再解析。
+      final text = decodeAndroidSpiderConfig(bytes);
+      if (text == null) throw const FormatException('not a config');
+      decoded = jsonDecode(text);
     } catch (_) {
       throw AndroidSpiderFailure(tr('订阅配置不是有效的 JSON，保留现有版本'));
     }

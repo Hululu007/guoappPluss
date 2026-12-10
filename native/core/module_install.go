@@ -301,9 +301,18 @@ func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address s
 }
 
 func (engine *nativeEngine) fetchLimited(ctx context.Context, address string, limit int) ([]byte, error) {
+	return engine.fetchLimitedUA(ctx, address, limit, "")
+}
+
+// fetchLimitedUA 同 fetchLimited，但显式设置 User-Agent（空 = 客户端默认）。
+// FongMi/TVBox 接口站常按 UA 下发配置，导入链路需要伪装影视类 UA。
+func (engine *nativeEngine) fetchLimitedUA(ctx context.Context, address string, limit int, userAgent string) ([]byte, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return nil, err
+	}
+	if userAgent != "" {
+		request.Header.Set("User-Agent", userAgent)
 	}
 	response, err := engine.downloader.client.Do(request)
 	if err != nil {

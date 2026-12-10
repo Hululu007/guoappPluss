@@ -2,7 +2,10 @@ package core
 
 import (
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -409,5 +412,90 @@ func TestCatvodRefreshFromSubscription(t *testing.T) {
 	again, err := engine.catvodRefresh(context.Background(), "catvod-demo", false)
 	if err != nil || !again.Skipped {
 		t.Fatalf("throttled refresh = %+v, %v", again, err)
+	}
+}
+
+// 接口 UA 伪装：服务端只对 okhttp UA 下发配置（摸鱼式），
+// 且配置藏在图片尾部 base64（饭太硬式），导入应轮换 UA 并还原。
+func TestCatvodConfigUserAgentRotation(t *testing.T) {
+	config := `{"spider":"https://example.invalid/spider.jar;md5;abc","sites":[` +
+		`{"key":"demo","name":"演示站","type":3,"api":"https://example.invalid/spider.js","searchable":1}]}`
+	disguised := append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00},
+		[]byte(base64.StdEncoding.EncodeToString([]byte(config)))...)
+	var seen []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r.UserAgent())
+		if !strings.HasPrefix(r.UserAgent(), "okhttp/") {
+			fmt.Fprint(w, "<!doctype html><html>落地页</html>")
+			return
+		}
+		_, _ = w.Write(disguised)
+	}))
+	defer server.Close()
+	engine := &nativeEngine{downloader: &Downloader{
+		cfg: Config{dataDir: t.TempDir()}, client: server.Client(),
+	}}
+	result, err := engine.catvodSites(context.Background(), server.URL+"/tv", "")
+	if err != nil {
+		t.Fatalf("catvodSites = %v (seen UA %v)", err, seen)
+	}
+	sites, _ := result["sites"].([]catvodSite)
+	if len(sites) != 1 || sites[0].Key != "demo" || !sites[0].Supported {
+		t.Fatalf("sites = %+v", sites)
+	}
+	if len(seen) == 0 || seen[0] != "okhttp/3.12.11" {
+		t.Fatalf("first UA = %v, want okhttp/3.12.11 first", seen)
+	}
+	// 粘贴 base64 配置同样还原。
+	pasted, err := engine.catvodSites(context.Background(), "",
+		base64.StdEncoding.EncodeToString([]byte(config)))
+	if err != nil {
+		t.Fatalf("pasted base64 = %v", err)
+	}
+	if sites, _ := pasted["sites"].([]catvodSite); len(sites) != 1 {
+		t.Fatalf("pasted sites = %+v", pasted)
+	}
+	// 落地页/空配置不误判。
+	if decodeCatvodConfig([]byte("<html>hi</html>")) != nil {
+		t.Fatal("landing page decoded as config")
+	}
+}
+
+// AES 型 TVBox 配置（2423/2324）+ 中文 URL 逐段编码防双重编码。
+func TestCatvod2423AndChineseURL(t *testing.T) {
+	config := `{"sites":[{"key":"demo","name":"演示站","type":3,` +
+		`"api":"https://example.invalid/spider.js","searchable":1}]}`
+	// 按社区格式自造加密样本：密钥/IV hex 不足 16 字节以 '0' 右补。
+	key := padCatvodKey([]byte("abcdef"))
+	iv := padCatvodKey([]byte("iv45678901234"))
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := []byte(config)
+	padding := aes.BlockSize - len(plain)%aes.BlockSize
+	for index := 0; index < padding; index++ {
+		plain = append(plain, byte(padding))
+	}
+	cipherText := make([]byte, len(plain))
+	cipher.NewCBCEncrypter(block, iv).CryptBlocks(cipherText, plain)
+	encoded := "2423" + hex.EncodeToString([]byte("abcdef")) + "2324" +
+		hex.EncodeToString(cipherText) + hex.EncodeToString([]byte("iv45678901234"))
+	if got := decodeCatvodConfig([]byte(encoded)); string(got) != config {
+		t.Fatalf("2423 decode = %s", got)
+	}
+	// 带 [8位]**base64 外层同样还原。
+	wrapped := "abcd1234**" + base64.StdEncoding.EncodeToString([]byte(encoded))
+	if got := decodeCatvodConfig([]byte(wrapped)); string(got) != config {
+		t.Fatalf("wrapped 2423 decode = %s", got)
+	}
+	// 中文路径逐段编码，已编码段不双重编码。
+	if got := normalizeCatvodURL("http://example.com/中文/剧.js?名=值"); got !=
+		"http://example.com/%E4%B8%AD%E6%96%87/%E5%89%A7.js?%E5%90%8D=%E5%80%BC" {
+		t.Fatalf("normalize = %s", got)
+	}
+	already := "http://example.com/%E4%B8%AD%E6%96%87/a.js"
+	if got := normalizeCatvodURL(already); got != already {
+		t.Fatalf("double encode = %s", got)
 	}
 }
