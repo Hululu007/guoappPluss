@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
+import '../theme/surface_effect.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 
@@ -102,16 +103,22 @@ class GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
-    return Material(
-      color: dark ? V3.glassCard : skin.card,
-      clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(V3.radiusCard),
-        side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
-      ),
-      child: Padding(
-        padding: padding ?? EdgeInsets.zero,
-        child: Column(children: children),
+    // 表面特效两套主题共用；毛玻璃档沿用原玻璃卡值，样子不变。
+    return EffectSurface(
+      radius: V3.radiusCard,
+      glassColor: dark ? V3.glassCard : skin.card,
+      glassBorderColor: dark ? V3.glassCardBorder : skin.border,
+      glassBlur: 0,
+      child: Material(
+        color: Colors.transparent,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(V3.radiusCard),
+        ),
+        child: Padding(
+          padding: padding ?? EdgeInsets.zero,
+          child: Column(children: children),
+        ),
       ),
     );
   }
@@ -131,8 +138,22 @@ ThemeData glassOverlayTheme(BuildContext context) {
   // 主按钮/选中态：深色白底黑字，浅色黑底白字（同一反色逻辑）。
   final pillBg = dark ? V3.pillWhite : skin.primaryText;
   final pillFg = dark ? V3.onPillWhite : skin.background;
-  final glassFill = dark ? V3.glassCard : skin.chipFill;
-  final glassBorder = dark ? V3.glassCardBorder : skin.border;
+  // 控件填充/描边跟随表面特效（两套主题共用）；渐变档（黏土/极光）
+  // 控件用同色系实心填充近似，毛玻璃档沿用原值。
+  final surface = resolveSurfaceStyle(
+    context,
+    glassColor: dark ? V3.glassCard : skin.chipFill,
+    glassBorderColor: dark ? V3.glassCardBorder : skin.border,
+    glassBlur: 0,
+  );
+  final glassFill =
+      surface.color ??
+      (surfaceEffectOf(context) == SurfaceEffect.aurora
+          ? theme.colorScheme.primary.withValues(alpha: dark ? 0.45 : 0.35)
+          : theme.colorScheme.surfaceContainerHigh);
+  final glassBorder = surface.borderColor == Colors.transparent
+      ? (dark ? Colors.white.withValues(alpha: 0.08) : skin.divider)
+      : surface.borderColor;
   final divider = dark ? Colors.white.withValues(alpha: 0.08) : skin.divider;
   const stadium = StadiumBorder();
   ButtonStyle pillStyle(Color bg, Color fg, {BorderSide? side}) => ButtonStyle(

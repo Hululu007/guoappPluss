@@ -18,6 +18,24 @@ const danmakuColors = [
 
 enum AndroidPlayerEngine { exoplayer, mpv }
 
+/// 播放失败时怎么办（设置 › 播放偏好 › 播放失败时）：
+/// auto 先换本剧其他线路、仍失败再换其他站点的同名剧同集续播；
+/// line 只换线；source 只换站；off 不自动换，停下来报错。
+enum PlaybackFailureMode {
+  auto('自动'),
+  line('自动换线'),
+  source('自动换站'),
+  off('关闭');
+
+  const PlaybackFailureMode(this._label);
+
+  final String _label;
+  String get label => tr(_label);
+
+  bool get triesLine => this == auto || this == line;
+  bool get triesSource => this == auto || this == source;
+}
+
 enum TelevisionDecoder { optimized, hardware, software, hardwareDirect }
 
 enum DanmakuCoverage {
@@ -110,6 +128,7 @@ class PlaybackPreferences {
     this.boostSpeed = 2,
     this.quality = 0,
     this.autoAdvance = true,
+    this.failureMode = PlaybackFailureMode.auto,
     this.danmaku = true,
     this.danmakuScale = 1,
     this.danmakuColor = 0xFFFFFFFF,
@@ -148,6 +167,7 @@ class PlaybackPreferences {
   final double speed;
   final int quality;
   final bool autoAdvance;
+  final PlaybackFailureMode failureMode;
   final bool danmaku;
   final double danmakuScale;
   final int danmakuColor;
@@ -194,6 +214,7 @@ class PlaybackPreferences {
     double? speed,
     int? quality,
     bool? autoAdvance,
+    PlaybackFailureMode? failureMode,
     bool? danmaku,
     double? danmakuScale,
     int? danmakuColor,
@@ -232,6 +253,7 @@ class PlaybackPreferences {
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
     autoAdvance: autoAdvance ?? this.autoAdvance,
+    failureMode: failureMode ?? this.failureMode,
     danmaku: danmaku ?? this.danmaku,
     danmakuScale: danmakuScale ?? this.danmakuScale,
     danmakuColor: danmakuColor ?? this.danmakuColor,
@@ -272,6 +294,8 @@ class PlaybackPreferences {
     'speed': speed,
     'quality': quality,
     'autoAdvance': autoAdvance,
+    if (failureMode != PlaybackFailureMode.auto)
+      'failureMode': failureMode.name,
     'danmaku': danmaku,
     'danmakuScale': danmakuScale,
     'danmakuColor': danmakuColor,
@@ -326,6 +350,9 @@ class PlaybackPreferences {
       boostSpeed: boostSpeeds.contains(boostSpeed) ? boostSpeed : 2,
       quality: quality,
       autoAdvance: autoAdvance,
+      failureMode:
+          PlaybackFailureMode.values.asNameMap()[value['failureMode']] ??
+          PlaybackFailureMode.auto,
       danmaku: danmaku,
       danmakuScale: danmakuScale.clamp(danmakuScaleMin, danmakuScaleMax),
       danmakuColor: danmakuColors.contains(danmakuColor)

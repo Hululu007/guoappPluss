@@ -511,6 +511,16 @@ void main() {
       },
     );
 
+    test('a whole config order over 100 sites is kept intact', () async {
+      installSourceFixture();
+      final store = await _open();
+      // 主流接口 126 站：配置顺序写入不能在 100 处截断，
+      // 否则尾部站点脱离配置顺序、靠前站点也排不到前面。
+      final configOrder = [for (var i = 0; i < 126; i++) 'catvod-site-$i'];
+      await store.setSourceOrder(configOrder);
+      expect(store.sourceOrder, configOrder);
+    });
+
     test('the backed up module list is offered once after a restore', () async {
       final store = await _open();
       final backup =

@@ -5,6 +5,7 @@ import 'dart:ui' show Size;
 import 'package:flutter/foundation.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'aggregate_search.dart';
 import 'android_exo_player.dart';
 import 'app_language.dart';
 import 'core_bridge.dart';
@@ -86,6 +87,7 @@ class PlaybackSession extends ChangeNotifier {
     required int index,
     double position = 0,
     bool autoplay = true,
+    this.preview = false,
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
@@ -325,6 +327,14 @@ class PlaybackSession extends ChangeNotifier {
   final AppRepository repository;
   final LocalStore store;
   DramaDetail detail;
+
+  /// 刷一刷预览：不写观看历史、不自动连播/预载下一集、
+  /// 失败不自动换线换站（会变成别的剧），播完回调 [onPreviewEnded]
+  /// 由刷一刷切到下一条。
+  final bool preview;
+  VoidCallback? onPreviewEnded;
+
+  bool get _autoAdvance => !preview && store.playbackPreferences.autoAdvance;
   Player _player;
   Player? _standby;
   final Player Function()? _nativeFallback;
@@ -337,6 +347,14 @@ class PlaybackSession extends ChangeNotifier {
   /// 本集已自动试过的线路 id：失败自动换线防死循环，换集/手动
   /// 换线时清空。
   final _triedLines = <String>{};
+
+  /// 本集已自动试过的站点 id：失败自动换站防来回跳，换集/手动
+  /// 换线/重试时清空。
+  final _triedSources = <String>{};
+  bool _switchingSource = false;
+
+  PlaybackFailureMode get _failureMode =>
+      preview ? PlaybackFailureMode.off : store.playbackPreferences.failureMode;
   final _health = PlaybackHealth();
   final int _epoch;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -555,8 +573,6 @@ class PlaybackSession extends ChangeNotifier {
     quality: _quality,
     danmaku: _danmakuEnabled,
     videoFit: _videoFit,
-    autoAdvance: true,
-    preload: true,
   );
 
   double get _rate => _boosting ? store.playbackPreferences.boostSpeed : _speed;
@@ -649,6 +665,27 @@ class PlaybackSession extends ChangeNotifier {
     final preferences = store.playbackPreferences;
     danmaku.setMergeWindow(preferences.danmakuMerge);
     danmaku.setBlockedWords(preferences.danmakuWords);
+    // 设置页的弹幕开关承诺与播放页同步：活会话（停靠小条/听剧）
+    // 不能只认创建时的缓存值，否则关了还显示、且会话保存其他
+    // 偏好时会把旧值写回去。
+    if (preferences.danmaku != _danmakuEnabled) {
+      _danmakuEnabled = preferences.danmaku;
+      danmaku.setEnabled(_danmakuEnabled);
+      _syncDanmaku();
+      _notify();
+    }
+    // 自动连播/预加载偏好中途关闭时，立即丢弃已排队的下一集与预载，
+    // 不能等播完才发现设置没生效（上游 e8c6928）。
+    if (!preferences.preload) {
+      _preloader.clear();
+      _dropStandby();
+      _dropQueuedNext();
+    } else if (!preferences.autoAdvance) {
+      _dropQueuedNext();
+    }
+    // 预开下一集中途明确关闭时，丢弃已预开的 standby 且不再预开；
+    // preopen 为 null 是按设备默认，创建句柄时已决定，不在这里猜。
+    if (preferences.preopen == false) _dropStandby();
   }
 
   void _sync() {
@@ -667,7 +704,7 @@ class PlaybackSession extends ChangeNotifier {
   void _syncMedia() {
     if (_closed) return;
     final controls = MediaControls.instance;
-    if (!_engaged || !_usable || store.locked) {
+    if (preview || !_engaged || !_usable || store.locked) {
       controls.release(this);
       return;
     }
@@ -786,7 +823,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _syncPreload() {
-    if (_closed) return;
+    if (_closed || preview) return;
     // 直连播放无站源解析，下一集切集时直接构造计划，不预载。
     if (directPlayback) {
       _preloader.pause();
@@ -794,7 +831,9 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (!store.playbackPreferences.preload) {
       _tracePreload('disabled');
-      _preloader.pause();
+      _preloader.clear();
+      _dropStandby();
+      _dropQueuedNext();
       return;
     }
     if (!_foreground ||
@@ -835,7 +874,7 @@ class PlaybackSession extends ChangeNotifier {
         _tracePreload('queue_retry_wait');
         return;
       }
-      if (_sleepAtEpisodeEnd) {
+      if (_sleepAtEpisodeEnd || !_autoAdvance) {
         _dropQueuedNext();
         return;
       }
@@ -1022,10 +1061,11 @@ class PlaybackSession extends ChangeNotifier {
       case SkipAction.advanceOutro:
         _skipOutroDone = true;
         _diary('[Play] 跳过片尾 ${rule.outroSeconds}s，下一集');
-        if (_sleepAtEpisodeEnd) {
-          _clearSleep();
+        if (_sleepAtEpisodeEnd || !_autoAdvance) {
+          if (_sleepAtEpisodeEnd) _clearSleep();
           _stop();
           _notify();
+          if (preview) onPreviewEnded?.call();
         } else if (hasNext) {
           unawaited(play(_index + 1));
         } else {
@@ -1037,6 +1077,7 @@ class PlaybackSession extends ChangeNotifier {
         if (_sleepAtEpisodeEnd) _clearSleep();
         _stop();
         _notify();
+        if (preview) onPreviewEnded?.call();
     }
   }
 
@@ -1048,13 +1089,15 @@ class PlaybackSession extends ChangeNotifier {
     if (platform is IOSMpvQueuePlayer && platform.hasQueuedNext) return;
     final duration = player.state.duration;
     final position = player.state.position;
+    final autoAdvance = _autoAdvance;
     if (duration <= Duration.zero
         ? position <= Duration.zero
         : position < duration - const Duration(seconds: 2)) {
       _queueRecovery('early_completion');
-    } else if (_foreground && hasNext && !_sleepAtEpisodeEnd) {
+    } else if (_foreground && autoAdvance && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
     } else if (_foreground &&
+        autoAdvance &&
         !_sleepAtEpisodeEnd &&
         detail.nextSeason != null) {
       unawaited(_playNextSeason());
@@ -1062,6 +1105,7 @@ class PlaybackSession extends ChangeNotifier {
       if (_sleepAtEpisodeEnd) _clearSleep();
       _stop();
       _notify();
+      if (preview) onPreviewEnded?.call();
     }
   }
 
@@ -1102,6 +1146,7 @@ class PlaybackSession extends ChangeNotifier {
     if (!auto) {
       // 手动换线重新计数；自动换线保留已试记录防来回跳。
       _triedLines.clear();
+      _triedSources.clear();
     }
     _triedLines.add(lineId);
     final number = detail.episodes[_index].number;
@@ -1122,7 +1167,7 @@ class PlaybackSession extends ChangeNotifier {
       store.setPlayLine(detail.drama.id, line.id).catchError((_) => false),
     );
     _notify();
-    unawaited(play(index, position: position));
+    unawaited(play(index, position: position, autoSwitch: auto));
   }
 
   bool get switchingSeason => _advancingSeason;
@@ -1275,7 +1320,7 @@ class PlaybackSession extends ChangeNotifier {
     final position = currentPosition;
     final action = current.local
         ? PlaybackRecoveryAction.stop
-        : _recovery.next(current);
+        : _recovery.next(current, allowAlternative: _failureMode.triesLine);
     _diary(
       '[Play] 自动恢复 原因=$reason 处理=${action.name} 线路=${current.routeIndex + 1}/${current.routeCount}',
     );
@@ -1283,19 +1328,26 @@ class PlaybackSession extends ChangeNotifier {
       await play(_index, position: position, recovery: action);
       return;
     }
-    // 换线对齐 FongMi：本线路恢复耗尽后自动切下一条未试线路
-    // 同集同进度续播，全部线路都失败才停下来报错。
-    _triedLines.add(detail.lineId);
-    final nextLine = nextUntriedLineId(
-      detail.playLines,
-      detail.lineId,
-      _triedLines,
-    );
-    if (nextLine != null) {
-      _diary('[Play] 自动换线 ${detail.lineId} -> $nextLine');
-      _acceptErrors = true;
-      switchLine(nextLine, auto: true);
-      return;
+    // 按设置处理：自动=先换线后换站，只换线/只换站各走一路，
+    // 关闭则直接停下来报错。同集同进度续播，已试记录防死循环。
+    if (!current.local && _failureMode.triesLine) {
+      _triedLines.add(detail.lineId);
+      final nextLine = nextUntriedLineId(
+        detail.playLines,
+        detail.lineId,
+        _triedLines,
+      );
+      if (nextLine != null) {
+        _diary('[Play] 自动换线 ${detail.lineId} -> $nextLine');
+        _acceptErrors = true;
+        switchLine(nextLine, auto: true);
+        return;
+      }
+    }
+    if (!current.local && _failureMode.triesSource) {
+      final ticket = _generation;
+      if (await _switchSourceAuto(position, ticket)) return;
+      if (!_current(ticket)) return;
     }
     _resumePosition = position;
     final ticket = _generation;
@@ -1325,10 +1377,157 @@ class PlaybackSession extends ChangeNotifier {
         ? tr('{0}，这个文件或网址没能播放。可重试，或换一个文件/网址。', [symptom])
         : current.local
         ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
+        : _failureMode == PlaybackFailureMode.off
+        ? tr('{0}，自动换线/换站已关闭。可重试、手动换线或换源。', [symptom])
+        : _triedSources.length > 1
+        ? tr('{0}，全部线路和站源都试过了。可重试或换一集。', [symptom])
         : detail.playLines.length > 1
         ? tr('{0}，全部线路都试过了。可重试、换源或换一集。', [symptom])
         : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
     _notify();
+  }
+
+  /// 解析播放地址阶段就失败（爬虫详情/播放解析报错等）时按设置
+  /// 自动换线/换站；本地文件、需登录、直播、直连不换。
+  Future<bool> _autoSwitchAfterLoadFailure(
+    Object error,
+    double position,
+    int ticket,
+  ) async {
+    final mode = _failureMode;
+    if (mode == PlaybackFailureMode.off ||
+        !_foreground ||
+        directPlayback ||
+        detail.drama.source == 'live' ||
+        (error is AppFailure &&
+            (error.code == 'local_media' || error.code == 'source_login'))) {
+      return false;
+    }
+    if (mode.triesLine) {
+      _triedLines.add(detail.lineId);
+      final nextLine = nextUntriedLineId(
+        detail.playLines,
+        detail.lineId,
+        _triedLines,
+      );
+      if (nextLine != null) {
+        _diary('[Play] 解析失败自动换线 ${detail.lineId} -> $nextLine');
+        switchLine(nextLine, auto: true);
+        return true;
+      }
+    }
+    if (mode.triesSource) return _switchSourceAuto(position, ticket);
+    return false;
+  }
+
+  /// 自动换站：其他站点聚搜精确同名剧，挑未试过的站点取详情，
+  /// 同集号同进度续播；候选详情失败/无同集就试下一候选，
+  /// 最多试 5 个站点。全部不行返回 false 交上层报错。
+  Future<bool> _switchSourceAuto(double position, int ticket) async {
+    if (_switchingSource ||
+        !_foreground ||
+        directPlayback ||
+        detail.drama.source == 'live') {
+      return false;
+    }
+    _switchingSource = true;
+    _loading = true;
+    _loadingMessage = tr('正在自动换站');
+    _error = null;
+    _acceptErrors = false;
+    _notify();
+    try {
+      _triedSources.add(detail.drama.source);
+      final title = detail.drama.title;
+      final number = detail.episodes[_index].number;
+      final candidates = await _sourceCandidates(title);
+      if (!_current(ticket) || !_foreground) return false;
+      for (final candidate in candidates.take(5)) {
+        _triedSources.add(candidate.source);
+        final DramaDetail next;
+        try {
+          next = await repository
+              .detail(candidate)
+              .timeout(const Duration(seconds: 20));
+        } catch (_) {
+          continue;
+        }
+        if (!_current(ticket) || !_foreground) return false;
+        // 候选搜索/详情耗时较长，期间用户在设置里改成只换线/关闭
+        // 就不再换站，不能等切过去才发现开关没生效。
+        if (!_failureMode.triesSource) return false;
+        final remembered = store.playLineOf(candidate.id);
+        final line =
+            next.playLines.where((item) => item.id == remembered).firstOrNull ??
+            next.playLines.firstOrNull;
+        final episodes = line?.episodes ?? next.episodes;
+        final index = episodes.indexWhere(
+          (episode) => episode.number == number,
+        );
+        if (index < 0) continue;
+        await saveProgress();
+        if (!_current(ticket) || !_foreground) return false;
+        _diary('[Play] 自动换站 ${detail.drama.source} -> ${candidate.source}');
+        detail = DramaDetail(
+          repository.catalogUpdates.current(candidate).merge(next.drama),
+          episodes,
+          warning: next.warning,
+          seasons: next.seasons,
+          playLines: next.playLines,
+          lineId: line?.id ?? '',
+        );
+        _nextSeasonDetail = null;
+        _nextSeasonLoading = false;
+        _openedIndex = -1;
+        _online = false;
+        _triedLines.clear();
+        if (detail.lineId.isNotEmpty) _triedLines.add(detail.lineId);
+        _dropStandby();
+        _preloader.clear();
+        _resetSkip();
+        _notify();
+        await play(index, position: position, autoSwitch: true);
+        return true;
+      }
+      return false;
+    } finally {
+      _switchingSource = false;
+    }
+  }
+
+  /// 聚搜候选：站点可能上百个，不等全部搜完——凑够 3 个未试
+  /// 候选、已搜 40 站或 15 秒到点就先用手里的。
+  Future<List<Drama>> _sourceCandidates(String title) async {
+    final aggregate = AggregateSearch(repository, store);
+    var latest = const <Drama>[];
+    final done = Completer<List<Drama>>();
+    void finish() {
+      if (!done.isCompleted) done.complete(latest);
+    }
+
+    final timer = Timer(const Duration(seconds: 15), finish);
+    final subscription = aggregate
+        .search(title, excludeSource: detail.drama.source, exactTitle: title)
+        .listen(
+          (progress) {
+            final variants =
+                progress.groups.firstOrNull?.variants ?? const <Drama>[];
+            latest = untriedSourceCandidates(variants, _triedSources);
+            if (latest.length >= 3 ||
+                progress.done >= 40 ||
+                progress.finished) {
+              finish();
+            }
+          },
+          onError: (_) => finish(),
+          onDone: finish,
+        );
+    try {
+      return await done.future;
+    } finally {
+      timer.cancel();
+      await subscription.cancel();
+    }
   }
 
   Future<void> _release(String session) async {
@@ -1418,6 +1617,7 @@ class PlaybackSession extends ChangeNotifier {
     double position = 0,
     PlaybackRecoveryAction? recovery,
     bool playWhenReady = true,
+    bool autoSwitch = false,
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
     _queueRetryAt = DateTime(2000);
@@ -1426,7 +1626,12 @@ class PlaybackSession extends ChangeNotifier {
     _cancelResumeWatchdog();
     if (index != _index) {
       _online = false;
-      _triedLines.clear();
+      // 自动换线/换站时集号不变但下标可能变，已试记录不能清，
+      // 否则会在失败线路/站点间来回跳。
+      if (!autoSwitch) {
+        _triedLines.clear();
+        _triedSources.clear();
+      }
     }
     if (recovery == null &&
         position == 0 &&
@@ -1584,6 +1789,10 @@ class PlaybackSession extends ChangeNotifier {
           }
         } else {
           if (prepared != null) await _release(prepared.session);
+          if (_current(ticket) &&
+              await _autoSwitchAfterLoadFailure(error, position, ticket)) {
+            return;
+          }
           if (_current(ticket)) {
             _diary('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
@@ -1673,6 +1882,7 @@ class PlaybackSession extends ChangeNotifier {
     if (queue != null) {
       if (_queuedIndex >= 0 ||
           _sleepAtEpisodeEnd ||
+          !_autoAdvance ||
           !ready ||
           _openedIndex != _index) {
         return;
@@ -1725,7 +1935,9 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final standby = _standby;
-    if (standby == null || _standbyIndex >= 0) {
+    if (standby == null ||
+        _standbyIndex >= 0 ||
+        store.playbackPreferences.preopen == false) {
       return;
     }
     _standbyIndex = next;
@@ -1765,6 +1977,7 @@ class PlaybackSession extends ChangeNotifier {
         cached.episodes.isEmpty ||
         standby == null ||
         _standbyIndex >= 0 ||
+        store.playbackPreferences.preopen == false ||
         _queuePlayer != null ||
         !ready ||
         _openedIndex != _index) {
@@ -2057,10 +2270,17 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> retry() =>
-      play(_index, position: currentPosition, playWhenReady: true);
+  Future<void> retry() {
+    _triedLines.clear();
+    _triedSources.clear();
+    return play(_index, position: currentPosition, playWhenReady: true);
+  }
 
-  Future<void> retryFromStart() => play(_index);
+  Future<void> retryFromStart() {
+    _triedLines.clear();
+    _triedSources.clear();
+    return play(_index);
+  }
 
   Future<void> switchOnline() {
     _online = true;
@@ -2541,13 +2761,15 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> setBackgroundPlayback(bool value) async {
-    if (value == _backgroundPlayback) return;
+    // 与存档值比，不与生效值比：听剧模式把生效值顶成开，
+    // 拿生效值守卫会让关开关永远存不进去。
+    if (value == store.playbackPreferences.backgroundPlayback) return;
     await _savePreferences(_preferences.copyWith(backgroundPlayback: value));
     _notify();
   }
 
   Future<void> setKeepPlayingOnExit(bool value) async {
-    if (value == keepPlayingOnExit) return;
+    if (value == store.playbackPreferences.keepPlayingOnExit) return;
     await _savePreferences(_preferences.copyWith(keepPlayingOnExit: value));
     _notify();
   }
@@ -2643,7 +2865,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   Future<void> saveProgress({bool quiet = false}) async {
-    if (!_engaged ||
+    if (preview ||
+        !_engaged ||
         _openedIndex < 0 ||
         incognito ||
         store.profileEpoch != _epoch) {
@@ -2656,19 +2879,6 @@ class PlaybackSession extends ChangeNotifier {
     // 本地/网址直连不写观看历史（source 未注册本也会被 LocalStore 丢弃，
     // 这里显式隔离，防止以后注册同名站源时写脏历史）。
     if (directPlayback) return;
-    final plan = _plan;
-    if (plan != null) {
-      unawaited(
-        repository
-            .reportPlaybackProgress(
-              plan,
-              position: position,
-              duration: duration,
-              paused: !_playIntent || player.state.completed,
-            )
-            .catchError((Object _) {}),
-      );
-    }
     final key = '${detail.drama.id}:$_openedIndex:$position:$duration';
     if (_savedProgressKey == key &&
         _saveWarning == null &&

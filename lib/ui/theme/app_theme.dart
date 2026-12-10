@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../v3/v3_tokens.dart';
 import 'app_skin.dart';
 import 'motion.dart';
+import 'surface_effect.dart';
 
 abstract final class AppTheme {
   static List<String> get cjkFontFallback {
@@ -52,6 +53,7 @@ abstract final class AppTheme {
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
+    SurfaceEffect effect = SurfaceEffect.glass,
   }) {
     final white = seed == Colors.white;
     var seeded = ColorScheme.fromSeed(
@@ -143,7 +145,10 @@ abstract final class AppTheme {
       canvasColor: skin.background,
       pageTransitionsTheme: pageTransitions(television: television),
       splashFactory: InkSparkle.splashFactory,
-      extensions: <ThemeExtension<dynamic>>[AppSkinTokens(skin)],
+      extensions: <ThemeExtension<dynamic>>[
+        AppSkinTokens(skin),
+        SurfaceEffectTokens(effect),
+      ],
       appBarTheme: AppBarTheme(
         backgroundColor: skin.background,
         foregroundColor: skin.primaryText,
@@ -263,11 +268,15 @@ abstract final class AppTheme {
 
   /// V3（新版界面）固定深色主题：背景/表面/描边全部取设计 Token，
   /// 不参与浅色、色板、纯黑开关；浅色切 V3 时由 app.dart 强制 dark。
-  static ThemeData buildV3(bool television) {
+  static ThemeData buildV3(
+    bool television, {
+    SurfaceEffect effect = SurfaceEffect.glass,
+  }) {
     final base = build(
       const Color(0xFF8B5CF6),
       Brightness.dark,
       television: television,
+      effect: effect,
     );
     final radius = BorderRadius.circular(V3.radiusPoster);
     return base.copyWith(

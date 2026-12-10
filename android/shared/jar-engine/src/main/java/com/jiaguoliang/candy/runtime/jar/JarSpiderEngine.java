@@ -430,14 +430,14 @@ public class JarSpiderEngine implements JarSpiderRuntime {
             try {
                 Field field = current.getDeclaredField("siteKey");
                 if (field.getType() != String.class) continue;
+                // static 字段或子类同名遮蔽字段都不能挡住基类
+                // 实例字段的注入：基类代码读的是基类那份。
+                if (Modifier.isStatic(field.getModifiers())) continue;
                 field.setAccessible(true);
-                Object current = field.get(instance);
-                if (!Modifier.isStatic(field.getModifiers())
-                        && (current == null
-                        || current.toString().isEmpty())) {
+                Object existing = field.get(instance);
+                if (existing == null || existing.toString().isEmpty()) {
                     field.set(instance, siteId);
                 }
-                return;
             } catch (Throwable ignored) {
             }
         }

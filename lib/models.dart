@@ -109,6 +109,8 @@ class SourceSite {
     _availableIds = {for (final site in _available) site.id};
   }
 
+  /// 当前站源顺序（配置导入顺序/用户手动排序），供模块列表同序展示。
+  static List<String> get order => _order;
   static List<SourceSite> get allValues => _all;
   static List<SourceSite> get values => _available;
   static bool isAvailable(String id) => _availableIds.contains(id);

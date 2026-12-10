@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -204,5 +205,475 @@ func TestCatvodType4RefreshFromSubscription(t *testing.T) {
 	if err != nil || updated.manifest.Catvod.Type != 4 ||
 		updated.manifest.Catvod.APIURL != "https://new.example.invalid/api.php/provide/vod/" {
 		t.Fatalf("updated manifest = %+v, %v", updated.manifest.Catvod, err)
+	}
+}
+
+// ---- type4 兼容补齐用例：可编程假接口站 ----
+
+type catvodType4FuncHost struct {
+	moduleTestHost
+	handler func(request HTTPRequest) (int, string)
+}
+
+func (host *catvodType4FuncHost) Fetch(_ context.Context, request HTTPRequest) (HTTPResponse, error) {
+	host.requests = append(host.requests, request)
+	status, body := host.handler(request)
+	return HTTPResponse{Status: status, Header: map[string][]string{},
+		Body: []byte(body), URL: request.URL}, nil
+}
+
+func catvodType4Provider(t *testing.T, catvod map[string]any,
+	handler func(request HTTPRequest) (int, string)) (Provider, *catvodType4FuncHost) {
+	t.Helper()
+	site := map[string]any{
+		"siteKey": "t4", "type": 4,
+		"apiUrl":     "https://t4.example.invalid/api.php/provide/vod/",
+		"searchable": 1, "filterable": 1,
+	}
+	for key, value := range catvod {
+		site[key] = value
+	}
+	manifest, err := json.Marshal(map[string]any{
+		"id": "catvod-t4", "name": "接口站", "version": "1.0.0",
+		"runtime": "catvod-js", "api": 1, "adult": false, "hosts": []string{},
+		"capabilities": []string{"search"}, "allowEmptyCatalog": true,
+		"catvod": site,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	module, err := readModule(writeTestModule(t, string(manifest), catvodType4Adapter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodType4FuncHost{handler: handler}
+	host.state = map[string][]byte{}
+	return module.provider(host), host
+}
+
+func type4Query(request HTTPRequest) url.Values {
+	parsed, _ := url.Parse(request.URL)
+	return parsed.Query()
+}
+
+const type4HomeBody = `{"code":1,"class":[{"type_id":1,"type_name":"电影"},` +
+	`{"type_id":2,"type_name":"剧集"}],"list":[` +
+	`{"vod_id":101,"vod_name":"演示剧","vod_pic":"/pic/101.jpg"}]}`
+
+func TestCatvodType4ExtPassthroughAndHeaders(t *testing.T) {
+	ctx := context.Background()
+	// ext 字符串原样透传（含特殊字符，靠 URL 编码），默认 UA 为 OkHttp。
+	p, host := catvodType4Provider(t, map[string]any{"ext": "tok en+/="},
+		func(HTTPRequest) (int, string) { return 200, type4HomeBody })
+	if _, err := p.Categories(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := type4Query(host.requests[0]).Get("ext"); got != "tok en+/=" {
+		t.Fatalf("ext 透传 = %q", got)
+	}
+	if host.requests[0].Header["User-Agent"] != "okhttp/3.12.11" {
+		t.Fatalf("默认 UA = %+v", host.requests[0].Header)
+	}
+	// ext 对象序列化透传，同时本地解析 ua/headers/filters（数组形态全分类共用，
+	// 选项 name/value 别名归一并补“全部”）。
+	ext := map[string]any{
+		"ua": "MyUA/1.0", "headers": map[string]any{"X-A": "1"},
+		"filters": []any{map[string]any{"key": "area", "name": "地区",
+			"values": []any{map[string]any{"name": "大陆", "value": "cn"}, "香港"}}},
+	}
+	p, host = catvodType4Provider(t, map[string]any{"ext": ext},
+		func(HTTPRequest) (int, string) { return 200, type4HomeBody })
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 2 {
+		t.Fatalf("categories = %+v, %v", categories, err)
+	}
+	for _, category := range categories {
+		if len(category.Filters) != 1 || category.Filters[0].Key != "area" ||
+			len(category.Filters[0].Values) != 3 ||
+			category.Filters[0].Values[0].Value != "" ||
+			category.Filters[0].Values[1].Value != "cn" ||
+			category.Filters[0].Values[2].Name != "香港" {
+			t.Fatalf("ext filters 归一 = %+v", category.Filters)
+		}
+	}
+	if !strings.Contains(type4Query(host.requests[0]).Get("ext"), "MyUA") {
+		t.Fatalf("ext 对象未序列化透传：%s", host.requests[0].URL)
+	}
+	if host.requests[0].Header["User-Agent"] != "MyUA/1.0" ||
+		host.requests[0].Header["X-A"] != "1" {
+		t.Fatalf("ext 头未透传：%+v", host.requests[0].Header)
+	}
+	// api 自带 ext/token 参数时不重复添加 ext，预置参数保留。
+	p, host = catvodType4Provider(t, map[string]any{
+		"apiUrl": "https://t4.example.invalid/vod/?ext=preset&token=1",
+		"ext":    "mine",
+	}, func(HTTPRequest) (int, string) { return 200, type4HomeBody })
+	if _, err := p.Categories(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	query := type4Query(host.requests[0])
+	if len(query["ext"]) != 1 || query.Get("ext") != "preset" ||
+		query.Get("token") != "1" || query.Get("ac") != "list" {
+		t.Fatalf("api 预置参数 = %v", query)
+	}
+}
+
+func TestCatvodType4ServerFiltersAndTypeExtend(t *testing.T) {
+	ctx := context.Background()
+	home := `{"code":1,"class":[{"type_id":1,"type_name":"电影"},` +
+		`{"type_id":2,"type_name":"剧集",` +
+		`"type_extend":"{\"area\":\"大陆,香港\",\"lang\":\"国语\"}"}],` +
+		`"filters":{"电影":[{"key":"year","name":"年份","value":["2026","2025"]}]},` +
+		`"list":[]}`
+	p, host := catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		if type4Query(request).Get("ac") == "videolist" {
+			return 200, `{"code":1,"page":1,"pagecount":1,"limit":20,"total":1,` +
+				`"list":[{"vod_id":1,"vod_name":"筛选剧"}]}`
+		}
+		return 200, home
+	})
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 2 {
+		t.Fatalf("categories = %+v, %v", categories, err)
+	}
+	// 响应 filters 按分类名键匹配；type_extend 转地区/语言筛选组。
+	if len(categories[0].Filters) != 1 || categories[0].Filters[0].Key != "year" {
+		t.Fatalf("server filters = %+v", categories[0].Filters)
+	}
+	if len(categories[1].Filters) != 2 || categories[1].Filters[0].Key != "area" ||
+		len(categories[1].Filters[0].Values) != 3 {
+		t.Fatalf("type_extend filters = %+v", categories[1].Filters)
+	}
+	// 筛选选择：ac=videolist + f=JSON + 展开普通参数。
+	selection, _ := json.Marshal(map[string]string{"area": "大陆"})
+	encoded := "2~f~" + base64.RawURLEncoding.EncodeToString(selection)
+	dramas, _, err := p.CatalogPage(ctx, 1, encoded)
+	if err != nil || len(dramas) != 1 {
+		t.Fatalf("filtered catalog = %+v, %v", dramas, err)
+	}
+	query := type4Query(host.requests[len(host.requests)-1])
+	var chosen map[string]string
+	if query.Get("ac") != "videolist" || query.Get("t") != "2" ||
+		query.Get("area") != "大陆" ||
+		json.Unmarshal([]byte(query.Get("f")), &chosen) != nil ||
+		chosen["area"] != "大陆" {
+		t.Fatalf("筛选请求参数 = %v", query)
+	}
+}
+
+func TestCatvodType4PaginationDerivation(t *testing.T) {
+	ctx := context.Background()
+	p, _ := catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		query := type4Query(request)
+		switch {
+		case query.Get("wd") != "":
+			// 搜索翻页：pg 透传，pagecount 决定 hasMore。
+			return 200, `{"code":1,"page":` + query.Get("pg") +
+				`,"pagecount":2,"limit":20,"total":30,` +
+				`"list":[{"vod_id":1,"vod_name":"搜剧"}]}`
+		case query.Get("t") == "1":
+			// pagecount 缺失：total/limit 推导（字符串数字也认）。
+			return 200, `{"code":1,"total":"55","limit":"20",` +
+				`"list":[{"vod_id":1,"vod_name":"甲"}]}`
+		default:
+			if query.Get("pg") == "1" {
+				// pagecount/total 缺失且本页满 limit：探下一页。
+				return 200, `{"code":1,"limit":2,"list":[` +
+					`{"vod_id":1,"vod_name":"甲"},{"vod_id":2,"vod_name":"乙"}]}`
+			}
+			// 空页封顶：pagecount 再大也不继续翻。
+			return 200, `{"code":1,"page":2,"pagecount":9,"limit":2,"list":[]}`
+		}
+	})
+	if _, more, err := p.CatalogPage(ctx, 1, "1"); err != nil || !more {
+		t.Fatalf("pagecount 推导 pg1 more = %v, %v", more, err)
+	}
+	if _, more, err := p.CatalogPage(ctx, 3, "1"); err != nil || more {
+		t.Fatalf("pagecount 推导 pg3 more = %v, %v", more, err)
+	}
+	if _, more, err := p.CatalogPage(ctx, 1, "2"); err != nil || !more {
+		t.Fatalf("满页探下一页 more = %v, %v", more, err)
+	}
+	if dramas, more, err := p.CatalogPage(ctx, 2, "2"); err != nil || more ||
+		len(dramas) != 0 {
+		t.Fatalf("空页封顶 = %+v, %v, %v", dramas, more, err)
+	}
+	searcher, ok := providerAs[Searcher](p)
+	if !ok {
+		t.Fatal("search capability missing")
+	}
+	if _, more, err := searcher.Search(ctx, 1, "搜"); err != nil || !more {
+		t.Fatalf("search pg1 more = %v, %v", more, err)
+	}
+	if _, more, err := searcher.Search(ctx, 2, "搜"); err != nil || more {
+		t.Fatalf("search pg2 more = %v, %v", more, err)
+	}
+}
+
+func TestCatvodType4SearchVariantsAndEmptyDegrade(t *testing.T) {
+	ctx := context.Background()
+	var variants []string
+	p, _ := catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		query := type4Query(request)
+		variants = append(variants, query.Get("ac"))
+		switch query.Get("ac") {
+		case "":
+			return 200, `{"code":0,"msg":"不支持 wd 形态"}`
+		case "list":
+			return 200, `{"code":1,"list":[]}`
+		default:
+			return 200, `{"code":1,"page":1,"pagecount":1,"limit":20,"total":1,` +
+				`"list":[{"vod_id":9,"vod_name":"命中剧"}]}`
+		}
+	})
+	searcher, _ := providerAs[Searcher](p)
+	found, _, err := searcher.Search(ctx, 1, "命中")
+	if err != nil || len(found) != 1 || found[0].Title != "命中剧" {
+		t.Fatalf("search variants = %+v, %v", found, err)
+	}
+	if strings.Join(variants, ",") != ",list,detail" {
+		t.Fatalf("搜索形态顺序 = %v", variants)
+	}
+	// 全部形态空结果：降级返回空，不报错；空关键词不发请求。
+	p, host := catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+		return 200, `{"code":1,"list":[]}`
+	})
+	searcher, _ = providerAs[Searcher](p)
+	found, more, err := searcher.Search(ctx, 1, "无此剧")
+	if err != nil || more || len(found) != 0 {
+		t.Fatalf("空搜索降级 = %+v, %v, %v", found, more, err)
+	}
+	before := len(host.requests)
+	found, _, err = searcher.Search(ctx, 1, "  ")
+	if err != nil || len(found) != 0 || len(host.requests) != before {
+		t.Fatalf("空关键词 = %+v, %v, requests %d", found, err, len(host.requests))
+	}
+}
+
+func TestCatvodType4TolerantJSONAndMissingFields(t *testing.T) {
+	ctx := context.Background()
+	// 字符串化 JSON + class 缺失：从列表 type_id/type_name 归纳分类。
+	inner := `{"code":200,"list":[{"vod_id":1,"vod_name":"甲",` +
+		`"type_id":5,"type_name":"动漫"}]}`
+	quoted, _ := json.Marshal(inner)
+	p, _ := catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+		return 200, string(quoted)
+	})
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 || categories[0].ID != "5" ||
+		categories[0].Name != "动漫" {
+		t.Fatalf("class 缺失归纳 = %+v, %v", categories, err)
+	}
+	// class 与类型信息全缺失：合成“全部”分类，列表请求不带 t。
+	p, host := catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		if type4Query(request).Get("ac") == "videolist" {
+			return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"甲"}]}`
+		}
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"甲"}]}`
+	})
+	categories, err = p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 || categories[0].ID != "0" {
+		t.Fatalf("全部合成分 = %+v, %v", categories, err)
+	}
+	if _, _, err := p.CatalogPage(ctx, 1, "0"); err != nil {
+		t.Fatal(err)
+	}
+	if query := type4Query(host.requests[len(host.requests)-1]); query.Has("t") {
+		t.Fatalf("全部列表不应带 t：%v", query)
+	}
+	// JSONP 包裹 + 字符串化 list + 尾逗号；详情 data 包裹、单对象 list、
+	// 数组形态 vod_play_url、无 vod_play_from 补线路名、相对集地址补全。
+	p, _ = catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		query := type4Query(request)
+		if query.Get("ac") == "detail" {
+			return 200, `{"code":1,"data":{"list":{` +
+				`"vod_id":7,"vod_name":"七剧","vod_play_url":[` +
+				`{"name":"第1集","url":"/play/7-1.m3u8"},` +
+				`{"name":"第2集","url":"https://media.example.invalid/7-2.m3u8"}]}}}`
+		}
+		return 200, `cb({"code":1,"list":"[{\"vod_id\":7,\"vod_name\":\"七剧\"}]",` +
+			`"pagecount":1,})`
+	})
+	dramas, _, err := p.CatalogPage(ctx, 1, "1")
+	if err != nil || len(dramas) != 1 || dramas[0].Title != "七剧" {
+		t.Fatalf("JSONP/字符串化 list = %+v, %v", dramas, err)
+	}
+	detailer, ok := providerAs[LineDetailer](p)
+	if !ok {
+		t.Fatal("line detailer capability missing")
+	}
+	_, lines, err := detailer.DetailLines(ctx, "7")
+	if err != nil || len(lines) != 1 || lines[0].Name != "线路1" ||
+		len(lines[0].Chapters) != 2 {
+		t.Fatalf("详情归一 = %+v, %v", lines, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: lines[0].Chapters[0]})
+	if err != nil || media.URL != "https://t4.example.invalid/play/7-1.m3u8" ||
+		media.Parse {
+		t.Fatalf("相对集地址 = %+v, %v", media, err)
+	}
+	// vod_play_from 组数不足：第二条线补名，不丢线。
+	p, _ = catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"双线剧",` +
+			`"vod_play_from":"主线","vod_play_url":` +
+			`"第1集$https://media.example.invalid/1.m3u8$$$` +
+			`第1集$https://backup.example.invalid/1.m3u8"}]}`
+	})
+	detailer, _ = providerAs[LineDetailer](p)
+	_, lines, err = detailer.DetailLines(ctx, "1")
+	if err != nil || len(lines) != 2 || lines[0].Name != "主线" ||
+		lines[1].Name != "线路2" {
+		t.Fatalf("线路补名 = %+v, %v", lines, err)
+	}
+}
+
+func TestCatvodType4PlayerPlayAPIAndPlayURL(t *testing.T) {
+	ctx := context.Background()
+	detail := `{"code":1,"list":[{"vod_id":1,"vod_name":"令牌剧",` +
+		`"vod_play_from":"云线","vod_play_url":"第1集$token-1#第2集$token-2"}]}`
+	// 不透明集 id 走 ac=play，响应 parse/url/header（文本形态）归一。
+	p, host := catvodType4Provider(t, map[string]any{"ext": "tok"},
+		func(request HTTPRequest) (int, string) {
+			query := type4Query(request)
+			if query.Get("ac") == "play" {
+				if query.Get("flag") != "云线" || query.Get("id") != "token-1" ||
+					query.Get("ext") != "tok" {
+					t.Errorf("play 请求参数 = %v", query)
+				}
+				return 200, `{"code":1,"data":{"parse":0,` +
+					`"url":"https://media.example.invalid/1.m3u8",` +
+					`"header":"Referer: https://ref.example.invalid/\r\n` +
+					`User-Agent: PlayUA"}}`
+			}
+			return 200, detail
+		})
+	_, chapters, err := p.Detail(ctx, "1")
+	if err != nil || len(chapters) != 2 {
+		t.Fatalf("detail = %+v, %v", chapters, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	if err != nil || media.URL != "https://media.example.invalid/1.m3u8" ||
+		media.Parse || media.Referer != "https://ref.example.invalid/" ||
+		media.Credentials == nil || media.Credentials.UserAgent != "PlayUA" {
+		t.Fatalf("play 接口媒体 = %+v, %v", media, err)
+	}
+	// jx=1 响应：标 Parse 交宿主嗅探。
+	p, _ = catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		if type4Query(request).Get("ac") == "play" {
+			return 200, `{"code":1,"jx":1,"url":"https://page.example.invalid/watch/1"}`
+		}
+		return 200, detail
+	})
+	_, chapters, _ = p.Detail(ctx, "1")
+	media, err = p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	if err != nil || !media.Parse ||
+		media.URL != "https://page.example.invalid/watch/1" {
+		t.Fatalf("jx 媒体 = %+v, %v", media, err)
+	}
+	// playUrl 占位符前缀：直接拼解析地址，不调播放接口。
+	p, host = catvodType4Provider(t, map[string]any{
+		"playUrl": "https://jx.example.invalid/?url={url}",
+	}, func(HTTPRequest) (int, string) {
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"网页剧",` +
+			`"vod_play_from":"云线","vod_play_url":` +
+			`"第1集$https://page.example.invalid/watch/1?x=1"}]}`
+	})
+	_, chapters, _ = p.Detail(ctx, "1")
+	media, err = p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	want := "https://jx.example.invalid/?url=" +
+		url.QueryEscape("https://page.example.invalid/watch/1?x=1")
+	if err != nil || !media.Parse || media.URL != want {
+		t.Fatalf("playUrl 媒体 = %+v, want %s, %v", media, want, err)
+	}
+	for _, request := range host.requests {
+		if type4Query(request).Get("ac") == "play" {
+			t.Fatalf("playUrl 形态不应调播放接口：%s", request.URL)
+		}
+	}
+	// 播放接口全失败：降级原网页地址 Parse 嗅探，不报错。
+	p, _ = catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		query := type4Query(request)
+		if query.Get("ac") == "play" || query.Has("play") {
+			return 500, `<html>error</html>`
+		}
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"网页剧",` +
+			`"vod_play_from":"云线","vod_play_url":` +
+			`"第1集$https://page.example.invalid/watch/1"}]}`
+	})
+	_, chapters, _ = p.Detail(ctx, "1")
+	media, err = p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	if err != nil || !media.Parse ||
+		media.URL != "https://page.example.invalid/watch/1" {
+		t.Fatalf("播放降级 = %+v, %v", media, err)
+	}
+}
+
+func TestCatvodType4ErrorDegrade(t *testing.T) {
+	ctx := context.Background()
+	// 首页两种形态都挂：明确报错，不静默空分类。
+	p, _ := catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+		return 500, `<html>landing</html>`
+	})
+	if _, err := p.Categories(ctx, false); err == nil {
+		t.Fatal("首页全失败应报错")
+	}
+	// 分类 videolist 挂、ac=list 备选成功。
+	p, _ = catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		if type4Query(request).Get("ac") == "videolist" {
+			return 500, `<html>error</html>`
+		}
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"备选剧"}]}`
+	})
+	dramas, _, err := p.CatalogPage(ctx, 1, "1")
+	if err != nil || len(dramas) != 1 || dramas[0].Title != "备选剧" {
+		t.Fatalf("分类备选形态 = %+v, %v", dramas, err)
+	}
+	// 详情全部形态无结果：统一提示，不崩。
+	p, _ = catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+		return 200, `{"code":0,"msg":"无此片"}`
+	})
+	if _, _, err := p.Detail(ctx, "404"); err == nil ||
+		!strings.Contains(err.Error(), "未返回详情") {
+		t.Fatalf("详情降级错误 = %v", err)
+	}
+	// ext 地址拉取失败：不阻断浏览，且不反复重试；ext 仍以地址透传。
+	extFetches := 0
+	p, host := catvodType4Provider(t, map[string]any{
+		"ext": "https://ext.example.invalid/filters.json",
+	}, func(request HTTPRequest) (int, string) {
+		if parsed, _ := url.Parse(request.URL); parsed != nil && parsed.Host == "ext.example.invalid" {
+			extFetches++
+			return 500, `nope`
+		}
+		return 200, type4HomeBody
+	})
+	if _, err := p.Categories(ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := p.CatalogPage(ctx, 1, "1"); err != nil {
+		t.Fatal(err)
+	}
+	if extFetches != 1 {
+		t.Fatalf("ext 地址重试次数 = %d", extFetches)
+	}
+	last := host.requests[len(host.requests)-1]
+	if type4Query(last).Get("ext") != "https://ext.example.invalid/filters.json" {
+		t.Fatalf("ext 地址透传 = %s", last.URL)
+	}
+	// ext 地址返回顶层数组筛选配置：全分类共用。
+	p, _ = catvodType4Provider(t, map[string]any{
+		"ext": "https://ext.example.invalid/filters.json",
+	}, func(request HTTPRequest) (int, string) {
+		if parsed, _ := url.Parse(request.URL); parsed != nil && parsed.Host == "ext.example.invalid" {
+			return 200, `[{"key":"area","name":"地区","value":[` +
+				`{"n":"大陆","v":"cn"}]}]`
+		}
+		return 200, type4HomeBody
+	})
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 2 ||
+		len(categories[0].Filters) != 1 ||
+		categories[0].Filters[0].Key != "area" {
+		t.Fatalf("ext 地址筛选 = %+v, %v", categories, err)
 	}
 }

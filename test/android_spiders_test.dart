@@ -202,6 +202,21 @@ void main() {
       expect(categories, hasLength(1));
       expect(categories.single.filters.single.key, 'area');
       expect(categories.single.filters.single.values, hasLength(2));
+
+      // filters 的 value 形态异常只丢筛选组，分类本身保留，
+      // 否则首页 Hero 的分类回退会被解析抛错整段中断。
+      final malformed = spiderCategories({
+        'class': [
+          {'type_id': 'movie', 'type_name': '电影'},
+        ],
+        'filters': {
+          'movie': [
+            {'key': 'area', 'name': '地区', 'value': 'cn'},
+          ],
+        },
+      });
+      expect(malformed.single.id, 'movie');
+      expect(malformed.single.filters, isEmpty);
     });
 
     test('detail 多线路与播放 id 编码', () {
@@ -490,6 +505,36 @@ void main() {
         File('${support.path}/android-spiders/$jarMd5.jar').existsSync(),
         isFalse,
       );
+    });
+
+    test('推荐为空回退首个分类（贝乐虎 home 只给分类）', () async {
+      final module = await service.prepare(javaRaw());
+      final id = await service.install(module.token);
+      responses['homeVideoContent'] = jsonEncode({'list': const []});
+      responses['homeContent'] = jsonEncode({
+        'class': [
+          {'type_id': 'song', 'type_name': '儿歌'},
+        ],
+        'list': const [],
+      });
+      responses['categoryContent'] = jsonEncode({
+        'list': [
+          {'vod_id': 'k1', 'vod_name': '儿歌剧', 'vod_pic': 'https://x.com/k.jpg'},
+        ],
+        'page': 1,
+        'pagecount': 1,
+      });
+      final recommendations = await service.recommendations(id);
+      expect(recommendations.items.single.title, '儿歌剧');
+      final categoryCall = calls.lastWhere(
+        (call) => (call.arguments as Map)['method'] == 'categoryContent',
+      );
+      expect((categoryCall.arguments as Map)['args'], [
+        'song',
+        '1',
+        true,
+        <String, String>{},
+      ]);
     });
 
     test('Python 站点 prepare/install 与脚本落盘', () async {

@@ -572,3 +572,359 @@ func TestCatvodLegacyJsEvalReturn(t *testing.T) {
 		t.Fatalf("catalog = %+v, %v", dramas, err)
 	}
 }
+
+// ---- host.* 兼容面（.wv.js）与新旧 catvod 面 ----
+
+type catvodWvTestHost struct {
+	moduleTestHost
+}
+
+func (host *catvodWvTestHost) Fetch(_ context.Context, request HTTPRequest) (HTTPResponse, error) {
+	host.requests = append(host.requests, request)
+	switch {
+	case strings.Contains(request.URL, ".invalid/api"):
+		return HTTPResponse{Status: 200, URL: request.URL,
+			Header: map[string][]string{
+				"Content-Type": {"application/json"},
+				"Set-Cookie":   {"token=xyz; Path=/"},
+				"X-Test":       {"yes"},
+			},
+			Body: []byte(`{"title":"接口剧"}`)}, nil
+	case strings.Contains(request.URL, ".invalid/play"):
+		return HTTPResponse{Status: 200, URL: request.URL,
+			Header: map[string][]string{"Content-Type": {"text/html"}},
+			Body: []byte(`<html><head><title>播放页</title></head><body>` +
+				`<script>var u="https:\/\/cdn.example.invalid\/v.m3u8?t=1";</script>` +
+				`</body></html>`)}, nil
+	case strings.Contains(request.URL, ".invalid/frame"):
+		return HTTPResponse{Status: 200, URL: request.URL,
+			Header: map[string][]string{"Content-Type": {"text/html"}},
+			Body:   []byte(`<html><body><iframe src="/play"></iframe></body></html>`)}, nil
+	default:
+		return HTTPResponse{Status: 200, URL: request.URL,
+			Header: map[string][]string{"Content-Type": {"text/html; charset=utf-8"}},
+			Body: []byte(`<html><head><title>列表页</title></head><body>` +
+				`<article class="video" data-id="wv-01"><h2> 网页剧 </h2>` +
+				`<a href="/detail/1">详情</a></article>` +
+				`<article class="video" data-id="wv-02"><h2>第二部</h2></article>` +
+				`</body></html>`)}, nil
+	}
+}
+
+func TestCatvodHostNamespace(t *testing.T) {
+	spider := `
+import {Spider, net, local, dialog, js} from "catvod";
+function check(cond, msg) { if (!cond) throw new Error(msg); }
+export default class Wv extends Spider {
+  async init(extend) {
+    // host.cache 真做：fallback/has/keys/remove/clear
+    check(host.cache.get("missing", "fb") === "fb", "cache fallback");
+    check(host.cache.get("missing") === null, "cache miss null");
+    host.cache.set("k1", {n: 1});
+    host.cache.set("k2", "v2");
+    check(host.cache.get("k1").n === 1, "cache object");
+    check(host.cache.has("k2") && !host.cache.has("nope"), "cache has");
+    check(host.cache.keys().sort().join(",") === "k1,k2", "cache keys " + host.cache.keys());
+    check(host.cache.remove("k1") === true && !host.cache.has("k1"), "cache remove");
+    host.cache.clear();
+    check(host.cache.keys().length === 0, "cache clear");
+    host.cache.set("keep", "yes");
+    // dialog 取消语义（同步，await 亦可）
+    check(host.dialog.input("t", "m", "d") === "", "dialog input cancel");
+    check(host.dialog.password("t", "m") === "", "dialog password cancel");
+    check(host.dialog.confirm("t", "m") === false, "dialog confirm cancel");
+    check(host.dialog.select("t", "m", ["a", "b"]) === -1, "dialog select cancel");
+    const custom = host.dialog.custom("t", "m", "", "确定", "取消", "", false);
+    check(custom.button === "" && custom.input === "", "dialog custom cancel");
+    host.dialog.alert("t", "m");
+    host.toast.show("提示", "short");
+    host.toast("提示2", "long");
+    check((await dialog.show({title: "x"})) === null, "catvod dialog.show");
+    check(dialog.input("t", "m") === "", "dialog 同面");
+    // window 可见状态
+    check(host.window.visible() === false && host.window.isVisible() === false, "window hidden");
+    host.window.show();
+    check(host.window.visible() === true, "window show");
+    host.window.hide();
+    check(host.window.isVisible() === false, "window hide");
+    host.window.show("https://api.example.invalid/home");
+    check(host.window.visible() === true, "window show url");
+    host.window.close();
+    check(host.window.visible() === false, "window close");
+    // local 新面 + js 面
+    local.set("a", 1);
+    check(local.has("a") && local.keys().includes("a"), "local has/keys");
+    local.remove("a");
+    check(!local.has("a"), "local remove");
+    local.set("b", 2);
+    local.clear();
+    check(!local.has("b") && host.cache.get("keep") === "yes",
+      "local clear 不误删 host.cache");
+    check((await js.eval("1 + 2")) === 3, "js.eval");
+    check((await js.run("'x'")) === "x", "js.run");
+    host.log("日志", {a: 1});
+    check(typeof net.req === "function" && typeof net.fetch === "function", "net 面");
+    check(this.host === host && this.cache === host.cache, "Spider host 面");
+  }
+  homeContent(filter) {
+    return {class: [{type_id: "movie", type_name: "电影"}]};
+  }
+  async categoryContent(tid, pg, filter, extend) {
+    // host.fetch 真请求 + res 面
+    const res = await host.fetch("https://api.example.invalid/api", {
+      method: "POST", headers: {"Referer": "https://api.example.invalid/"},
+      body: JSON.stringify({password: "x"}),
+    });
+    check(res.ok && res.status === 200, "host.fetch status");
+    check(res.headers.get("x-test") === "yes", "host.fetch headers.get");
+    check((await res.json()).title === "接口剧", "host.fetch json");
+    check(res.body.includes("接口剧") && (await res.text()) === res.body, "host.fetch body/text");
+    // Set-Cookie 已入 jar；手动 set/get/remove
+    check(host.cookies.get("https://api.example.invalid/").includes("token=xyz"),
+      "cookies from set-cookie: " + host.cookies.get("https://api.example.invalid/"));
+    host.cookies.set("https://api.example.invalid/", "sid=abc; Path=/");
+    check(host.cookies.get("https://api.example.invalid/x").includes("sid=abc"), "cookies set/get");
+    host.cookies.set("extra=1");
+    check(host.cookies.get("https://api.example.invalid/").includes("extra=1"),
+      "cookies set 省略 url");
+    check(host.cookies.remove("https://api.example.invalid/", "extra") === true, "cookies remove url+name");
+    check(!host.cookies.get("https://api.example.invalid/").includes("extra=1"), "cookies removed");
+    // 全局 fetch + res.doc DOM 面
+    const pageRes = await fetch("https://api.example.invalid/list");
+    check(pageRes.doc.querySelector("article.video h2").textContent.trim() === "网页剧",
+      "res.doc querySelector");
+    check(pageRes.doc.querySelectorAll("article.video").length === 2, "res.doc querySelectorAll");
+    check(pageRes.doc.querySelector("article.video a").href ===
+      "https://api.example.invalid/detail/1", "res.doc href 补全");
+    check(pageRes.doc.fixUrl("/x") === "https://api.example.invalid/x", "res.doc fixUrl");
+    check(pageRes.doc.title === "列表页", "res.doc title");
+    // 旧全局 req + net.get/post/fetch
+    const viaReq = await req("https://api.example.invalid/api");
+    check(viaReq.code === 200 && viaReq.status === 200 && viaReq.ok, "req 全局");
+    check((await net.get("https://api.example.invalid/api")).code === 200, "net.get");
+    check((await net.post("https://api.example.invalid/api", {a: 1})).code === 200, "net.post");
+    check((await net.fetch("https://api.example.invalid/api")).ok, "net.fetch");
+    // host.page / document / location
+    const opened = await host.page.open("https://api.example.invalid/list");
+    check(opened.url === "https://api.example.invalid/list" && opened.title === "列表页",
+      "host.page.open");
+    check(host.page.url === opened.url && host.page().title === "列表页", "host.page 状态");
+    check(document.querySelector("article.video h2").textContent.trim() === "网页剧",
+      "document 当前页");
+    check(location.hostname === "api.example.invalid", "location 当前页");
+    check(document.cookie.includes("sid=abc"), "document.cookie");
+    // sniff 同步真抓（含 iframe 一层），无媒体返回 null
+    const sniffed = sniff("https://api.example.invalid/play", "", ".m3u8|.mp4", 15,
+      {"Referer": "https://api.example.invalid/"});
+    check(sniffed && sniffed.url === "https://cdn.example.invalid/v.m3u8?t=1",
+      "sniff 直链 " + JSON.stringify(sniffed));
+    const framed = host.sniff("https://api.example.invalid/frame");
+    check(framed && framed.url.includes(".m3u8"), "host.sniff iframe");
+    check(host.sniff("https://api.example.invalid/list") === null, "sniff 无媒体 null");
+    check(host.cache.get("keep") === "yes", "cache 跨入口保留");
+    return {list: [{vod_id: "wv-01", vod_name: "网页剧"}], page: 1, pagecount: 1, limit: 20, total: 1};
+  }
+  detailContent(ids) {
+    return {list: [{vod_id: ids[0], vod_name: "网页剧",
+      vod_play_from: "线一$$$线二", vod_play_url: "第1集$p1$$$第1集$p2"}]};
+  }
+  playerContent(flag, id, vipFlags) {
+    if (id === "p1") {
+      // 只调 player.open 不回 url，resolveMedia 应接住。
+      host.player.open({url: "https://cdn.example.invalid/open.m3u8",
+        header: {"Referer": "https://api.example.invalid/"}});
+      return {};
+    }
+    return {type: "wvplayer", url: "https://api.example.invalid/play",
+      headers: {"Referer": "https://api.example.invalid/"}, playerSelector: "#player"};
+  }
+}
+`
+	directory := writeTestModule(t, catvodTestManifest, spider)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodWvTestHost{}
+	host.state = map[string][]byte{}
+	p := module.provider(host)
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 {
+		t.Fatalf("categories = %v, %v", categories, err)
+	}
+	dramas, _, err := p.CatalogPage(ctx, 1, "movie")
+	if err != nil || len(dramas) != 1 || dramas[0].Title != "网页剧" {
+		t.Fatalf("catalog = %+v, %v", dramas, err)
+	}
+	// cookie jar 真带上请求头（sid 手动写入后后续请求应携带）。
+	sawCookie := false
+	for _, request := range host.requests {
+		if strings.Contains(request.Header["Cookie"], "sid=abc") {
+			sawCookie = true
+		}
+	}
+	if !sawCookie {
+		t.Fatalf("请求未携带 jar cookie：%+v", host.requests)
+	}
+	detailer, ok := providerAs[LineDetailer](p)
+	if !ok {
+		t.Fatal("line detailer capability missing")
+	}
+	_, lines, err := detailer.DetailLines(ctx, "wv-01")
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("lines = %+v, %v", lines, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: lines[0].Chapters[0]})
+	if err != nil || media.URL != "https://cdn.example.invalid/open.m3u8" ||
+		media.Referer != "https://api.example.invalid/" {
+		t.Fatalf("player.open media = %+v, %v", media, err)
+	}
+	media, err = p.ResolveMedia(ctx, Task{Chapter: lines[1].Chapters[0]})
+	if err != nil || media.URL != "https://api.example.invalid/play" ||
+		!media.Parse || media.Referer != "https://api.example.invalid/" {
+		t.Fatalf("wvplayer media = %+v, %v", media, err)
+	}
+}
+
+// .wv.js 形态：顶层 baseUrl/routes/六方法，无 import/export，
+// routes 导航抓页后方法读 document，fetch 走 host.fetch。
+func TestCatvodWvTopLevelRoutes(t *testing.T) {
+	spider := `
+const baseUrl = 'https://api.example.invalid';
+var routes = {
+  homeContent: function (filter) { return baseUrl + '/list'; },
+  categoryContent: function (tid, pg, filter, extend) {
+    return baseUrl + '/list?page=' + pg;
+  },
+  detailContent: function (ids) { return baseUrl + '/list'; },
+  searchContent: function (key, quick, pg) { return false; },
+  playerContent: function (flag, id, vipFlags) { return false; }
+};
+async function homeContent(filter) {
+  if (!document.querySelector('article.video')) throw new Error('routes 未导航');
+  host.cache.set('from', 'wv');
+  return {class: [{type_id: 'movie', type_name: '电影'}], filters: {movie: []}};
+}
+async function categoryContent(tid, pg, filter, extend) {
+  var cards = document.querySelectorAll('article.video');
+  var list = [];
+  cards.forEach(function (card) {
+    list.push({vod_id: card.getAttribute('data-id'),
+      vod_name: card.querySelector('h2').textContent.trim()});
+  });
+  if (host.cache.get('from') !== 'wv') throw new Error('cache 丢失');
+  return {page: 1, pagecount: 1, limit: 20, total: list.length, list: list};
+}
+async function detailContent(ids) {
+  return {list: [{vod_id: ids[0], vod_name: '网页剧',
+    vod_play_from: '线', vod_play_url: '第1集$p1'}]};
+}
+async function searchContent(key, quick, pg) {
+  var res = await host.fetch(baseUrl + '/api');
+  var data = await res.json();
+  return {list: [{vod_id: 'wv-01', vod_name: data.title}], page: 1, pagecount: 1};
+}
+async function playerContent(flag, id, vipFlags) {
+  var result = sniff(baseUrl + '/play', '', '.m3u8', 15, {});
+  if (result && result.url) return result;
+  return {type: 'wvplayer', url: baseUrl + '/play'};
+}
+`
+	directory := writeTestModule(t, catvodTestManifest, spider)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodWvTestHost{}
+	host.state = map[string][]byte{}
+	p := module.provider(host)
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 || categories[0].ID != "movie" {
+		t.Fatalf("categories = %v, %v", categories, err)
+	}
+	dramas, _, err := p.CatalogPage(ctx, 1, "movie")
+	if err != nil || len(dramas) != 2 || dramas[0].Title != "网页剧" {
+		t.Fatalf("catalog = %+v, %v", dramas, err)
+	}
+	searcher, ok := providerAs[Searcher](p)
+	if !ok {
+		t.Fatal("search capability missing")
+	}
+	found, _, err := searcher.Search(ctx, 1, "网页")
+	if err != nil || len(found) != 1 || found[0].Title != "接口剧" {
+		t.Fatalf("search = %+v, %v", found, err)
+	}
+	_, chapters, err := p.Detail(ctx, "wv-01")
+	if err != nil || len(chapters) != 1 {
+		t.Fatalf("detail chapters = %+v, %v", chapters, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	if err != nil || media.URL != "https://cdn.example.invalid/v.m3u8?t=1" {
+		t.Fatalf("media = %+v, %v", media, err)
+	}
+}
+
+// 旧式顶层五入口（无 __jsEvalReturn）与 module.exports 形态。
+func TestCatvodLegacyTopLevelAndCommonJS(t *testing.T) {
+	legacy := `
+import {CryptoJS as CJ} from 'assets://js/lib/crypto-js.js';
+async function init(cfg) {
+  if (CJ.MD5('abc').toString() !== '900150983cd24fb0d6963f7d28e17f72') {
+    throw new Error('assets 具名 import 未绑定');
+  }
+}
+async function home(filter) {
+  return JSON.stringify({class: [{type_id: 'a', type_name: '聚合'}]});
+}
+async function category(tid, pg, filter, extend) {
+  return JSON.stringify({list: [{vod_id: '1', vod_name: '旧式剧'}],
+    page: 1, pagecount: 1, limit: 20, total: 1});
+}
+async function detail(id) {
+  return JSON.stringify({list: [{vod_id: id, vod_name: '旧式剧',
+    vod_play_from: '线', vod_play_url: '第1集$p1'}]});
+}
+async function play(flag, id) {
+  return JSON.stringify({parse: 0, url: 'https://example.invalid/v.m3u8'});
+}
+async function search(wd, quick, pg) {
+  return JSON.stringify({list: [], page: 1, pagecount: 1});
+}
+`
+	commonJS := `
+module.exports = {
+  homeContent: function () { return {class: [{type_id: 'b', type_name: '丙站'}]}; },
+  categoryContent: function () {
+    return {list: [{vod_id: '2', vod_name: '丙剧'}], page: 1, pagecount: 1};
+  },
+  detailContent: function (ids) {
+    return {list: [{vod_id: ids[0], vod_name: '丙剧',
+      vod_play_from: '线', vod_play_url: '第1集$p1'}]};
+  },
+  playerContent: function () {
+    return {parse: 0, url: 'https://example.invalid/c.m3u8'};
+  }
+};
+`
+	for name, code := range map[string]string{"legacy": legacy, "commonjs": commonJS} {
+		directory := writeTestModule(t, catvodTestManifest, code)
+		module, err := readModule(directory)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		host := &catvodWvTestHost{}
+		host.state = map[string][]byte{}
+		p := module.provider(host)
+		ctx := context.Background()
+		categories, err := p.Categories(ctx, false)
+		if err != nil || len(categories) != 1 {
+			t.Fatalf("%s categories = %v, %v", name, categories, err)
+		}
+		dramas, _, err := p.CatalogPage(ctx, 1, categories[0].ID)
+		if err != nil || len(dramas) != 1 {
+			t.Fatalf("%s catalog = %+v, %v", name, dramas, err)
+		}
+	}
+}

@@ -165,7 +165,8 @@ chaquopy {
             // pyquery（连带 lxml/cssselect）。缺了整站加载失败（真机已实测）。
             install("pycryptodome")
             install("pyquery")
-            install("jsonpath")
+            // jsonpath 在 PyPI 无 wheel，Chaquopy pip 装不了，
+            // 改用共享源码里自带的 jsonpath.py（常用子集）。
             install("json5")
         }
     }

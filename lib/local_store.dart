@@ -22,6 +22,14 @@ const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
+const _surfaceEffects = {
+  'glass',
+  'neumorphic',
+  'clay',
+  'flat',
+  'outline',
+  'aurora',
+};
 const _languages = {'system', 'zh', 'en'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
@@ -203,6 +211,10 @@ class LocalStore extends ChangeNotifier {
     followSystemColor,
     themeColor,
     pureBlack,
+    // 根 MaterialApp 只听 appConfig 重建：界面风格与表面特效
+    // 不进签名时，设置里切换要等下次启动/其他配置变化才生效。
+    v3Ui,
+    surfaceEffect,
     translateContent,
     blurCoversButton,
     blurCoversLaunch,
@@ -635,7 +647,9 @@ class LocalStore extends ChangeNotifier {
     return _queue(() async {
       _requireAdmin();
       if (epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      final merged = {...order, ...sourceOrder}.take(100).toList();
+      // 上限须盖住整份配置的站点数（主流接口 100+ 站），
+      // 截断会让尾部站点脱离配置顺序。
+      final merged = {...order, ...sourceOrder}.take(1000).toList();
       await _saveSettings({..._settings, 'sourceOrder': merged});
     });
   }
@@ -763,34 +777,18 @@ class LocalStore extends ChangeNotifier {
     await preferences.remove('lastCatvodImport');
   }
 
-  /// 已导入配置的自定义名称（地址 -> 名称），配置管理里重命名用。
-  Map<String, String> get catvodConfigNames {
-    final raw = preferences.getString('catvodConfigNames');
-    if (raw == null || raw.isEmpty) return const {};
-    try {
-      final decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return {
-          for (final entry in decoded.entries)
-            if (entry.key is String && entry.value is String)
-              entry.key as String: entry.value as String,
-        };
-      }
-    } catch (_) {}
-    return const {};
-  }
+  /// 当前影视配置接口地址（单接口模型：换接口旧站点消失）。
+  /// 空 = 还没载入接口，或上次是粘贴 JSON 载入。
+  String get vodConfigAddress =>
+      preferences.getString('vodConfigAddress')?.trim() ?? '';
 
-  String catvodConfigName(String address) =>
-      catvodConfigNames[address]?.trim() ?? '';
-
-  Future<void> setCatvodConfigName(String address, String name) async {
-    final names = {...catvodConfigNames};
-    if (name.trim().isEmpty) {
-      names.remove(address);
+  Future<void> setVodConfigAddress(String value) async {
+    final address = value.trim();
+    if (address.isEmpty) {
+      await preferences.remove('vodConfigAddress');
     } else {
-      names[address] = name.trim();
+      await preferences.setString('vodConfigAddress', address);
     }
-    await preferences.setString('catvodConfigNames', jsonEncode(names));
   }
 
   Future<void> removeCatvodImportHistory(String value) async {
@@ -800,20 +798,6 @@ class LocalStore extends ChangeNotifier {
     ];
     await preferences.setStringList('catvodImportHistory', history);
     await preferences.remove('lastCatvodImport');
-  }
-
-  /// 热加载自定义模块加载路径（空 = 只用默认目录）。
-  /// 默认目录始终保留扫描，自定义路径是叠加的第二个扫描目录。
-  String get customModuleArchivePath =>
-      preferences.getString('customModuleArchivePath')?.trim() ?? '';
-
-  Future<void> setCustomModuleArchivePath(String value) async {
-    final path = value.trim();
-    if (path.isEmpty) {
-      await preferences.remove('customModuleArchivePath');
-    } else {
-      await preferences.setString('customModuleArchivePath', path);
-    }
   }
 
   bool get playerWide => preferences.getBool('playerWide') ?? false;
@@ -834,6 +818,14 @@ class LocalStore extends ChangeNotifier {
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
   bool get v3Ui => _backupFlag('v3Ui');
+
+  /// 表面特效：毛玻璃（默认）/新拟态/黏土/扁平/描边/极光，
+  /// 与界面风格正交，坏值回退毛玻璃。
+  String get surfaceEffect {
+    final value = _settings['surfaceEffect'];
+    return _surfaceEffects.contains(value) ? value as String : 'glass';
+  }
+
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
@@ -1159,6 +1151,9 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setV3Ui(bool value) => _setting('v3Ui', value);
+  Future<void> setSurfaceEffect(String value) => _surfaceEffects.contains(value)
+      ? _setting('surfaceEffect', value)
+      : Future.value();
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
@@ -1951,6 +1946,7 @@ class LocalStore extends ChangeNotifier {
       'language': language,
       'themeColor': themeColor.name,
       'blurCoversLaunch': blurCoversLaunch,
+      'surfaceEffect': surfaceEffect,
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
@@ -1991,6 +1987,10 @@ class LocalStore extends ChangeNotifier {
         !coverBlurLaunchModes.containsKey(data['blurCoversLaunch'])) {
       throw FormatException(tr('备份封面模糊设置无效'));
     }
+    if (data.containsKey('surfaceEffect') &&
+        !_surfaceEffects.contains(data['surfaceEffect'])) {
+      throw FormatException(tr('备份表面特效设置无效'));
+    }
     if (data.containsKey('forceLogin') && data['forceLogin'] is! bool) {
       throw FormatException(tr('备份登录设置无效'));
     }
@@ -2000,9 +2000,11 @@ class LocalStore extends ChangeNotifier {
     }.any((key) => data.containsKey(key) && data[key] is! bool)) {
       throw FormatException(tr('备份设置无效'));
     }
+    // 上限与 setSourceOrder 的 1000 对齐：主流接口 100+ 站时，
+    // 100 的旧上限会让导出备份在自校验时直接失败。
     if (data['sourceSwitches'] case final Object switches) {
       if (switches is! Map ||
-          switches.length > 100 ||
+          switches.length > 1000 ||
           switches.entries.any(
             (entry) =>
                 entry.key is! String ||
@@ -2014,7 +2016,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['sourceOrder'] case final Object order) {
       if (order is! List ||
-          order.length > 100 ||
+          order.length > 1000 ||
           order.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份站源顺序无效'));
       }
@@ -2096,6 +2098,9 @@ class LocalStore extends ChangeNotifier {
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)
           'blurCoversLaunch': launch ? 'all' : 'off',
+        if (data['surfaceEffect'] case final String effect
+            when _surfaceEffects.contains(effect))
+          'surfaceEffect': effect,
       },
       _usersFile: {
         'profiles': [for (final profile in profiles) profile.toJson()],

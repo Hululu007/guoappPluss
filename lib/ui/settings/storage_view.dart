@@ -265,8 +265,6 @@ class _StorageViewState extends State<StorageView> {
               enabled: admin && !isDefault,
               onTap: _restore,
             ),
-            const Divider(indent: 64, endIndent: 16),
-            SettingsTile(title: tr('刷新用量'), onTap: _refresh),
           ],
         ),
         if (_error case final error?)

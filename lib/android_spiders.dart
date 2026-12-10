@@ -581,7 +581,9 @@ List<CatalogCategory> spiderCategories(Map<String, dynamic> result) {
       if (groupRow is! Map) continue;
       final group = Map<String, dynamic>.from(groupRow);
       final values = <CategoryFilterValue>[];
-      for (final valueRow in group['value'] as List? ?? const []) {
+      // value 形态异常（Map/字符串）时跳过该筛选组，不整站抛错。
+      final rawValues = group['value'];
+      for (final valueRow in rawValues is List ? rawValues : const []) {
         if (valueRow is! Map) continue;
         final value = Map<String, dynamic>.from(valueRow);
         final valueName = _text(value['n']);
@@ -1521,7 +1523,10 @@ class AndroidSpiderService {
     return spiderPageResult(source, result, pg);
   }
 
-  /// 推荐：优先 homeVideoContent，无列表时回退 homeContent 的 list。
+  /// 推荐：优先 homeVideoContent，无可用列表时回退 homeContent 的
+  /// list；贝乐虎这类站 home 只返回分类、list 为空，再回退靠前
+  /// 分类（categoryContent）首屏，否则首页 Hero 永远空白转圈。
+  /// 任一步抛错不中断回退链；全部失败才把首个错误抛出。
   /// 爬虫推荐无分页概念，more 时返回空页结束加载。
   Future<CatalogPage> recommendations(
     String source, {
@@ -1530,13 +1535,56 @@ class AndroidSpiderService {
   }) async {
     final site = siteForSource(source);
     if (more) return CatalogPage(const [], fresh: true);
-    var result = await _call(site, 'homeVideoContent', const []);
-    var page = spiderPageResult(source, result, 1);
-    if (page.items.isEmpty) {
-      result = await _call(site, 'homeContent', [true]);
-      page = spiderPageResult(source, result, 1);
+    bool usable(CatalogPage page) =>
+        page.items.any((item) => item.cover.isNotEmpty);
+    Object? failure;
+    CatalogPage? fallback;
+    try {
+      final result = await _call(site, 'homeVideoContent', const []);
+      final page = spiderPageResult(source, result, 1);
+      if (usable(page)) {
+        return CatalogPage(page.items, hasMore: false, fresh: true);
+      }
+      if (page.items.isNotEmpty) fallback = page;
+    } catch (error) {
+      failure = error;
     }
-    return CatalogPage(page.items, hasMore: false, fresh: true);
+    var categories = const <CatalogCategory>[];
+    try {
+      final result = await _call(site, 'homeContent', [true]);
+      // 先取 list 再解析分类：分类形态异常抛错时不能连带丢掉
+      // 已经可用的推荐列表、也不能中断后面的分类回退。
+      final page = spiderPageResult(source, result, 1);
+      if (usable(page)) {
+        return CatalogPage(page.items, hasMore: false, fresh: true);
+      }
+      if (page.items.isNotEmpty) fallback ??= page;
+      categories = spiderCategories(result);
+    } catch (error) {
+      failure ??= error;
+    }
+    for (final category in categories.take(3)) {
+      try {
+        final result = await _call(site, 'categoryContent', [
+          category.id,
+          '1',
+          true,
+          const <String, String>{},
+        ]);
+        final page = spiderPageResult(source, result, 1);
+        if (usable(page)) {
+          return CatalogPage(page.items, hasMore: false, fresh: true);
+        }
+        if (page.items.isNotEmpty) fallback ??= page;
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (fallback != null) {
+      return CatalogPage(fallback.items, hasMore: false, fresh: true);
+    }
+    if (failure != null) throw failure;
+    return CatalogPage(const [], hasMore: false, fresh: true);
   }
 
   Future<List<String>> suggestions(String source, String query) async {

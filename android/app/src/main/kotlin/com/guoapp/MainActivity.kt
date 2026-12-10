@@ -55,6 +55,8 @@ private const val SURFACE_RESIZE_REDRAW_WAIT_MS = 100L
 private const val ORIENTATION_SETTLE_MS = 800L
 private const val CREATE_DOCUMENT_REQUEST = 7301
 private const val STORAGE_PERMISSION_REQUEST = 7302
+// 与 FollowNotificationBridge 的通知权限请求码一致（同一权限）。
+private const val FOLLOW_NOTIFICATION_PERMISSION_REQUEST = 7303
 private const val PICTURE_IN_PICTURE_ACTION = "com.guoapp.PICTURE_IN_PICTURE_ACTION"
 
 private const val LARGE_CANVAS_DP = 1000f
@@ -725,6 +727,15 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        // 媒体/追剧任一入口刚授予通知权限，都重发被系统吞掉的媒体通知。
+        if (requestCode == MediaControls.PERMISSION_REQUEST ||
+            requestCode == FOLLOW_NOTIFICATION_PERMISSION_REQUEST
+        ) {
+            mediaControls?.onNotificationPermissionResult(
+                grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            )
+            return
+        }
         if (requestCode != STORAGE_PERMISSION_REQUEST) return
         val result = permissionResult ?: return
         permissionResult = null

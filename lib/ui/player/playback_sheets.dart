@@ -403,14 +403,20 @@ class PlaybackSettingsList extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 title: Text(tr('后台播放')),
                 subtitle: Text(
-                  Platform.isAndroid || Platform.isIOS
+                  session.listenOnly
+                      ? tr('听剧模式下始终后台播放')
+                      : Platform.isAndroid || Platform.isIOS
                       ? tr('离开应用或锁屏后继续播放')
                       : tr('最小化后继续播放'),
                   style: TextStyle(fontSize: 12, color: label.color),
                 ),
                 value: session.backgroundPlayback,
-                onChanged: (value) =>
-                    _change(() => session.setBackgroundPlayback(value)),
+                // 听剧把生效值顶成开，此时开关关不掉也存不进，
+                // 直接禁用并说明，避免假开关。
+                onChanged: session.listenOnly
+                    ? null
+                    : (value) =>
+                          _change(() => session.setBackgroundPlayback(value)),
               ),
             if (!AppScope.of(context).television)
               SwitchListTile(
@@ -418,12 +424,16 @@ class PlaybackSettingsList extends StatelessWidget {
                 contentPadding: EdgeInsets.zero,
                 title: Text(tr('退出播放页后继续播放')),
                 subtitle: Text(
-                  tr('播放中返回主界面时继续播放'),
+                  session.listenOnly
+                      ? tr('听剧模式下退出后始终继续播放')
+                      : tr('播放中返回主界面时继续播放'),
                   style: TextStyle(fontSize: 12, color: label.color),
                 ),
                 value: session.keepPlayingOnExit,
-                onChanged: (value) =>
-                    _change(() => session.setKeepPlayingOnExit(value)),
+                onChanged: session.listenOnly
+                    ? null
+                    : (value) =>
+                          _change(() => session.setKeepPlayingOnExit(value)),
               ),
           ],
           if (onMiniWindow case final onMiniWindow?)

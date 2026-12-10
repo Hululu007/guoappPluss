@@ -12,11 +12,16 @@ class PlaybackRecovery {
     _refreshed = false;
   }
 
-  PlaybackRecoveryAction next(PlaybackPlan plan) {
+  /// [allowAlternative] 为假（只换站/关闭）时不走同线路备用路由，
+  /// 只刷新一次播放地址，之后交上层换站或报错。
+  PlaybackRecoveryAction next(
+    PlaybackPlan plan, {
+    bool allowAlternative = true,
+  }) {
     if (_attempts >= maxAttempts) {
       return PlaybackRecoveryAction.stop;
     }
-    if (plan.hasAlternative) {
+    if (allowAlternative && plan.hasAlternative) {
       _attempts++;
       return PlaybackRecoveryAction.alternative;
     }
@@ -74,4 +79,17 @@ String? nextUntriedLineId(
     }
   }
   return null;
+}
+
+/// 自动换站候选：聚搜同名剧备选中剔除已试过的站点，同站只留
+/// 第一份（组内已按 quickSearch/集数排序），保持原顺序。
+List<Drama> untriedSourceCandidates(
+  List<Drama> variants,
+  Set<String> triedSources,
+) {
+  final seen = <String>{};
+  return [
+    for (final drama in variants)
+      if (!triedSources.contains(drama.source) && seen.add(drama.source)) drama,
+  ];
 }

@@ -10,7 +10,7 @@ import '../widgets/group_card.dart';
 import '../shell/app_shell.dart';
 import 'live_page.dart';
 
-/// 设置「播放」组里的直播卡片：入口 + 开机进直播开关。
+/// 设置「播放」组里的直播入口（开机进直播开关在直播页订阅管理里）。
 class LiveSettingsCard extends StatefulWidget {
   const LiveSettingsCard({super.key, required this.store});
 
@@ -47,12 +47,6 @@ class _LiveSettingsCardState extends State<LiveSettingsCard> {
             context,
             (_) => LivePage(store: widget.store, live: _live),
           ),
-        ),
-        SwitchTile(
-          title: tr('开机进直播'),
-          subtitle: tr('启动时直接打开直播页（需已有订阅）'),
-          value: _live.bootToLive,
-          onChanged: _live.setBootToLive,
         ),
       ],
     ),

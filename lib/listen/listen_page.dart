@@ -15,7 +15,8 @@ import '../ui/widgets/page_header.dart';
 
 /// 听剧页：只留声音播短剧。复用现有音频播放页与后台播放链路——
 /// 会话开启 listenOnly 后关视频轨、锁屏/后台继续、退出音频页
-/// 停靠到后台小条（不依赖全局后台播放开关）。
+/// 停靠到后台小条（不依赖全局后台播放开关）；缩小到后台时
+/// 状态栏媒体通知可播放/暂停/上下集/停止（MediaControls）。
 class ListenPage extends StatefulWidget {
   const ListenPage({super.key, required this.store});
 
@@ -54,12 +55,15 @@ class _ListenPageState extends State<ListenPage> {
         }
       }
       final background = scope.backgroundPlayback;
-      // 已有后台停靠的同一部剧直接接管，避免双开会话。
+      // 已有后台停靠的同一部剧直接接管，避免双开会话；
+      // 停靠的是别的剧则先停掉，否则两边同时出声。
+      final docked = background?.takeMatching(
+        drama.id,
+        episodeCount: detail.episodes.length,
+      );
+      if (docked == null) background?.stop();
       final current =
-          background?.takeMatching(
-            drama.id,
-            episodeCount: detail.episodes.length,
-          ) ??
+          docked ??
           PlaybackHandle(
             repository: scope.repository,
             store: store,
@@ -136,7 +140,9 @@ class _ListenPageState extends State<ListenPage> {
                     spacing: 16,
                     children: [
                       Text(
-                        tr('只留声音，不占屏幕：锁屏、切后台都能继续听，退出后在底部小条控制。进度与正常观看共用。'),
+                        tr(
+                          '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。',
+                        ),
                         style: TextStyle(
                           fontSize: 13,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,

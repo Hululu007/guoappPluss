@@ -8,6 +8,7 @@ import '../../theme_color.dart';
 import '../../tmdb.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
+import '../theme/surface_effect.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
@@ -19,6 +20,16 @@ Map<String, String> get themeModes => {
   'light': tr('浅色'),
   'dark': tr('深色'),
   'system': tr('跟随系统'),
+};
+
+/// 表面特效：两套主题（原版/短剧之家风）共用，只换卡片与浮层质感。
+Map<String, String> get surfaceEffectNames => {
+  'glass': tr('毛玻璃'),
+  'neumorphic': tr('新拟态'),
+  'clay': tr('黏土'),
+  'flat': tr('扁平'),
+  'outline': tr('描边'),
+  'aurora': tr('极光'),
 };
 
 Map<String, String> get displayModes => {
@@ -53,10 +64,6 @@ class AppearanceSettings extends StatelessWidget {
     return Column(
       spacing: 12,
       children: [
-        SectionHeader(
-          title: tr('外观'),
-          padding: const EdgeInsets.fromLTRB(14, 0, 0, 2),
-        ),
         GroupCard(
           children: [
             SettingsTile(
@@ -125,6 +132,56 @@ class AppearanceSettings extends StatelessWidget {
                   );
                 }
               },
+            ),
+            const Divider(indent: 64, endIndent: 16),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 12,
+                children: [
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 2,
+                    children: [
+                      Text(tr('表面特效'), style: text.titleMedium),
+                      Text(
+                        tr('卡片与浮层的质感，原版与短剧之家风共用'),
+                        style: text.bodyMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      const effects = SurfaceEffect.values;
+                      final columns =
+                          constraints.maxWidth >= effects.length * 64
+                          ? effects.length
+                          : 3;
+                      return Wrap(
+                        runSpacing: 12,
+                        children: [
+                          for (final effect in effects)
+                            SizedBox(
+                              width: constraints.maxWidth / columns,
+                              child: _EffectPreview(
+                                effect: effect,
+                                label: surfaceEffectNames[effect.id]!,
+                                selected: store.surfaceEffect == effect.id,
+                                onPressed: () => saveSetting(
+                                  context,
+                                  () => store.setSurfaceEffect(effect.id),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
+              ),
             ),
             const Divider(indent: 64, endIndent: 16),
             SwitchTile(
@@ -298,10 +355,6 @@ class AppearanceSettings extends StatelessWidget {
               ),
           ],
         ),
-        SectionHeader(
-          title: tr('界面模式'),
-          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
-        ),
         GroupCard(
           children: [
             SettingsTile(
@@ -464,6 +517,82 @@ class _Swatch extends StatelessWidget {
         ),
         Text(
           color.label,
+          style: theme.textTheme.bodySmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 特效预览小卡：用该特效本身渲染，点选即切换，选中加描边环。
+class _EffectPreview extends StatelessWidget {
+  const _EffectPreview({
+    required this.effect,
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+  final SurfaceEffect effect;
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      spacing: 6,
+      children: [
+        Semantics(
+          button: true,
+          selected: selected,
+          label: label,
+          excludeSemantics: true,
+          child: FocusRing(
+            radius: 18,
+            child: AnimatedContainer(
+              duration: Motion.of(context, Motion.short),
+              curve: Motion.standard,
+              width: 56,
+              height: 44,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: selected
+                      ? theme.colorScheme.onSurface
+                      : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: onPressed,
+                  child: EffectSurface(
+                    effect: effect,
+                    radius: 14,
+                    glassBlur: 0,
+                    child: Center(
+                      child: Icon(
+                        selected
+                            ? Icons.check_rounded
+                            : Icons.auto_awesome_rounded,
+                        size: 18,
+                        color: theme.colorScheme.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Text(
+          label,
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           ),

@@ -11,7 +11,56 @@ import 'fade_presence.dart';
 import 'player_surface.dart';
 
 const _seekSpan = 120000;
-const _episodeSwipeDistance = 60.0;
+
+/// 上下滑换集的防误触口径（默认关，设置 › 手势与操作）：
+/// 先有死区，小幅抖动/误碰不算；之后按阻尼曲线累计，越滑阻力越大，
+/// 原始位移约 110px 才达到触发线，且必须松手才切集，滑回去即取消。
+const episodeSwipeDeadZone = 28.0;
+const _episodeSwipeResistance = 90.0;
+const _episodeSwipeTrigger = 54.0;
+
+/// 阻尼后的有效位移：死区内为 0，之后渐近上限，不会线性冲过触发线。
+double episodeSwipeDampedOffset(double rawOffset) {
+  final travel = rawOffset.abs() - episodeSwipeDeadZone;
+  if (travel <= 0) return 0;
+  final damped =
+      _episodeSwipeResistance *
+      (1 - math.exp(-travel / _episodeSwipeResistance));
+  return rawOffset < 0 ? -damped : damped;
+}
+
+/// 触发进度 0–1，给提示徽标画进度用。
+double episodeSwipeProgress(double rawOffset) =>
+    (episodeSwipeDampedOffset(rawOffset).abs() / _episodeSwipeTrigger).clamp(
+      0.0,
+      1.0,
+    );
+
+/// 松手时切几集：上滑（位移为负）下一集，下滑上一集，未达触发线不切。
+int episodeSwipeStep(double rawOffset) {
+  if (episodeSwipeDampedOffset(rawOffset).abs() < _episodeSwipeTrigger) {
+    return 0;
+  }
+  return rawOffset < 0 ? 1 : -1;
+}
+
+enum VerticalSwipeAction { none, brightness, volume, episode }
+
+/// 竖滑落点分工：换集与亮度/音量都开时，画面中间区换集、
+/// 左右两侧调亮度/音量，互不抢手势；只开一个时整屏都是它。
+VerticalSwipeAction verticalSwipeAction({
+  required double startXFraction,
+  required bool levels,
+  required bool episodes,
+}) {
+  if (episodes && (!levels || (startXFraction > .32 && startXFraction < .68))) {
+    return VerticalSwipeAction.episode;
+  }
+  if (!levels) return VerticalSwipeAction.none;
+  return startXFraction < .5
+      ? VerticalSwipeAction.brightness
+      : VerticalSwipeAction.volume;
+}
 
 enum _Level { brightness, volume }
 
@@ -42,16 +91,23 @@ class _SwipeControlsState extends State<SwipeControls> {
   double _pending = 0;
   bool _boostApplied = false;
   double? _episodeOffset;
+  VerticalSwipeAction _verticalAction = VerticalSwipeAction.none;
+  DateTime? _episodeSwitchedAt;
 
   PlaybackSession get _session => widget.session;
 
   @override
   void didUpdateWidget(SwipeControls oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.enabled) return;
-    _seekCancel();
-    _levelEnd();
-    _episodeCancel();
+    if (!widget.enabled) {
+      _seekCancel();
+      _levelEnd();
+      _episodeCancel();
+      return;
+    }
+    // 设置中途关掉对应手势，正在进行的那一路立即取消，不留半截状态。
+    if (!widget.episodes) _episodeCancel();
+    if (!widget.levels) _levelEnd();
   }
 
   int get _duration => _session.player.state.duration.inMilliseconds;
@@ -87,10 +143,7 @@ class _SwipeControlsState extends State<SwipeControls> {
     if (_seekFrom != null) setState(() => _seekFrom = null);
   }
 
-  Future<void> _levelStart(DragStartDetails details) async {
-    final level = details.localPosition.dx < context.size!.width / 2
-        ? _Level.brightness
-        : _Level.volume;
+  Future<void> _levelStart(_Level level) async {
     setState(() {
       _level = level;
       _value = null;
@@ -146,35 +199,149 @@ class _SwipeControlsState extends State<SwipeControls> {
     if (_level != null) setState(() => _level = null);
   }
 
-  int get _episodeStep {
-    final offset = _episodeOffset ?? 0;
-    if (offset.abs() < _episodeSwipeDistance) return 0;
-    return offset < 0 ? 1 : -1;
+  int get _episodeStep => episodeSwipeStep(_episodeOffset ?? 0);
+
+  void _verticalStart(DragStartDetails details) {
+    final width = context.size?.width ?? 0;
+    var action = verticalSwipeAction(
+      startXFraction: width <= 0 ? .5 : details.localPosition.dx / width,
+      levels: widget.levels,
+      episodes: widget.episodes,
+    );
+    // 刚切完集的冷却期内不再接换集手势，连滑不会连跳两集。
+    final switchedAt = _episodeSwitchedAt;
+    if (action == VerticalSwipeAction.episode &&
+        switchedAt != null &&
+        DateTime.now().difference(switchedAt) <
+            const Duration(milliseconds: 900)) {
+      action = VerticalSwipeAction.none;
+    }
+    _verticalAction = action;
+    switch (action) {
+      case VerticalSwipeAction.episode:
+        setState(() => _episodeOffset = 0);
+      case VerticalSwipeAction.brightness:
+        unawaited(_levelStart(_Level.brightness));
+      case VerticalSwipeAction.volume:
+        unawaited(_levelStart(_Level.volume));
+      case VerticalSwipeAction.none:
+        break;
+    }
   }
 
-  void _episodeStart(DragStartDetails _) => setState(() => _episodeOffset = 0);
-
-  void _episodeUpdate(DragUpdateDetails details) {
-    final offset = _episodeOffset;
-    if (offset == null) return;
-    setState(() => _episodeOffset = offset + details.delta.dy);
+  void _verticalUpdate(DragUpdateDetails details) {
+    switch (_verticalAction) {
+      case VerticalSwipeAction.episode:
+        final offset = _episodeOffset;
+        if (offset != null) {
+          setState(() => _episodeOffset = offset + details.delta.dy);
+        }
+      case VerticalSwipeAction.brightness:
+      case VerticalSwipeAction.volume:
+        _levelUpdate(details);
+      case VerticalSwipeAction.none:
+        break;
+    }
   }
 
-  void _episodeEnd(DragEndDetails _) {
+  void _verticalEnd(DragEndDetails details) {
+    final action = _verticalAction;
+    _verticalAction = VerticalSwipeAction.none;
+    switch (action) {
+      case VerticalSwipeAction.episode:
+        _episodeEnd(details);
+      case VerticalSwipeAction.brightness:
+      case VerticalSwipeAction.volume:
+        _levelEnd();
+      case VerticalSwipeAction.none:
+        break;
+    }
+  }
+
+  void _verticalCancel() {
+    _verticalAction = VerticalSwipeAction.none;
+    _levelEnd();
+    _episodeCancel();
+  }
+
+  void _episodeEnd(DragEndDetails details) {
     final step = _episodeStep;
     _episodeCancel();
-    if (step != 0) unawaited(_session.play(_session.index + step));
+    if (step == 0) return;
+    // 松手前反向甩回（想取消）不切集；只认滑够距离，不认快速轻甩。
+    final velocity = details.velocity.pixelsPerSecond.dy;
+    if ((step == 1 && velocity > 400) || (step == -1 && velocity < -400)) {
+      return;
+    }
+    if (step == 1 ? !_session.hasNext : !_session.hasPrevious) return;
+    _episodeSwitchedAt = DateTime.now();
+    unawaited(step == 1 ? _session.next() : _session.previous());
   }
 
   void _episodeCancel() {
     if (_episodeOffset != null) setState(() => _episodeOffset = null);
   }
 
-  String? _episodeLabel() => switch (_episodeStep) {
-    1 => _session.hasNext ? tr('松手播放下一集') : tr('已经是最后一集'),
-    -1 => _session.hasPrevious ? tr('松手播放上一集') : tr('已经是第一集'),
-    _ => null,
-  };
+  Widget? _episodeBadge() {
+    final offset = _episodeOffset;
+    if (offset == null) return null;
+    final progress = episodeSwipeProgress(offset);
+    if (progress <= 0) return null;
+    final step = _episodeStep;
+    final up = offset < 0;
+    final label = step != 0
+        ? (up
+              ? _session.hasNext
+                    ? tr('松手播放下一集')
+                    : tr('已经是最后一集')
+              : _session.hasPrevious
+              ? tr('松手播放上一集')
+              : tr('已经是第一集'))
+        : up
+        ? _session.hasNext
+              ? tr('继续上滑播放下一集')
+              : tr('已经是最后一集')
+        : _session.hasPrevious
+        ? tr('继续下滑播放上一集')
+        : tr('已经是第一集');
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 8,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 8,
+          children: [
+            Icon(
+              up
+                  ? Icons.keyboard_arrow_up_rounded
+                  : Icons.keyboard_arrow_down_rounded,
+              size: 22,
+              color: Colors.white,
+            ),
+            Text(
+              label,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+        ),
+        SizedBox(
+          width: 140,
+          child: LinearProgressIndicator(
+            value: progress,
+            minHeight: 4,
+            borderRadius: BorderRadius.circular(2),
+            color: Colors.white,
+            backgroundColor: Colors.white.withValues(alpha: .25),
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -182,9 +349,8 @@ class _SwipeControlsState extends State<SwipeControls> {
         widget.enabled &&
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
-    final levels = seek && widget.levels;
-    final episodes = seek && !levels && widget.episodes;
-    final episodeLabel = _episodeLabel();
+    final vertical = seek && (widget.levels || widget.episodes);
+    final episodeBadge = _episodeBadge();
     final level = _level;
     final value = _value;
     return Stack(
@@ -195,26 +361,10 @@ class _SwipeControlsState extends State<SwipeControls> {
           onHorizontalDragUpdate: seek ? _seekUpdate : null,
           onHorizontalDragEnd: seek ? _seekEnd : null,
           onHorizontalDragCancel: seek ? _seekCancel : null,
-          onVerticalDragStart: levels
-              ? (details) => unawaited(_levelStart(details))
-              : episodes
-              ? _episodeStart
-              : null,
-          onVerticalDragUpdate: levels
-              ? _levelUpdate
-              : episodes
-              ? _episodeUpdate
-              : null,
-          onVerticalDragEnd: levels
-              ? (_) => _levelEnd()
-              : episodes
-              ? _episodeEnd
-              : null,
-          onVerticalDragCancel: levels
-              ? _levelEnd
-              : episodes
-              ? _episodeCancel
-              : null,
+          onVerticalDragStart: vertical ? _verticalStart : null,
+          onVerticalDragUpdate: vertical ? _verticalUpdate : null,
+          onVerticalDragEnd: vertical ? _verticalEnd : null,
+          onVerticalDragCancel: vertical ? _verticalCancel : null,
           child: widget.child,
         ),
         FadePresence(
@@ -222,17 +372,8 @@ class _SwipeControlsState extends State<SwipeControls> {
               ? _badge(_seekLabel())
               : level != null && value != null
               ? _badge(_levelBar(level, value))
-              : episodeLabel != null
-              ? _badge(
-                  Text(
-                    episodeLabel,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                )
+              : episodeBadge != null
+              ? _badge(episodeBadge)
               : null,
         ),
       ],

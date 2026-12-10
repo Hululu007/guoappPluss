@@ -4,7 +4,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../search/search_page.dart';
-import '../modules/modules_page.dart';
+import '../mine/vod_config_page.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 
@@ -22,7 +22,7 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
             label: tr('管理站源'),
             icon: Icons.tune_rounded,
             onPressed: () =>
-                openPage<void>(anchor, (_) => ModulesPage(store: store)),
+                openPage<void>(anchor, (_) => VodConfigPage(store: store)),
           )
         : null,
   );
@@ -31,9 +31,8 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     await store.setSource(value);
   } catch (_) {
     if (!anchor.mounted) return;
-    ScaffoldMessenger.maybeOf(
-      anchor,
-    )?.showSnackBar(SnackBar(content: Text(tr('未能切换站源，请重试'))));
+    ScaffoldMessenger.maybeOf(anchor)
+        ?.showSnackBar(SnackBar(content: Text(tr('未能切换站源，请重试'))));
   }
 }
 

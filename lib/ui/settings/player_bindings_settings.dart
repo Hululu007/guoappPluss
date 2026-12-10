@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../desktop_player_bindings.dart';
 import '../../local_store.dart';
+import '../../mini_edge_snap.dart';
 import '../player/player_input.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -54,7 +55,41 @@ class PlayerBindingsSettings extends StatelessWidget {
         spacing: 12,
         children: [
           if (Platform.isWindows || Platform.isMacOS)
-            const SettingsCard(children: [BossKeyTile()]),
+            SettingsCard(
+              children: [
+                const BossKeyTile(),
+                const BossKeySwitchTile(),
+                if (Platform.isWindows)
+                  ValueListenableBuilder(
+                    valueListenable: miniEdgeSnap,
+                    builder: (context, enabled, _) => SwitchTile(
+                      title: tr('小窗贴边隐藏'),
+                      subtitle: tr('小窗拖到屏幕边缘时自动收起，鼠标移到边缘展开'),
+                      value: enabled,
+                      onChanged: (value) =>
+                          saveSetting(context, () => setMiniEdgeSnap(value)),
+                    ),
+                  ),
+                if (Platform.isWindows)
+                  ListenableBuilder(
+                    listenable: Listenable.merge([miniEdgeSnap, miniEdgePause]),
+                    builder: (context, _) => SwitchTile(
+                      title: tr('贴边自动暂停'),
+                      subtitle: miniEdgeSnap.value
+                          ? tr('小窗贴边收起时暂停播放，展开后继续')
+                          : tr('需先打开小窗贴边隐藏'),
+                      // 显示有效值：贴边关时即使存的是开，也显示关。
+                      value: miniEdgeSnap.value && miniEdgePause.value,
+                      onChanged: miniEdgeSnap.value
+                          ? (value) => saveSetting(
+                              context,
+                              () => setMiniEdgePause(value),
+                            )
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
           SettingsCard(
             children: [
               for (final action in PlayerInputAction.values)

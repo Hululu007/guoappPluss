@@ -19,8 +19,11 @@
   proxy 与旧版 localProxy 默认实现；子类只覆写需要的，
   参数个数差异由 spider_runner 截断容忍。
 - 生命周期：init(extend) 与 init() 都可（runner 按签名传参），
-  getName/getDependence/isVideoFormat/manualVideoCheck/destroy
-  都有默认实现，老脚本不覆写也不会缺方法。
+  getName/getDependence/loadModule/setExtendInfo/isVideoFormat/
+  manualVideoCheck/destroy 都有默认实现，老脚本不覆写也不会缺方法。
+  getDependence 返回依赖模块名列表（不带 .py），runner 在 init 前
+  按脚本同目录预加载；loadModule(name) 同目录加载依赖模块
+  （按文件路径+mtime 缓存，多站点同名模块互不串扰）。
 - 网络：fetch/get/post 返回 SpiderResponse——它是 str 子类，
   直接当文本用（旧宿主行为）和当 requests 响应对象用
   （``rsp.text`` / ``rsp.content`` / ``rsp.json()`` /
@@ -41,9 +44,13 @@ JSON。requests 只在真正发请求时才 import，validate/加载类不依赖
 
 import base64
 import hashlib
+import importlib
+import importlib.util
+import inspect
 import json
 import os
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -64,6 +71,25 @@ DEFAULT_PROXY_URL = "http://127.0.0.1:9978/proxy"
 _CACHE_LOCKS = {}
 _CACHE_LOCKS_GUARD = threading.Lock()
 _CACHE_MEMORY = {}
+
+# loadModule 已加载依赖：(绝对路径, mtime, 大小) -> module。
+# 按路径隔离，多站点同名 crypto_core.py 不会串成同一份；
+# 文件更新（mtime/大小变化）后重新执行新版。
+_DEP_MODULES = {}
+_DEP_LOCK = threading.Lock()
+
+
+def _dep_candidates(name):
+    """依赖名 -> 相对路径候选：crypto_core / crypto_core.py /
+    pkg.sub / sub/mod 都成立。"""
+    raw = str(name or "").strip().replace("\\", "/")
+    if raw.endswith(".py"):
+        raw = raw[:-3]
+    parts = [part for part in re.split(r"[/.]", raw) if part]
+    if not parts:
+        return []
+    joined = os.path.join(*parts)
+    return [joined + ".py", os.path.join(joined, "__init__.py")]
 
 
 def _cache_lock(path):
@@ -176,6 +202,10 @@ class SpiderResponse(str):
     @property
     def text(self):
         return str(self)
+
+    @property
+    def ok(self):
+        return self.status_code < 400
 
     def json(self, **kwargs):
         return json.loads(str(self), **kwargs)
@@ -457,6 +487,13 @@ class Spider:
         self._net = None
         self._js = None
         self._ttl = {}
+        # 脚本路径/目录：runner 在 init 前注入，loadModule 靠它
+        # 找同目录依赖；未注入时按子类文件位置兜底。
+        self._script_path = None
+        self._script_dir = None
+        self._loaded_modules = {}
+        # 实例级小缓存（个别脚本当 self.cache 用，带不带 TTL 自理）。
+        self.cache = {}
 
     # ext 是 extend 的别名，两种写法读到同一份站点配置原文。
     @property
@@ -545,15 +582,130 @@ class Spider:
         """
         self.extend = extend if extend is not None else ""
 
+    def setExtendInfo(self, extend=""):
+        """旧版 FongMi/Chaquopy 壳初始化面：存 extend 原文。
+
+        runner 在子类覆写了本方法时于 init 前调用一次；
+        子类 init 里再调一次（常见模板写法）也只是重复赋值。
+        extend 可能是字符串（JSON 原文）或 dict，原样保存。
+        """
+        self.extend = extend if extend is not None else ""
+        return None
+
     def getName(self):
         return type(self).__name__
 
     def getDependence(self):
-        """依赖的其它站点 key 列表（旧版 TVBox 面），默认无依赖。"""
+        """依赖模块名列表（不带 .py，文件与脚本同目录）。
+
+        runner 在 init 前逐个 loadModule 预加载；缺文件只告警
+        不中断 init，真正用到时 loadModule 再抛明确错误。
+        """
         return []
 
+    def _dep_search_dirs(self):
+        dirs = []
+        for candidate in (getattr(self, "_script_dir", None),
+                          os.path.dirname(
+                              getattr(self, "_script_path", "") or "")):
+            if candidate and candidate not in dirs:
+                dirs.append(candidate)
+        try:
+            own = os.path.dirname(os.path.abspath(
+                inspect.getfile(type(self))))
+            if own and own not in dirs:
+                dirs.append(own)
+        except (TypeError, OSError):
+            pass
+        cwd = os.getcwd()
+        if cwd not in dirs:
+            dirs.append(cwd)
+        return dirs
+
+    def loadModule(self, name):
+        """加载依赖模块：脚本同目录优先，按路径+mtime 缓存。
+
+        ``crypto = self.loadModule("crypto_core")`` 后用
+        ``crypto.xxx``；名字带不带 .py、点分包名、子目录路径都可。
+        同目录没有时回退普通 import（标准库/已装包）。
+        依赖模块里再 ``import`` 同目录兄弟模块也成立
+        （加载期间脚本目录在 sys.path 头部）。
+        """
+        raw = str(name or "").strip()
+        loaded = getattr(self, "_loaded_modules", None)
+        if loaded is None:
+            loaded = {}
+            self._loaded_modules = loaded
+        dirs = self._dep_search_dirs()
+        path = None
+        for directory in dirs:
+            for relative in _dep_candidates(raw):
+                candidate = os.path.join(directory, relative)
+                if os.path.isfile(candidate):
+                    path = os.path.abspath(candidate)
+                    break
+            if path:
+                break
+        if path is None:
+            try:
+                return importlib.import_module(raw[:-3]
+                                               if raw.endswith(".py")
+                                               else raw)
+            except ImportError:
+                raise ImportError(
+                    "依赖模块 %s 不存在（已找目录：%s；"
+                    "getDependence 的模块文件须与脚本同目录）"
+                    % (raw, "、".join(dirs)))
+        try:
+            stat = os.stat(path)
+            stamp = (path, int(stat.st_mtime), stat.st_size)
+        except OSError:
+            stamp = (path, 0, 0)
+        if loaded.get(raw, (None,))[0] == stamp:
+            return loaded[raw][1]
+        with _DEP_LOCK:
+            module = _DEP_MODULES.get(stamp)
+            if module is None:
+                digest = hashlib.md5(path.encode("utf-8")).hexdigest()[:12]
+                plain = re.split(r"[/.]", raw.replace(".py", ""))[-1]
+                module_name = "candy_dep_%s_%s" % (digest, plain)
+                spec = importlib.util.spec_from_file_location(
+                    module_name, path)
+                module = importlib.util.module_from_spec(spec)
+                sys.modules[module_name] = module
+                script_dir = os.path.dirname(path)
+                inserted = script_dir not in sys.path
+                if inserted:
+                    sys.path.insert(0, script_dir)
+                try:
+                    spec.loader.exec_module(module)
+                except Exception:
+                    sys.modules.pop(module_name, None)
+                    raise
+                finally:
+                    if inserted and script_dir in sys.path:
+                        sys.path.remove(script_dir)
+                _DEP_MODULES[stamp] = module
+                # 平名注册：脚本随后 `import crypto_core` 也能拿到
+                # 同一份；已有同名模块（别的站点/已装包）不覆盖。
+                if plain and plain not in sys.modules:
+                    sys.modules[plain] = module
+        loaded[raw] = (stamp, module)
+        return module
+
+    # 蛇形别名，个别脚本写法。
+    load_module = loadModule
+
     def isVideoFormat(self, url):
-        return False
+        """直链判定默认：常见流媒体/视频扩展名（去 query 后）。
+
+        子类覆写时以子类为准；不覆写时 .m3u8/.mp4 等直链
+        不必再走嗅探。"""
+        text = str(url or "").split("?", 1)[0].split("#", 1)[0].lower()
+        return text.endswith((
+            ".m3u8", ".mp4", ".flv", ".mkv", ".avi", ".mov",
+            ".ts", ".mpd", ".webm", ".wmv", ".m4v", ".3gp",
+        ))
 
     def manualVideoCheck(self):
         return False
@@ -572,7 +724,7 @@ class Spider:
         return self.localProxy(params)
 
     def action(self, action=None):
-        return {}
+        return {"msg": ""}
 
     def liveContent(self, url=""):
         return ""
@@ -653,50 +805,99 @@ class Spider:
         response.encoding = response.apparent_encoding or response.encoding
         return SpiderResponse(response.text, response)
 
-    def fetch(self, url, params=None, headers=None, cookies=None,
-              timeout=DEFAULT_TIMEOUT, **kwargs):
-        """GET：返回值既是响应文本，也是带 .text/.json() 的响应对象。"""
+    @staticmethod
+    def _timeout(value):
+        try:
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return DEFAULT_TIMEOUT
+
+    def fetch(self, url, params=None, headers=None,
+              timeout=DEFAULT_TIMEOUT, cookies=None, **kwargs):
+        """GET：返回值既是响应文本，也是带 .text/.json() 的响应对象。
+
+        签名按旧版 TVBox 基类 fetch(url, params, headers, timeout)
+        排列，位置传参不串位；cookies 关键字另传。timeout 位置
+        误传 dict/str（cookies 形态）时自动纠正。
+        """
+        if cookies is None and (isinstance(timeout, dict) or
+                (isinstance(timeout, str) and "=" in timeout)):
+            cookies, timeout = timeout, DEFAULT_TIMEOUT
+        if isinstance(headers, (int, float)) and not isinstance(
+                headers, bool):
+            timeout, headers = headers, None
         response = self.session.get(
             url,
             params=params,
             headers=_normalize_headers(headers),
             cookies=_normalize_cookies(cookies),
-            timeout=timeout,
+            timeout=self._timeout(timeout),
             **kwargs
         )
         return self._wrap(response)
 
     # get 是 fetch 的别名，兼容两种写法。
-    def get(self, url, params=None, headers=None, cookies=None,
-            timeout=DEFAULT_TIMEOUT, **kwargs):
+    def get(self, url, params=None, headers=None,
+            timeout=DEFAULT_TIMEOUT, cookies=None, **kwargs):
         return self.fetch(
             url, params=params, headers=headers, cookies=cookies,
             timeout=timeout, **kwargs
         )
 
-    def post(self, url, data=None, params=None, headers=None, cookies=None,
-             timeout=DEFAULT_TIMEOUT, **kwargs):
-        """POST 并返回同 fetch 的响应；data 为 dict 时表单提交，
-        字符串时原样发送，json=... 经 kwargs 交给 requests。"""
+    def post(self, url, data=None, json=None, headers=None,
+             timeout=DEFAULT_TIMEOUT, params=None, cookies=None, **kwargs):
+        """POST 并返回同 fetch 的响应。
+
+        签名按旧版 TVBox 基类 post(url, data, json, headers, timeout)
+        排列：第三个位置参数是 json 体（dict/list），不是 params；
+        params/cookies 关键字另传。data 为 dict 时表单提交，
+        字符串/bytes 原样发送。
+        """
+        if cookies is None and (isinstance(timeout, dict) or
+                (isinstance(timeout, str) and "=" in timeout)):
+            cookies, timeout = timeout, DEFAULT_TIMEOUT
+        if isinstance(headers, (int, float)) and not isinstance(
+                headers, bool):
+            timeout, headers = headers, None
+        if json is None and "json" in kwargs:
+            json = kwargs.pop("json")
         response = self.session.post(
             url,
             data=data,
+            json=json,
             params=params,
             headers=_normalize_headers(headers),
             cookies=_normalize_cookies(cookies),
-            timeout=timeout,
+            timeout=self._timeout(timeout),
             **kwargs
         )
         return self._wrap(response)
 
-    def html(self, url, headers=None, cookies=None, timeout=DEFAULT_TIMEOUT):
-        """GET 并返回 BeautifulSoup 对象。"""
+    def request(self, url, method="GET", **kwargs):
+        """通用请求别名：method 决定走 fetch 还是 post。"""
+        if str(method or "GET").upper() == "POST":
+            return self.post(url, **kwargs)
+        kwargs.pop("data", None)
+        kwargs.pop("json", None)
+        return self.fetch(url, **kwargs)
+
+    def html(self, content, headers=None, cookies=None,
+             timeout=DEFAULT_TIMEOUT):
+        """返回 BeautifulSoup 对象，两种旧写法都成立：
+
+        html(url) 先 GET 再解析；html(已取到的 HTML 文本/bytes/
+        fetch 返回值) 直接解析（新版 FongMi 参考面是后者）。
+        以 http:// 或 https:// 开头的字符串按 URL 处理，其余按文本。
+        """
         from bs4 import BeautifulSoup
 
-        return BeautifulSoup(
-            self.fetch(url, headers=headers, cookies=cookies, timeout=timeout),
-            "html.parser",
-        )
+        if isinstance(content, bytes):
+            content = content.decode("utf-8", "replace")
+        text = str(content or "")
+        if text.strip().lower().startswith(("http://", "https://")):
+            text = self.fetch(text.strip(), headers=headers,
+                              cookies=cookies, timeout=timeout)
+        return BeautifulSoup(text, "html.parser")
 
     def getProxyUrl(self, params=None, **kwargs):
         """9978 本地代理地址：默认带 do=py 与 siteKey 路由参数。

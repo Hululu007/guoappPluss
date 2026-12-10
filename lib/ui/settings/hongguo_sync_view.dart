@@ -175,6 +175,38 @@ class _HongguoSyncCardState extends State<HongguoSyncCard> {
   }
 }
 
+/// 直接打开红果登录（扫码/短信），登录成功后做首次同步。
+/// 设置页「我的」星座卡的「立即登录」用这个，不再先跳备份页二次点击。
+Future<bool> showHongguoLogin(
+  BuildContext context,
+  HongguoSyncService service,
+) async {
+  final done = await showDialog<bool>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => _HongguoLoginDialog(service: service),
+  );
+  if (done != true || !context.mounted) return false;
+  ScaffoldMessenger.of(context)
+      .showSnackBar(SnackBar(content: Text(tr('红果账号已登录，正在首次同步'))));
+  try {
+    final report = await service.syncNow();
+    if (context.mounted) {
+      // 顶掉「正在首次同步」再报结果，否则排队等它播完才看到。
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(report.summary)));
+    }
+  } catch (failure) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('$failure')));
+    }
+  }
+  return true;
+}
+
 class _HongguoLoginDialog extends StatefulWidget {
   const _HongguoLoginDialog({required this.service});
 
@@ -285,6 +317,8 @@ class _HongguoLoginDialogState extends State<_HongguoLoginDialog> {
   Widget build(BuildContext context) {
     final qrBytes = _qrBytes(_qrImage);
     return AlertDialog(
+      // 横屏/小高度下二维码+表单超高，可滚动而不是溢出遮挡按钮。
+      scrollable: true,
       title: Text(tr('登录红果账号')),
       content: SizedBox(
         width: 340,
@@ -297,8 +331,10 @@ class _HongguoLoginDialogState extends State<_HongguoLoginDialog> {
                 ButtonSegment(value: 'sms', label: Text(tr('短信登录'))),
               ],
               selected: {_mode},
-              onSelectionChanged: (selected) =>
-                  setState(() => _mode = selected.first),
+              // 发送/验证进行中不许切模式，避免结果回来时界面已换边。
+              onSelectionChanged: _busy
+                  ? null
+                  : (selected) => setState(() => _mode = selected.first),
             ),
             const SizedBox(height: 16),
             if (_mode == 'qr') ...[
@@ -359,7 +395,10 @@ class _HongguoLoginDialogState extends State<_HongguoLoginDialog> {
         FocusRing(
           radius: 20,
           child: TextButton(
-            onPressed: () => Navigator.pop(context, false),
+            // 短信发送/验证中取消会让已登录结果被当成未登录丢弃。
+            onPressed: _busy && _mode == 'sms'
+                ? null
+                : () => Navigator.pop(context, false),
             child: Text(tr('取消')),
           ),
         ),
@@ -396,6 +435,7 @@ class _HongguoTrashDialogState extends State<_HongguoTrashDialog> {
   Widget build(BuildContext context) {
     final trash = widget.service.state.trash;
     return AlertDialog(
+      scrollable: true,
       title: Text(tr('同步回收站')),
       content: SizedBox(
         width: 420,

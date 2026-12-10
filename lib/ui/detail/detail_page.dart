@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../background_playback.dart';
 import '../../drama_details.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
@@ -16,8 +17,10 @@ import '../search/search_page.dart';
 import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
+import '../player/mini_player.dart' show playerVisible;
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
+import '../player/player_video.dart';
 import '../shell/app_shell.dart';
 import '../widgets/choice_panel.dart';
 import '../widgets/cover_backdrop.dart';
@@ -189,7 +192,8 @@ class DetailPage extends StatefulWidget {
   State<DetailPage> createState() => _DetailPageState();
 }
 
-class _DetailPageState extends State<DetailPage> {
+class _DetailPageState extends State<DetailPage>
+    with WidgetsBindingObserver {
   DramaDetails? _details;
   PlaybackHandle? _handle;
   bool _watching = false;
@@ -210,6 +214,13 @@ class _DetailPageState extends State<DetailPage> {
   Object? _exceedsKey;
   bool _exceedsCached = false;
   PlaybackHandle? _watched;
+
+  /// 悬浮窗播放句柄：点集数/播放按钮弹窗播放，不跳播放页。
+  PlaybackHandle? _float;
+  Offset? _floatOffset;
+  BackgroundPlaybackController? _backgroundPlayback;
+  bool _television = false;
+  bool _vipPromptOpen = false;
   late final bool _direct =
       !AppScope.of(context).television &&
       widget.store.playbackPreferences.directPlay;
@@ -217,8 +228,23 @@ class _DetailPageState extends State<DetailPage> {
   late bool _curtain = widget.autoplay || _direct;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // 悬浮窗没有播放页的生命周期接管：切后台按后台播放设置
+    // 暂停/续播，不能绕过设置一直出声。
+    _float?.session.setForeground(playerVisible(state));
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _backgroundPlayback = AppScope.of(context).backgroundPlayback;
+    _television = AppScope.of(context).television;
     _details ??= DramaDetails(
       AppScope.of(context).repository,
       widget.store,
@@ -228,6 +254,25 @@ class _DetailPageState extends State<DetailPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    final floating = _float;
+    _float = null;
+    if (floating != null) {
+      final session = floating.session;
+      final canDock =
+          !_television &&
+          session.keepPlayingOnExit &&
+          session.usable &&
+          !widget.store.locked &&
+          !session.paused &&
+          session.error == null &&
+          _backgroundPlayback != null;
+      if (canDock) {
+        _backgroundPlayback!.dock(floating, deferNotify: true);
+      } else {
+        floating.dispose();
+      }
+    }
     _handle?.dispose();
     _details?.dispose();
     _groupPager?.dispose();
@@ -290,15 +335,26 @@ class _DetailPageState extends State<DetailPage> {
   );
 
   void _detailsChanged() {
+    if (!mounted) return;
     final seasons = _details!.seasons;
     _handle?.session.syncSeasons(seasons);
     _watched?.session.syncSeasons(seasons);
+    _float?.session.syncSeasons(seasons);
     _preopen();
     if (_playWhenReady && !_details!.loading) {
       _playWhenReady = false;
       _autoplayPending = false;
       if (_ready && _details!.allowed) {
-        unawaited(_play(_initialIndex, resume: widget.initialEpisode == null));
+        // TV 没有悬浮窗层，加载中点的播放意图仍走跳页，
+        // 不能开一个看不见的悬浮会话。
+        unawaited(
+          _television
+              ? _play(_initialIndex, resume: widget.initialEpisode == null)
+              : _playFloating(
+                  _initialIndex,
+                  resume: widget.initialEpisode == null,
+                ),
+        );
         return;
       }
     }
@@ -377,13 +433,13 @@ class _DetailPageState extends State<DetailPage> {
   void _preopen() {
     final details = _details!;
     if (_handle != null ||
+        _float != null ||
         _watching ||
         !mounted ||
         !_ready ||
         !details.allowed ||
         (AppScope.of(context).backgroundPlayback?.matchesDrama(
               details.drama.id,
-              episodeCount: details.episodes.length,
             ) ??
             false)) {
       return;
@@ -412,32 +468,187 @@ class _DetailPageState extends State<DetailPage> {
     );
   }
 
+  Future<bool> _confirmVip(int index) async {
+    final details = _details!;
+    if (index < 0 || index >= details.episodes.length) return false;
+    final episode = details.episodes[index];
+    if (!episode.vip || !SourceSite.byId(details.drama.source).vipPrompt) {
+      return true;
+    }
+    if (_vipPromptOpen) return false;
+    _vipPromptOpen = true;
+    try {
+      return await showDialog<bool>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(tr('这是一集 VIP 内容')),
+              content: Text(tr('站源可能只提供试看或限制播放。')),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(tr('取消')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(tr('尝试播放')),
+                ),
+              ],
+            ),
+          ) ==
+          true;
+    } finally {
+      _vipPromptOpen = false;
+    }
+  }
+
+  /// 点集数弹悬浮窗播放，不跳页；窗已开时直接在窗内换集。
+  Future<void> _playFloating(int index, {bool resume = false}) async {
+    final details = _details!;
+    if (_watching || !details.allowed || !await _confirmVip(index)) return;
+    if (!mounted ||
+        !details.allowed ||
+        index < 0 ||
+        index >= details.episodes.length) {
+      return;
+    }
+    final episode = details.episodes[index];
+    final position = _startAt(index, resume: resume);
+    var existing = _float;
+    if (existing != null &&
+        (existing.session.detail.drama.id != details.drama.id ||
+            existing.session.detail.episodes.length !=
+                details.episodes.length ||
+            existing.session.detail.lineId != details.lineId)) {
+      // 刷新后集数/线路已变：旧会话的选集对不上新列表，
+      // start 越界会静默无-op，关掉按新列表重开。
+      _closeFloating();
+      existing = null;
+    }
+    if (existing != null) {
+      existing.session.syncSeasons(details.seasons);
+      existing.session.start(index, position: position);
+      return;
+    }
+    final background = AppScope.of(context).backgroundPlayback;
+    final docked = background?.takeMatching(
+      details.drama.id,
+      episodeCount: details.episodes.length,
+      index: index,
+      episodeNumber: episode.number,
+    );
+    final PlaybackHandle handle;
+    if (docked != null) {
+      _handle?.dispose();
+      _handle = null;
+      handle = docked;
+      handle.session.syncSeasons(details.seasons);
+      if (index != handle.session.index || !resume) {
+        handle.session.start(index, position: position);
+      } else if (handle.session.paused) {
+        handle.session.setPlaying(true);
+      }
+    } else {
+      background?.stop();
+      handle = _handle ?? _open(index, position: position);
+      _handle = null;
+      handle.session.syncSeasons(details.seasons);
+      handle.session.start(index, position: position);
+    }
+    handle.session.setDocked(false);
+    handle.session.setForeground(
+      playerVisible(WidgetsBinding.instance.lifecycleState),
+    );
+    setState(() {
+      _float = handle;
+      _floatOffset = null;
+    });
+  }
+
+  void _closeFloating() {
+    final floating = _float;
+    if (floating == null) return;
+    setState(() {
+      _float = null;
+      _floatOffset = null;
+    });
+    floating.dispose();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _preopen();
+    });
+  }
+
+  /// 悬浮窗进全屏：同一句柄压播放页；返回时若播放页把句柄停靠了
+  /// （退出继续播放），取回来继续在悬浮窗里播。
+  Future<void> _floatToFullscreen() async {
+    final handle = _float;
+    if (handle == null) return;
+    final details = _details!;
+    setState(() {
+      _float = null;
+      _floatOffset = null;
+    });
+    _watching = true;
+    _watched = handle;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => PlaybackPage(store: widget.store, handle: handle),
+    );
+    await Navigator.of(context, rootNavigator: true).push(route);
+    _watching = false;
+    _watched = null;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final played = handle.session.detail.drama.id;
+    if (played != details.drama.id) {
+      final season = details.seasons
+          .where((season) => season.drama.id == played)
+          .firstOrNull;
+      if (season != null) await details.selectSeason(season);
+      if (!mounted) return;
+    }
+    final background = AppScope.of(context).backgroundPlayback;
+    var docked = background?.takeMatching(
+      details.drama.id,
+      episodeCount: details.episodes.length,
+      index: handle.session.index,
+      episodeNumber: details.episodes.isEmpty
+          ? null
+          : details
+                .episodes[handle.session.index.clamp(
+                  0,
+                  details.episodes.length - 1,
+                )]
+                .number,
+    );
+    // 全屏里换过线路时集数对不上 takeMatching，但停靠的还是
+    // 本剧句柄：取回悬浮窗，别让它停靠着再预开第二个会话。
+    if (docked == null &&
+        (background?.matchesDrama(details.drama.id) ?? false)) {
+      docked = background!.take();
+    }
+    if (docked != null) {
+      docked.session.setDocked(false);
+      docked.session.setForeground(
+        playerVisible(WidgetsBinding.instance.lifecycleState),
+      );
+      setState(() => _float = docked);
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _preopen();
+      });
+    }
+  }
+
   Future<bool> _play(int index, {bool resume = false}) async {
     final details = _details!;
-    final episode = details.episodes[index];
-    if (episode.vip &&
-        SourceSite.byId(details.drama.source).vipPrompt &&
-        await showDialog<bool>(
-              context: context,
-              builder: (context) => AlertDialog(
-                title: Text(tr('这是一集 VIP 内容')),
-                content: Text(tr('站源可能只提供试看或限制播放。')),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(context, false),
-                    child: Text(tr('取消')),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(context, true),
-                    child: Text(tr('尝试播放')),
-                  ),
-                ],
-              ),
-            ) !=
-            true) {
+    if (_watching || !await _confirmVip(index)) return false;
+    if (!mounted ||
+        !details.allowed ||
+        index < 0 ||
+        index >= details.episodes.length) {
       return false;
     }
-    if (!mounted || !details.allowed) return false;
+    final episode = details.episodes[index];
+    // 跳页播放（自动播放/直达/TV）与悬浮窗不能同时占两个会话。
+    _closeFloating();
     final position = _startAt(index, resume: resume);
     final background = AppScope.of(context).backgroundPlayback;
     final docked = background?.takeMatching(
@@ -501,9 +712,31 @@ class _DetailPageState extends State<DetailPage> {
     });
   }
 
-  void _download() => openPage<void>(
-    context,
-    (_) => DownloadPickerPage(store: widget.store, detail: _detail),
+  /// 压新页面时先暂停悬浮窗、返回再续播：悬浮会话留在栈底
+  /// 继续出声会与新页面播放双会话。用户自己暂停的不续播。
+  Future<T?> _coveredByPage<T>(Future<T?> Function() push) async {
+    final floating = _float;
+    final resume = floating != null && !floating.session.paused;
+    if (resume) floating.session.setPlaying(false);
+    try {
+      return await push();
+    } finally {
+      if (mounted &&
+          resume &&
+          identical(_float, floating) &&
+          floating.session.paused) {
+        floating.session.setPlaying(true);
+      }
+    }
+  }
+
+  void _download() => unawaited(
+    _coveredByPage(
+      () => openPage<void>(
+        context,
+        (_) => DownloadPickerPage(store: widget.store, detail: _detail),
+      ),
+    ),
   );
 
   /// 换源播放：其他站源聚搜同名剧，选中后同集自动续播；
@@ -521,13 +754,15 @@ class _DetailPageState extends State<DetailPage> {
       current: drama,
     );
     if (picked == null || !mounted) return;
-    await openPage<void>(
-      context,
-      (_) => DetailPage(
-        store: widget.store,
-        drama: picked,
-        autoplay: true,
-        initialEpisode: episode,
+    await _coveredByPage(
+      () => openPage<void>(
+        context,
+        (_) => DetailPage(
+          store: widget.store,
+          drama: picked,
+          autoplay: true,
+          initialEpisode: episode,
+        ),
       ),
     );
   }
@@ -586,9 +821,12 @@ class _DetailPageState extends State<DetailPage> {
       final form = AppScope.formFactorOf(context);
       if (form == FormFactor.television) return _televisionPage(details);
       if (form == FormFactor.phone || MediaQuery.sizeOf(context).width < 840) {
-        return _phonePage(details);
+        return _withFloating(details, _phonePage(details));
       }
-      return _widePage(details, desktop: form == FormFactor.window);
+      return _withFloating(
+        details,
+        _widePage(details, desktop: form == FormFactor.window),
+      );
     },
   );
 
@@ -784,6 +1022,289 @@ class _DetailPageState extends State<DetailPage> {
     index: index,
     child: child,
   );
+
+  /// 悬浮窗覆盖在详情页上：点集数弹出播放，可拖动、全屏、关闭，
+  /// 详情内容照常滚动，不跳播放页（参考图圆角悬浮窗版式）。
+  Widget _withFloating(DramaDetails details, Widget page) {
+    final handle = _float;
+    if (handle == null) return page;
+    // 返回键层级：先关悬浮窗，再退详情页（顶栏返回同走 maybePop）。
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _closeFloating();
+      },
+      child: Stack(
+        fit: StackFit.expand,
+        children: [page, _floatingWindow(details, handle)],
+      ),
+    );
+  }
+
+  Widget _floatingWindow(DramaDetails details, PlaybackHandle handle) {
+    final media = MediaQuery.of(context);
+    final size = media.size;
+    final width = math.max(0.0, math.min(size.width - 32, 560.0));
+    final height = width * 9 / 16;
+    // 横屏挖孔/刘海在左右：拖动范围避开安全区，不钻到孔下。
+    final minX = media.padding.left + 8;
+    Offset clampOffset(Offset offset) => Offset(
+      offset.dx.clamp(
+        minX,
+        math.max(minX, size.width - width - media.padding.right - 8),
+      ),
+      offset.dy.clamp(
+        media.padding.top + 8,
+        math.max(
+          media.padding.top + 8,
+          size.height - height - media.padding.bottom - 8,
+        ),
+      ),
+    );
+    final offset = clampOffset(
+      _floatOffset ??
+          Offset(
+            (size.width - width) / 2,
+            media.padding.top + kToolbarHeight + 8,
+          ),
+    );
+    final session = handle.session;
+    return Positioned(
+      left: offset.dx,
+      top: offset.dy,
+      width: width,
+      height: height,
+      child: TweenAnimationBuilder<double>(
+        key: ValueKey(handle),
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        builder: (context, value, child) => Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, -14 * (1 - value)),
+            child: Transform.scale(scale: 0.94 + 0.06 * value, child: child),
+          ),
+        ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: session.togglePlayback,
+          onPanUpdate: (drag) => setState(
+            () => _floatOffset = clampOffset(
+              (_floatOffset ?? offset) + drag.delta,
+            ),
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: Colors.black,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x73000000),
+                  blurRadius: 28,
+                  offset: Offset(0, 12),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: ListenableBuilder(
+                listenable: session,
+                builder: (context, _) => Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    PlayerVideo(
+                      key: ValueKey(session.player),
+                      handle: handle,
+                      player: session.player,
+                    ),
+                    if (session.loading || session.ready && session.stalled)
+                      const Center(
+                        child: SizedBox.square(
+                          dimension: 30,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 3,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    if (session.error != null)
+                      Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              tr('暂时无法播放'),
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: () => unawaited(session.retry()),
+                              child: Text(tr('重试')),
+                            ),
+                          ],
+                        ),
+                      )
+                    else if (session.paused && !session.loading)
+                      const Center(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: Color(0x66000000),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Padding(
+                            padding: EdgeInsets.all(12),
+                            child: Icon(
+                              Icons.play_arrow_rounded,
+                              color: Colors.white,
+                              size: 34,
+                            ),
+                          ),
+                        ),
+                      ),
+                    // 顶栏：集号 + 全屏/关闭。
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [Color(0x99000000), Colors.transparent],
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Text(
+                                tr('第 {0} 集', [session.episode.number]),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            _floatIcon(
+                              Icons.fullscreen_rounded,
+                              tr('全屏'),
+                              () => unawaited(_floatToFullscreen()),
+                            ),
+                            _floatIcon(
+                              Icons.close_rounded,
+                              tr('关闭悬浮窗'),
+                              _closeFloating,
+                            ),
+                            const SizedBox(width: 4),
+                          ],
+                        ),
+                      ),
+                    ),
+                    // 底栏：播放/暂停 + 进度。
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      child: DecoratedBox(
+                        decoration: const BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.bottomCenter,
+                            end: Alignment.topCenter,
+                            colors: [Color(0x99000000), Colors.transparent],
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            _floatIcon(
+                              session.paused
+                                  ? Icons.play_arrow_rounded
+                                  : Icons.pause_rounded,
+                              session.paused ? tr('播放') : tr('暂停'),
+                              session.togglePlayback,
+                            ),
+                            Expanded(child: _floatProgress(handle)),
+                            const SizedBox(width: 12),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _floatIcon(IconData icon, String label, VoidCallback onPressed) =>
+      IconButton(
+        onPressed: onPressed,
+        icon: Icon(icon),
+        iconSize: 21,
+        tooltip: label,
+        color: Colors.white,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(44),
+          padding: EdgeInsets.zero,
+        ),
+      );
+
+  Widget _floatProgress(PlaybackHandle handle) {
+    final player = handle.session.player;
+    String clock(Duration value) {
+      final seconds = value.inSeconds;
+      final minutes = seconds ~/ 60;
+      final rest = (seconds % 60).toString().padLeft(2, '0');
+      return minutes >= 60
+          ? '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}:$rest'
+          : '$minutes:$rest';
+    }
+
+    return StreamBuilder<Duration>(
+      stream: player.stream.position,
+      initialData: player.state.position,
+      builder: (context, snapshot) {
+        final position = snapshot.data ?? Duration.zero;
+        final duration = player.state.duration;
+        final value = duration > Duration.zero
+            ? (position.inMilliseconds / duration.inMilliseconds).clamp(
+                0.0,
+                1.0,
+              )
+            : 0.0;
+        return Row(
+          children: [
+            Expanded(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: LinearProgressIndicator(
+                  value: value,
+                  minHeight: 3,
+                  color: Colors.white,
+                  backgroundColor: Colors.white.withValues(alpha: 0.28),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '${clock(position)} / ${clock(duration)}',
+              style: const TextStyle(color: Colors.white, fontSize: 11.5),
+            ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _phonePage(DramaDetails details) {
     const m = _phone;
@@ -1730,7 +2251,7 @@ class _DetailPageState extends State<DetailPage> {
                 customBorder: const SquircleBorder(radius: V3.radiusButton),
                 // 加载中点击不丢意图：记下来，剧集就绪自动开播。
                 onTap: _ready
-                    ? () => _play(details.resumeIndex, resume: true)
+                    ? () => _playFloating(details.resumeIndex, resume: true)
                     : loading
                     ? () => setState(() => _playWhenReady = true)
                     : null,
@@ -1779,7 +2300,7 @@ class _DetailPageState extends State<DetailPage> {
         icon: Icons.play_arrow_rounded,
         expand: true,
         onPressed: _ready
-            ? () => _play(details.resumeIndex, resume: true)
+            ? () => _playFloating(details.resumeIndex, resume: true)
             : loading
             ? () => setState(() => _playWhenReady = true)
             : null,
@@ -2401,11 +2922,13 @@ class _DetailPageState extends State<DetailPage> {
                             onTap: () {
                               Navigator.pop(sheet);
                               unawaited(
-                                openPage<void>(
-                                  this.context,
-                                  (_) => DetailPage(
-                                    store: widget.store,
-                                    drama: item,
+                                _coveredByPage(
+                                  () => openPage<void>(
+                                    this.context,
+                                    (_) => DetailPage(
+                                      store: widget.store,
+                                      drama: item,
+                                    ),
                                   ),
                                 ),
                               );
@@ -2772,12 +3295,14 @@ class _DetailPageState extends State<DetailPage> {
                 onPressed: () {
                   Navigator.pop(sheet);
                   unawaited(
-                    openPage<void>(
-                      context,
-                      (_) => SearchPage(
-                        store: widget.store,
-                        source: SourceSite.byId(details.drama.source),
-                        query: details.drama.title,
+                    _coveredByPage(
+                      () => openPage<void>(
+                        context,
+                        (_) => SearchPage(
+                          store: widget.store,
+                          source: SourceSite.byId(details.drama.source),
+                          query: details.drama.title,
+                        ),
                       ),
                     ),
                   );
@@ -2965,6 +3490,43 @@ class _DetailPageState extends State<DetailPage> {
           ),
         ),
         const Spacer(),
+        // 分组多时（长剧几十段）横滑找段太慢：给「全部」选段面板，
+        // 与宽屏 _wideGroupBar 同口径，手机此前缺这个入口。
+        if (details.groupCount > 5)
+          Builder(
+            builder: (anchor) => Semantics(
+              button: true,
+              label: tr('选集分段'),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => unawaited(_openGroupPicker(anchor, details)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 3,
+                    children: [
+                      const Icon(
+                        Icons.apps_rounded,
+                        size: 15,
+                        color: V3.textTertiary,
+                      ),
+                      Text(
+                        tr('全部'),
+                        style: TextStyle(
+                          fontSize: m.summary,
+                          color: V3.textTertiary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         Semantics(
           button: current != null,
           label: current != null ? tr('定位当前') : null,
@@ -2999,6 +3561,7 @@ class _DetailPageState extends State<DetailPage> {
   void _selectLine(String lineId) {
     final details = _details!;
     if (lineId == details.lineId) return;
+    _closeFloating();
     // 预开的播放句柄绑的是旧线路选集，作废重开。
     _handle?.dispose();
     _handle = null;
@@ -3008,6 +3571,7 @@ class _DetailPageState extends State<DetailPage> {
   Future<void> _selectSeason(DramaSeason season) async {
     final details = _details!;
     if (season.drama.id == details.drama.id) return;
+    _closeFloating();
     _handle?.dispose();
     _handle = null;
     await details.selectSeason(season);
@@ -3303,7 +3867,7 @@ class _DetailPageState extends State<DetailPage> {
         current: index == current,
         watched: current != null && index < current,
         v3: _v3,
-        onPressed: () => _play(index),
+        onPressed: () => unawaited(_playFloating(index)),
       );
     }
 

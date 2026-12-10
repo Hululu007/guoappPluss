@@ -1,5 +1,6 @@
 package com.guoapp
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
@@ -21,13 +23,15 @@ import android.os.Build
 import android.os.PowerManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import java.lang.ref.WeakReference
 
 private const val MEDIA_CONTROL_ACTION = "com.guoapp.MEDIA_CONTROL"
 private const val ARTWORK_EXTENT = 512
 
-class MediaControls(context: Context, messenger: BinaryMessenger) {
+class MediaControls(activity: MainActivity, messenger: BinaryMessenger) {
     companion object {
         const val NOTIFICATION_ID = 2407
+        const val PERMISSION_REQUEST = 7304
         const val CHANNEL_ID = "zhenguojian_playback"
 
         @Volatile
@@ -35,7 +39,8 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
             private set
     }
 
-    private val context = context.applicationContext
+    private val activityRef = WeakReference(activity)
+    private val context = activity.applicationContext
     private val channel = MethodChannel(messenger, "duanju/media")
     private val notifications = this.context.getSystemService(NotificationManager::class.java)
     private val audio = this.context.getSystemService(AudioManager::class.java)
@@ -208,6 +213,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         )
         session.isActive = true
         setActive(nextActive)
+        if (nextActive && !remote) ensureNotificationPermission()
         publish()
     }
 
@@ -228,6 +234,44 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
         } else {
             releaseWakeLock()
         }
+    }
+
+    /**
+     * 状态栏/通知栏播控靠这条媒体通知：Android 13+ 没给通知权限时
+     * 通知会被系统吞掉（前台服务照跑、状态栏却看不到），所以听剧/
+     * 后台播放真正开始时主动申请一次；被拒后不再反复弹框。
+     */
+    private fun ensureNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        if (context.packageManager.hasSystemFeature("android.software.leanback")) return
+        if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) return
+        // 与追剧通知共用「已申请过」标记：同一权限被拒过就不再
+        // 换个入口重复弹框，两个入口谁先申请都只申请一次。
+        val prefs = context.getSharedPreferences("follow_notifications", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("permission_requested", false)) return
+        val activity = activityRef.get() ?: return
+        // 后台/PiP/已有弹窗时申请会被系统直接拒掉且不展示，
+        // 不能把唯一一次机会烧掉：等回到前台的下一次 update 再申请。
+        if (activity.isFinishing || activity.isDestroyed || !activity.hasWindowFocus()) return
+        val requested = runCatching {
+            activity.requestPermissions(
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                PERMISSION_REQUEST,
+            )
+        }.isSuccess
+        if (requested) {
+            prefs.edit().putBoolean("permission_requested", true).apply()
+        }
+    }
+
+    /** 权限刚授予：之前发出的通知被系统吞了，强制重发一条到状态栏。 */
+    fun onNotificationPermissionResult(granted: Boolean) {
+        if (!granted || !shown) return
+        publishedKey = null
+        shown = false
+        publish()
     }
 
     private fun publish() {
@@ -311,7 +355,10 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
                 else action(2, "play", R.drawable.ic_pip_play, "播放")
             )
             if (hasNext) add(action(3, "next", R.drawable.ic_pip_next, "下一集"))
+            add(action(5, "dismiss", R.drawable.ic_pip_stop, "停止"))
         }
+        // 紧凑视图只放上一集/播放暂停/下一集，停止留在展开视图。
+        val compact = actions.indices.filter { it != actions.lastIndex }
         actions.forEach(builder::addAction)
         return builder
             .setSmallIcon(R.drawable.ic_pip_play)
@@ -328,7 +375,7 @@ class MediaControls(context: Context, messenger: BinaryMessenger) {
             .setStyle(
                 Notification.MediaStyle()
                     .setMediaSession(session.sessionToken)
-                    .setShowActionsInCompactView(*actions.indices.toList().toIntArray())
+                    .setShowActionsInCompactView(*compact.toIntArray())
             )
             .build()
     }

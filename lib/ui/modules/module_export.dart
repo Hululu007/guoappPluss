@@ -10,19 +10,15 @@ import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../source_modules.dart';
 
-/// 模块包统一落在设备的固定目录，方便用文件管理器拷走、比对或再安装。
-/// 安卓优先写到公共存储的 Candy/modules，没有权限时退回应用外部目录，
-/// 桌面端放在应用文档目录，都不需要额外申请敏感权限。
+/// 模块包只有一个固定目录，方便用文件管理器拷走、比对或再安装：
+/// 安卓 `/storage/emulated/0/Download/Candy/modules`（与热加载扫描
+/// 目录一致，见 module_hotload.dart 的 androidModuleArchivePath），
+/// 桌面端为应用文档目录下的 Candy/modules。不再有兜底目录。
 Future<Directory> moduleArchiveDirectory() async {
-  // 安卓正常走 MediaStore 的公共下载目录（见 saveModuleArchive），
-  // 这里只作为桌面端和保存失败时的兜底位置。
   if (Platform.isAndroid) {
-    final external = await getExternalStorageDirectory();
-    if (external != null) {
-      final directory = Directory('${external.path}/Candy/modules');
-      await directory.create(recursive: true);
-      return directory;
-    }
+    final directory = Directory('/storage/emulated/0/Download/Candy/modules');
+    await directory.create(recursive: true);
+    return directory;
   }
   final documents = await getApplicationDocumentsDirectory();
   final directory = Directory('${documents.path}/Candy/modules');
@@ -39,8 +35,8 @@ Future<String> saveModuleArchive(Uint8List bytes, String name) async {
       final path = await AppUpdater.saveArchive(bytes, name);
       if (path.isNotEmpty) return path;
     } catch (_) {
-      // 公共下载目录写不进去时退回兜底目录；热加载两个目录都扫，
-      // 下载的包不会落在扫不到的地方。
+      // MediaStore 写不进去时改直写同一个目录（开了「所有文件访问」
+      // 就能写）；不再退回别的目录，包不能落在热加载扫不到的地方。
     }
   }
   final directory = await moduleArchiveDirectory();
@@ -60,8 +56,9 @@ Future<String> downloadModuleArchive(
   );
   final bytes = await repository.modulePackageBytes(prepared.token);
   if (bytes.isEmpty) throw AppFailure(tr('下载到的模块包为空'));
+  // 文件名用已校验的模块 id/版本，不用索引原始字段拼路径。
   final name =
-      '${entry.id}-${entry.version.isEmpty ? 'unknown' : entry.version}.zip';
+      '${prepared.id}-${prepared.version.isEmpty ? 'unknown' : prepared.version}.zip';
   return saveModuleArchive(Uint8List.fromList(bytes), name);
 }
 

@@ -12,7 +12,6 @@ import '../../core_bridge.dart';
 import '../../download_preferences.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
-import '../../mini_edge_snap.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_skip.dart';
@@ -31,7 +30,6 @@ import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
 import 'appearance_settings.dart';
 import 'backup_actions.dart';
-import 'boss_key_tile.dart';
 import 'diary_view.dart';
 import 'hongguo_sync_view.dart';
 import 'lan_migrate_dialog.dart';
@@ -46,14 +44,12 @@ enum SettingsGroup {
   playback('播放偏好', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
   danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
-  slacking('摸鱼', Icons.set_meal_rounded, Color(0xFF30D158)),
   download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
   storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
   backup('备份', Icons.cloud_sync_rounded, Color(0xFFBF5AF2)),
   proxy('代理', Icons.language_rounded, Color(0xFF64D2FF)),
   users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
-  about('关于', Icons.info_rounded, Color(0xFF8E8E93)),
-  diagnostics('诊断', Icons.receipt_long_rounded, Color(0xFFAC8E68));
+  about('关于', Icons.info_rounded, Color(0xFF8E8E93));
 
   const SettingsGroup(this._label, this.icon, this.color);
   final String _label;
@@ -65,7 +61,6 @@ enum SettingsGroup {
 
   bool visibleFor({required bool television}) => switch (this) {
     bindings => desktopPlatform && !television,
-    slacking => Platform.isWindows || Platform.isMacOS,
     _ => true,
   };
 }
@@ -152,14 +147,12 @@ class SettingsSection extends StatelessWidget {
               SettingsGroup.playback => _playback(context),
               SettingsGroup.danmaku => _danmaku(context),
               SettingsGroup.bindings => [PlayerBindingsSettings(store: store)],
-              SettingsGroup.slacking => _slacking(context),
               SettingsGroup.download => _download(context),
               SettingsGroup.storage => _storage(),
               SettingsGroup.backup => _backup(),
               SettingsGroup.proxy => _proxy(context),
               SettingsGroup.users => [UsersView(store: store, open: open)],
               SettingsGroup.about => _about(context),
-              SettingsGroup.diagnostics => _diagnostics(),
               _ => const [],
             },
           ),
@@ -189,10 +182,6 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 savePreferences(preferences.copyWith(danmaku: value)),
           ),
-        ],
-      ),
-      SettingsCard(
-        children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
             child: DanmakuSettings(
@@ -215,9 +204,22 @@ class SettingsSection extends StatelessWidget {
         saveSetting(context, () => store.setPlaybackPreferences(next));
     return [
       LiveSettingsCard(store: store),
-      _preferenceSummary(preferences),
       _speedCard(preferences, savePreferences),
       _qualityCard(preferences, savePreferences),
+      SettingsCard(
+        children: [
+          ValueTile<PlaybackFailureMode>(
+            title: tr('播放失败时'),
+            subtitle: tr('自动先换本剧其他线路，仍失败再换其他站点的同名剧同集续播；也可只换线、只换站或关闭'),
+            options: {
+              for (final mode in PlaybackFailureMode.values) mode: mode.label,
+            },
+            value: preferences.failureMode,
+            onChanged: (mode) =>
+                savePreferences(preferences.copyWith(failureMode: mode)),
+          ),
+        ],
+      ),
       SettingsCard(
         children: [
           ValueTile<double>(
@@ -310,14 +312,37 @@ class SettingsSection extends StatelessWidget {
             ),
           ),
           if (Platform.isAndroid) const _RenderingTile(),
-          if (!Platform.isAndroid ||
-              preferences.androidEngine == AndroidPlayerEngine.mpv)
+          SwitchTile(
+            title: tr('自动播放下一集'),
+            subtitle: tr('本集播完后自动连播下一集'),
+            value: preferences.autoAdvance,
+            onChanged: (value) =>
+                savePreferences(preferences.copyWith(autoAdvance: value)),
+          ),
+          SwitchTile(
+            title: tr('预加载下一集'),
+            subtitle: tr('播放中提前解析并缓冲下一集'),
+            value: preferences.preload,
+            onChanged: (value) =>
+                savePreferences(preferences.copyWith(preload: value)),
+          ),
+          // iOS 的 standby 播放器恒为 null（playback_handle），
+          // 预开开关在 iOS 上拨了也不生效，直接不显示。
+          if (!Platform.isIOS &&
+              (!Platform.isAndroid ||
+                  preferences.androidEngine == AndroidPlayerEngine.mpv))
             SwitchTile(
               title: tr('预开下一集'),
-              subtitle: tr('提前打开下一集的播放器，切集无需等待'),
-              value: preferences.preopens(television: television),
-              onChanged: (value) =>
-                  savePreferences(preferences.copyWith(preopen: value)),
+              subtitle: preferences.preload
+                  ? tr('提前就绪下一集，切集更快')
+                  : tr('需先开启预加载下一集'),
+              value:
+                  preferences.preload &&
+                  preferences.preopens(television: television),
+              onChanged: preferences.preload
+                  ? (value) =>
+                        savePreferences(preferences.copyWith(preopen: value))
+                  : null,
             ),
           ?_editorError(),
           SwitchTile(
@@ -378,14 +403,11 @@ class SettingsSection extends StatelessWidget {
             SwitchTile(
               title: tr('上下滑动切换剧集'),
               subtitle: preferences.swipeLevels
-                  ? tr('需先关闭滑动调节亮度/音量')
-                  : tr('横屏全屏时上滑播放下一集，下滑播放上一集'),
+                  ? tr('横屏全屏时在画面中间上滑下一集、下滑上一集，左右两侧仍调亮度/音量；滑够距离松手才切换，防误触')
+                  : tr('横屏全屏时上滑下一集、下滑上一集；滑够距离松手才切换，防误触'),
               value: preferences.swipeEpisodes,
-              onChanged: preferences.swipeLevels
-                  ? null
-                  : (value) => savePreferences(
-                      preferences.copyWith(swipeEpisodes: value),
-                    ),
+              onChanged: (value) =>
+                  savePreferences(preferences.copyWith(swipeEpisodes: value)),
             ),
             SwitchTile(
               title: tr('竖屏自动隐藏播控'),
@@ -400,7 +422,9 @@ class SettingsSection extends StatelessWidget {
               subtitle: preferences.autoHideControls
                   ? tr('播控隐藏时一起收起系统状态栏和导航栏')
                   : tr('需先打开竖屏自动隐藏播控'),
-              value: preferences.hideSystemBars,
+              // 显示有效值：门控关时即使存的是开，也显示关
+              // （与预开/模糊封面等门控开关一致，存值不丢）。
+              value: preferences.autoHideControls && preferences.hideSystemBars,
               onChanged: preferences.autoHideControls
                   ? (value) => savePreferences(
                       preferences.copyWith(hideSystemBars: value),
@@ -466,22 +490,18 @@ class SettingsSection extends StatelessWidget {
                   preferences.copyWith(keepPlayingOnExit: value),
                 ),
               ),
+            if ((Platform.isAndroid || Platform.isIOS) && !television)
+              SwitchTile(
+                title: tr('离开应用时自动小窗'),
+                subtitle: tr('播放中回到桌面时自动进入画中画'),
+                value: preferences.autoPictureInPicture,
+                onChanged: (value) => savePreferences(
+                  preferences.copyWith(autoPictureInPicture: value),
+                ),
+              ),
           ],
         ),
       ],
-      if ((Platform.isAndroid || Platform.isIOS) && !television)
-        SettingsCard(
-          children: [
-            SwitchTile(
-              title: tr('离开应用时自动小窗'),
-              subtitle: tr('播放中回到桌面时自动进入画中画'),
-              value: preferences.autoPictureInPicture,
-              onChanged: (value) => savePreferences(
-                preferences.copyWith(autoPictureInPicture: value),
-              ),
-            ),
-          ],
-        ),
       if (Platform.isWindows || Platform.isMacOS || Platform.isLinux)
         SettingsCard(
           children: [
@@ -511,69 +531,12 @@ class SettingsSection extends StatelessWidget {
     ];
   }
 
-  // ---- 播放偏好卡（参考图：方案摘要三小卡 + 倍速/画质 chips 选中白底）----
+  // ---- 播放偏好卡（倍速/画质 chips 选中白底）----
   String _speedLabel(double speed) =>
       '${speed == speed.roundToDouble() ? speed.toInt() : speed}×';
 
   String _qualityLabel(int quality) =>
       quality == 0 ? tr('自动画质') : '${quality}P';
-
-  Widget _preferenceSummary(PlaybackPreferences preferences) => GroupCard(
-    padding: const EdgeInsets.all(14),
-    children: [
-      Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 14,
-        children: [
-          _PrefHeader(
-            icon: Icons.play_circle_filled_rounded,
-            color: const Color(0xFF0A84FF),
-            title: tr('默认播放方案'),
-            subtitle: tr('新剧按此偏好起播，单剧调整会自动按剧记住'),
-          ),
-          Row(
-            spacing: 9,
-            children: [
-              _summaryCell(tr('默认倍速'), _speedLabel(preferences.speed)),
-              _summaryCell(tr('清晰度'), _qualityLabel(preferences.quality)),
-              _summaryCell(tr('自动连播'), tr('已开启')),
-            ],
-          ),
-        ],
-      ),
-    ],
-  );
-
-  Widget _summaryCell(String label, String value) => Expanded(
-    child: Container(
-      height: 56,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      decoration: BoxDecoration(
-        color: V3.glassCard,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: V3.glassCardBorder),
-      ),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 2,
-        children: [
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 12, color: V3.textTertiary),
-          ),
-          Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-          ),
-        ],
-      ),
-    ),
-  );
 
   Widget _speedCard(
     PlaybackPreferences preferences,
@@ -645,38 +608,6 @@ class SettingsSection extends StatelessWidget {
       ],
     );
   }
-
-  List<Widget> _slacking(BuildContext context) => [
-    SettingsCard(
-      children: [
-        const BossKeySwitchTile(),
-        if (Platform.isWindows)
-          ValueListenableBuilder(
-            valueListenable: miniEdgeSnap,
-            builder: (context, enabled, _) => SwitchTile(
-              title: tr('小窗贴边隐藏'),
-              subtitle: tr('小窗拖到屏幕边缘时自动收起，鼠标移到边缘展开'),
-              value: enabled,
-              onChanged: (value) =>
-                  saveSetting(context, () => setMiniEdgeSnap(value)),
-            ),
-          ),
-        if (Platform.isWindows)
-          ListenableBuilder(
-            listenable: Listenable.merge([miniEdgeSnap, miniEdgePause]),
-            builder: (context, _) => SwitchTile(
-              title: tr('贴边自动暂停'),
-              subtitle: tr('小窗贴边收起时暂停播放，展开后继续'),
-              value: miniEdgePause.value,
-              onChanged: miniEdgeSnap.value
-                  ? (value) =>
-                        saveSetting(context, () => setMiniEdgePause(value))
-                  : null,
-            ),
-          ),
-      ],
-    ),
-  ];
 
   List<Widget> _download(BuildContext context) {
     final canDownload = store.canDownload;
@@ -770,9 +701,13 @@ class SettingsSection extends StatelessWidget {
             ),
             SwitchTile(
               title: tr('自动导出后删除 App 内副本'),
-              subtitle: canDownload ? tr('删除后 App 内不能再离线播放') : _noDownload,
-              value: store.deleteAfterAutoExport,
-              onChanged: canDownload
+              subtitle: !canDownload
+                  ? _noDownload
+                  : store.autoExport
+                  ? tr('删除后 App 内不能再离线播放')
+                  : tr('需先打开下载完成后自动导出'),
+              value: store.autoExport && store.deleteAfterAutoExport,
+              onChanged: canDownload && store.autoExport
                   ? (value) => saveSetting(
                       context,
                       () => store.setDeleteAfterAutoExport(value),
@@ -986,6 +921,11 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 saveSetting(context, () => store.setCrashReports(value)),
           ),
+          SettingsTile(
+            title: tr('播放调试日记'),
+            subtitle: tr('查看并复制应用运行与播放器的详细事件日志'),
+            onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
+          ),
         ],
       ),
       for (final links in _links)
@@ -1016,18 +956,6 @@ class SettingsSection extends StatelessWidget {
           .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
     }
   }
-
-  List<Widget> _diagnostics() => [
-    SettingsCard(
-      children: [
-        SettingsTile(
-          title: tr('播放调试日记'),
-          subtitle: tr('查看并复制应用运行与播放器的详细事件日志'),
-          onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
-        ),
-      ],
-    ),
-  ];
 }
 
 class _UpdateCheckTile extends StatefulWidget {

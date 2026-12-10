@@ -149,22 +149,6 @@ class LiveRepository extends AppRepository {
   @override
   Future<void> cancelPreload() => inner.cancelPreload();
 
-  @override
-  Future<void> reportPlaybackProgress(
-    PlaybackPlan plan, {
-    required double position,
-    required double duration,
-    required bool paused,
-  }) async {
-    if (plan.session.startsWith('live:')) return;
-    await inner.reportPlaybackProgress(
-      plan,
-      position: position,
-      duration: duration,
-      paused: paused,
-    );
-  }
-
   // 直播不提供下载/投屏（supportsDownloads 默认 false 隐藏下载入口）。
   @override
   Future<List<CastDevice>> castDevices() => inner.castDevices();

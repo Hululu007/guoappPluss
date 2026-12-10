@@ -50,6 +50,15 @@ _ENTRY_METHODS = (
     "localProxy",
 )
 
+# 宿主可直调的控制面（嗅探判定/站点名/依赖清单），不算入口方法，
+# validate 不靠它们判定脚本有效。
+_EXTRA_METHODS = (
+    "getName",
+    "getDependence",
+    "isVideoFormat",
+    "manualVideoCheck",
+)
+
 _instances = {}
 _locks = {}
 _guard = threading.Lock()
@@ -83,9 +92,13 @@ def _load_class(script_path):
     except OSError as exc:
         _fail("读取 Python 脚本", exc)
 
-    # 脚本同目录可能有它自己的依赖模块，临时放进 sys.path 头部。
+    # 脚本同目录可能有它自己的依赖模块，放进 sys.path 头部；
+    # 每次加载都提到最前，平名 import 优先拿到本脚本目录的版本，
+    # 不被先前加载的其它站点同名模块遮挡。
     script_dir = os.path.dirname(os.path.abspath(script_path))
-    if script_dir and script_dir not in sys.path:
+    if script_dir:
+        if script_dir in sys.path:
+            sys.path.remove(script_dir)
         sys.path.insert(0, script_dir)
 
     digest = hashlib.md5(os.path.abspath(script_path).encode("utf-8")).hexdigest()[:12]
@@ -100,34 +113,102 @@ def _load_class(script_path):
         traceback.print_exc()
         _fail("加载 Python 爬虫", exc)
 
-    candidates = []
-    for value in vars(module).values():
-        if not inspect.isclass(value) or value is _BaseSpider:
-            continue
-        if value.__module__ != module_name:
-            continue  # import 进来的类不算本脚本的爬虫
-        if issubclass(value, _BaseSpider):
-            candidates.append(value)
-    if not candidates:
-        # 兜底：没继承基类、但长得像爬虫的类（有入口方法）。
-        for value in vars(module).values():
-            if not inspect.isclass(value) or value.__module__ != module_name:
-                continue
-            if any(hasattr(value, name) for name in _ENTRY_METHODS):
-                candidates.append(value)
-    if not candidates:
+    found = _find_spider(vars(module), module_name)
+    if found is None:
         raise SpiderError("Python 脚本中未找到 Spider 子类：%s" % script_path)
-    # 优先名为 Spider 的类，其次第一个。
-    for candidate in candidates:
-        if candidate.__name__ == "Spider":
-            return candidate
-    return candidates[0]
+    return found
+
+
+def _find_spider(namespace, module_name):
+    """在脚本命名空间里找 Spider 子类（或已实例化的 Spider）。
+
+    不能只认 ``__module__ == 本模块名``：下载器壳脚本常见形态是
+    下载主脚本后 ``exec(main_code, g)`` 再 ``Spider = g["Spider"]``，
+    主脚本类定义在 exec 的 globals 里，``__module__`` 是壳给的
+    任意名字（"__main__"/下载文件名/builtins），与 runner 的
+    模块名无关；依赖拆分时主类也可能在依赖模块里再 import 回来。
+    故按优先级找，import 进来的无关类靠后：
+
+    1. 名为 Spider 且定义在本模块的基类子类
+    2. 名为 Spider 的基类子类（exec 壳/依赖模块形态）
+    3. 定义在本模块的基类子类（类名不是 Spider）
+    4. 任意基类子类
+    5. 已实例化的 Spider（``Spider = Spider()`` 形态）
+    6. 命名空间里模块/dict 值中藏着的 Spider 子类
+       （壳 exec 后没赋值回顶层）
+    7. 没继承基类、但有入口方法的类（鸭子类型兜底）
+    """
+    classes = []
+    instances = []
+    for value in namespace.values():
+        if inspect.isclass(value):
+            if value is not _BaseSpider and issubclass(value, _BaseSpider):
+                classes.append(value)
+        elif isinstance(value, _BaseSpider):
+            instances.append(value)
+
+    def pick(predicate):
+        for candidate in classes:
+            if predicate(candidate):
+                return candidate
+        return None
+
+    found = (
+        pick(lambda c: c.__name__ == "Spider"
+             and c.__module__ == module_name)
+        or pick(lambda c: c.__name__ == "Spider")
+        or pick(lambda c: c.__module__ == module_name)
+        or (classes[0] if classes else None)
+    )
+    if found is not None:
+        return found
+    for instance in instances:
+        if type(instance).__name__ == "Spider":
+            return instance
+    if instances:
+        return instances[0]
+    # 壳把主脚本 exec 进子模块/dict 后没把 Spider 赋值回顶层。
+    for value in namespace.values():
+        inner = None
+        if inspect.ismodule(value) and value.__name__ != module_name:
+            inner = vars(value)
+        elif isinstance(value, dict):
+            inner = value
+        if not inner:
+            continue
+        for candidate in inner.values():
+            if (inspect.isclass(candidate)
+                    and candidate is not _BaseSpider
+                    and candidate.__name__ == "Spider"
+                    and issubclass(candidate, _BaseSpider)):
+                return candidate
+    for value in namespace.values():
+        if (inspect.isclass(value) and value is not _BaseSpider
+                and any(hasattr(value, name) for name in _ENTRY_METHODS)):
+            return value
+    return None
 
 
 def validate(script_path):
-    """只加载类 + 查入口，不实例化、不 init。成功返回 True。"""
+    """只加载类 + 查入口，不实例化、不 init。成功返回 True。
+
+    exec 壳形态下顶层代码本身可能已下载/执行主脚本，这是
+    加载 .py 的固有行为，validate 无法避免。
+    """
     clazz = _load_class(script_path)
-    if not any(hasattr(clazz, name) for name in _ENTRY_METHODS):
+    target = clazz if inspect.isclass(clazz) else type(clazz)
+    if inspect.isclass(target) and issubclass(target, _BaseSpider):
+        # 基类给每个入口都有默认实现，光 hasattr 恒真；
+        # 至少覆写一个入口才算真爬虫（也防选错 helper 子类）。
+        overridden = any(
+            getattr(target, name, None) is not getattr(_BaseSpider, name, None)
+            for name in _ENTRY_METHODS
+        )
+        if not overridden:
+            raise SpiderError(
+                "Python 爬虫未覆写任何入口方法（homeContent 等）：%s"
+                % script_path)
+    elif not any(hasattr(clazz, name) for name in _ENTRY_METHODS):
         raise SpiderError("Python 爬虫未实现入口方法（homeContent 等）：%s" % script_path)
     return True
 
@@ -147,6 +228,8 @@ def _instance(script_path, ext, site_key=""):
         instance = _construct(clazz, ext or "")
         _ensure_base_attrs(instance)
         _inject_host_attrs(instance, script_path, site_key)
+        _preload_dependence(instance)
+        _call_set_extend_info(instance, ext or "")
         _call_init(instance, ext or "")
     except SpiderError:
         raise
@@ -176,8 +259,56 @@ def _inject_host_attrs(instance, script_path, site_key):
     try:
         script_dir = os.path.dirname(os.path.abspath(script_path))
         instance._cache_dir = os.path.join(script_dir, ".spider-cache")
+        # loadModule 靠脚本目录找同目录依赖模块。
+        instance._script_path = os.path.abspath(script_path)
+        instance._script_dir = script_dir
     except Exception:
         pass
+
+
+def _preload_dependence(instance):
+    """init 前按 getDependence() 预加载依赖模块（旧版执行顺位：
+    getDependence 检查 -> siteKey -> init）。
+
+    返回值容忍 list/tuple/单个字符串/None，名字带 .py 也可。
+    缺文件只告警不中断：脚本可能在部分入口才用到依赖，
+    真正 loadModule 时会抛带已找目录的明确错误。
+    """
+    getter = getattr(instance, "getDependence", None)
+    if getter is None:
+        return
+    try:
+        dependence = getter()
+    except Exception:
+        traceback.print_exc()
+        return
+    if not dependence:
+        return
+    if isinstance(dependence, str):
+        dependence = [dependence]
+    loader = getattr(instance, "loadModule", None)
+    if loader is None:
+        return
+    for name in dependence:
+        if not name:
+            continue
+        try:
+            loader(str(name))
+        except Exception as exc:
+            print("Python 爬虫依赖模块加载失败（%s）：%s" % (name, exc))
+
+
+def _call_set_extend_info(instance, ext):
+    """子类覆写了 setExtendInfo 时 init 前调用一次（旧壳面）；
+    只继承基类默认时不调，免得覆盖构造器已存的 extend。"""
+    method = getattr(type(instance), "setExtendInfo", None)
+    if method is None or method is getattr(_BaseSpider, "setExtendInfo", None):
+        return
+    params = _positional_params(getattr(instance, "setExtendInfo"))
+    if params == 0:
+        instance.setExtendInfo()
+    else:
+        instance.setExtendInfo(ext)
 
 
 def _touch_proxy(instance):
@@ -190,7 +321,13 @@ def _touch_proxy(instance):
 
 
 def _construct(clazz, ext):
-    """构造器容忍：无参为主，个别老脚本 __init__(extend) 也接。"""
+    """构造器容忍：无参为主，个别老脚本 __init__(extend) 也接。
+
+    _load_class 也可能返回已实例化的 Spider（壳形态
+    ``Spider = Spider()``），原样用，不再构造。
+    """
+    if not inspect.isclass(clazz):
+        return clazz
     params = _positional_params(clazz)
     if params is not None and params >= 1:
         return clazz(ext)
@@ -215,6 +352,10 @@ def _ensure_base_attrs(instance):
         "_net": None,
         "_js": None,
         "_ttl": {},
+        "_script_path": None,
+        "_script_dir": None,
+        "_loaded_modules": {},
+        "cache": {},
     }
     for name, value in defaults.items():
         if not hasattr(instance, name):
@@ -265,7 +406,13 @@ def _invoke(instance, method, args):
     params = _positional_params(func)
     if params is not None:
         values = values[:params]
-    return func(*values)
+    result = func(*values)
+    if method == "danmaku" and not isinstance(result, (list, dict)):
+        # danmaku(id, emit) 形态：emit 收集到的弹幕即结果，
+        # 返回的停止函数不序列化。直接返回 list/dict 时以返回为准。
+        collected = values[1].__self__ if len(values) > 1 else []
+        return list(collected)
+    return result
 
 
 def _adapt_args(method, args):
@@ -307,13 +454,17 @@ def _adapt_args(method, args):
     if method in ("proxy", "localProxy"):
         param = at(0, {})
         return [param if isinstance(param, dict) else {"param": param}]
+    if method == "isVideoFormat":
+        return [str(at(0, ""))]
+    if method in ("getName", "getDependence", "manualVideoCheck"):
+        return []
     raise SpiderError("不支持的爬虫方法：%s" % method)
 
 
 def call(script_path, ext, method, args_json, site_key=""):
     """调用爬虫入口，返回 JSON 字符串。site_key 为配置里的站点 key，
     注入实例 siteKey（缓存隔离/9978 路由）；旧宿主不传时为空。"""
-    if method not in _ENTRY_METHODS:
+    if method not in _ENTRY_METHODS and method not in _EXTRA_METHODS:
         raise SpiderError("不支持的爬虫方法：%s" % method)
     try:
         args = json.loads(args_json) if args_json else []
@@ -334,17 +485,24 @@ def call(script_path, ext, method, args_json, site_key=""):
         except Exception as exc:
             traceback.print_exc()
             _fail("Python 爬虫执行", exc)
-    return _result_json(result)
+    return _result_json(result, method)
 
 
-def _result_json(result):
+def _result_json(result, method=""):
     """入口返回容忍：dict/list 转 JSON，str 原样（应为 JSON 文本），
     bytes 按 utf-8 解，None/标量按空对象，免得宿主解析崩。"""
     if result is None:
         return "{}"
     if isinstance(result, bytes):
         result = result.decode("utf-8", "replace")
+    if isinstance(result, bool):
+        return "true" if result else "false"
+    if isinstance(result, (int, float)):
+        return json.dumps(result)
     if isinstance(result, str):
+        if method in _EXTRA_METHODS:
+            # getName 等控制面返回纯字符串，JSON 编码后给宿主。
+            return json.dumps(result, ensure_ascii=False)
         return result if result.strip() else "{}"
     if isinstance(result, (dict, list)):
         try:

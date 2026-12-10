@@ -12,6 +12,8 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../shell/app_shell.dart';
+import '../ranking/ranking_page.dart';
+import '../swipe/swipe_feed_page.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
 import '../widgets/bar_button.dart';
@@ -217,13 +219,13 @@ class ExplorePageState extends State<ExplorePage> {
                       ? StatusView(
                           title: tr('还没有安装站源'),
                           message: widget.store.profile.admin
-                              ? tr('站源以模块的形式提供，请在 我的 › 模块 安装。')
+                              ? tr('站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。')
                               : tr('请联系管理员安装站源模块。'),
                           icon: Icons.extension_off_rounded,
                         )
                       : StatusView(
                           title: tr('暂无可用站源'),
-                          message: tr('请在 我的 › 模块 中开启站源，或联系管理员开放权限。'),
+                          message: tr('请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。'),
                           icon: Icons.public_off_rounded,
                         ),
                 ),
@@ -307,6 +309,30 @@ class ExplorePageState extends State<ExplorePage> {
                                           : tr('模糊封面'),
                                       onPressed: blur.onToggle,
                                     ),
+                                BarButton(
+                                  icon: Icons.leaderboard_rounded,
+                                  tooltip: tr('排行榜'),
+                                  onPressed: () => openPage(
+                                    context,
+                                    (_) => RankingCalendarPage(
+                                      store: widget.store,
+                                    ),
+                                  ),
+                                ),
+                                BarButton(
+                                  icon: Icons.shuffle_rounded,
+                                  tooltip: tr('刷一刷'),
+                                  onPressed: () => openPage(
+                                    context,
+                                    (_) => SwipeFeedPage(
+                                      store: widget.store,
+                                      seed: [
+                                        ...explore.featureds,
+                                        ...explore.items,
+                                      ],
+                                    ),
+                                  ),
+                                ),
                                 if (desktop)
                                   BarButton(
                                     icon: Icons.refresh_rounded,
@@ -343,6 +369,29 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                             ],
                             actions: [
+                              BarButton(
+                                icon: Icons.leaderboard_rounded,
+                                tooltip: tr('排行榜'),
+                                onPressed: () => openPage(
+                                  context,
+                                  (_) =>
+                                      RankingCalendarPage(store: widget.store),
+                                ),
+                              ),
+                              BarButton(
+                                icon: Icons.shuffle_rounded,
+                                tooltip: tr('刷一刷'),
+                                onPressed: () => openPage(
+                                  context,
+                                  (_) => SwipeFeedPage(
+                                    store: widget.store,
+                                    seed: [
+                                      ...explore.featureds,
+                                      ...explore.items,
+                                    ],
+                                  ),
+                                ),
+                              ),
                               if (desktop)
                                 BarButton(
                                   icon: Icons.refresh_rounded,
@@ -533,20 +582,16 @@ class ExplorePageState extends State<ExplorePage> {
               final feed = explore.feedOf(tab);
               return ListenableBuilder(
                 listenable: feed,
-                builder: (context, _) {
-                  final warm = page.warm ??= feed.items.isNotEmpty;
-                  return _content(
-                    explore,
-                    tab,
-                    feed,
-                    inset,
-                    false,
-                    tabs,
-                    page.scroll,
-                    page.refresh,
-                    fade: !warm,
-                  );
-                },
+                builder: (context, _) => _content(
+                  explore,
+                  tab,
+                  feed,
+                  inset,
+                  false,
+                  tabs,
+                  page.scroll,
+                  page.refresh,
+                ),
               );
             },
           );
@@ -612,19 +657,17 @@ class ExplorePageState extends State<ExplorePage> {
     bool television,
     Widget tabs,
     ScrollController scroll,
-    GlobalKey<PullRefreshState> refreshKey, {
-    bool fade = true,
-  }) {
+    GlobalKey<PullRefreshState> refreshKey,
+  ) {
     final hero = _hero(explore, tab);
     final items = explore.itemsIn(tab);
     if (feed.items.isEmpty) {
-      return FadeSwitcher(child: _status(feed, inset));
+      return _ExploreContent(status: _status(feed, inset));
     }
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     final desktop = AppScope.formFactorOf(context) == FormFactor.window;
-    return FadeIn(
-      enabled: fade,
-      child: _grid(
+    return _ExploreContent(
+      grid: _grid(
         explore,
         tab,
         feed,
@@ -908,6 +951,116 @@ class _HeroCarouselState extends State<_HeroCarousel> {
   }
 }
 
+/// 骨架屏与内容网格交叉淡入，避免切换瞬间空白闪烁（上游 da987c0）。
+/// 经典主题首页与 V3 分类页共用此页，版式本身不随主题变化。
+class _ExploreContent extends StatefulWidget {
+  const _ExploreContent({this.status, this.grid})
+    : assert((status == null) != (grid == null));
+
+  final Widget? status;
+  final Widget? grid;
+
+  @override
+  State<_ExploreContent> createState() => _ExploreContentState();
+}
+
+class _ExploreContentState extends State<_ExploreContent>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _controller;
+  CurvedAnimation? _gridOpacity;
+  CurvedAnimation? _statusCurve;
+  Animation<double>? _statusOpacity;
+  Widget? _leavingStatus;
+
+  @override
+  void didUpdateWidget(covariant _ExploreContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.status != null) {
+      _clearReveal();
+      return;
+    }
+    if (oldWidget.status != null && widget.grid != null) {
+      _startReveal(oldWidget.status!);
+    }
+  }
+
+  void _startReveal(Widget leaving) {
+    _clearReveal();
+    final duration = Motion.of(context, Motion.medium);
+    if (duration == Duration.zero) return;
+    _leavingStatus = leaving;
+    final controller = _controller ??= (AnimationController(vsync: this)
+      ..addStatusListener((status) {
+        if (status != AnimationStatus.completed) return;
+        _clearReveal();
+        if (mounted) setState(() {});
+      }));
+    controller.duration = duration;
+    _gridOpacity = CurvedAnimation(parent: controller, curve: Motion.enter);
+    final statusCurve = _statusCurve = CurvedAnimation(
+      parent: controller,
+      curve: Motion.exit,
+    );
+    _statusOpacity = Tween(begin: 1.0, end: 0.0).animate(statusCurve);
+    controller.forward(from: 0);
+  }
+
+  void _clearReveal() {
+    _leavingStatus = null;
+    _statusOpacity = null;
+    _gridOpacity?.dispose();
+    _gridOpacity = null;
+    _statusCurve?.dispose();
+    _statusCurve = null;
+    _controller?.stop();
+  }
+
+  @override
+  void dispose() {
+    _clearReveal();
+    _controller?.dispose();
+    _controller = null;
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final activeStatus = widget.status ?? _leavingStatus;
+    final revealing = _leavingStatus != null && widget.grid != null;
+    final grid = widget.grid;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        if (activeStatus != null)
+          KeyedSubtree(
+            key: const ValueKey('status'),
+            child: ExcludeFocus(
+              excluding: revealing,
+              child: IgnorePointer(
+                ignoring: revealing,
+                child: ExcludeSemantics(
+                  excluding: revealing,
+                  child: FadeTransition(
+                    opacity: _statusOpacity ?? kAlwaysCompleteAnimation,
+                    child: FadeSwitcher(child: activeStatus),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (grid != null)
+          KeyedSubtree(
+            key: const ValueKey('grid'),
+            child: FadeTransition(
+              opacity: _gridOpacity ?? kAlwaysCompleteAnimation,
+              child: grid,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class _CategoryPage extends StatefulWidget {
   const _CategoryPage({
     super.key,
@@ -926,7 +1079,6 @@ class _CategoryPage extends StatefulWidget {
 class _CategoryPageState extends State<_CategoryPage> {
   final scroll = ScrollController();
   final refresh = GlobalKey<PullRefreshState>();
-  bool? warm;
 
   @override
   void initState() {

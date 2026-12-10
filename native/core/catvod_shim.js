@@ -1,8 +1,11 @@
 // catvod 兼容层（FongMi QuickJS 爬虫）：在糖果 goja 模块运行时内提供
 // Spider 基类与宿主门面，并把爬虫五入口适配成糖果标准模块函数。
 // 本文件由 Go 核心内嵌，加载 catvod-js 模块时拼在爬虫代码之前。
-// MVP 范围：net.req/json/batch/map/cached、local、加密工具、htmlQuery、
-// page/link；dialog/WebSocket/proxy/download/WASM 明确抛错，不静默失败。
+// 范围：net/local/js/dialog 新版面、req/fetch/sniff 等旧版全局、
+// .wv.js 的 host.* 面（cache/cookies/fetch/log/sniff/page 真做；
+// dialog/toast/window 无 UI 按文档取消语义安全降级；player.open
+// 接入 resolveMedia，wvplayer 降级为 parse 网页嗅探）、加密工具、
+// htmlQuery、page/link。WebSocket/proxy/WASM 明确抛错，不静默失败。
 
 function __cvStr(value) {
   return value === undefined || value === null ? "" : String(value);
@@ -22,6 +25,19 @@ function __cvHex(bytes) {
 function __cvIsHex(text) {
   return typeof text === "string" && text.length > 0 && text.length % 2 === 0 &&
     /^[0-9a-fA-F]+$/.test(text);
+}
+// 糖果内部宿主原语：host.* 兼容面会覆盖 host.fetch/host.log 等同名成员，
+// 先留存原实现供 shim 内部使用（同步 fetch 供 sniff/page 真做）。
+const __cvHostFetch = host.fetch;
+const __cvHostLog = host.log;
+function __cvLog() {
+  if (!__cvHostLog) return;
+  try {
+    __cvHostLog(Array.prototype.map.call(arguments, function (v) {
+      if (typeof v === "string") return v;
+      try { return JSON.stringify(v); } catch (_) { return String(v); }
+    }).join(" "));
+  } catch (_) {}
 }
 
 // ---- Web 标准面补齐（goja 缺失部分）----
@@ -409,31 +425,39 @@ function __cvParseSelector(selector) {
   }).filter((steps) => steps.length > 0);
 }
 function __cvParseSimple(text) {
-  const simple = {tag: "", id: "", classes: [], attrs: [], nthChild: 0};
-  const pattern = /(^[a-zA-Z][\w-]*)|(\.[\w-]+)|(#[\w-]+)|(\[[^\]]+\])|(:nth-child\(\d+\))/g;
+  const simple = {tag: "", id: "", classes: [], attrs: [], nthChild: 0,
+    lastChild: false, nthOfType: 0, contains: null, not: null};
+  const pattern = /(^[a-zA-Z][\w-]*|^\*)|(\.[\w-]+)|(#[\w-]+)|(\[[^\]]+\])|(:nth-child\(\d+\))|(:first-child)|(:last-child)|(:nth-of-type\(\d+\))|(:contains\([^)]*\))|(:not\([^)]+\))/g;
   let match;
   let consumed = "";
   while ((match = pattern.exec(text)) !== null) {
     consumed += match[0];
-    if (match[1]) simple.tag = match[1].toLowerCase();
+    if (match[1]) simple.tag = match[1] === "*" ? "" : match[1].toLowerCase();
     else if (match[2]) simple.classes.push(match[2].slice(1).toLowerCase());
     else if (match[3]) simple.id = match[3].slice(1);
     else if (match[4]) {
       const inner = match[4].slice(1, -1).trim();
-      const eq = inner.indexOf("=");
-      if (eq < 0) simple.attrs.push([inner.toLowerCase(), null]);
-      else {
-        simple.attrs.push([inner.slice(0, eq).trim().toLowerCase(),
-          inner.slice(eq + 1).trim().replace(/^["']|["']$/g, "")]);
-      }
+      const parsed = inner.match(/^([\w-]+)\s*(?:([*^$~|]?=)\s*(.*))?$/);
+      if (!parsed) throw new Error("htmlQuery 不支持的选择器：" + text);
+      simple.attrs.push([parsed[1].toLowerCase(),
+        parsed[2] ? parsed[3].trim().replace(/^["']|["']$/g, "") : null,
+        parsed[2] || ""]);
     } else if (match[5]) {
       simple.nthChild = Number(match[5].match(/\d+/)[0]);
+    } else if (match[6]) simple.nthChild = 1;
+    else if (match[7]) simple.lastChild = true;
+    else if (match[8]) simple.nthOfType = Number(match[8].match(/\d+/)[0]);
+    else if (match[9]) {
+      simple.contains = match[9].slice(":contains(".length, -1)
+        .trim().replace(/^["']|["']$/g, "");
+    } else if (match[10]) {
+      simple.not = __cvParseSimple(match[10].slice(":not(".length, -1).trim());
     }
   }
   if (consumed !== text) throw new Error("htmlQuery 不支持的选择器：" + text);
   return simple;
 }
-function __cvMatchSimple(node, simple, siblingIndex) {
+function __cvMatchSimple(node, simple, siblingIndex, siblingCount, typeIndex) {
   if (!node.tag) return false;
   if (simple.tag && node.tag.toLowerCase() !== simple.tag) return false;
   const attrs = node.attrs || {};
@@ -442,50 +466,71 @@ function __cvMatchSimple(node, simple, siblingIndex) {
     const owned = __cvStr(attrs.class).toLowerCase().split(/\s+/);
     for (const name of simple.classes) if (!owned.includes(name)) return false;
   }
-  for (const [name, value] of simple.attrs) {
+  for (const [name, value, op] of simple.attrs) {
     if (!(name in attrs)) return false;
-    if (value !== null && attrs[name] !== value) return false;
+    if (value === null) continue;
+    const owned = attrs[name];
+    if (op === "*=") { if (!owned.includes(value)) return false; }
+    else if (op === "^=") { if (!owned.startsWith(value)) return false; }
+    else if (op === "$=") { if (!owned.endsWith(value)) return false; }
+    else if (op === "~=") { if (!owned.split(/\s+/).includes(value)) return false; }
+    else if (op === "|=") { if (owned !== value && !owned.startsWith(value + "-")) return false; }
+    else if (owned !== value) return false;
   }
   if (simple.nthChild && siblingIndex !== simple.nthChild) return false;
+  if (simple.lastChild && siblingCount && siblingIndex !== siblingCount) return false;
+  if (simple.nthOfType && typeIndex !== simple.nthOfType) return false;
+  if (simple.contains !== null && !__cvNodeText(node).includes(simple.contains)) return false;
+  if (simple.not && __cvMatchSimple(node, simple.not, siblingIndex, siblingCount, typeIndex)) {
+    return false;
+  }
   return true;
+}
+function __cvChildEntries(node) {
+  const children = node.children || [];
+  const elementCount = children.filter((child) => child.tag).length;
+  const typeCounts = {};
+  let elementIndex = 0;
+  return children.map(function (child) {
+    const tag = __cvStr(child.tag).toLowerCase();
+    if (child.tag) {
+      elementIndex++;
+      typeCounts[tag] = (typeCounts[tag] || 0) + 1;
+    }
+    return {node: child, index: elementIndex, count: elementCount,
+      typeIndex: typeCounts[tag] || 0};
+  });
 }
 function __cvQueryAll(root, selector, includeRoot) {
   const groups = __cvParseSelector(selector);
   const found = [];
   const seen = new Set();
   for (const steps of groups) {
-    let current = [{node: root, index: 1}];
+    let current = [{node: root, index: 1, count: 1, typeIndex: 1}];
     steps.forEach(function (step, stepIndex) {
       const next = [];
+      const nextSeen = new Set();
       for (const entry of current) {
         const pool = [];
-        if (step.combinator === "child" || (stepIndex === 0 && !includeRoot)) {
-          (entry.node.children || []).forEach(function (child, i) {
-            pool.push({node: child, index: i + 1});
-          });
-          if (step.combinator === "descendant" && stepIndex > 0) {
-            // 后代：子孙全部入池（child 已含直接子级，下面补更深层）
-            const walk = function (node) {
-              (node.children || []).forEach(function (child, i) {
-                pool.push({node: child, index: i + 1});
-                walk(child);
-              });
-            };
-            pool.length = 0;
-            walk(entry.node);
-          }
+        if (step.combinator === "child") {
+          pool.push.apply(pool, __cvChildEntries(entry.node));
         } else {
-          if (includeRoot) pool.push(entry);
+          if (stepIndex === 0 && includeRoot) pool.push(entry);
           const walk = function (node) {
-            (node.children || []).forEach(function (child, i) {
-              pool.push({node: child, index: i + 1});
-              walk(child);
-            });
+            for (const child of __cvChildEntries(node)) {
+              pool.push(child);
+              walk(child.node);
+            }
           };
           walk(entry.node);
         }
         for (const candidate of pool) {
-          if (__cvMatchSimple(candidate.node, step.simple, candidate.index)) next.push(candidate);
+          if (nextSeen.has(candidate.node)) continue;
+          if (__cvMatchSimple(candidate.node, step.simple, candidate.index,
+              candidate.count, candidate.typeIndex)) {
+            nextSeen.add(candidate.node);
+            next.push(candidate);
+          }
         }
       }
       current = next;
@@ -529,57 +574,358 @@ function htmlQuery(source, plan) {
   return result;
 }
 
+// ---- DOM 门面（res.doc / DOMParser / document 共用）----
+// 当前页面状态：routes 导航、host.page.open、host.window.show(url)
+// 更新它，document/location/cookie 默认域都以它为准。无 WebView，
+// 页面是静态解析树，不执行页面脚本（明确降级）。
+const __cvCurrentPage = {url: "", title: "", html: "", root: null, doc: null};
+let __cvLastUrl = "";
+function __cvResolveUrl(value, base) {
+  const raw = __cvStr(value).trim();
+  if (!raw) return "";
+  if (/^(https?:|data:|blob:|pics:|novel:|mp3:)/i.test(raw)) return raw;
+  const from = __cvStr(base || __cvCurrentPage.url || __cvLastUrl);
+  if (raw.startsWith("//")) {
+    const scheme = from.match(/^(https?):/i);
+    return (scheme ? scheme[1] : "https") + ":" + raw;
+  }
+  if (!from) return raw;
+  try { return host.resolveUrl(from, raw); } catch (_) { return raw; }
+}
+function __cvEscapeHtml(text) {
+  return __cvStr(text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function __cvSerializeNode(node) {
+  if (!node.tag) return __cvEscapeHtml(node.text || "");
+  const attrs = Object.keys(node.attrs || {}).map(function (key) {
+    return " " + key + "=\"" + __cvEscapeHtml(node.attrs[key]) + "\"";
+  }).join("");
+  const inner = (node.children || []).map(__cvSerializeNode).join("");
+  return "<" + node.tag + attrs + ">" + inner + "</" + node.tag + ">";
+}
+function __cvWrapNode(node, context) {
+  if (!node) return null;
+  if (!node.tag) {
+    return {nodeType: 3, textContent: node.text || "", nodeValue: node.text || ""};
+  }
+  const attrs = node.attrs || {};
+  const element = {
+    nodeType: 1,
+    tagName: __cvStr(node.tag).toUpperCase(),
+    nodeName: __cvStr(node.tag).toUpperCase(),
+    id: attrs.id || "",
+    className: attrs.class || "",
+    dataset: {},
+    getAttribute(name) {
+      const key = __cvStr(name).toLowerCase();
+      return key in attrs ? attrs[key] : null;
+    },
+    hasAttribute(name) { return __cvStr(name).toLowerCase() in attrs; },
+    setAttribute(name, value) {
+      node.attrs = node.attrs || {};
+      node.attrs[__cvStr(name).toLowerCase()] = __cvStr(value);
+    },
+    removeAttribute(name) {
+      if (node.attrs) delete node.attrs[__cvStr(name).toLowerCase()];
+    },
+    querySelector(selector) {
+      const found = __cvQueryAll(node, selector, false);
+      return found.length ? __cvWrapNode(found[0], context) : null;
+    },
+    querySelectorAll(selector) {
+      return __cvQueryAll(node, selector, false)
+        .map((found) => __cvWrapNode(found, context));
+    },
+    getElementsByTagName(tag) {
+      return this.querySelectorAll(tag === "*" ? "*" : __cvStr(tag));
+    },
+    getElementsByClassName(name) {
+      return this.querySelectorAll("." + __cvStr(name).trim().split(/\s+/).join("."));
+    },
+    matches(selector) {
+      const parent = context.parents.get(node);
+      let index = 1, count = 1, typeIndex = 1;
+      if (parent) {
+        const entry = __cvChildEntries(parent).find((item) => item.node === node);
+        if (entry) { index = entry.index; count = entry.count; typeIndex = entry.typeIndex; }
+      }
+      return __cvParseSelector(selector).some((steps) =>
+        steps.length === 1 &&
+        __cvMatchSimple(node, steps[0].simple, index, count, typeIndex));
+    },
+    closest(selector) {
+      let current = node;
+      while (current && current.tag) {
+        const wrapped = __cvWrapNode(current, context);
+        if (wrapped.matches(selector)) return wrapped;
+        current = context.parents.get(current);
+      }
+      return null;
+    },
+  };
+  for (const key of Object.keys(attrs)) {
+    if (key.startsWith("data-")) {
+      const name = key.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase());
+      element.dataset[name] = attrs[key];
+    }
+  }
+  Object.defineProperties(element, {
+    textContent: {get() { return __cvNodeText(node); }},
+    innerText: {get() { return __cvNodeText(node).replace(/\s+/g, " ").trim(); }},
+    innerHTML: {get() {
+      return (node.children || []).map(__cvSerializeNode).join("");
+    }},
+    outerHTML: {get() { return __cvSerializeNode(node); }},
+    href: {get() {
+      return attrs.href ? __cvResolveUrl(attrs.href, context.baseUrl) : "";
+    }},
+    src: {get() {
+      return attrs.src ? __cvResolveUrl(attrs.src, context.baseUrl) : "";
+    }},
+    children: {get() {
+      return (node.children || []).filter((child) => child.tag)
+        .map((child) => __cvWrapNode(child, context));
+    }},
+    childNodes: {get() {
+      return (node.children || []).map((child) => __cvWrapNode(child, context));
+    }},
+    parentElement: {get() {
+      const parent = context.parents.get(node);
+      return parent && parent.tag ? __cvWrapNode(parent, context) : null;
+    }},
+    firstElementChild: {get() {
+      const found = (node.children || []).find((child) => child.tag);
+      return found ? __cvWrapNode(found, context) : null;
+    }},
+    nextElementSibling: {get() {
+      const parent = context.parents.get(node);
+      if (!parent) return null;
+      const siblings = (parent.children || []).filter((child) => child.tag);
+      const at = siblings.indexOf(node);
+      return at >= 0 && siblings[at + 1]
+        ? __cvWrapNode(siblings[at + 1], context) : null;
+    }},
+    previousElementSibling: {get() {
+      const parent = context.parents.get(node);
+      if (!parent) return null;
+      const siblings = (parent.children || []).filter((child) => child.tag);
+      const at = siblings.indexOf(node);
+      return at > 0 ? __cvWrapNode(siblings[at - 1], context) : null;
+    }},
+  });
+  return element;
+}
+function __cvWrapDocument(root, baseUrl) {
+  const parents = new Map();
+  const walk = function (node) {
+    for (const child of node.children || []) {
+      parents.set(child, node);
+      walk(child);
+    }
+  };
+  if (root) walk(root);
+  const context = {baseUrl: __cvStr(baseUrl), parents};
+  const findTag = function (tag) {
+    if (!root) return null;
+    const found = __cvQueryAll(root, tag, true);
+    return found.length ? __cvWrapNode(found[0], context) : null;
+  };
+  const doc = {
+    nodeType: 9,
+    URL: context.baseUrl,
+    baseURI: context.baseUrl,
+    location: {href: context.baseUrl},
+    querySelector(selector) {
+      if (!root) return null;
+      const found = __cvQueryAll(root, selector, true);
+      return found.length ? __cvWrapNode(found[0], context) : null;
+    },
+    querySelectorAll(selector) {
+      if (!root) return [];
+      return __cvQueryAll(root, selector, true)
+        .map((found) => __cvWrapNode(found, context));
+    },
+    getElementById(id) { return this.querySelector("#" + __cvStr(id)); },
+    getElementsByTagName(tag) { return this.querySelectorAll(tag); },
+    getElementsByClassName(name) {
+      return this.querySelectorAll("." + __cvStr(name).trim().split(/\s+/).join("."));
+    },
+    fixUrl(value) { return __cvResolveUrl(value, context.baseUrl); },
+    createElement(tag) {
+      return __cvWrapNode({tag: __cvStr(tag).toLowerCase(), attrs: {}, children: []}, context);
+    },
+  };
+  Object.defineProperties(doc, {
+    documentElement: {get() { return findTag("html"); }},
+    body: {get() { return findTag("body"); }},
+    head: {get() { return findTag("head"); }},
+    title: {get() {
+      const title = findTag("title");
+      return title ? title.textContent.trim() : "";
+    }},
+    cookie: {
+      get() { return context.baseUrl ? __cvCookieJar().header(context.baseUrl) : ""; },
+      set(value) {
+        if (context.baseUrl) __cvCookieJar().store(context.baseUrl, [__cvStr(value)]);
+      },
+    },
+  });
+  return doc;
+}
+function __cvParseDocument(html, baseUrl) {
+  try {
+    return __cvWrapDocument(host.parseHtml(__cvStr(html)), baseUrl);
+  } catch (_) {
+    return null;
+  }
+}
+function __cvSetCurrentPage(url, html) {
+  __cvCurrentPage.url = __cvStr(url);
+  if (html !== undefined) {
+    __cvCurrentPage.html = __cvStr(html);
+    __cvCurrentPage.root = null;
+    try { __cvCurrentPage.root = host.parseHtml(__cvCurrentPage.html); } catch (_) {}
+    __cvCurrentPage.doc = __cvCurrentPage.root
+      ? __cvWrapDocument(__cvCurrentPage.root, __cvCurrentPage.url) : null;
+    __cvCurrentPage.title = __cvCurrentPage.doc ? __cvCurrentPage.doc.title : "";
+  }
+  if (__cvCurrentPage.url) __cvLastUrl = __cvCurrentPage.url;
+}
+if (typeof globalThis.DOMParser === "undefined") {
+  globalThis.DOMParser = class {
+    parseFromString(html, type) {
+      return __cvParseDocument(html, __cvCurrentPage.url) ||
+        __cvWrapDocument({tag: "html", attrs: {}, children: []}, __cvCurrentPage.url);
+    }
+  };
+}
+
 // ---- net / local 门面 ----
 const __cvUserAgent =
   "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36";
-const __cvSharedJar = {map: null};
+const __cvSharedJar = {map: null, snapshot: null, persistFailed: false};
 function __cvCookieJar() {
-  if (!__cvSharedJar.map) {
+  // host -> Map(name -> value)，持久化到 local；每次操作前比对快照，
+  // 其他实例（并发 VM）写入/删除后本实例能看到最新 jar。
+  const reload = function () {
+    if (__cvSharedJar.persistFailed && __cvSharedJar.map) return;
+    let saved = null;
+    try { saved = __cvMakeLocal().get("__cookies"); } catch (_) {}
+    const snapshot = JSON.stringify(saved && typeof saved === "object" ? saved : {});
+    if (__cvSharedJar.map && __cvSharedJar.snapshot === snapshot) return;
+    __cvSharedJar.snapshot = snapshot;
     __cvSharedJar.map = new Map();
-    try {
-      const saved = __cvMakeLocal().get("__cookies");
-      if (saved && typeof saved === "object") {
-        for (const hostName of Object.keys(saved)) {
-          __cvSharedJar.map.set(hostName, new Map(Object.entries(saved[hostName] || {})));
-        }
+    if (saved && typeof saved === "object") {
+      for (const hostName of Object.keys(saved)) {
+        __cvSharedJar.map.set(hostName.toLowerCase(),
+          new Map(Object.entries(saved[hostName] || {})));
       }
-    } catch (_) {}
-  }
-  const jar = __cvSharedJar.map; // host -> Map(name -> value)，全实例共享并持久化
+    }
+  };
   const persist = function () {
+    const out = {};
+    for (const [hostName, owned] of __cvSharedJar.map.entries()) {
+      if (owned.size > 0) out[hostName] = Object.fromEntries(owned);
+    }
     try {
-      const out = {};
-      for (const [hostName, owned] of jar.entries()) out[hostName] = Object.fromEntries(owned);
       __cvMakeLocal().set("__cookies", out);
-    } catch (_) {}
+      __cvSharedJar.snapshot = JSON.stringify(out);
+      __cvSharedJar.persistFailed = false;
+    } catch (_) {
+      __cvSharedJar.persistFailed = true; // 内存 jar 继续可用，不被旧快照覆盖
+    }
+  };
+  const hostOf = function (url) {
+    try { return host.parseUrl(__cvStr(url)).hostname.toLowerCase(); }
+    catch (_) { return ""; }
+  };
+  const defaultUrl = function () {
+    return __cvCurrentPage.url || __cvLastUrl || "";
   };
   return {
     header(url) {
-      try {
-        const hostName = host.parseUrl(url).hostname;
-        const owned = jar.get(hostName);
-        if (!owned || owned.size === 0) return "";
-        return Array.from(owned.entries()).map(([k, v]) => k + "=" + v).join("; ");
-      } catch (_) { return ""; }
+      reload();
+      const hostName = hostOf(url || defaultUrl());
+      if (!hostName) return "";
+      // 精确域优先，父域 cookie（Domain=.example.com 存为 example.com）也带上。
+      const pairs = new Map();
+      for (const [domain, owned] of __cvSharedJar.map.entries()) {
+        if (hostName === domain || hostName.endsWith("." + domain)) {
+          for (const [name, value] of owned.entries()) pairs.set(name, value);
+        }
+      }
+      return Array.from(pairs.entries()).map(([k, v]) => k + "=" + v).join("; ");
     },
     store(url, setCookieValues) {
-      let hostName;
-      try { hostName = host.parseUrl(url).hostname; } catch (_) { return; }
-      if (!jar.has(hostName)) jar.set(hostName, new Map());
-      const owned = jar.get(hostName);
+      reload();
+      let changed = false;
       for (const line of setCookieValues || []) {
-        const pair = __cvStr(line).split(";")[0];
+        const text = __cvStr(line);
+        const pair = text.split(";")[0];
         const at = pair.indexOf("=");
         if (at <= 0) continue;
         const name = pair.slice(0, at).trim();
         const value = pair.slice(at + 1).trim();
-        if (/max-age=0/i.test(line) || value === "") owned.delete(name);
+        const domainMatch = text.match(/;\s*domain=\.?([^;\s]+)/i);
+        const hostName = domainMatch
+          ? domainMatch[1].toLowerCase() : hostOf(url || defaultUrl());
+        if (!hostName) continue;
+        if (!__cvSharedJar.map.has(hostName)) {
+          __cvSharedJar.map.set(hostName, new Map());
+        }
+        const owned = __cvSharedJar.map.get(hostName);
+        if (/;\s*max-age=0(\s|;|$)/i.test(text) || value === "") owned.delete(name);
         else owned.set(name, value);
+        changed = true;
       }
-      persist();
+      if (changed) persist();
+      return changed;
     },
     get(url) { return this.header(url); },
-    set(url, cookie) { this.store(url, [cookie]); },
+    set(url, cookie) {
+      // host.cookies.set(cookie) 省略 URL 时用当前页面/最近请求域。
+      if (cookie === undefined) return this.store(defaultUrl(), [url]);
+      return this.store(url, [cookie]);
+    },
+    remove(url, name) {
+      reload();
+      let targets = [];
+      let cookieName = name;
+      if (name === undefined) {
+        if (/^https?:\/\//i.test(__cvStr(url))) {
+          targets = [hostOf(url)]; // remove(url)：清该域全部
+          cookieName = null;
+        } else {
+          cookieName = __cvStr(url); // remove(name)：当前域，无当前域则全部域
+          const current = hostOf(defaultUrl());
+          targets = current ? [current] : Array.from(__cvSharedJar.map.keys());
+        }
+      } else {
+        targets = [hostOf(url)];
+      }
+      let removed = false;
+      for (const hostName of targets) {
+        const owned = __cvSharedJar.map.get(hostName);
+        if (!owned) continue;
+        if (cookieName === null) {
+          removed = owned.size > 0 || removed;
+          owned.clear();
+        } else {
+          removed = owned.delete(cookieName) || removed;
+        }
+      }
+      if (removed) persist();
+      return removed;
+    },
+    clear(url) {
+      reload();
+      if (url) return this.remove(url);
+      const had = __cvSharedJar.map.size > 0;
+      __cvSharedJar.map.clear();
+      if (had) persist();
+      return had;
+    },
   };
 }
 function __cvFormEncode(data) {
@@ -597,6 +943,27 @@ function __cvMultipart(data) {
   body += "--" + boundary + "--\r\n";
   return {body, contentType: "multipart/form-data; boundary=" + boundary};
 }
+function __cvNormalizeHeaders(input) {
+  const headers = {};
+  if (!input) return headers;
+  if (Array.isArray(input)) {
+    for (const pair of input) {
+      if (Array.isArray(pair) && pair.length >= 2) headers[__cvStr(pair[0])] = __cvStr(pair[1]);
+    }
+    return headers;
+  }
+  if (typeof input.forEach === "function" && !__cvObj(input)) {
+    input.forEach(function (value, key) { headers[__cvStr(key)] = __cvStr(value); });
+    return headers;
+  }
+  if (typeof input === "object") {
+    if (input.__cvHeaders && typeof input.__cvHeaders === "object") {
+      return __cvNormalizeHeaders(input.__cvHeaders);
+    }
+    for (const key of Object.keys(input)) headers[key] = __cvStr(input[key]);
+  }
+  return headers;
+}
 function __cvMakeNet(jar) {
   const cache = new Map();
   const net = {
@@ -605,23 +972,44 @@ function __cvMakeNet(jar) {
       return new Promise(function (resolve) { setTimeout(resolve, Math.max(0, Number(ms) || 0)); });
     },
     getCookie(url) { return jar.get(url); },
-    setCookie(url, cookie) { jar.set(url, cookie); },
+    setCookie(url, cookie) { return jar.set(url, cookie); },
+    removeCookie(url, name) { return jar.remove(url, name); },
+    clearCookies(url) { return jar.clear(url); },
     session() { return __cvMakeNet(__cvCookieJar()); },
+    fetch(url, options) { return __cvFetch(url, options); },
+    get(url, options) { return net.req(url, Object.assign({}, options || {}, {method: "GET"})); },
+    post(url, body, options) {
+      const opts = Object.assign({}, options || {}, {method: "POST"});
+      if (body !== undefined) opts.body = body;
+      return net.req(url, opts);
+    },
     req(url, options) {
       const opts = __cvObj(options) ? options : {};
-      let target = __cvStr(url);
-      if (__cvObj(opts.params)) {
-        const query = __cvFormEncode(opts.params);
+      // req({url, method, headers, body}) 对象形态与 req(url, options) 等价。
+      if (__cvObj(url) && url.url) return net.req(url.url, url);
+      let target = __cvResolveUrl(__cvStr(url));
+      const params = __cvObj(opts.params) ? opts.params
+        : (__cvObj(opts.query) ? opts.query : null);
+      if (params) {
+        const query = __cvFormEncode(params);
         if (query) target += (target.includes("?") ? "&" : "?") + query;
       }
-      const headers = {};
-      for (const key of Object.keys(opts.headers || {})) headers[key] = __cvStr(opts.headers[key]);
+      const headers = __cvNormalizeHeaders(opts.headers || opts.header);
       const hasHeader = function (name) {
         return Object.keys(headers).some((k) => k.toLowerCase() === name);
       };
       if (!hasHeader("user-agent")) headers["User-Agent"] = __cvUserAgent;
       let body = opts.body !== undefined ? opts.body : opts.data;
-      const postType = __cvStr(opts.postType || "").toLowerCase();
+      let postType = __cvStr(opts.postType || "").toLowerCase();
+      if (body === undefined && __cvObj(opts.form)) {
+        body = opts.form;
+        postType = postType || "form";
+      }
+      if (body === undefined && opts.json !== undefined) body = opts.json;
+      if (body !== undefined && body !== null &&
+          typeof body !== "string" && typeof body !== "object") {
+        body = __cvStr(body);
+      }
       if (body !== undefined && body !== null && typeof body === "object" &&
           !(body instanceof Uint8Array) && !(body instanceof ArrayBuffer)) {
         if (postType === "form") {
@@ -653,6 +1041,7 @@ function __cvMakeNet(jar) {
         noRedirect: opts.redirect === false,
         anyStatus: true,
       };
+      __cvLastUrl = target;
       return new Promise(function (resolve) {
         host.__asyncFetch(request, function (response) {
           const responseHeaders = {};
@@ -676,13 +1065,26 @@ function __cvMakeNet(jar) {
             content = charset && host.decodeText
               ? host.decodeText(bytes, charset) : host.utf8Decode(bytes);
           }
+          const finalUrl = response.url || target;
+          __cvLastUrl = finalUrl;
           resolve({
             code: response.status,
+            status: response.status,
+            ok: response.status >= 200 && response.status < 300 && !response.error,
             content,
+            body: content,
             headers: responseHeaders,
-            url: response.url || target,
+            header: responseHeaders,
+            url: finalUrl,
             contentType: responseHeaders["content-type"] || "",
             error: response.error || undefined,
+            text() {
+              return Promise.resolve(typeof content === "string"
+                ? content : host.utf8Decode(__cvBytes(content)));
+            },
+            json() {
+              return this.text().then((text) => JSON.parse(text));
+            },
           });
         });
       });
@@ -752,28 +1154,433 @@ async function __cvLimit(list, limit, worker) {
 }
 function __cvMakeLocal() {
   const prefix = "catvod:";
-  return {
+  const local = {
     get(key) {
-      const raw = host.cacheGet(prefix + key);
+      const raw = host.cacheGet(prefix + __cvStr(key));
       if (raw === null || raw === undefined) return null;
       try { return JSON.parse(raw); } catch (_) { return raw; }
     },
     set(key, value) {
-      host.cacheSet(prefix + key, JSON.stringify(value === undefined ? null : value), 0);
+      host.cacheSet(prefix + __cvStr(key),
+        JSON.stringify(value === undefined ? null : value), 0);
     },
-    delete(key) { host.cacheSet(prefix + key, null, 0); },
+    delete(key) { host.cacheSet(prefix + __cvStr(key), null, 0); },
+    remove(key) { local.delete(key); },
+    has(key) {
+      if (host.__cacheKeys) return host.__cacheKeys(prefix).includes(__cvStr(key));
+      return host.cacheGet(prefix + __cvStr(key)) !== null &&
+        host.cacheGet(prefix + __cvStr(key)) !== undefined;
+    },
+    keys() {
+      if (!host.__cacheKeys) return [];
+      // 内部键（cookie jar、host.cache）不冒充爬虫 local 键。
+      return host.__cacheKeys(prefix).filter((key) =>
+        key !== "__cookies" && !key.startsWith("wvhost:"));
+    },
+    clear() {
+      for (const key of local.keys()) local.delete(key);
+    },
+  };
+  return local;
+}
+
+// ---- host.* 兼容面（.wv.js）与 catvod dialog/js 面 ----
+// 能真做的真做：cache（持久化，强于文档的进程内存）、cookies（与
+// net.req 同一 jar）、fetch（res.doc/json/text/headers.get）、log、
+// sniff（静态抓页提取媒体直链，含 iframe 一层）、page（静态当前页）。
+// 无 UI 降级：dialog 按文档取消语义同步返回、toast 只记日志、
+// window 只维护可见状态与当前页地址（不渲染、不人工登录）。
+// player.open 记录待播并回规范化结果，resolveMedia 会接住它。
+const __cvSharedNet = __cvMakeNet(__cvCookieJar());
+const __cvSharedLocal = __cvMakeLocal();
+const __cvCacheMemory = new Map();
+const __cvHostCache = {
+  get(key, fallback) {
+    const name = __cvStr(key);
+    if (__cvCacheMemory.has(name)) return __cvCacheMemory.get(name);
+    if (__cvHostCache.has(name)) return __cvSharedLocal.get("wvhost:" + name);
+    return fallback !== undefined ? fallback : null;
+  },
+  set(key, value) {
+    const name = __cvStr(key);
+    __cvCacheMemory.set(name, value);
+    try {
+      __cvSharedLocal.set("wvhost:" + name, value === undefined ? null : value);
+    } catch (_) {
+      // 不可 JSON 序列化/超限：保留内存值，本实例内仍可读。
+    }
+    return true;
+  },
+  remove(key) {
+    const name = __cvStr(key);
+    const existed = __cvHostCache.has(name);
+    __cvCacheMemory.delete(name);
+    try { __cvSharedLocal.delete("wvhost:" + name); } catch (_) {}
+    return existed;
+  },
+  clear() {
+    __cvCacheMemory.clear();
+    if (host.__cacheDeletePrefix) host.__cacheDeletePrefix("catvod:wvhost:");
+    else for (const key of __cvHostCache.keys()) __cvHostCache.remove(key);
+  },
+  has(key) {
+    const name = __cvStr(key);
+    if (__cvCacheMemory.has(name)) return true;
+    return host.__cacheKeys
+      ? host.__cacheKeys("catvod:wvhost:").includes(name)
+      : __cvSharedLocal.get("wvhost:" + name) !== null;
+  },
+  keys() {
+    const names = new Set(__cvCacheMemory.keys());
+    if (host.__cacheKeys) {
+      for (const key of host.__cacheKeys("catvod:wvhost:")) names.add(key);
+    }
+    return Array.from(names);
+  },
+};
+function __cvToastShow(message, duration) {
+  __cvLog("[toast" + (duration ? ":" + __cvStr(duration) : "") + "] " +
+    __cvStr(message));
+}
+const __cvToast = function (message, duration) { __cvToastShow(message, duration); };
+__cvToast.show = __cvToastShow;
+const __cvDialog = {
+  // catvod 新版面：无交互界面，Promise<null> 让爬虫走默认分支。
+  show(options) {
+    __cvLog("[dialog.show 降级：无交互界面]", options || "");
+    return Promise.resolve(null);
+  },
+  // .wv.js 面：同步取消语义（await 同样可用）。
+  password(title, message) {
+    __cvLog("[dialog.password 降级：按取消返回空串]", title || "", message || "");
+    return "";
+  },
+  input(title, message, defaultValue) {
+    __cvLog("[dialog.input 降级：按取消返回空串]", title || "", message || "");
+    return "";
+  },
+  confirm(title, message) {
+    __cvLog("[dialog.confirm 降级：按取消返回 false]", title || "", message || "");
+    return false;
+  },
+  alert(title, message) {
+    __cvLog("[dialog.alert 降级：仅记日志]", title || "", message || "");
+  },
+  select(title, message, options) {
+    __cvLog("[dialog.select 降级：按取消返回 -1]", title || "", message || "");
+    return -1;
+  },
+  custom(title, message, defaultValue, confirmText, cancelText, leftButton, isPassword) {
+    __cvLog("[dialog.custom 降级：按取消返回空 button/input]", title || "", message || "");
+    return {button: "", input: ""};
+  },
+  toast(message, duration) { __cvToastShow(message, duration); },
+};
+const __cvWindowState = {visible: false};
+const __cvHostWindow = {
+  show(url) {
+    __cvWindowState.visible = true;
+    if (url) {
+      __cvSetCurrentPage(__cvResolveUrl(__cvStr(url)));
+      __cvLog("[window.show 降级：无 WebView，仅记录当前页]", __cvCurrentPage.url);
+    }
+    return true;
+  },
+  hide() { __cvWindowState.visible = false; return true; },
+  close() { __cvWindowState.visible = false; return true; },
+  visible() { return __cvWindowState.visible; },
+  isVisible() { return __cvWindowState.visible; },
+};
+const __cvHostCookies = {
+  get(url) { return __cvCookieJar().get(url); },
+  set(url, cookie) { return __cvCookieJar().set(url, cookie); },
+  remove(url, name) { return __cvCookieJar().remove(url, name); },
+  clear(url) { return __cvCookieJar().clear(url); },
+};
+if (typeof globalThis.Headers === "undefined") {
+  globalThis.Headers = class {
+    constructor(init) { this.__cvHeaders = __cvNormalizeHeaders(init); }
+    get(name) {
+      const key = Object.keys(this.__cvHeaders)
+        .find((item) => item.toLowerCase() === __cvStr(name).toLowerCase());
+      return key ? this.__cvHeaders[key] : null;
+    }
+    set(name, value) { this.__cvHeaders[__cvStr(name)] = __cvStr(value); }
+    append(name, value) {
+      const old = this.get(name);
+      this.set(name, old ? old + ", " + __cvStr(value) : __cvStr(value));
+    }
+    has(name) { return this.get(name) !== null; }
+    delete(name) {
+      for (const key of Object.keys(this.__cvHeaders)) {
+        if (key.toLowerCase() === __cvStr(name).toLowerCase()) {
+          delete this.__cvHeaders[key];
+        }
+      }
+    }
+    forEach(callback) {
+      for (const key of Object.keys(this.__cvHeaders)) {
+        callback(this.__cvHeaders[key], key.toLowerCase(), this);
+      }
+    }
   };
 }
+async function __cvFetch(url, options) {
+  const opts = __cvObj(options) ? options : {};
+  // fetch(Request 形态) / fetch({url,...}) 容错。
+  let target = url;
+  let merged = opts;
+  if (__cvObj(url) && url.url) {
+    target = url.url;
+    merged = Object.assign({}, url, opts);
+  }
+  const response = await __cvSharedNet.req(__cvStr(target), merged);
+  const text = typeof response.content === "string"
+    ? response.content : host.utf8Decode(__cvBytes(response.content));
+  const responseHeaders = response.headers || {};
+  return {
+    status: response.code,
+    ok: response.ok,
+    url: response.url,
+    body: text,
+    content: text,
+    error: response.error || "",
+    headers: {
+      get(name) {
+        const value = responseHeaders[__cvStr(name).toLowerCase()];
+        return value === undefined ? null : value;
+      },
+      has(name) { return __cvStr(name).toLowerCase() in responseHeaders; },
+      forEach(callback) {
+        for (const key of Object.keys(responseHeaders)) {
+          callback(responseHeaders[key], key, this);
+        }
+      },
+    },
+    doc: __cvParseDocument(text, response.url),
+    text() { return Promise.resolve(text); },
+    json() { return Promise.resolve().then(() => JSON.parse(text)); },
+    arrayBuffer() {
+      const bytes = host.utf8Encode(text);
+      return Promise.resolve(bytes.buffer.slice(
+        bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+    },
+  };
+}
+function __cvMediaCandidates(html, pageUrl, pattern) {
+  const text = __cvStr(html)
+    .replace(/\\\//g, "/").replace(/&amp;/g, "&").replace(/\\u0026/g, "&");
+  const found = [];
+  const seen = new Set();
+  const push = function (raw) {
+    const cleaned = __cvStr(raw).replace(/["'<>\\]+$/g, "").trim();
+    if (!cleaned) return;
+    const absolute = __cvResolveUrl(cleaned, pageUrl);
+    if (!/^https?:\/\//i.test(absolute) || seen.has(absolute)) return;
+    seen.add(absolute);
+    found.push(absolute);
+  };
+  for (const match of text.matchAll(/https?:\/\/[^\s"'<>\\]+/g)) push(match[0]);
+  for (const match of text.matchAll(/(?:src|href|url|file)\s*[:=]\s*["']([^"']+)["']/gi)) {
+    push(match[1]);
+  }
+  let matcher = null;
+  if (pattern) {
+    try { matcher = new RegExp(__cvStr(pattern), "i"); } catch (_) {}
+  }
+  const isMedia = function (candidate) {
+    let path = candidate;
+    try { path = host.parseUrl(candidate).path; } catch (_) {}
+    if (/\.(ts|jpg|jpeg|png|gif|webp|svg|ico|css|js|json|woff2?|ttf)(\?|$)/i.test(path)) {
+      return false;
+    }
+    if (matcher) return matcher.test(candidate);
+    return /\.(m3u8|mp4|mkv|flv|mov|webm|m4v|avi|mpd)(\?|$)/i.test(path) ||
+      /manifest/i.test(candidate);
+  };
+  const rank = function (candidate) {
+    if (/\.m3u8(\?|$)/i.test(candidate)) return 0;
+    if (/\.mpd(\?|$)/i.test(candidate)) return 1;
+    if (/\.mp4(\?|$)/i.test(candidate)) return 2;
+    return 3;
+  };
+  return found.filter(isMedia).sort((a, b) => rank(a) - rank(b));
+}
+function __cvSniffPage(url, headers, pattern, timeoutMs, depth) {
+  const jar = __cvCookieJar();
+  const requestHeaders = __cvNormalizeHeaders(headers);
+  const hasHeader = (name) =>
+    Object.keys(requestHeaders).some((key) => key.toLowerCase() === name);
+  if (!hasHeader("user-agent")) requestHeaders["User-Agent"] = __cvUserAgent;
+  const owned = jar.header(url);
+  if (owned && !hasHeader("cookie")) requestHeaders["Cookie"] = owned;
+  let response;
+  try {
+    response = __cvHostFetch({
+      method: "GET", url, headers: requestHeaders, binary: false,
+      timeoutMs: timeoutMs || 15000, followRedirects: true, anyStatus: true,
+    });
+  } catch (error) {
+    __cvLog("[sniff 抓页失败]", url, String(error && error.message || error));
+    return null;
+  }
+  const finalUrl = response.url || url;
+  __cvLastUrl = finalUrl;
+  const responseHeaders = response.headers || {};
+  for (const key of Object.keys(responseHeaders)) {
+    if (key.toLowerCase() === "set-cookie") {
+      jar.store(finalUrl, responseHeaders[key] || []);
+    }
+  }
+  const html = __cvStr(response.body);
+  const candidates = __cvMediaCandidates(html, finalUrl, pattern);
+  if (candidates.length > 0) return candidates[0];
+  if (depth < 1) {
+    const frames = [];
+    for (const match of html.matchAll(/<(?:iframe|frame)\b[^>]*\bsrc\s*=\s*["']([^"']+)["']/gi)) {
+      frames.push(__cvResolveUrl(match[1], finalUrl));
+      if (frames.length >= 3) break;
+    }
+    for (const frame of frames) {
+      const found = __cvSniffPage(frame, headers, pattern, timeoutMs, depth + 1);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+function __cvSniff(url, keyword, pattern, timeout, headers) {
+  // 形态：sniff(url, '', pattern, seconds, headers) / sniff(url, pattern)
+  // / sniff({url, pattern, headers, timeout})。同步返回（await 亦可），
+  // 静态抓页提取，不执行页面 JS；找不到返回 null 让爬虫走 wvplayer。
+  let target = url;
+  let matchPattern = pattern;
+  let requestHeaders = headers;
+  let timeoutMs = Number(timeout) > 0 ? Number(timeout) * 1000 : 15000;
+  if (__cvObj(url)) {
+    target = url.url || url.href || "";
+    matchPattern = url.pattern || url.keyword || url.match || "";
+    requestHeaders = url.headers || url.header || {};
+    if (Number(url.timeout) > 0) {
+      timeoutMs = Number(url.timeout) > 300
+        ? Number(url.timeout) : Number(url.timeout) * 1000;
+    }
+  } else if (pattern === undefined && typeof keyword === "string" && keyword) {
+    matchPattern = keyword;
+  }
+  target = __cvResolveUrl(__cvStr(target));
+  if (!/^https?:\/\//i.test(target)) return null;
+  const direct = __cvMediaCandidates(target, target, matchPattern);
+  if (direct.length > 0 && direct[0] === target) {
+    return {parse: 0, url: target, header: __cvNormalizeHeaders(requestHeaders)};
+  }
+  const found = __cvSniffPage(target, requestHeaders, matchPattern,
+    Math.min(timeoutMs, 30000), 0);
+  if (!found) return null;
+  return {parse: 0, url: found, header: __cvNormalizeHeaders(requestHeaders)};
+}
+function __cvPageSnapshot() {
+  return {
+    url: __cvCurrentPage.url,
+    href: __cvCurrentPage.url,
+    title: __cvCurrentPage.title,
+    html: __cvCurrentPage.html,
+    content: __cvCurrentPage.html,
+    doc: __cvCurrentPage.doc,
+  };
+}
+const __cvHostPage = function () { return __cvPageSnapshot(); };
+Object.defineProperties(__cvHostPage, {
+  url: {get() { return __cvCurrentPage.url; }},
+  href: {get() { return __cvCurrentPage.url; }},
+  title: {get() { return __cvCurrentPage.title; }},
+  html: {get() { return __cvCurrentPage.html; }},
+  content: {get() { return __cvCurrentPage.html; }},
+  doc: {get() { return __cvCurrentPage.doc; }},
+});
+__cvHostPage.open = async function (url, options) {
+  const target = __cvResolveUrl(__cvStr(url));
+  const response = await __cvSharedNet.req(target, options || {});
+  const html = typeof response.content === "string"
+    ? response.content : host.utf8Decode(__cvBytes(response.content));
+  __cvSetCurrentPage(response.url || target, html);
+  return __cvPageSnapshot();
+};
+__cvHostPage.load = __cvHostPage.open;
+__cvHostPage.goto = __cvHostPage.open;
+__cvHostPage.reload = function () {
+  return __cvCurrentPage.url
+    ? __cvHostPage.open(__cvCurrentPage.url) : Promise.resolve(__cvPageSnapshot());
+};
+__cvHostPage.set = function (url, html) {
+  __cvSetCurrentPage(__cvResolveUrl(__cvStr(url)), html || "");
+  return __cvPageSnapshot();
+};
+let __cvPendingPlayer = null;
+function __cvNormalizePlayerOptions(options) {
+  if (typeof options === "string") return {parse: 0, url: options};
+  const opts = __cvObj(options) ? options : {};
+  const normalized = Object.assign({}, opts);
+  normalized.url = __cvStr(opts.url || opts.src || opts.link || "");
+  if (opts.type === "wvplayer" && normalized.parse === undefined) {
+    normalized.parse = 1; // 无 WebView 播放器：降级 parse 网页嗅探
+  }
+  if (normalized.parse === undefined) normalized.parse = 0;
+  if (!normalized.header && opts.headers) normalized.header = opts.headers;
+  return normalized;
+}
+const __cvHostPlayer = {
+  open(options) {
+    const normalized = __cvNormalizePlayerOptions(options);
+    __cvPendingPlayer = normalized;
+    __cvLog("[player.open] 已记录待播（resolveMedia 接住）", normalized.url);
+    return normalized;
+  },
+};
+const __cvJs = {
+  eval(code) { return Promise.resolve((0, eval)(__cvStr(code))); },
+  run(code) { return __cvJs.eval(code); },
+  exec(code) { return __cvJs.eval(code); },
+  async load(url, options) {
+    const response = await __cvFetch(url, options);
+    if (response.error) throw new Error(response.error);
+    return (0, eval)(response.body);
+  },
+};
+// 把兼容面挂到宿主对象本身：爬虫裸用 host.* 即此对象；内部原语
+// （cacheGet/utf8Encode/__asyncFetch 等）保留不动。
+host.cache = __cvHostCache;
+host.dialog = __cvDialog;
+host.toast = __cvToast;
+host.cookies = __cvHostCookies;
+host.window = __cvHostWindow;
+host.player = __cvHostPlayer;
+host.sniff = __cvSniff;
+host.page = __cvHostPage;
+host.fetch = function (url, options) {
+  // 糖果内部同步形态 host.fetch({url,...}) 保留；.wv.js 形态
+  // host.fetch(url, options) 走异步真请求。
+  if (__cvObj(url) && url.url && options === undefined &&
+      (url.binary !== undefined || url.anyStatus !== undefined ||
+       url.timeoutMs !== undefined || url.noRedirect !== undefined)) {
+    return __cvHostFetch(url);
+  }
+  return __cvFetch(url, options);
+};
+host.log = function () { __cvLog.apply(undefined, arguments); };
 
 // ---- Spider 基类 ----
 class Spider {
   constructor() {
     this.net = __cvMakeNet(__cvCookieJar());
     this.local = __cvMakeLocal();
-    this.dialog = {
-      // 降级：无交互界面，返回空让爬虫走默认分支，不中断流程。
-      show() { return Promise.resolve(null); },
-    };
+    this.dialog = __cvDialog;
+    this.js = __cvJs;
+    this.host = host;
+    this.cache = __cvHostCache;
+    this.cookies = __cvHostCookies;
+    this.toast = __cvToast;
+    this.fetch = __cvFetch;
+    this.sniff = __cvSniff;
   }
   init(extend) {}
   homeContent(filter) { return {class: []}; }
@@ -797,14 +1604,16 @@ const __catvod = {
   htmlQuery,
   page,
   link,
-  net: __cvMakeNet(__cvCookieJar()),
-  local: __cvMakeLocal(),
-  dialog: {
-    show() { return Promise.resolve(null); },
-  },
-  js: {
-    eval(code) { return Promise.resolve((0, eval)(__cvStr(code))); },
-  },
+  net: __cvSharedNet,
+  local: __cvSharedLocal,
+  dialog: __cvDialog,
+  js: __cvJs,
+  host,
+  cache: __cvHostCache,
+  cookies: __cvHostCookies,
+  toast: __cvToast,
+  fetch: __cvFetch,
+  sniff: __cvSniff,
   proxyUrl(params) {
     // 降级：无本机代理，直接回原始地址（多数爬虫用它拼图片/播放直链）。
     const raw = params && (params.url || params.src || params.link);
@@ -813,9 +1622,125 @@ const __catvod = {
   },
 };
 
-// 旧式爬虫用全局 req/local（FongMi QuickJS 宿主注入），与 net/local 同面。
-if (typeof globalThis.req === "undefined") globalThis.req = __catvod.net.req;
-if (typeof globalThis.local === "undefined") globalThis.local = __catvod.local;
+// 默认 import 形态容错：import catvod from "catvod" 后既可 new catvod()
+// 也可 catvod.Spider / catvod.net。
+Spider.Spider = Spider;
+Spider.net = __cvSharedNet;
+Spider.local = __cvSharedLocal;
+Spider.dialog = __cvDialog;
+Spider.js = __cvJs;
+Spider.host = host;
+
+// 旧式全局（FongMi QuickJS / .wv.js WebView 注入面）：req/local/fetch/
+// sniff/host/net/dialog/js 与工具函数。只补缺失，不覆盖爬虫自有定义
+// （爬虫在内层作用域声明同名 const/var 时自然遮蔽全局属性）。
+const __cvGlobals = {
+  req: __cvSharedNet.req,
+  local: __cvSharedLocal,
+  net: __cvSharedNet,
+  dialog: __cvDialog,
+  js: __cvJs,
+  host,
+  fetch: __cvFetch,
+  sniff: __cvSniff,
+  aesX,
+  sha256X,
+  md5X,
+  randomX,
+  htmlQuery,
+  page,
+  link,
+  getCookie(url) { return __cvCookieJar().get(url); },
+  setCookie(url, cookie) { return __cvCookieJar().set(url, cookie); },
+  sleep(ms) { return __cvSharedNet.sleep(ms); },
+};
+for (const name of Object.keys(__cvGlobals)) {
+  if (typeof globalThis[name] === "undefined") globalThis[name] = __cvGlobals[name];
+}
+if (typeof globalThis.navigator === "undefined") {
+  globalThis.navigator = {userAgent: __cvUserAgent, language: "zh-CN"};
+}
+if (typeof globalThis.location === "undefined") {
+  const location = {
+    assign(url) { return __cvHostPage.open(url); },
+    replace(url) { return __cvHostPage.open(url); },
+    reload() { return __cvHostPage.reload(); },
+    toString() { return __cvCurrentPage.url; },
+  };
+  Object.defineProperties(location, {
+    href: {
+      get() { return __cvCurrentPage.url; },
+      set(url) { __cvSetCurrentPage(__cvResolveUrl(__cvStr(url))); },
+    },
+    origin: {get() {
+      try {
+        const parsed = host.parseUrl(__cvCurrentPage.url);
+        return parsed.scheme && parsed.host ? parsed.scheme + "://" + parsed.host : "";
+      } catch (_) { return ""; }
+    }},
+    pathname: {get() {
+      try { return host.parseUrl(__cvCurrentPage.url).path || "/"; }
+      catch (_) { return "/"; }
+    }},
+    search: {get() {
+      try {
+        const query = host.parseUrl(__cvCurrentPage.url).query;
+        return query ? "?" + query : "";
+      } catch (_) { return ""; }
+    }},
+    hostname: {get() {
+      try { return host.parseUrl(__cvCurrentPage.url).hostname || ""; }
+      catch (_) { return ""; }
+    }},
+  });
+  globalThis.location = location;
+}
+if (typeof globalThis.document === "undefined") {
+  const emptyDoc = () => __cvWrapDocument(
+    {tag: "html", attrs: {}, children: [{tag: "head", attrs: {}, children: []},
+      {tag: "body", attrs: {}, children: []}]}, __cvCurrentPage.url);
+  const documentFacade = {
+    querySelector(selector) {
+      return (__cvCurrentPage.doc || emptyDoc()).querySelector(selector);
+    },
+    querySelectorAll(selector) {
+      return (__cvCurrentPage.doc || emptyDoc()).querySelectorAll(selector);
+    },
+    getElementById(id) {
+      return (__cvCurrentPage.doc || emptyDoc()).getElementById(id);
+    },
+    getElementsByTagName(tag) {
+      return (__cvCurrentPage.doc || emptyDoc()).getElementsByTagName(tag);
+    },
+    getElementsByClassName(name) {
+      return (__cvCurrentPage.doc || emptyDoc()).getElementsByClassName(name);
+    },
+    fixUrl(value) { return __cvResolveUrl(value); },
+    createElement(tag) { return emptyDoc().createElement(tag); },
+  };
+  Object.defineProperties(documentFacade, {
+    title: {get() { return __cvCurrentPage.title; }},
+    URL: {get() { return __cvCurrentPage.url; }},
+    location: {get() { return globalThis.location; }},
+    body: {get() { return (__cvCurrentPage.doc || emptyDoc()).body; }},
+    head: {get() { return (__cvCurrentPage.doc || emptyDoc()).head; }},
+    documentElement: {get() {
+      return (__cvCurrentPage.doc || emptyDoc()).documentElement;
+    }},
+    cookie: {
+      get() {
+        return __cvCurrentPage.url ? __cvCookieJar().header(__cvCurrentPage.url) : "";
+      },
+      set(value) {
+        if (__cvCurrentPage.url) {
+          __cvCookieJar().store(__cvCurrentPage.url, [__cvStr(value)]);
+        }
+      },
+    },
+  });
+  globalThis.document = documentFacade;
+}
+if (typeof globalThis.window === "undefined") globalThis.window = globalThis;
 
 // ---- 五入口适配器：Spider -> 糖果标准模块函数 ----
 function __cvStripHtml(text) {
@@ -855,8 +1780,11 @@ function __cvParseEntry(value) {
   return value;
 }
 function __catvodAdapt(SpiderClass, extend) {
-  // 三种形态：Spider 子类（新）、__jsEvalReturn 工厂（旧）、五入口对象。
+  // 形态：Spider 子类（新）、__jsEvalReturn 工厂/五入口对象（旧）、
+  // .wv.js 顶层函数（homeContent 等 + routes/baseUrl，由 Go 变换捕获）、
+  // module.exports/exports 五入口对象。
   let spider = null;
+  let routes = null;
   const isClass = typeof SpiderClass === "function" && SpiderClass.prototype &&
     (typeof SpiderClass.prototype.homeContent === "function" ||
      typeof SpiderClass.prototype.categoryContent === "function");
@@ -864,23 +1792,50 @@ function __catvodAdapt(SpiderClass, extend) {
     spider = new SpiderClass();
   } else {
     const entries = typeof SpiderClass === "function" ? SpiderClass() : SpiderClass;
-    if (!__cvObj(entries) ||
-        (typeof entries.home !== "function" && typeof entries.category !== "function")) {
+    const hasEntry = __cvObj(entries) && [
+      "home", "category", "homeContent", "categoryContent",
+    ].some((name) => typeof entries[name] === "function");
+    if (!hasEntry) {
       throw new Error("catvod 爬虫未默认导出 Spider 子类");
     }
+    routes = __cvObj(entries.routes) ? entries.routes : null;
+    if (typeof entries.baseUrl === "string" && entries.baseUrl &&
+        !__cvCurrentPage.url) {
+      __cvSetCurrentPage(entries.baseUrl);
+    }
+    const pick = function () {
+      for (const name of arguments) {
+        if (typeof entries[name] === "function") return entries[name];
+      }
+      return null;
+    };
+    const homeFn = pick("homeContent", "home");
+    const homeVideoFn = pick("homeVideoContent", "homeVod");
+    const categoryFn = pick("categoryContent", "category");
+    const detailFn = pick("detailContent", "detail");
+    const searchFn = pick("searchContent", "search");
+    const playerFn = pick("playerContent", "play");
     spider = {
       init: (cfg) => entries.init ? entries.init(cfg) : undefined,
-      homeContent: async (filter) => __cvParseEntry(await entries.home(filter)),
-      homeVideoContent: async () => entries.homeVod
-        ? __cvParseEntry(await entries.homeVod()) : {list: []},
-      categoryContent: async (tid, pg, filter, ext) =>
-        __cvParseEntry(await entries.category(tid, pg, filter, ext)),
-      detailContent: async (ids) =>
-        __cvParseEntry(await entries.detail(ids[0])),
-      searchContent: async (key, quick, pg) =>
-        __cvParseEntry(await entries.search(key, quick, pg)),
-      playerContent: async (flag, id) =>
-        __cvParseEntry(await entries.play(flag, id)),
+      homeContent: async (filter) => homeFn
+        ? __cvParseEntry(await homeFn(filter)) : {class: []},
+      homeVideoContent: async () => homeVideoFn
+        ? __cvParseEntry(await homeVideoFn()) : {list: []},
+      categoryContent: async (tid, pg, filter, ext) => categoryFn
+        ? __cvParseEntry(await categoryFn(tid, pg, filter, ext))
+        : {list: [], page: 1, pagecount: 1},
+      detailContent: async (ids) => {
+        if (!detailFn) return {list: []};
+        // wv detailContent(ids 数组)；旧 detail(id 字符串)。
+        const arg = detailFn === entries.detailContent ? ids : ids[0];
+        return __cvParseEntry(await detailFn(arg));
+      },
+      searchContent: async (key, quick, pg) => searchFn
+        ? __cvParseEntry(await searchFn(key, quick, pg))
+        : {list: [], page: 1, pagecount: 1},
+      playerContent: async (flag, id, vipFlags) => playerFn
+        ? __cvParseEntry(await playerFn(flag, id, vipFlags || []))
+        : {parse: 0, url: ""},
     };
   }
   let categoryIds = null;
@@ -891,6 +1846,30 @@ function __catvodAdapt(SpiderClass, extend) {
     }
     return initialized;
   }
+  async function navigate(name, args) {
+    // .wv.js routes：方法执行前先打开 route 页面。无 WebView 渲染，
+    // 改为静态抓页并设为当前页，document/location/cookie 随之就位；
+    // route 返回 false/null 或抛错则跳过，方法仍可自行 fetch。
+    if (!routes || typeof routes[name] !== "function") return;
+    let target;
+    try {
+      target = routes[name].apply(undefined, args);
+    } catch (error) {
+      __cvLog("[routes." + name + " 抛错，跳过导航]",
+        String(error && error.message || error));
+      return;
+    }
+    if (!target) return;
+    const url = typeof target === "string" ? target : target.url;
+    if (!url) return;
+    try {
+      await __cvHostPage.open(url,
+        __cvObj(target) ? {headers: target.headers || target.header} : {});
+    } catch (error) {
+      __cvLog("[routes." + name + " 抓页失败，继续执行方法]",
+        String(error && error.message || error));
+    }
+  }
   return {
     __init: async function () { await ensureInit(); return null; },
     validCategory: function (category) {
@@ -899,6 +1878,7 @@ function __catvodAdapt(SpiderClass, extend) {
     },
     categories: async function (force) {
       await ensureInit();
+      await navigate("homeContent", [true]);
       const result = await spider.homeContent(true);
       const classes = __cvObj(result) && Array.isArray(result.class) ? result.class : [];
       const allFilters = __cvObj(result) && __cvObj(result.filters) ? result.filters : {};
@@ -933,16 +1913,19 @@ function __catvodAdapt(SpiderClass, extend) {
         } catch (_) { extend = {}; }
         tid = tid.slice(0, at);
       }
+      await navigate("categoryContent", [tid, String(pg), true, extend]);
       const result = await spider.categoryContent(tid, String(pg), true, extend);
       return __cvPageResult(result, pg);
     },
     search: async function (pg, query) {
       await ensureInit();
+      await navigate("searchContent", [__cvStr(query), false, String(pg)]);
       const result = await spider.searchContent(__cvStr(query), false, String(pg));
       return __cvPageResult(result, pg);
     },
     detail: async function (sourceId) {
       await ensureInit();
+      await navigate("detailContent", [[__cvStr(sourceId)]]);
       const result = await spider.detailContent([__cvStr(sourceId)]);
       const list = __cvObj(result) && Array.isArray(result.list) ? result.list : [];
       if (list.length === 0) {
@@ -991,11 +1974,21 @@ function __catvodAdapt(SpiderClass, extend) {
       } catch (_) {
         playId = __cvStr(task && task.chapter && task.chapter.videoUrl);
       }
+      await navigate("playerContent", [flag, playId, []]);
+      __cvPendingPlayer = null;
       const result = await spider.playerContent(flag, playId, []);
-      const data = __cvObj(result) ? result : {};
-      // parse=1 且非直链：url 是播放网页，标 parse 交宿主网页嗅探
-      // （Go 核心静态提取，见 provider_sniff.go），不再直接报错。
-      const needsSniff = Number(data.parse) === 1 &&
+      let data = __cvObj(result) ? result : {};
+      // playerContent 内调用 host.player.open 而未回 url：接住待播。
+      if (!data.url && __cvPendingPlayer && __cvPendingPlayer.url) {
+        data = Object.assign({}, __cvPendingPlayer, data, {
+          url: __cvPendingPlayer.url,
+        });
+      }
+      __cvPendingPlayer = null;
+      // parse=1 / type=wvplayer 且非直链：url 是播放网页，标 parse 交
+      // 宿主网页嗅探（Go 核心静态提取，见 provider_sniff.go）；
+      // wvplayer 的 playerSelector/click/script 无 WebView 不执行。
+      const needsSniff = (Number(data.parse) === 1 || data.type === "wvplayer") &&
         !/\.(m3u8|mp4|mkv|flv|ts|mov|webm)(\?|$)/i.test(__cvStr(data.url));
       let url = data.url;
       if (__cvObj(url) && Array.isArray(url.values)) {
@@ -1004,7 +1997,8 @@ function __catvodAdapt(SpiderClass, extend) {
       }
       url = __cvStr(url);
       if (!url) throw new Error(__cvStr(data.msg) || "站源未返回播放地址");
-      const headers = __cvObj(data.header) ? data.header : {};
+      const headers = __cvObj(data.header) ? data.header
+        : (__cvObj(data.headers) ? data.headers : {});
       let referer = "";
       const credentials = {};
       for (const key of Object.keys(headers)) {

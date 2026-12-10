@@ -3,60 +3,41 @@ import 'package:duanju_app/source_modules.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 SourceModule site(
-  String id,
-  String configUrl, {
+  String id, {
   String runtime = 'catvod-js',
+  String configUrl = '',
 }) => SourceModule(id: id, name: id, runtime: runtime, configUrl: configUrl);
 
 void main() {
-  test('按配置地址分组，历史空组保留，粘贴组排最后', () {
-    final groups = groupCatvodConfigs(
-      modules: [
-        site('a', 'http://one.example.com/tv'),
-        site('b', 'http://one.example.com/tv', runtime: 'catvod-java'),
-        site('c', ''),
-        site('hongguo', '', runtime: 'js'),
-      ],
-      history: ['http://two.example.com/tv', 'http://one.example.com/tv'],
-      names: {'http://one.example.com/tv': '摸鱼'},
-    );
-    expect(groups.length, 3);
-    expect(groups.first.address, 'http://one.example.com/tv');
-    expect(groups.first.sites.length, 2);
-    expect(groups.first.displayName, '摸鱼');
-    expect(groups[1].address, 'http://two.example.com/tv');
-    expect(groups[1].sites, isEmpty);
-    expect(groups[1].displayName, 'two.example.com');
-    expect(groups.last.address, '');
-  });
-
-  test('同配置增删同步：消失的旧站移除，不同配置并存不误删', () {
+  test('换接口旧站消失：不在新接口的爬虫站点全移除，非爬虫保留', () {
     final installed = [
-      site('catvod-keep', 'http://one.example.com/tv'),
-      site('catvod-gone', 'http://one.example.com/tv', runtime: 'catvod-java'),
-      site('catvod-other', 'http://two.example.com/tv'),
-      site('catvod-paste', ''),
-      site('hongguo', 'http://one.example.com/tv', runtime: 'js'),
+      site('catvod-keep', configUrl: 'http://one.example.com/tv'),
+      site(
+        'catvod-gone',
+        runtime: 'catvod-java',
+        configUrl: 'http://one.example.com/tv',
+      ),
+      // 旧接口（不同地址）与粘贴 JSON 的站同样消失，不保留。
+      site('catvod-other', configUrl: 'http://two.example.com/tv'),
+      site('catvod-paste'),
+      site('hongguo', runtime: 'js'),
+      site('local-x', runtime: ''),
     ];
-    final stale = staleCatvodSites(
+    final replaced = replacedCatvodSites(
       installed: installed,
-      configUrl: 'http://one.example.com/tv',
       currentSiteIds: {'catvod-keep', 'catvod-new'},
     );
-    expect(stale.map((m) => m.id), ['catvod-gone']);
-    // 粘贴导入无地址身份、新配置为空（坏配置）都不删。
+    expect(replaced.map((m) => m.id), [
+      'catvod-gone',
+      'catvod-other',
+      'catvod-paste',
+    ]);
+  });
+
+  test('新接口为空（坏配置）不删任何站', () {
     expect(
-      staleCatvodSites(
-        installed: installed,
-        configUrl: '',
-        currentSiteIds: {'catvod-keep'},
-      ),
-      isEmpty,
-    );
-    expect(
-      staleCatvodSites(
-        installed: installed,
-        configUrl: 'http://one.example.com/tv',
+      replacedCatvodSites(
+        installed: [site('catvod-a')],
         currentSiteIds: const {},
       ),
       isEmpty,

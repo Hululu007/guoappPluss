@@ -21,7 +21,6 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'android_spiders.dart';
-import 'emby.dart';
 import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
@@ -290,9 +289,9 @@ abstract class AppRepository {
   Future<List<CatvodSite>> catvodSites({
     String url = '',
     String text = '',
-  }) async => throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+  }) async => throw AppFailure(tr('当前环境不支持载入影视接口'));
   Future<SourceModule> prepareCatvod(CatvodSite site) async =>
-      throw AppFailure(tr('当前环境不支持导入爬虫配置'));
+      throw AppFailure(tr('当前环境不支持载入影视接口'));
 
   /// 检查已装爬虫更新（订阅配置+代码哈希）；force 跳过 24 小时节流。
   Future<List<Map<String, dynamic>>> catvodRefresh({
@@ -403,22 +402,6 @@ abstract class AppRepository {
     String command,
     Map<String, Object?> payload,
   ) async => throw AppFailure(tr('当前版本不支持登录此站源'));
-  Future<List<EmbyServer>> embyServers() async => const [];
-  Future<EmbyServer> addEmbyServer({
-    required String name,
-    required String address,
-    required String username,
-    required String password,
-    bool allowInsecure = false,
-  }) async => throw AppFailure(tr('当前环境不支持 Emby'));
-  Future<void> removeEmbyServer(String id) async =>
-      throw AppFailure(tr('当前环境不支持 Emby'));
-  Future<void> reportPlaybackProgress(
-    PlaybackPlan plan, {
-    required double position,
-    required double duration,
-    required bool paused,
-  }) async {}
   Future<String> installId() async => '';
   Future<SourceAccount> ensureGuestSourceAccount(String source) async =>
       sourceAccount(source);
@@ -452,7 +435,6 @@ class NativeRepository extends AppRepository {
   NativeRepository({this.background = false});
   final bool background;
   LocalStore? access;
-  final _emby = EmbyService();
 
   /// 安卓 Java/Python 爬虫（仅安卓装得上，非安卓恒为空）。
   final _androidSpiders = AndroidSpiderService();
@@ -536,10 +518,6 @@ class NativeRepository extends AppRepository {
     int quality = 0,
     bool online = false,
   }) async {
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      return _emby.resolve(drama, episode, quality: quality);
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
       return _androidSpiders.resolve(drama, episode);
@@ -595,9 +573,6 @@ class NativeRepository extends AppRepository {
     int quality = 0,
     double position = 0,
   }) async {
-    if (_emby.isEmbySource(drama.source)) {
-      throw AppFailure(tr('Emby 内容暂不支持投屏'));
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       throw AppFailure(tr('爬虫站源内容暂不支持投屏'));
     }
@@ -647,9 +622,6 @@ class NativeRepository extends AppRepository {
     bool force = false,
   }) async {
     _authorize(source, browse: true);
-    if (_emby.isEmbySource(source)) {
-      return _emby.recommendations(source, more: more, force: force);
-    }
     if (_androidSpiders.isAndroidSource(source)) {
       return _androidSpiders.recommendations(source, more: more, force: force);
     }
@@ -677,9 +649,6 @@ class NativeRepository extends AppRepository {
   @override
   Future<Drama> followCheck(Drama drama, {bool force = false}) async {
     _authorize(drama.source);
-    if (_emby.isEmbySource(drama.source)) {
-      return (await _emby.detail(drama)).drama;
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       return (await _androidSpiders.detail(drama)).drama;
     }
@@ -697,7 +666,6 @@ class NativeRepository extends AppRepository {
     bool force = false,
   }) async {
     _authorize(drama.source);
-    if (_emby.isEmbySource(drama.source)) return _emby.seasons(drama);
     if (_androidSpiders.isAndroidSource(drama.source)) return const [];
     final result = await _call({
       'action': 'followSeasons',
@@ -770,7 +738,6 @@ class NativeRepository extends AppRepository {
   @override
   Future<List<String>> suggestions(String source, String query) async {
     _authorize(source, browse: true);
-    if (_emby.isEmbySource(source)) return _emby.suggestions(source, query);
     if (_androidSpiders.isAndroidSource(source)) {
       return _androidSpiders.suggestions(source, query);
     }
@@ -859,7 +826,6 @@ class NativeRepository extends AppRepository {
     await workLease('storage', 'start');
     try {
       final result = await _call({'action': 'deleteAllData'});
-      await _emby.clear();
       await _androidSpiders.clear();
       _publishSources();
       notifyDownloadsChanged();
@@ -1273,62 +1239,15 @@ class NativeRepository extends AppRepository {
   }
 
   void _publishSources() {
-    // 合并去重：同 id 时 Dart 侧站源（Emby/安卓爬虫）优先，
+    // 合并去重：同 id 时 Dart 侧站源（安卓爬虫）优先，
     // 避免与 Go 同名模块（如站点形态切换残留）重复出现。
     final byId = <String, SourceSite>{};
-    for (final site in [
-      ..._nativeSources,
-      ..._emby.sites,
-      ..._androidSpiders.sites,
-    ]) {
+    for (final site in [..._nativeSources, ..._androidSpiders.sites]) {
       byId[site.id] = site;
     }
     SourceSite.install(byId.values);
     access?.sourcesChanged();
   }
-
-  @override
-  Future<List<EmbyServer>> embyServers() async => _emby.servers;
-
-  @override
-  Future<EmbyServer> addEmbyServer({
-    required String name,
-    required String address,
-    required String username,
-    required String password,
-    bool allowInsecure = false,
-  }) async {
-    _adminPermission();
-    final server = await _emby.addServer(
-      name: name,
-      address: address,
-      username: username,
-      password: password,
-      allowInsecure: allowInsecure,
-    );
-    _publishSources();
-    return server;
-  }
-
-  @override
-  Future<void> removeEmbyServer(String id) async {
-    _adminPermission();
-    await _emby.removeServer(id);
-    _publishSources();
-  }
-
-  @override
-  Future<void> reportPlaybackProgress(
-    PlaybackPlan plan, {
-    required double position,
-    required double duration,
-    required bool paused,
-  }) => _emby.reportProgress(
-    plan,
-    position: position,
-    duration: duration,
-    paused: paused,
-  );
 
   @override
   Future<List<SourceModule>> modules() async {
@@ -1341,11 +1260,25 @@ class NativeRepository extends AppRepository {
     final androidIds = {
       for (final module in _androidSpiders.modules) module.id,
     };
-    return [
+    final merged = [
       for (final module in native)
         if (!androidIds.contains(module.id)) module,
       ..._androidSpiders.modules,
     ];
+    // 模块列表与站源同序：配置导入时已把站序写进 sourceOrder，
+    // JS（Go）与 Java/Python（安卓）两路合并后按它排，
+    // 未在顺序表里的保持原相对顺序排在其后（带下标保证稳定）。
+    final orderIndex = <String, int>{
+      for (var i = 0; i < SourceSite.order.length; i++) SourceSite.order[i]: i,
+    };
+    if (orderIndex.isEmpty) return merged;
+    final indexed = [for (var i = 0; i < merged.length; i++) (i, merged[i])]
+      ..sort((a, b) {
+        final rankA = orderIndex[a.$2.id] ?? orderIndex.length + a.$1;
+        final rankB = orderIndex[b.$2.id] ?? orderIndex.length + b.$1;
+        return rankA.compareTo(rankB);
+      });
+    return [for (final entry in indexed) entry.$2];
   }
 
   @override
@@ -1592,7 +1525,18 @@ class NativeRepository extends AppRepository {
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _initialized = true;
-    await _emby.load(directory);
+    // 已移除的媒体库站源存量配置（含登录令牌）不再读取，启动时清掉；
+    // 其历史/追剧记录按未安装站源安全忽略，不崩。
+    try {
+      await for (final entry in directory.list()) {
+        final name = path.basename(entry.path);
+        if (entry is File &&
+            (name.endsWith('-servers.json') ||
+                name.endsWith('-servers.json.tmp'))) {
+          await entry.delete();
+        }
+      }
+    } catch (_) {}
     await _androidSpiders.load(directory);
     _installSources(build['sources']);
     if (!background) {
@@ -1608,10 +1552,6 @@ class NativeRepository extends AppRepository {
     String source, {
     bool force = false,
   }) async {
-    if (_emby.isEmbySource(source)) {
-      _authorize(source, browse: true);
-      return _emby.categories(source);
-    }
     if (_androidSpiders.isAndroidSource(source)) {
       _authorize(source, browse: true);
       return _androidSpiders.categories(source);
@@ -1636,15 +1576,6 @@ class NativeRepository extends AppRepository {
     String lane = '',
     bool force = false,
   }) async {
-    if (_emby.isEmbySource(source)) {
-      _authorize(source, browse: true);
-      return _emby.catalog(
-        source,
-        page: page,
-        query: query,
-        category: category,
-      );
-    }
     if (_androidSpiders.isAndroidSource(source)) {
       _authorize(source, browse: true);
       return _androidSpiders.catalog(
@@ -1675,7 +1606,6 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<CatalogPage> cached(String source, {String category = ''}) async {
-    if (_emby.isEmbySource(source)) return CatalogPage(const []);
     if (_androidSpiders.isAndroidSource(source)) {
       return CatalogPage(const []);
     }
@@ -1803,16 +1733,6 @@ class NativeRepository extends AppRepository {
         _rememberMemoryCover(key, Uint8List.fromList(bytes)),
       );
     }
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      final bytes = await _emby.coverBytes(drama);
-      if (epoch != access?.profileEpoch) {
-        throw AppFailure(tr('用户已切换，请重新操作'));
-      }
-      return CoverAsset.memory(
-        _rememberMemoryCover(key, Uint8List.fromList(bytes)),
-      );
-    }
     final result = await _call({
       'action': 'cover',
       'drama': drama.toJson(),
@@ -1864,10 +1784,6 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<DramaDetail> detail(Drama drama) async {
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      return _emby.detail(drama);
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
       return _androidSpiders.detail(drama);
@@ -1879,10 +1795,6 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<List<DramaSeason>> seasons(Drama drama) async {
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      return _emby.seasons(drama);
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
       return const [];
@@ -1900,10 +1812,6 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      return _emby.resolve(drama, episode, quality: quality);
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
       return _androidSpiders.resolve(drama, episode);
@@ -1922,9 +1830,6 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<PlaybackPlan> fallback(PlaybackPlan current) async {
-    if (current.session.startsWith('emby:')) {
-      throw AppFailure(tr('Emby 播放失败，请重试或切换清晰度'));
-    }
     if (current.session.isEmpty) {
       throw AppFailure(tr('播放失败，请重试或切换线路'));
     }
@@ -1985,9 +1890,6 @@ class NativeRepository extends AppRepository {
     List<Episode> episodes, {
     int quality = 0,
   }) async {
-    if (_emby.isEmbySource(detail.drama.source)) {
-      throw AppFailure(tr('Emby 内容暂不支持下载'));
-    }
     if (_androidSpiders.isAndroidSource(detail.drama.source)) {
       throw AppFailure(tr('爬虫站源内容暂不支持下载'));
     }
@@ -2013,9 +1915,6 @@ class NativeRepository extends AppRepository {
     List<Episode> episodes, {
     int quality = 0,
   }) async {
-    if (_emby.isEmbySource(detail.drama.source)) {
-      throw AppFailure(tr('Emby 内容暂不支持下载'));
-    }
     if (_androidSpiders.isAndroidSource(detail.drama.source)) {
       throw AppFailure(tr('爬虫站源内容暂不支持下载'));
     }
@@ -2139,7 +2038,6 @@ class NativeRepository extends AppRepository {
 
   @override
   Future<PlaybackPlan?> localPlayback(Drama drama, Episode episode) async {
-    if (_emby.isEmbySource(drama.source)) return null;
     if (_androidSpiders.isAndroidSource(drama.source)) return null;
     final result = await _call({
       'action': 'localPlayback',
@@ -2156,10 +2054,6 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    if (_emby.isEmbySource(drama.source)) {
-      _authorize(drama.source);
-      return _emby.resolve(drama, episode, quality: quality);
-    }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
       return _androidSpiders.resolve(drama, episode);
@@ -2180,10 +2074,6 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> release(String session) async {
     if (session.isEmpty) {
-      return;
-    }
-    if (session.startsWith('emby:')) {
-      await _emby.release(session);
       return;
     }
     try {

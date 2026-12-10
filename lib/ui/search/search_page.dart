@@ -16,6 +16,7 @@ import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
+import '../widgets/drama_tile.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
@@ -55,6 +56,8 @@ class _SearchPageState extends State<SearchPage> {
   /// 聚搜），单站源退化为本站。
   bool _aggregate = false;
   AggregateProgress? _aggProgress;
+  // 聚合结果按站源筛选（左栏）：''=全部，每组只露最佳一份。
+  String _aggSource = '';
   StreamSubscription<AggregateProgress>? _aggSub;
 
   bool get _canAggregate =>
@@ -105,6 +108,7 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(_aggSub?.cancel());
     _aggSub = null;
     _aggProgress = null;
+    _aggSource = '';
     if (_aggregate && _canAggregate) {
       _aggSub = AggregateSearch(_repository, widget.store).search(query).listen(
         (progress) {
@@ -261,43 +265,201 @@ class _SearchPageState extends State<SearchPage> {
         icon: Icons.search_off_rounded,
       );
     }
-    return ListView.builder(
-      key: ValueKey(('agg', _submitted)),
-      padding: EdgeInsets.fromLTRB(
-        television ? televisionInset : 8,
-        8,
-        television ? televisionInset : 8,
-        24,
-      ),
-      itemCount: progress.groups.length,
-      itemBuilder: (context, index) {
-        final group = progress.groups[index];
-        if (group.variants.length == 1) {
-          return AggregateDramaTile(
-            drama: group.first,
-            autofocus: television && index == 0,
-            onTap: () => _open(group.first),
+    if (television) {
+      return ListView.builder(
+        key: ValueKey(('agg', _submitted)),
+        padding: const EdgeInsets.fromLTRB(
+          televisionInset,
+          8,
+          televisionInset,
+          24,
+        ),
+        itemCount: progress.groups.length,
+        itemBuilder: (context, index) {
+          final group = progress.groups[index];
+          if (group.variants.length == 1) {
+            return AggregateDramaTile(
+              drama: group.first,
+              autofocus: index == 0,
+              onTap: () => _open(group.first),
+            );
+          }
+          return ExpansionTile(
+            initiallyExpanded: index == 0,
+            leading: SizedBox(
+              width: 44,
+              height: 60,
+              child: DramaCover(drama: group.first, radius: 8, details: false),
+            ),
+            title: Text(
+              group.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
+            children: [
+              for (final drama in group.variants)
+                AggregateDramaTile(drama: drama, onTap: () => _open(drama)),
+            ],
           );
-        }
-        return ExpansionTile(
-          initiallyExpanded: index == 0,
-          leading: SizedBox(
-            width: 44,
-            height: 60,
-            child: DramaCover(drama: group.first, radius: 8, details: false),
+        },
+      );
+    }
+    // 手机/平板/窗口：左站源栏筛选 + 右海报墙。全部时每组只露
+    // 最佳一份（副标题标站源数），选站源看该源全部结果，
+    // 不像参考视频那样同剧重复铺满墙。
+    final counts = <String, int>{};
+    for (final group in progress.groups) {
+      for (final drama in group.variants) {
+        counts[drama.source] = (counts[drama.source] ?? 0) + 1;
+      }
+    }
+    final sources = counts.keys.toList()
+      ..sort((a, b) => counts[b]!.compareTo(counts[a]!));
+    final selected = sources.contains(_aggSource) ? _aggSource : '';
+    final items = <(Drama, String)>[
+      if (selected.isEmpty)
+        for (final group in progress.groups)
+          (
+            group.first,
+            group.variants.length > 1
+                ? tr('{0} 个站源可看', [group.variants.length])
+                : SourceSite.byId(group.first.source).name,
+          )
+      else
+        for (final group in progress.groups)
+          for (final drama in group.variants)
+            if (drama.source == selected)
+              (
+                drama,
+                [
+                  if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+                  if (drama.category.isNotEmpty) drama.category,
+                ].join(' · '),
+              ),
+    ];
+    final theme = Theme.of(context);
+    Widget railItem(String id, String label, int count) {
+      final active = selected == id;
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: Semantics(
+          button: true,
+          selected: active,
+          label: label,
+          child: Material(
+            color: active
+                ? theme.colorScheme.primaryContainer
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => setState(() => _aggSource = id),
+              child: ConstrainedBox(
+                // 单行站源名也要够单手点按高度。
+                constraints: const BoxConstraints(minHeight: 44),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 9,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: active
+                                ? theme.colorScheme.onPrimaryContainer
+                                : theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '$count',
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
-          title: Text(
-            group.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
+        ),
+      );
+    }
+
+    return Row(
+      key: ValueKey(('agg', _submitted)),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          width: 104,
+          child: ListView(
+            padding: EdgeInsets.fromLTRB(
+              8,
+              8,
+              4,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
+            children: [
+              railItem('', tr('全部'), progress.groups.length),
+              for (final id in sources)
+                railItem(id, SourceSite.byId(id).name, counts[id]!),
+            ],
           ),
-          subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
-          children: [
-            for (final drama in group.variants)
-              AggregateDramaTile(drama: drama, onTap: () => _open(drama)),
-          ],
-        );
-      },
+        ),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final columns = constraints.maxWidth < 340
+                  ? 2
+                  : constraints.maxWidth < 560
+                  ? 3
+                  // PC 超宽屏不把海报拉成巨幅：列数随宽增长封顶卡宽。
+                  : (constraints.maxWidth / 170).floor().clamp(3, 12);
+              final tileWidth =
+                  (constraints.maxWidth - 20 - (columns - 1) * 10) / columns;
+              return GridView.builder(
+                key: ValueKey(('agg-grid', selected)),
+                // body 底部不避虚拟键：末行留出安全区不被遮。
+                padding: EdgeInsets.fromLTRB(
+                  8,
+                  8,
+                  12,
+                  24 + MediaQuery.paddingOf(context).bottom,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  crossAxisSpacing: 10,
+                  mainAxisSpacing: 18,
+                  mainAxisExtent: DramaTile.extentFor(context, tileWidth),
+                ),
+                itemCount: items.length,
+                itemBuilder: (context, index) {
+                  final (drama, subtitle) = items[index];
+                  return DramaTile(
+                    key: ValueKey('${drama.source}-${drama.id}'),
+                    drama: drama,
+                    subtitle: subtitle,
+                    showScore: drama.score.isNotEmpty,
+                    watched: widget.store.watched(drama.id) != null,
+                    onTap: () => _open(drama),
+                    onMore: () => quickFollow(context, widget.store, drama),
+                  );
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 

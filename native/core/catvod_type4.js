@@ -1,8 +1,17 @@
-// type4 JSON 接口站适配器（TVBox type=4 / 苹果CMS provide JSON 协议）。
+// type4 远程 HTTP 接口站适配器（TVBox/FongMi type=4 + 苹果CMS provide JSON）。
 // 由糖果内置生成为 catvod-js 模块的 main.js：接口地址与站点配置经
 // manifest 的 catvod 段注入 init(extend)，不下载任何第三方代码，全端可跑。
-// 协议：{api}?ac=list&t=&pg= 分类与列表，ac=detail&ids= 详情，
-// ac=list&wd=&pg= 搜索；响应 {code,page,pagecount,limit,total,list,class}。
+// 协议面（各站实现不一，逐项做容忍与降级，首选形态失败再试备选形态）：
+//   首页/分类  GET {api}?ac=list&pg=1        -> {class, list, filters}
+//   分类列表   GET {api}?ac=videolist&t=&pg=&f=筛选JSON（备选 ac=list）
+//   搜索       GET {api}?wd=&pg=             （备选 ac=list&wd / ac=detail&wd）
+//   详情       GET {api}?ac=detail&ids=      （备选 ac=videolist&ids / id=）
+//   播放       GET {api}?ac=play&flag=&id=   -> {parse, url, header, jx}
+//              无播放接口时：直链 parse=0；playUrl 前缀或网页 parse=1 交宿主嗅探。
+// ext 透传：字符串原样、对象/数组序列化、数字/布尔转文本，一律以
+// &ext=<url编码> 附在每个接口请求上（api 自带 ext 参数时不重复添加）；
+// 同时本地解析 ext 里的 headers/ua/filters，ext 为地址时拉一次筛选配置
+// （相对路径 Go 侧已按配置地址补全，JS 侧再兜底按 api 地址解析）。
 import {Spider} from "catvod";
 
 function t4Str(value) {
@@ -11,230 +20,944 @@ function t4Str(value) {
 function t4Obj(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
+function t4Num(value) {
+  const number = Number(value);
+  return isFinite(number) ? number : 0;
+}
+// 页码归一：0/负数/非数字一律回第 1 页，避免把脏 pg 透传给接口。
+function t4Page(value) {
+  const page = parseInt(t4Str(value), 10);
+  return page > 0 ? page : 1;
+}
+function t4First(obj, keys) {
+  for (const key of keys) {
+    if (obj && obj[key] !== undefined && obj[key] !== null && obj[key] !== "") {
+      return obj[key];
+    }
+  }
+  return undefined;
+}
 
 export default class Type4Spider extends Spider {
   init(extend) {
     let cfg = {};
-    try { cfg = JSON.parse(t4Str(extend)) || {}; } catch (_) { cfg = {}; }
-    this.api = t4Str(cfg.api).trim();
-    this.playUrl = t4Str(cfg.playUrl).trim();
+    if (t4Obj(extend)) {
+      cfg = extend;
+    } else {
+      try { cfg = JSON.parse(t4Str(extend)) || {}; } catch (_) { cfg = {}; }
+      if (!t4Obj(cfg)) cfg = {};
+    }
+    this.api = t4Str(cfg.api || cfg.apiUrl).trim();
+    if (this.api.startsWith("//")) this.api = "https:" + this.api;
+    const hashAt = this.api.indexOf("#");
+    if (hashAt >= 0) this.api = this.api.slice(0, hashAt);
+    this.playUrl = t4Str(cfg.playUrl || cfg.play_url).trim();
     this.filterable = cfg.filterable;
-    this.categories = Array.isArray(cfg.categories)
-      ? cfg.categories.map(t4Str).filter(Boolean) : [];
-    // ext 可能是对象（headers/filter 配置）、JSON 文本或筛选配置地址。
-    let ext = cfg.ext;
+    this.categories = (Array.isArray(cfg.categories) ? cfg.categories : [])
+      .map((item) => t4Obj(item)
+        ? t4Str(item.type_name || item.name || item.type_id || item.id)
+        : t4Str(item))
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+    // ext 原样透传文本：字符串不改内容（仅去首尾空白），对象/数组序列化。
+    const rawExt = cfg.ext;
+    if (rawExt === undefined || rawExt === null || rawExt === "") {
+      this.extText = "";
+    } else if (typeof rawExt === "string") {
+      this.extText = rawExt.trim();
+    } else if (typeof rawExt === "object") {
+      try { this.extText = JSON.stringify(rawExt); } catch (_) { this.extText = ""; }
+    } else {
+      this.extText = t4Str(rawExt);
+    }
+    // ext 本地解析：对象直接用；JSON 文本解析；地址形态拉筛选配置；
+    // 其余字符串（token/加密串）只透传，不本地臆测。
+    let ext = rawExt;
+    this.extUrl = "";
     if (typeof ext === "string") {
       const text = ext.trim();
       if (text.startsWith("{") || text.startsWith("[")) {
-        try { ext = JSON.parse(text); } catch (_) { ext = {}; }
+        const parsed = this.parseJsonValue(text);
+        ext = parsed === null ? {} : parsed;
       } else if (/^https?:\/\//i.test(text)) {
         this.extUrl = text;
+        ext = {};
+      } else if (this.isRelativeExtPath(text)) {
+        // Go 侧已按配置地址补全相对 ext；走到这里说明未补全，按 api 兜底。
+        this.extUrl = this.resolveUrl(text);
         ext = {};
       } else {
         ext = {};
       }
     }
     this.ext = t4Obj(ext) ? ext : {};
+    if (!this.playUrl) {
+      this.playUrl = t4Str(this.ext.playUrl || this.ext.play_url).trim();
+    }
+    // headers 透传：ext.headers/header 对象 + ext 顶层 ua/referer/cookie，
+    // 以及宿主将来可能注入的 cfg.headers/cfg.ua（前向兼容）。
     this.headers = {};
-    const rawHeaders = this.ext.headers || this.ext.header || {};
-    if (t4Obj(rawHeaders)) {
-      for (const key of Object.keys(rawHeaders)) {
-        this.headers[key] = t4Str(rawHeaders[key]);
-      }
+    this.mergeHeaders(cfg.headers || cfg.header);
+    this.mergeHeaders(this.ext.headers || this.ext.header);
+    const ua = t4Str(cfg.ua || cfg.userAgent || this.ext.ua ||
+      this.ext.userAgent || this.ext["User-Agent"]).trim();
+    if (ua) this.headers["User-Agent"] = ua;
+    const referer = t4Str(this.ext.referer || this.ext.Referer).trim();
+    if (referer && !this.hasHeader(this.headers, "referer")) {
+      this.headers.Referer = referer;
+    }
+    const cookie = t4Str(this.ext.cookie || this.ext.Cookie).trim();
+    if (cookie && !this.hasHeader(this.headers, "cookie")) {
+      this.headers.Cookie = cookie;
     }
     this.filters = this.filterable === 0 ? null
+      : Array.isArray(ext) ? ext
       : (this.ext.filters || this.ext.filter || null);
+    this.serverFilters = null; // 首页响应里带回的 filters，homeContent 时填充
     this.extLoaded = null;
+    this.extFailedAt = 0;
   }
 
-  // ext 是地址时拉一次筛选配置（失败忽略，不阻断浏览）。
+  // 与 Go 侧 isRelativeCatvodExtPath 同规则：只有明确的相对路径才当地址，
+  // 加密串/token（含特殊字符或不以配置文件后缀结尾）不误判。
+  isRelativeExtPath(text) {
+    if (!text || text.includes("://")) return false;
+    if (text.startsWith("./") || text.startsWith("../") || text.startsWith("/")) {
+      return true;
+    }
+    if (/[\s+=&;:@#" '<>\\{}[\](),|^`]/.test(text)) return false;
+    const path = text.split("?")[0].toLowerCase();
+    return [".json", ".txt", ".xml", ".php"].some(
+      (suffix) => path.endsWith(suffix) && path.length > suffix.length);
+  }
+
+  hasHeader(headers, lowerName) {
+    return Object.keys(headers).some((key) => key.toLowerCase() === lowerName);
+  }
+
+  mergeHeaders(raw) {
+    if (!t4Obj(raw)) return;
+    for (const key of Object.keys(raw)) {
+      const value = t4Str(raw[key]).trim();
+      if (!key.trim() || !value) continue;
+      for (const existing of Object.keys(this.headers)) {
+        if (existing.toLowerCase() === key.trim().toLowerCase()) {
+          delete this.headers[existing];
+        }
+      }
+      this.headers[key.trim()] = value;
+    }
+  }
+
+  // 相对/协议相对地址按接口地址补全；data:/blob: 等非 http 形态原样返回。
+  resolveUrl(value) {
+    const text = t4Str(value).trim();
+    if (!text) return "";
+    if (/^(data|blob|magnet|thunder|ed2k):/i.test(text)) return text;
+    try { return new URL(text, this.api).href; } catch (_) { return text; }
+  }
+
+  // ext 是地址时拉一次筛选配置（失败降级忽略，不阻断浏览；
+  // 失败后 60 秒内不重试，避免每个请求都等 ext 地址超时）。
   loadExt() {
     if (!this.extUrl) return Promise.resolve();
-    if (!this.extLoaded) {
-      this.extLoaded = this.net.req(this.extUrl, {headers: this.headers, timeout: 15000})
-        .then((response) => {
-          const data = this.parseJson(response && response.content);
-          if (t4Obj(data)) {
-            if (!this.filters && this.filterable !== 0) {
-              this.filters = data.filters || data.filter || data;
-            }
-            const rawHeaders = data.headers || data.header;
-            if (t4Obj(rawHeaders)) {
-              for (const key of Object.keys(rawHeaders)) {
-                if (!(key in this.headers)) this.headers[key] = t4Str(rawHeaders[key]);
-              }
-            }
+    if (!this.extLoaded && Date.now() - this.extFailedAt > 60000) {
+      this.extLoaded = this.net.req(this.extUrl, {
+        headers: this.requestHeaders(), timeout: 15000,
+      }).then((response) => {
+        const data = this.parseJsonValue(response && response.content);
+        if (Array.isArray(data)) {
+          if (!this.filters && this.filterable !== 0) this.filters = data;
+        } else if (t4Obj(data)) {
+          if (!this.filters && this.filterable !== 0) {
+            this.filters = data.filters || data.filter || data;
           }
-        })
-        .catch(() => {});
+          const before = Object.assign({}, this.headers);
+          this.mergeHeaders(data.headers || data.header);
+          for (const key of Object.keys(before)) this.headers[key] = before[key];
+        }
+      }).catch(() => {
+        this.extLoaded = null;
+        this.extFailedAt = Date.now();
+      });
     }
-    return this.extLoaded;
+    return this.extLoaded || Promise.resolve();
   }
 
-  parseJson(content) {
+  // 接口请求头：ext 头透传；未指定 UA 时用 FongMi/OkHttp UA，
+  // 这类接口站多按影视客户端 UA 下发数据，浏览器 UA 可能拿到落地页。
+  requestHeaders() {
+    const headers = Object.assign({}, this.headers);
+    if (!this.hasHeader(headers, "user-agent")) {
+      headers["User-Agent"] = "okhttp/3.12.11";
+    }
+    if (!this.hasHeader(headers, "accept")) {
+      headers.Accept = "application/json, text/plain, */*";
+    }
+    return headers;
+  }
+
+  // JSON 容忍解析：字符串化 JSON（可多层）、JSONP 包裹、前后杂质、
+  // 顶层数组、尾逗号。解析不出返回 null，不抛错。
+  parseJsonValue(content, depth) {
+    const level = depth || 0;
+    if (content === undefined || content === null) return null;
+    if (typeof content === "object") return content;
     let text = t4Str(content).replace(/^﻿/, "").trim();
     if (!text) return null;
-    // 容忍 JSONP 包裹与前后杂质，截取最外层对象。
-    const start = text.indexOf("{");
-    const end = text.lastIndexOf("}");
+    try {
+      const parsed = JSON.parse(text);
+      if (typeof parsed === "string" && level < 3) {
+        const inner = this.parseJsonValue(parsed, level + 1);
+        return inner === null ? parsed : inner;
+      }
+      return parsed;
+    } catch (_) {}
+    const objAt = text.indexOf("{");
+    const arrAt = text.indexOf("[");
+    let start = -1;
+    let end = -1;
+    if (arrAt >= 0 && (objAt < 0 || arrAt < objAt)) {
+      start = arrAt;
+      end = text.lastIndexOf("]");
+    } else if (objAt >= 0) {
+      start = objAt;
+      end = text.lastIndexOf("}");
+    }
     if (start < 0 || end <= start) return null;
     text = text.slice(start, end + 1);
-    try { return JSON.parse(text); } catch (_) { return null; }
+    try { return JSON.parse(text); } catch (_) {}
+    try { return JSON.parse(text.replace(/,\s*([}\]])/g, "$1")); } catch (_) {}
+    return null;
   }
 
-  async call(params) {
+  // 列表字段容忍：字符串化 JSON、对象映射（{id: vod}）、单个对象。
+  asList(value) {
+    let data = value;
+    if (typeof data === "string") data = this.parseJsonValue(data);
+    if (Array.isArray(data)) return data;
+    if (t4Obj(data)) {
+      if (data.vod_id !== undefined || data.vod_name !== undefined ||
+          data.type_id !== undefined || data.type_name !== undefined) {
+        return [data];
+      }
+      const keys = Object.keys(data).sort((a, b) => {
+        const diff = t4Num(a) - t4Num(b);
+        return diff !== 0 ? diff : (a < b ? -1 : 1);
+      });
+      return keys.map((key) => data[key]).filter((item) => t4Obj(item));
+    }
+    return [];
+  }
+
+  // 响应归一：顶层数组、data/result 包裹、list/class 字段别名与字符串化。
+  normalizeData(raw) {
+    let data = raw;
+    if (Array.isArray(data)) {
+      const isClass = data.length > 0 && data.every((item) => t4Obj(item) &&
+        (item.type_name !== undefined || item.type_id !== undefined) &&
+        item.vod_name === undefined);
+      data = isClass ? {class: data, list: []} : {list: data};
+    }
+    if (!t4Obj(data)) return null;
+    const wrapped = t4First(data, ["data", "result"]);
+    if (wrapped !== undefined &&
+        (Array.isArray(wrapped) || typeof wrapped === "string" ||
+         (t4Obj(wrapped) && (wrapped.list !== undefined ||
+          wrapped.class !== undefined || wrapped.url !== undefined)))) {
+      const inner = this.normalizeData(
+        typeof wrapped === "string" ? this.parseJsonValue(wrapped) : wrapped);
+      if (inner) {
+        const merged = Object.assign({}, data, inner);
+        if (merged.code === undefined) merged.code = data.code;
+        if (!merged.msg) merged.msg = data.msg;
+        data = merged;
+      }
+    }
+    const out = Object.assign({}, data);
+    out.list = this.asList(t4First(data, ["list", "vodlist", "videos", "items"]));
+    out.class = this.asList(
+      t4First(data, ["class", "categories", "types", "type"]));
+    const filters = t4First(data, ["filters", "filter"]);
+    out.filters = typeof filters === "string"
+      ? this.parseJsonValue(filters) : filters;
+    return out;
+  }
+
+  hasPayload(data) {
+    return data.list.length > 0 || data.class.length > 0 ||
+      data.filters !== undefined && data.filters !== null ||
+      t4Str(data.url) !== "" || t4Str(data.playUrl) !== "" ||
+      t4Str(data.play_url) !== "";
+  }
+
+  async call(params, timeout) {
     if (!this.api) throw new Error("type4 站点缺少接口地址");
     await this.loadExt();
-    const query = Object.keys(params)
-      .filter((key) => params[key] !== undefined && params[key] !== null && params[key] !== "")
-      .map((key) => encodeURIComponent(key) + "=" + encodeURIComponent(t4Str(params[key])))
+    const merged = Object.assign({}, params);
+    // ext 透传：api 自带 ext 参数时尊重 api，不重复添加。
+    if (this.extText && merged.ext === undefined &&
+        !/[?&]ext=/.test(this.api)) {
+      merged.ext = this.extText;
+    }
+    const query = Object.keys(merged)
+      .filter((key) => merged[key] !== undefined && merged[key] !== null &&
+        merged[key] !== "")
+      .map((key) => encodeURIComponent(key) + "=" +
+        encodeURIComponent(t4Str(merged[key])))
       .join("&");
-    const url = this.api + (this.api.includes("?") ? "&" : "?") + query;
-    const response = await this.net.req(url, {headers: this.headers, timeout: 20000});
+    const joiner = this.api.endsWith("?") || this.api.endsWith("&") ? ""
+      : this.api.includes("?") ? "&" : "?";
+    const url = this.api + joiner + query;
+    const response = await this.net.req(url, {
+      headers: this.requestHeaders(), timeout: timeout || 20000,
+    });
+    const data = this.normalizeData(
+      this.parseJsonValue(response && response.content));
+    // 非 2xx 但带有效载荷的响应照常使用；无载荷才按 HTTP 错误降级重试。
+    if (data && this.hasPayload(data)) return data;
     if (response && response.error) throw new Error(response.error);
-    if (response && response.code && (response.code < 200 || response.code >= 300)) {
+    if (response && response.code &&
+        (response.code < 200 || response.code >= 300)) {
       throw new Error("接口返回 HTTP " + response.code);
     }
-    const data = this.parseJson(response && response.content);
-    if (!t4Obj(data)) throw new Error("接口未返回 JSON 数据（该站可能不是 type4 JSON 接口）");
-    const hasPayload = Array.isArray(data.list) || Array.isArray(data.class);
-    if (!hasPayload && data.code !== undefined && Number(data.code) !== 1) {
-      throw new Error(t4Str(data.msg) || "接口返回错误");
+    if (!data) {
+      throw new Error("接口未返回 JSON 数据（该站可能不是 type4 JSON 接口）");
+    }
+    if (!this.hasPayload(data) && data.code !== undefined) {
+      const code = t4Str(data.code).trim().toLowerCase();
+      const ok = code === "1" || code === "200" || code === "success" ||
+        code === "true";
+      if (!ok) throw new Error(t4Str(data.msg) || "接口返回错误（code=" + code + "）");
     }
     return data;
   }
 
-  normalizeList(data, pg) {
-    const list = Array.isArray(data.list) ? data.list : [];
-    return {
-      list: list.map((vod) => this.normalizeVod(vod)),
-      page: Number(data.page) || Number(pg) || 1,
-      pagecount: Number(data.pagecount) || 0,
-      limit: Number(data.limit) || list.length || 20,
-      total: Number(data.total) || list.length,
-    };
+  // 依次尝试多种协议形态：命中 isGood 立即返回；都不命中时返回第一个
+  // 成功响应（空结果也是结果）；全部抛错才抛第一个错误，由调用方降级。
+  async attempts(variants, isGood, timeout) {
+    let empty = null;
+    let firstError = null;
+    for (const params of variants) {
+      try {
+        const data = await this.call(params, timeout);
+        if (isGood(data)) return data;
+        if (!empty) empty = data;
+      } catch (error) {
+        if (!firstError) firstError = error;
+      }
+    }
+    if (empty) return empty;
+    throw firstError || new Error("接口无响应");
   }
 
-  normalizeVod(vod) {
+  normalizeVod(vod, fallbackId) {
     const item = Object.assign({}, t4Obj(vod) ? vod : {});
-    item.vod_id = t4Str(item.vod_id);
-    item.vod_name = t4Str(item.vod_name);
-    if (item.vod_pic) {
-      try { item.vod_pic = new URL(t4Str(item.vod_pic), this.api).href; } catch (_) {}
+    item.vod_id = t4Str(t4First(item, ["vod_id", "id", "vodId"]) ||
+      fallbackId || "");
+    item.vod_name = t4Str(t4First(item, ["vod_name", "name", "title"]));
+    const pic = t4Str(t4First(item,
+      ["vod_pic", "pic", "img", "cover", "vod_pic_thumb", "thumb"])).trim();
+    item.vod_pic = pic ? this.resolveUrl(pic) : "";
+    if (!item.vod_remarks) {
+      item.vod_remarks = t4Str(t4First(item, ["remarks", "remark", "note"]));
     }
+    if (!item.vod_content) {
+      item.vod_content = t4Str(t4First(item, ["content", "desc", "description"]));
+    }
+    if (!item.vod_year) item.vod_year = t4Str(item.year || "");
+    if (!item.vod_score) item.vod_score = t4Str(item.score || "");
+    if (!item.vod_class) {
+      item.vod_class = t4Str(item.class || item.type_name || "");
+    }
+    this.normalizePlay(item);
     return item;
   }
 
-  normalizeFilters() {
-    // ext 筛选配置两种形态：{typeId: [组...]} 或直接 [组...]（全分类共用）。
-    if (Array.isArray(this.filters)) return {"*": this.filters};
-    if (t4Obj(this.filters)) return this.filters;
-    return null;
+  // vod_play_from / vod_play_url 归一：
+  // 字段别名、数组形态（[{name,url}] 或 [[...],[...]]）、from 缺失/不足时
+  // 按 $$$ 组数补线路名、集地址为相对路径时按 api 补全（不透明 token 不动）。
+  normalizePlay(item) {
+    let from = t4Str(t4First(item, ["vod_play_from", "play_from", "from"]));
+    let url = t4First(item, ["vod_play_url", "play_url", "vod_url"]);
+    if (url === undefined && t4Str(item.url) &&
+        (t4Str(item.url).includes("$") || this.isDirectMedia(t4Str(item.url)))) {
+      url = item.url;
+    }
+    if (Array.isArray(url)) {
+      const lineText = (line) => (Array.isArray(line) ? line : [line])
+        .map((entry, index) => {
+          if (t4Obj(entry)) {
+            const name = t4Str(entry.name || entry.title) ||
+              "第" + (index + 1) + "集";
+            return name + "$" + t4Str(entry.url || entry.id || entry.value);
+          }
+          return t4Str(entry);
+        })
+        .filter((entry) => entry && !entry.endsWith("$"))
+        .join("#");
+      const nested = url.some((entry) => Array.isArray(entry));
+      url = nested ? url.map(lineText).filter(Boolean).join("$$$")
+        : lineText(url);
+    }
+    url = t4Str(url).trim();
+    if (!url) {
+      item.vod_play_from = from;
+      item.vod_play_url = "";
+      return;
+    }
+    const lines = url.split("$$$").map((line) => line.split("#")
+      .map((part) => {
+        const at = part.indexOf("$");
+        if (at < 0) return part.trim();
+        const name = part.slice(0, at).trim();
+        let address = part.slice(at + 1).trim();
+        if (/^(\/\/|\/|\.\/|\.\.\/)/.test(address)) {
+          address = this.resolveUrl(address);
+        }
+        return name + "$" + address;
+      })
+      .filter((part) => part && !part.endsWith("$"))
+      .join("#"));
+    const kept = [];
+    const flags = from ? from.split("$$$") : [];
+    const keptFlags = [];
+    lines.forEach((line, index) => {
+      if (!line) return;
+      kept.push(line);
+      keptFlags.push(t4Str(flags[index]).trim() ||
+        "线路" + (kept.length));
+    });
+    item.vod_play_url = kept.join("$$$");
+    item.vod_play_from = keptFlags.join("$$$");
+  }
+
+  // 分页归一：字段别名、字符串数字、缺失时互相推导。
+  // pagecount 缺失用 total/limit 推；再缺失且本页满 limit 时探下一页；
+  // 空页封顶 pagecount=page，避免宿主无限翻空页。
+  normalizeList(data, pg) {
+    const list = (data.list || []).map((vod) => this.normalizeVod(vod));
+    const page = t4Num(data.page) > 0 ? Math.floor(t4Num(data.page))
+      : t4Page(pg);
+    let limit = Math.floor(t4Num(t4First(data,
+      ["limit", "pagesize", "page_size", "pageSize", "size"])));
+    if (limit <= 0) limit = list.length || 20;
+    let total = Math.floor(t4Num(t4First(data,
+      ["total", "count", "recordcount", "totalcount"])));
+    let pagecount = Math.floor(t4Num(t4First(data,
+      ["pagecount", "pageCount", "page_count", "totalpage", "pages"])));
+    if (pagecount <= 0 && total > 0) pagecount = Math.ceil(total / limit);
+    if (pagecount <= 0) {
+      pagecount = list.length >= limit && list.length > 0 ? page + 1 : page;
+    }
+    if (total <= 0) {
+      total = Math.max(list.length, (page - 1) * limit + list.length,
+        pagecount > page ? pagecount * limit : 0);
+    }
+    if (list.length === 0) pagecount = Math.min(pagecount, page);
+    if (pagecount < page && list.length > 0) pagecount = page;
+    return {list, page, pagecount: Math.max(1, pagecount), limit, total};
+  }
+
+  // 筛选组归一为宿主认的 {key, name, value:[{n, v}]}：
+  // 组字段别名（values/options、title）、选项别名（name/value、纯字符串）、
+  // 缺“全部”时补 v="" 选项方便清筛选，init 默认值保留透传。
+  normalizeFilterGroups(raw) {
+    let groups = raw;
+    if (typeof groups === "string") groups = this.parseJsonValue(groups);
+    if (t4Obj(groups)) {
+      groups = Object.keys(groups).map((key) => {
+        const value = groups[key];
+        return t4Obj(value) && !Array.isArray(value)
+          ? Object.assign({key}, value)
+          : {key, name: key, value};
+      });
+    }
+    if (!Array.isArray(groups)) return [];
+    const out = [];
+    for (const group of groups) {
+      if (!t4Obj(group)) continue;
+      const key = t4Str(group.key || group.id || group.field).trim();
+      if (!key) continue;
+      let options = t4First(group, ["value", "values", "options", "list"]);
+      if (typeof options === "string") {
+        options = options.split(",").map((part) => part.trim()).filter(Boolean);
+      }
+      if (!Array.isArray(options)) continue;
+      const values = [];
+      const seen = new Set();
+      for (const option of options) {
+        let name = "";
+        let value = "";
+        if (t4Obj(option)) {
+          name = t4Str(t4First(option, ["n", "name", "label", "title"])).trim();
+          const rawValue = t4First(option, ["v", "value", "val", "id"]);
+          value = rawValue === undefined ? name : t4Str(rawValue);
+        } else {
+          name = t4Str(option).trim();
+          value = name;
+        }
+        if (!name || seen.has(value)) continue;
+        seen.add(value);
+        values.push({n: name, v: value});
+      }
+      if (values.length === 0) continue;
+      if (!seen.has("")) values.unshift({n: "全部", v: ""});
+      const normalized = {
+        key,
+        name: t4Str(group.name || group.title || key).trim() || key,
+        value: values,
+      };
+      if (group.init !== undefined) normalized.init = t4Str(group.init);
+      out.push(normalized);
+    }
+    return out;
+  }
+
+  // 苹果CMS 分类 type_extend：{area:"大陆,香港",lang:...,year:...,class:...}
+  // 转成筛选组；只认已知维度，避免把其它配置误当筛选。
+  filtersFromTypeExtend(raw) {
+    let extend = raw;
+    if (typeof extend === "string") extend = this.parseJsonValue(extend);
+    if (!t4Obj(extend)) return [];
+    const names = {
+      area: "地区", lang: "语言", year: "年份", class: "类型",
+      actor: "演员", director: "导演", writer: "编剧", state: "状态",
+      version: "版本", letter: "首字母",
+    };
+    const groups = [];
+    for (const key of Object.keys(names)) {
+      let values = extend[key];
+      if (typeof values === "string") {
+        values = values.split(",").map((part) => part.trim()).filter(Boolean);
+      }
+      if (Array.isArray(values) && values.length > 0) {
+        groups.push({key, name: names[key], value: values});
+      }
+    }
+    return this.normalizeFilterGroups(groups);
+  }
+
+  // filters 总归一 -> {type_id: [组]}：
+  // 形态容忍：{typeId:[组]} / {typeName:[组]} / {"*":[组]} / [组]（全分类共用）
+  // / [{type_id, filters:[组]}] / {typeId:{area:[...]}}。
+  normalizeFilters(raw, classes) {
+    let filters = raw;
+    if (typeof filters === "string") filters = this.parseJsonValue(filters);
+    if (!filters) return {};
+    const byName = {};
+    for (const item of classes || []) byName[item.type_name] = item.type_id;
+    const out = {};
+    const put = (id, groups) => {
+      const normalized = this.normalizeFilterGroups(groups);
+      if (id && normalized.length > 0) out[id] = normalized;
+    };
+    if (Array.isArray(filters)) {
+      const perType = filters.filter((item) => t4Obj(item) &&
+        (item.filters !== undefined || item.filter !== undefined ||
+         item.type_id !== undefined && item.key === undefined));
+      if (perType.length > 0 && perType.length === filters.length) {
+        for (const item of perType) {
+          const id = t4Str(item.type_id || item.id) ||
+            byName[t4Str(item.type_name || item.name)] || "";
+          put(id, item.filters || item.filter || item.value || item.groups);
+        }
+      } else {
+        put("*", filters);
+      }
+      return out;
+    }
+    if (t4Obj(filters)) {
+      for (const key of Object.keys(filters)) {
+        const id = key === "*" || key === "all" ? "*" : byName[key] || key;
+        put(id, filters[key]);
+      }
+    }
+    return out;
+  }
+
+  normalizeClasses(rawClass) {
+    const seen = new Set();
+    const classes = [];
+    (rawClass || []).forEach((item, index) => {
+      if (!t4Obj(item)) return;
+      const id = t4Str(t4First(item, ["type_id", "id", "tid"])).trim();
+      const name = t4Str(t4First(item, ["type_name", "name", "title"])).trim();
+      if (!id || !name || seen.has(id)) return;
+      seen.add(id);
+      classes.push({
+        type_id: id,
+        type_name: name,
+        type_sort: t4Num(t4First(item, ["type_sort", "sort"])),
+        index,
+        raw: item,
+      });
+    });
+    classes.sort((a, b) => a.type_sort - b.type_sort || a.index - b.index);
+    return classes;
   }
 
   async homeContent(filter) {
-    let data = await this.call({ac: "list", pg: 1});
-    if (!Array.isArray(data.class) || data.class.length === 0) {
+    const variants = [{ac: "list", pg: 1}, {ac: "videolist", pg: 1}];
+    let primary = null;
+    let firstError = null;
+    for (const params of variants) {
       try {
-        const retry = await this.call({ac: "videolist", pg: 1});
-        if (Array.isArray(retry.class) && retry.class.length > 0) data = retry;
-      } catch (_) {}
+        const data = await this.call(params);
+        if (!primary) {
+          primary = data;
+        } else {
+          // 合并两种形态各自拿到的 class/list/filters，不互相覆盖已有数据。
+          if (primary.class.length === 0) primary.class = data.class;
+          if (primary.list.length === 0) primary.list = data.list;
+          if (!primary.filters && data.filters) primary.filters = data.filters;
+        }
+        if (primary.class.length > 0) break;
+      } catch (error) {
+        if (!firstError) firstError = error;
+      }
     }
-    let classes = (Array.isArray(data.class) ? data.class : [])
-      .map((item) => ({
-        type_id: t4Str(item && item.type_id),
-        type_name: t4Str(item && item.type_name).trim(),
-        type_sort: Number(item && item.type_sort) || 0,
-      }))
-      .filter((item) => item.type_id && item.type_name);
-    const seen = new Set();
-    classes = classes.filter((item) => {
-      if (seen.has(item.type_id)) return false;
-      seen.add(item.type_id);
-      return true;
-    });
+    if (!primary) throw firstError || new Error("接口无响应");
+    if (primary.filters) this.serverFilters = primary.filters;
+
+    let classes = this.normalizeClasses(primary.class);
+    const list = this.normalizeList(primary, 1).list;
+    if (classes.length === 0) {
+      // class 缺失降级：从首页列表的 type_id/type_name 归纳；
+      // 再不行用配置 categories；最后给一个“全部”分类保证能浏览。
+      const derived = [];
+      const seen = new Set();
+      for (const vod of primary.list || []) {
+        const id = t4Str(vod && vod.type_id).trim();
+        const name = t4Str(vod && vod.type_name).trim();
+        if (id && name && !seen.has(id)) {
+          seen.add(id);
+          derived.push({type_id: id, type_name: name});
+        }
+      }
+      classes = this.normalizeClasses(derived);
+    }
+    if (classes.length === 0 && this.categories.length > 0) {
+      classes = this.normalizeClasses(this.categories.map(
+        (name) => ({type_id: name, type_name: name})));
+    }
+    if (classes.length === 0) {
+      classes = this.normalizeClasses([{type_id: "0", type_name: "全部"}]);
+    }
     if (this.categories.length > 0) {
       const wanted = new Set(this.categories);
       const picked = classes.filter(
         (item) => wanted.has(item.type_name) || wanted.has(item.type_id));
       if (picked.length > 0) classes = picked;
     }
-    classes.sort((a, b) => a.type_sort - b.type_sort);
-    const result = {class: classes, list: this.normalizeList(data, 1).list};
-    if (filter) {
-      const filters = this.normalizeFilters();
-      if (filters) {
-        result.filters = {};
-        for (const item of classes) {
-          const groups = filters[item.type_id] || filters["*"];
-          if (Array.isArray(groups) && groups.length > 0) {
-            result.filters[item.type_id] = groups;
-          }
-        }
+    const result = {
+      class: classes.map((item) => ({
+        type_id: item.type_id, type_name: item.type_name,
+      })),
+      list,
+    };
+    if (filter !== false && this.filterable !== 0) {
+      // 筛选来源合并（后者覆盖同分类）：响应 filters < 分类 type_extend
+      // < ext 配置 filters（配置作者意图优先）。
+      const merged = this.normalizeFilters(this.serverFilters, classes);
+      for (const item of classes) {
+        const own = item.raw && (item.raw.filters || item.raw.filter);
+        const groups = own
+          ? this.normalizeFilterGroups(own)
+          : this.filtersFromTypeExtend(item.raw && item.raw.type_extend);
+        if (groups.length > 0) merged[item.type_id] = groups;
       }
+      const fromExt = this.normalizeFilters(this.filters, classes);
+      for (const key of Object.keys(fromExt)) merged[key] = fromExt[key];
+      const filters = {};
+      for (const item of classes) {
+        const groups = merged[item.type_id] || merged["*"];
+        if (groups && groups.length > 0) filters[item.type_id] = groups;
+      }
+      if (Object.keys(filters).length > 0) result.filters = filters;
     }
     return result;
   }
 
+  async homeVideoContent() {
+    try {
+      const data = await this.attempts(
+        [{ac: "list", pg: 1}, {ac: "videolist", pg: 1}],
+        (item) => item.list.length > 0);
+      return this.normalizeList(data, 1);
+    } catch (_) {
+      return {list: [], page: 1, pagecount: 1, limit: 20, total: 0};
+    }
+  }
+
   async categoryContent(tid, pg, filter, extend) {
-    const params = {ac: "list", t: t4Str(tid), pg: t4Str(pg) || "1"};
-    const chosen = {};
-    if (t4Obj(extend)) {
-      for (const key of Object.keys(extend)) {
-        const value = t4Str(extend[key]);
+    const page = t4Page(pg);
+    const typeId = t4Str(tid).trim();
+    let chosen = {};
+    let rawExtend = extend;
+    if (typeof rawExtend === "string") {
+      rawExtend = this.parseJsonValue(rawExtend);
+    }
+    if (filter !== false && t4Obj(rawExtend)) {
+      for (const key of Object.keys(rawExtend)) {
+        let value = rawExtend[key];
+        if (Array.isArray(value)) value = value.map(t4Str).join(",");
+        else if (t4Obj(value)) value = t4First(value, ["v", "value", "id"]);
+        value = t4Str(value).trim();
         if (value) chosen[key] = value;
       }
     }
-    if (Object.keys(chosen).length > 0) {
-      // type4 筛选：f 传 JSON，同时展开为普通参数，两种服务端都兼容。
-      params.f = JSON.stringify(chosen);
-      for (const key of Object.keys(chosen)) {
-        if (!(key in params)) params[key] = chosen[key];
+    const build = (ac) => {
+      const params = {ac, pg: page};
+      // tid 为空/0 表示“全部”（class 缺失时合成的分类），不传 t 拿全量。
+      if (typeId && typeId !== "0") params.t = typeId;
+      if (Object.keys(chosen).length > 0) {
+        // 筛选：f 传 JSON，同时展开为普通参数，两种服务端都兼容；
+        // 不覆盖 ac/t/pg/ext 等协议参数。
+        params.f = JSON.stringify(chosen);
+        for (const key of Object.keys(chosen)) {
+          if (!(key in params) && key !== "ext") params[key] = chosen[key];
+        }
+      }
+      return params;
+    };
+    const variants = [build("videolist")];
+    // 备选 ac=list：首选报错时试；首选空结果时仅第 1 页试，
+    // 避免翻到末尾后每页都多发一次请求。
+    variants.push(build("list"));
+    let data;
+    try {
+      data = await this.call(variants[0]);
+      if (data.list.length === 0 && page === 1) {
+        try {
+          const retry = await this.call(variants[1]);
+          if (retry.list.length > 0) data = retry;
+        } catch (_) {}
+      }
+    } catch (firstError) {
+      try {
+        data = await this.call(variants[1]);
+      } catch (_) {
+        throw firstError;
       }
     }
-    const data = await this.call(params);
-    return this.normalizeList(data, pg);
+    return this.normalizeList(data, page);
   }
 
   async searchContent(key, quick, pg) {
     const keyword = t4Str(key).trim();
-    let data = await this.call({ac: "list", wd: keyword, pg: t4Str(pg) || "1"});
-    if (!Array.isArray(data.list) || data.list.length === 0) {
-      try {
-        const retry = await this.call({ac: "detail", wd: keyword, pg: t4Str(pg) || "1"});
-        if (Array.isArray(retry.list) && retry.list.length > 0) data = retry;
-      } catch (_) {}
+    const page = t4Page(pg);
+    if (!keyword) {
+      return {list: [], page: 1, pagecount: 1, limit: 20, total: 0};
     }
-    return this.normalizeList(data, pg);
+    const variants = [
+      {wd: keyword, pg: page},
+      {ac: "list", wd: keyword, pg: page},
+    ];
+    if (!quick) variants.push({ac: "detail", wd: keyword, pg: page});
+    const data = await this.attempts(
+      variants, (item) => item.list.length > 0);
+    return this.normalizeList(data, page);
   }
 
   async detailContent(ids) {
-    const joined = (Array.isArray(ids) ? ids : [ids]).map(t4Str).filter(Boolean).join(",");
-    let data = await this.call({ac: "detail", ids: joined});
-    if (!Array.isArray(data.list) || data.list.length === 0) {
+    const list = (Array.isArray(ids) ? ids : [ids])
+      .map((id) => t4Str(id).trim()).filter(Boolean);
+    if (list.length === 0) return {list: []};
+    const joined = list.join(",");
+    const variants = [
+      {ac: "detail", ids: joined},
+      {ac: "videolist", ids: joined},
+      {ac: "detail", id: joined},
+    ];
+    let data = null;
+    for (let index = 0; index < variants.length; index++) {
       try {
-        const retry = await this.call({ac: "videolist", ids: joined});
-        if (Array.isArray(retry.list) && retry.list.length > 0) data = retry;
+        const candidate = await this.call(variants[index]);
+        if (t4Str(candidate.url)) { data = candidate; break; }
+        if (candidate.list.length === 0) continue;
+        // 首选形态可信；备选形态若返回多条且 id 全不匹配，多半是接口
+        // 忽略了 ids 参数回了列表页，不能串片，继续试下一种形态。
+        const matched = candidate.list.some((vod) => t4Obj(vod) &&
+          list.includes(t4Str(t4First(vod, ["vod_id", "id", "vodId"]))));
+        if (index === 0 || matched || candidate.list.length === 1) {
+          data = candidate;
+          break;
+        }
       } catch (_) {}
     }
-    const result = this.normalizeList(data, 1);
-    return {list: result.list};
+    if (!data) return {list: []}; // 降级空详情，宿主给出统一提示，不崩
+    let vods = (data.list || []).map(
+      (vod) => this.normalizeVod(vod, list.length === 1 ? list[0] : ""));
+    if (vods.length === 0 && t4Str(data.url)) {
+      // 详情直接返回播放地址的形态：合成一条可播详情。
+      vods = [this.normalizeVod({
+        vod_id: list[0],
+        vod_name: t4Str(data.vod_name || data.name),
+        vod_play_from: t4Str(data.vod_play_from || data.flag) || "线路一",
+        vod_play_url: "正片$" + t4Str(data.url),
+      }, list[0])];
+    }
+    return {list: vods};
   }
 
-  playerContent(flag, id, vipFlags) {
-    const url = t4Str(id).trim();
+  isDirectMedia(url) {
+    const text = t4Str(url).trim();
+    if (/^(data|blob):/i.test(text)) return true;
+    return /\.(m3u8|mp4|mkv|flv|ts|mov|webm|m4v|avi|wmv|mpg|mpeg|mp3|m4a)(\?|#|$)/i
+      .test(text) || /\/m3u8(\/|\?|#|$)/i.test(text);
+  }
+
+  // 播放头归一：对象 / JSON 文本 / "Key: Value" 多行文本 / 字符串数组。
+  // ext 头打底，接口返回头覆盖；无 Referer 时补接口站根地址。
+  normalizePlayHeader(raw) {
     const header = Object.assign({}, this.headers);
-    if (!Object.keys(header).some((key) => key.toLowerCase() === "referer")) {
+    let parsed = raw;
+    if (typeof parsed === "string") {
+      const asJson = this.parseJsonValue(parsed);
+      if (t4Obj(asJson)) {
+        parsed = asJson;
+      } else {
+        parsed = {};
+        for (const line of t4Str(raw).split(/\r?\n/)) {
+          const at = line.indexOf(":");
+          if (at > 0) parsed[line.slice(0, at).trim()] = line.slice(at + 1).trim();
+        }
+      }
+    }
+    if (Array.isArray(parsed)) {
+      const fromArray = {};
+      for (const line of parsed) {
+        const at = t4Str(line).indexOf(":");
+        if (at > 0) {
+          fromArray[t4Str(line).slice(0, at).trim()] =
+            t4Str(line).slice(at + 1).trim();
+        }
+      }
+      parsed = fromArray;
+    }
+    if (t4Obj(parsed)) {
+      for (const key of Object.keys(parsed)) {
+        const value = t4Str(parsed[key]).trim();
+        if (!key.trim() || !value) continue;
+        for (const existing of Object.keys(header)) {
+          if (existing.toLowerCase() === key.trim().toLowerCase()) {
+            delete header[existing];
+          }
+        }
+        header[key.trim()] = value;
+      }
+    }
+    if (!this.hasHeader(header, "referer")) {
       try { header.Referer = new URL(this.api).origin + "/"; } catch (_) {}
     }
-    const direct = /\.(m3u8|mp4|mkv|flv|ts|mov|webm)(\?|#|$)/i.test(url) ||
-      /m3u8/i.test(url);
-    if (direct) return {parse: 0, url, header};
-    if (this.playUrl) {
-      // 配置了解析前缀：拼解析地址，标 parse=1 交宿主网页嗅探出直链。
-      return {parse: 1, url: this.playUrl + encodeURIComponent(url), header};
+    return header;
+  }
+
+  // playUrl 解析前缀：支持 {url}/%s/${url} 占位符，否则按前缀拼接编码地址。
+  applyPlayUrl(url) {
+    if (!this.playUrl) return url;
+    if (/\{url\}|%s|\$\{url\}/.test(this.playUrl)) {
+      return this.playUrl.replace(/\{url\}|%s|\$\{url\}/g,
+        encodeURIComponent(url));
     }
-    // 非直链且无解析配置：原样返回并标 parse=1，宿主网页嗅探出直链。
-    return {parse: 1, url, header};
+    return this.playUrl + encodeURIComponent(url);
+  }
+
+  // 播放接口响应归一：parse/jx/playUrl/url/header 各形态收敛为
+  // {parse, url, header, jx, playUrl}；无可用 url 返回 null 走降级。
+  normalizePlayResult(data, fallbackUrl) {
+    if (!t4Obj(data)) return null;
+    let url = t4First(data, ["url", "playUrl", "play_url", "playurl", "address"]);
+    if (Array.isArray(url)) {
+      const picked = url.find((entry) => t4Str(
+        t4Obj(entry) ? entry.url || entry.v : entry).trim());
+      url = t4Obj(picked) ? picked.url || picked.v : picked;
+    } else if (t4Obj(url) && Array.isArray(url.values)) {
+      const chosen = url.values[t4Num(url.position)] || url.values[0] || {};
+      url = chosen.v || chosen.url;
+    }
+    url = t4Str(url).trim();
+    const jxRaw = t4First(data, ["jx", "is_jx", "need_parse"]);
+    const jx = jxRaw === true || t4Num(jxRaw) === 1 ||
+      t4Str(jxRaw).toLowerCase() === "true";
+    if (!url && jx && fallbackUrl) url = fallbackUrl;
+    if (!url) return null;
+    if (/^(\/\/|\/|\.\/|\.\.\/)/.test(url)) url = this.resolveUrl(url);
+    const header = this.normalizePlayHeader(
+      t4First(data, ["header", "headers"]));
+    let parse;
+    const parseRaw = t4First(data, ["parse", "is_parse"]);
+    if (parseRaw !== undefined) {
+      parse = parseRaw === true || t4Num(parseRaw) === 1 ||
+        t4Str(parseRaw).toLowerCase() === "true" ? 1 : 0;
+    } else {
+      parse = jx || !this.isDirectMedia(url) ? 1 : 0;
+    }
+    if (parse === 0 && !this.isDirectMedia(url) &&
+        /^https?:\/\//i.test(url)) {
+      parse = 1; // 标了直链却是网页地址，交宿主嗅探更稳
+    }
+    if (jx && this.playUrl && parse === 1 &&
+        !url.startsWith(this.playUrl)) {
+      url = this.applyPlayUrl(url);
+    }
+    return {parse, url, header, jx: parse, playUrl: this.playUrl || ""};
+  }
+
+  async playerContent(flag, id, vipFlags) {
+    let url = t4Str(id).trim();
+    let embedded = null;
+    if (url.startsWith("{")) {
+      const parsed = this.parseJsonValue(url);
+      if (t4Obj(parsed) && t4Str(parsed.url)) {
+        embedded = parsed;
+        url = t4Str(parsed.url).trim();
+      }
+    }
+    const header = this.normalizePlayHeader(
+      embedded && t4First(embedded, ["header", "headers"]));
+    if (!url) {
+      return {parse: 0, url: "", header, jx: 0, msg: "播放地址为空"};
+    }
+    if (embedded) {
+      const result = this.normalizePlayResult(embedded, url);
+      if (result) return result;
+    }
+    if (/^(\/\/|\/|\.\/|\.\.\/)/.test(url)) url = this.resolveUrl(url);
+    if (this.isDirectMedia(url)) {
+      return {parse: 0, url, header, jx: 0, playUrl: this.playUrl || ""};
+    }
+    const isVip = Array.isArray(vipFlags) &&
+      vipFlags.map(t4Str).includes(t4Str(flag));
+    if (this.playUrl && (!Array.isArray(vipFlags) || vipFlags.length === 0 ||
+        isVip || /^https?:\/\//i.test(url))) {
+      // 配置了解析前缀：拼解析地址，标 parse=1 交宿主网页嗅探出直链。
+      return {
+        parse: 1, url: this.applyPlayUrl(url), header,
+        jx: 1, playUrl: this.playUrl,
+      };
+    }
+    // 无解析前缀：试接口站播放接口（ac=play / play=），
+    // 返回 parse/url/header/jx；失败降级为原地址 parse=1 嗅探，不抛错。
+    const variants = [
+      {ac: "play", flag: t4Str(flag), id: url},
+      {play: url, flag: t4Str(flag)},
+    ];
+    for (const params of variants) {
+      try {
+        const data = await this.call(params, 12000);
+        const result = this.normalizePlayResult(data, url);
+        if (result) return result;
+      } catch (_) {}
+    }
+    if (this.playUrl) {
+      return {
+        parse: 1, url: this.applyPlayUrl(url), header,
+        jx: 1, playUrl: this.playUrl,
+      };
+    }
+    return {parse: 1, url, header, jx: 1, playUrl: ""};
   }
 }

@@ -51,12 +51,20 @@ class TvFocusMemory {
     }
     final node = FocusNode(debugLabel: key);
     _nodes[key] = node;
-    if (_nodes.length > _maxEntries * 4) {
-      final oldest = _nodes.keys.first;
-      // 正在聚焦的节点不回收，避免焦点凭空消失。
-      if (!_nodes[oldest]!.hasFocus) {
-        _nodes.remove(oldest)?.dispose();
+    // 超上限时从最旧的开始回收已脱离构建树且未聚焦的节点；
+    // 只看队首的话，队首一旦聚焦就再也回收不了，池子无限增长。
+    // 还挂在树上的节点不能 dispose（卡片仍在用），宁可暂时超上限。
+    while (_nodes.length > _maxEntries * 4) {
+      String? victim;
+      for (final entry in _nodes.entries) {
+        if (entry.key == key) continue;
+        if (!entry.value.hasFocus && entry.value.context == null) {
+          victim = entry.key;
+          break;
+        }
       }
+      if (victim == null) break;
+      _nodes.remove(victim)?.dispose();
     }
     return node;
   }
@@ -67,7 +75,9 @@ class TvFocusMemory {
     final itemKey = _focused[scope];
     if (itemKey == null) return false;
     final node = _nodes['$scope:$itemKey'];
-    if (node == null || node.context == null) return false;
+    if (node == null || node.context == null || !node.canRequestFocus) {
+      return false;
+    }
     node.requestFocus();
     final box = node.context?.findRenderObject();
     if (box is RenderBox && box.hasSize) {

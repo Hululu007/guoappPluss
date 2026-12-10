@@ -1,0 +1,617 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+
+import '../../android_spiders.dart';
+import '../../app_language.dart';
+import '../../catvod_configs.dart';
+import '../../core_bridge.dart';
+import '../../local_store.dart';
+import '../../models.dart';
+import '../../runtime_modules.dart';
+import '../../source_modules.dart';
+import '../app_scope.dart';
+import '../modules/module_install.dart';
+import '../settings/settings_rows.dart';
+import '../widgets/focus_ring.dart';
+import '../widgets/form_text_field.dart';
+import '../widgets/group_card.dart';
+
+/// 影视配置（参考 FongMi 设置里的点播接口）：只有一个当前接口。
+/// 输入 FongMi 影视接口地址（或粘贴配置 JSON）载入，接口里的站点
+/// 由内置 Java / Python / JS 引擎运行；下面是这个接口对应的站点，
+/// 只能启用/禁止。换接口后旧接口的站点消失、不保留。
+class VodConfigPage extends StatefulWidget {
+  const VodConfigPage({super.key, required this.store});
+  final LocalStore store;
+
+  @override
+  State<VodConfigPage> createState() => _VodConfigPageState();
+}
+
+class _VodConfigPageState extends State<VodConfigPage> {
+  final _controller = TextEditingController();
+  List<SourceModule>? _sites;
+  List<CatvodSite> _unsupported = const [];
+  List<String> _history = const [];
+  String _error = '';
+  var _busy = false;
+  var _installing = false;
+  var _cancelRequested = false;
+  var _done = 0;
+  var _total = 0;
+  var _current = '';
+
+  LocalStore get _store => widget.store;
+  AppRepository get _repository => AppScope.of(context).repository;
+  bool get _canManage => _store.profile.admin && !_store.locked && !_busy;
+
+  @override
+  void initState() {
+    super.initState();
+    _history = _store.catvodImportHistory;
+    _controller.text = _store.vodConfigAddress.isNotEmpty
+        ? _store.vodConfigAddress
+        : (_history.isEmpty ? '' : _history.first);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _reload();
+      // 订阅站点静默刷新（Go 侧 24 小时节流），有更新再刷列表。
+      if (_store.profile.admin && !_store.locked) {
+        try {
+          final items = await _repository.catvodRefresh(force: false);
+          if (items.any((item) => item['updated'] == true)) await _reload();
+        } catch (_) {}
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  /// 当前接口的站点 = 已装爬虫站点，按配置顺序排。
+  Future<void> _reload() async {
+    try {
+      final modules = await _repository.modules();
+      final order = _store.sourceOrder;
+      final sites =
+          [
+            for (final module in modules)
+              if (module.isCatvod) module,
+          ]..sort((a, b) {
+            final ai = order.indexOf(a.id);
+            final bi = order.indexOf(b.id);
+            if (ai != bi) {
+              if (ai < 0) return 1;
+              if (bi < 0) return -1;
+              return ai.compareTo(bi);
+            }
+            return a.name.compareTo(b.name);
+          });
+      if (mounted) setState(() => _sites = sites);
+    } catch (failure) {
+      if (mounted) setState(() => _error = '$failure');
+    }
+  }
+
+  void _show(String message) {
+    if (!mounted || message.isEmpty) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _toggle(SourceModule site, bool value) {
+    final repository = _repository;
+    return saveSetting(context, () async {
+      await _store.setSourceEnabled(site.id, value);
+      if (!value && repository.supportsDownloads) {
+        await repository.controlDownloads('pauseSource', id: site.id);
+      }
+      if (mounted) setState(() {});
+    });
+  }
+
+  /// 载入接口：装新接口全部可运行站点，移除旧接口的站点。
+  Future<void> _apply() async {
+    final input = _controller.text.trim();
+    if (input.isEmpty || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    try {
+      final isUrl = input.startsWith('http://') || input.startsWith('https://');
+      final sites = await _repository.catvodSites(
+        url: isUrl ? input : '',
+        text: isUrl ? '' : input,
+      );
+      if (!mounted) return;
+      if (sites.isEmpty) {
+        setState(() => _error = tr('这个接口没有站点，已保留当前接口'));
+        return;
+      }
+      // 配置里 key 重复的站点只装第一份：同 id 并发安装会互相覆盖，
+      // 计数/顺序也会重复。
+      final seenIds = <String>{};
+      final supported = [
+        for (final site in sites)
+          if (site.supported && seenIds.add(androidSpiderSiteId(site.key)))
+            site,
+      ];
+      if (supported.isEmpty) {
+        setState(() {
+          _unsupported = sites;
+          _error = tr('这个接口没有本机可运行的站点，已保留当前接口');
+        });
+        return;
+      }
+      if (!await _promptRuntimeModules(supported) || !mounted) return;
+      final installedBefore = await _repository.modules();
+      if (!mounted) return;
+      setState(() {
+        _installing = true;
+        _cancelRequested = false;
+        _done = 0;
+        _total = supported.length;
+        _current = '';
+      });
+      var succeeded = 0;
+      final failures = <String>[];
+      final marked = <String>[];
+      var next = 0;
+      // 6 路并发安装（同旧导入）：单站 90 秒超时跳过，失败不中断整批。
+      Future<void> worker() async {
+        while (!_cancelRequested) {
+          final index = next++;
+          if (index >= supported.length) return;
+          final site = supported[index];
+          if (mounted) setState(() => _current = site.name);
+          try {
+            final module = await _repository
+                .prepareCatvod(site)
+                .timeout(const Duration(seconds: 90));
+            await applyModuleInstall(_repository, _store, module);
+            succeeded++;
+            if (module.error.isNotEmpty) {
+              marked.add('${site.name}：${module.error}');
+            }
+          } on TimeoutException {
+            failures.add('${site.name}：${tr('安装超时，已跳过')}');
+          } catch (failure) {
+            failures.add('${site.name}：$failure');
+          }
+          if (mounted) setState(() => _done++);
+        }
+      }
+
+      await Future.wait([
+        for (var i = 0; i < 6 && i < supported.length; i++) worker(),
+      ]);
+      if (!mounted) return;
+      final cancelled = _cancelRequested && _done < supported.length;
+      if (succeeded == 0) {
+        // 全部失败不换接口：旧站点保留，免得一次坏接口清空。
+        setState(
+          () => _error = tr('接口载入失败，已保留当前接口：{0}', [
+            failures.take(3).join(tr('；')),
+          ]),
+        );
+        return;
+      }
+      // 换接口旧站消失：不在新接口可运行集合里的爬虫站点全部移除。
+      var removed = 0;
+      final removeFailures = <String>[];
+      if (!cancelled) {
+        final keepIds = {
+          for (final site in supported) androidSpiderSiteId(site.key),
+        };
+        for (final stale in replacedCatvodSites(
+          installed: installedBefore,
+          currentSiteIds: keepIds,
+        )) {
+          try {
+            await _repository.uninstallModule(stale.id);
+            removed++;
+          } catch (failure) {
+            removeFailures.add('${stale.name}：$failure');
+          }
+        }
+        await _store.setVodConfigAddress(isUrl ? input : '');
+        try {
+          await _store.setSourceOrder([
+            for (final site in supported) androidSpiderSiteId(site.key),
+          ]);
+        } catch (_) {}
+      }
+      // 取消时不切换当前接口（旧站保留、地址不变），只记历史方便重试。
+      if (isUrl) await _store.addCatvodImportHistory(input);
+      if (!mounted) return;
+      setState(() {
+        _history = _store.catvodImportHistory;
+        _unsupported = [
+          for (final site in sites)
+            if (!site.supported) site,
+        ];
+      });
+      await _reload();
+      _show(
+        [
+          tr('已载入 {0} 个站点', [succeeded]),
+          if (removed > 0) tr('旧接口 {0} 个站点已消失', [removed]),
+          if (cancelled)
+            tr('已取消，当前接口未切换，剩余 {0} 个未安装', [supported.length - _done]),
+          if (removeFailures.isNotEmpty)
+            tr('{0} 个旧站移除失败：{1}', [
+              removeFailures.length,
+              removeFailures.take(5).join(tr('；')),
+            ]),
+          if (marked.isNotEmpty)
+            tr('{0} 个校验失败已保留标注：{1}', [
+              marked.length,
+              marked.take(5).join(tr('；')),
+            ]),
+          if (failures.isNotEmpty)
+            tr('{0} 个失败：{1}', [
+              failures.length,
+              failures.take(5).join(tr('；')),
+            ]),
+        ].join(tr('，')),
+      );
+    } catch (failure) {
+      if (mounted) setState(() => _error = '$failure');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _installing = false;
+          _current = '';
+        });
+      }
+    }
+  }
+
+  /// 含 jar/Python 站点时提示补装引擎模块；不装用内置引擎兜底。
+  /// 返回 false 表示用户取消载入。
+  Future<bool> _promptRuntimeModules(List<CatvodSite> sites) async {
+    if (!Platform.isAndroid) return true;
+    final needed = <String, String>{
+      if (sites.any((site) => site.isJava)) jarRuntimeModuleId: tr('Java 爬虫引擎'),
+      if (sites.any((site) => site.isPython))
+        pythonRuntimeModuleId: tr('Python 爬虫引擎'),
+    };
+    final missing = <String, String>{};
+    for (final entry in needed.entries) {
+      final status = await RuntimeModules.status(entry.key);
+      if (!mounted) return false;
+      if (status != null && !status.usable) missing[entry.key] = entry.value;
+    }
+    if (missing.isEmpty) return true;
+    // 点框外不能当作「用内置引擎继续」：第三方爬虫代码的载入
+    // 必须由用户在两个选项里明确选一个。
+    final installModule = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('补装爬虫引擎模块？')),
+        content: Text(
+          tr(
+            '这个接口含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常载入。',
+            [missing.values.join(tr('、'))],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(tr('用内置引擎继续')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(tr('安装模块')),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return false;
+    if (installModule == true) {
+      for (final id in missing.keys) {
+        try {
+          await RuntimeModules.install(id);
+        } catch (failure) {
+          _show(tr('模块补装失败，用内置引擎继续：{0}', [failure]));
+        }
+        if (!mounted) return false;
+      }
+      _show(tr('已提交系统安装，请在系统确认框完成；站点继续载入'));
+    }
+    return true;
+  }
+
+  Future<void> _clear() async {
+    final sites = _sites ?? const <SourceModule>[];
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('清除影视配置？')),
+        content: Text(
+          tr('当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。', [sites.length]),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(tr('清除')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      var failures = 0;
+      for (final site in sites) {
+        try {
+          await _repository.uninstallModule(site.id);
+        } catch (_) {
+          failures++;
+        }
+      }
+      if (failures > 0) {
+        // 没清干净就保留当前接口地址，别报已清除却留着站点。
+        if (mounted) {
+          setState(() => _error = tr('{0} 个站点清除失败，已保留当前接口', [failures]));
+        }
+        await _reload();
+        return;
+      }
+      await _store.setVodConfigAddress('');
+      _controller.clear();
+      if (!mounted) return;
+      setState(() => _unsupported = const []);
+      await _reload();
+      _show(tr('影视配置已清除'));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  (IconData, Color) _siteIcon(SourceModule site) => switch (site.runtime) {
+    'catvod-java' => (Icons.coffee_rounded, const Color(0xFFFF9500)),
+    'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
+    _ => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
+  };
+
+  String _siteKind(SourceModule site) => switch (site.runtime) {
+    'catvod-java' => tr('Java 爬虫'),
+    'catvod-python' => tr('Python 爬虫'),
+    _ => tr('JS 爬虫 / 接口站'),
+  };
+
+  Widget _siteRow(SourceModule site) {
+    final (icon, color) = _siteIcon(site);
+    final enabled = _store.sourceEnabled(site.id);
+    // 整行可点/可聚焦（TV 遥控与触控都一样），不只开关一小块；
+    // 校验失败的站点更要能禁止，不能把开关灰掉。
+    return SwitchTile(
+      icon: icon,
+      iconColor: color,
+      title: site.name,
+      subtitle: site.error.isNotEmpty
+          ? tr('校验失败：{0}', [site.error])
+          : _siteKind(site),
+      value: enabled,
+      onChanged: _canManage && SourceSite.isAvailable(site.id)
+          ? (value) => _toggle(site, value)
+          : null,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sites = _sites;
+    return ListenableBuilder(
+      listenable: _store,
+      builder: (context, _) => Scaffold(
+        appBar: AppBar(
+          title: Text(tr('影视配置')),
+          actions: [
+            if (_store.vodConfigAddress.isNotEmpty)
+              IconButton(
+                tooltip: tr('刷新接口'),
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: _canManage
+                    ? () {
+                        // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
+                        _controller.text = _store.vodConfigAddress;
+                        _apply();
+                      }
+                    : null,
+              ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        body: LayoutBuilder(
+          builder: (_, constraints) {
+            final side = ((constraints.maxWidth - 720) / 2).clamp(
+              16.0,
+              double.infinity,
+            );
+            return ListView(
+              padding: EdgeInsets.fromLTRB(side, 12, side, 32),
+              children: [
+                Text(
+                  Platform.isAndroid
+                      ? tr(
+                          '输入 FongMi 影视接口，站点由内置 Java / Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
+                        )
+                      : tr(
+                          '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Java / Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
+                        ),
+                  style: theme.textTheme.bodyMedium,
+                ),
+                const SizedBox(height: 16),
+                FormTextField(
+                  controller: _controller,
+                  multiline: true,
+                  decoration: InputDecoration(
+                    labelText: tr('点播接口'),
+                    hintText: tr('https://…/config.json 或粘贴 JSON'),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    FocusRing(
+                      radius: 20,
+                      child: FilledButton.icon(
+                        onPressed: _installing
+                            ? () => setState(() => _cancelRequested = true)
+                            : _canManage
+                            ? _apply
+                            : null,
+                        icon: Icon(
+                          _installing
+                              ? Icons.stop_rounded
+                              : Icons.download_rounded,
+                          size: 18,
+                        ),
+                        label: Text(
+                          _installing
+                              ? tr('停止载入')
+                              : _busy
+                              ? tr('读取中…')
+                              : tr('载入接口'),
+                        ),
+                      ),
+                    ),
+                    if (sites != null && sites.isNotEmpty)
+                      FocusRing(
+                        radius: 20,
+                        child: OutlinedButton.icon(
+                          onPressed: _canManage ? _clear : null,
+                          icon: const Icon(
+                            Icons.delete_outline_rounded,
+                            size: 18,
+                          ),
+                          label: Text(tr('清除接口')),
+                        ),
+                      ),
+                  ],
+                ),
+                if (_installing) ...[
+                  const SizedBox(height: 12),
+                  LinearProgressIndicator(
+                    value: _total == 0 ? null : _done / _total,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tr('正在载入 {0}/{1}{2}', [
+                      _done,
+                      _total,
+                      _current.isEmpty ? '' : ' · $_current',
+                    ]),
+                    style: theme.textTheme.labelLarge,
+                  ),
+                ],
+                if (_error.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _error,
+                    style: TextStyle(color: theme.colorScheme.error),
+                  ),
+                ],
+                if (_history.isNotEmpty) ...[
+                  const SizedBox(height: 20),
+                  Text(tr('历史接口'), style: theme.textTheme.titleSmall),
+                  const SizedBox(height: 8),
+                  GroupCard(
+                    children: [
+                      for (final address in _history)
+                        SettingsTile(
+                          icon: Icons.history_rounded,
+                          title: address,
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (address == _store.vodConfigAddress)
+                                const Icon(Icons.check_rounded, size: 20),
+                              IconButton(
+                                tooltip: tr('删除'),
+                                icon: const Icon(Icons.delete_outline),
+                                onPressed: !_canManage
+                                    ? null
+                                    : () async {
+                                        await _store.removeCatvodImportHistory(
+                                          address,
+                                        );
+                                        if (mounted) {
+                                          setState(
+                                            () => _history =
+                                                _store.catvodImportHistory,
+                                          );
+                                        }
+                                      },
+                              ),
+                            ],
+                          ),
+                          // 点选只填入输入框，确认后点「载入接口」才换接口，
+                          // 避免误触直接把当前站点全换掉。
+                          onTap: _busy
+                              ? null
+                              : () {
+                                  _controller.value = TextEditingValue(
+                                    text: address,
+                                    selection: TextSelection.collapsed(
+                                      offset: address.length,
+                                    ),
+                                  );
+                                },
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 24),
+                Text(
+                  sites == null ? tr('站点') : tr('站点（{0} 个）', [sites.length]),
+                  style: theme.textTheme.titleSmall,
+                ),
+                const SizedBox(height: 8),
+                if (sites == null)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 24),
+                    child: Center(child: CircularProgressIndicator()),
+                  )
+                else if (sites.isEmpty && _unsupported.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
+                  )
+                else
+                  GroupCard(
+                    children: [
+                      for (final site in sites) _siteRow(site),
+                      for (final site in _unsupported)
+                        SettingsTile(
+                          icon: Icons.block_rounded,
+                          title: site.name,
+                          subtitle: site.reason,
+                        ),
+                    ],
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}

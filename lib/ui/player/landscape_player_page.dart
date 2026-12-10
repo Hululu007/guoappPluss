@@ -12,9 +12,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../app_scope.dart';
 import '../detail/season_strip.dart';
-import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -60,10 +58,8 @@ class LandscapePlayerPage extends StatefulWidget {
 }
 
 class _LandscapePlayerPageState extends State<LandscapePlayerPage>
-    with WidgetsBindingObserver, SingleTickerProviderStateMixin {
+    with WidgetsBindingObserver {
   final List<StreamSubscription<dynamic>> _subscriptions = [];
-  late final _tabs = TabController(length: 2, initialIndex: 1, vsync: this);
-  final _selected = <int>{};
   final _links = {
     _Panel.speed: LayerLink(),
     _Panel.quality: LayerLink(),
@@ -78,7 +74,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   String _hint = '';
   bool? _full;
   bool _visible = true;
-  bool _selecting = false;
   bool _holding = false;
   bool _dragging = false;
   double? _seekValue;
@@ -100,15 +95,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       unawaited(AppDevice.setPlayerOrientation(PlayerOrientation.auto));
     }
     _session.addListener(_bind);
-    _tabs.addListener(_tabChanged);
     _bind();
     _scheduleHide();
   }
-
-  void _tabChanged() => setState(() {
-    _selecting = false;
-    _selected.clear();
-  });
 
   @override
   void didChangeDependencies() {
@@ -138,7 +127,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _streakTimer?.cancel();
     _seekTimer?.cancel();
     _hintTimer?.cancel();
-    _tabs.dispose();
     if (_holding) _session.endBoost();
     if (widget.onFullscreen == null) {
       if (_full == true && desktopPlatform) {
@@ -358,8 +346,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _scheduleHide();
     } else if (full) {
       _rotate(true);
-    } else if (_selecting) {
-      _select(false);
     }
   }
 
@@ -372,11 +358,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     setState(() => _panel = null);
     _scheduleHide();
   }
-
-  void _select(bool selecting) => setState(() {
-    _selecting = selecting;
-    _selected.clear();
-  });
 
   void _saveFailed() {
     if (!mounted) return;
@@ -416,20 +397,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     (_) => DanmakuSettingsSheet(session: _session, onFailure: _saveFailed),
   );
 
-  bool get _canDownload =>
-      !_session.directPlayback &&
-      AppScope.of(context).repository.supportsDownloads &&
-      widget.store.canDownload;
-
-  void _download() {
-    final detail = _session.detail;
-    final episodes = [
-      for (final index in _selected.toList()..sort()) detail.episodes[index],
-    ];
-    _select(false);
-    unawaited(downloadEpisodes(context, widget.store, detail, episodes));
-  }
-
   @override
   Widget build(BuildContext context) {
     final full = MediaQuery.orientationOf(context) == Orientation.landscape;
@@ -443,7 +410,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       controller: _inputs,
       repeatSeek: false,
       child: PopScope(
-        canPop: !full && !_selecting && _panel == null && !_session.locked,
+        canPop: !full && _panel == null && !_session.locked,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _back(full);
         },
@@ -1542,100 +1509,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
   }
 
-  Widget _details(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return SafeArea(
-      top: false,
-      child: Column(
-        children: [
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(bottom: BorderSide(color: colors.outlineVariant)),
-            ),
-            child: SizedBox(
-              height: 48,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      for (final (index, label) in [tr('简介'), tr('选集')].indexed)
-                        Expanded(child: _tabButton(context, index, label)),
-                    ],
-                  ),
-                  IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _tabs.animation!,
-                      builder: (context, child) => Align(
-                        alignment: Alignment(_tabs.animation!.value * 2 - 1, 1),
-                        child: child,
-                      ),
-                      child: FractionallySizedBox(
-                        widthFactor: .5,
-                        child: Center(
-                          heightFactor: 1,
-                          child: Container(
-                            width: 32,
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: _v3 ? V3.pillWhite : colors.primary,
-                              borderRadius: const BorderRadius.vertical(
-                                top: Radius.circular(3),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              physics: _selecting ? const NeverScrollableScrollPhysics() : null,
-              children: [_intro(context), _episodes(context)],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _tabButton(BuildContext context, int index, String label) {
-    final colors = Theme.of(context).colorScheme;
-    final selected = _tabs.index == index;
-    return Semantics(
-      selected: selected,
-      child: InkWell(
-        onTap: () {
-          if (_selecting) _select(false);
-          _tabs.animateTo(
-            index,
-            duration: Motion.of(context, Motion.long),
-            curve: Motion.standard,
-          );
-        },
-        child: Center(
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-              color: selected
-                  ? _v3
-                        ? V3.textPrimary
-                        : colors.primary
-                  : colors.onSurfaceVariant,
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  // 播放页下方只留简介：选集在详情页已有，不再重复一份
+  // （全屏控制里的选集面板保留，横屏切集用）。
+  Widget _details(BuildContext context) =>
+      SafeArea(top: false, child: _intro(context));
 
   Widget _intro(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -1724,96 +1601,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     if (!await _session.playSeason(season) && mounted) {
       _say(tr('{0}切换失败，请稍后重试', [season.label]));
     }
-  }
-
-  Widget _episodes(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final session = _session;
-    final episodes = session.detail.episodes;
-    final drama = session.detail.drama;
-    final all = _selected.length == episodes.length;
-    final status = drama.releaseLabel == tr('状态未知')
-        ? ''
-        : '${drama.releaseLabel} · ';
-    final header = SizedBox(
-      height: 48,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 4, 0),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                _selecting
-                    ? tr('已选 {0} 集', [_selected.length])
-                    : tr('{0}共 {1} 集', [status, episodes.length]),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-              ),
-            ),
-            if (_canDownload && !_selecting)
-              IconButton(
-                onPressed: () => _select(true),
-                icon: const Icon(Icons.download_rounded),
-                tooltip: tr('下载选集'),
-              ),
-          ],
-        ),
-      ),
-    );
-    return Column(
-      children: [
-        Expanded(
-          child: EpisodeGrid(
-            header: header,
-            episodes: episodes,
-            current: session.index,
-            selecting: _selecting,
-            selected: _selected,
-            touch: true,
-            onSelectionChanged: () => setState(() {}),
-            onPick: (index) {
-              if (index != session.index) unawaited(session.play(index));
-            },
-          ),
-        ),
-        if (_selecting)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-            child: Row(
-              spacing: 8,
-              children: [
-                TextButton(
-                  onPressed: () => _select(false),
-                  child: Text(tr('取消')),
-                ),
-                TextButton(
-                  onPressed: () => setState(() {
-                    all
-                        ? _selected.clear()
-                        : _selected.addAll(
-                            List.generate(episodes.length, (i) => i),
-                          );
-                  }),
-                  child: Text(all ? tr('取消全选') : tr('全选')),
-                ),
-                const Spacer(),
-                FilledButton.icon(
-                  style: _v3
-                      ? FilledButton.styleFrom(
-                          backgroundColor: V3.pillWhite,
-                          foregroundColor: V3.onPillWhite,
-                        )
-                      : null,
-                  onPressed: _selected.isEmpty ? null : _download,
-                  icon: const Icon(Icons.download_rounded, size: 18),
-                  label: Text(tr('下载')),
-                ),
-              ],
-            ),
-          ),
-      ],
-    );
   }
 }
 

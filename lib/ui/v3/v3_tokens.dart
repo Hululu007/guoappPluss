@@ -1,9 +1,7 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
-import 'squircle.dart';
+import '../theme/surface_effect.dart';
 
 /// V3 设计规范 Token 层（Jordan 定版 2026-12-10）：复刻短剧之家风格。
 /// 暖黑氛围底（封面模糊氛围色压暗）、白色大胶囊主按钮、玻璃分组卡片、
@@ -234,29 +232,17 @@ class V3Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final box = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: color ?? V3.glass,
-        shape: SquircleBorder(
-          radius: radius,
-          side: BorderSide(
-            color:
-                borderColor ?? Colors.white.withValues(alpha: V3.opacityBorder),
-          ),
-        ),
-      ),
-      child: child,
-    );
-    // blur<=0 不挂 BackdropFilter：列表/卡片上的小玻璃件只用半透明底，
+    // 表面特效可切换（毛玻璃默认/新拟态/黏土/扁平/描边/极光），
+    // 两套主题共用；毛玻璃档沿用这里的暖灰写死值，样子不变。
+    // blur<=0 不挂 BackdropFilter：列表/卡片上的小件只用填充底，
     // 避免实时模糊拖累滚动与转场（性能克制）。
-    return SquircleClip(
+    return EffectSurface(
       radius: radius,
-      child: blur <= 0
-          ? box
-          : BackdropFilter(
-              filter: ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-              child: box,
-            ),
+      glassColor: color ?? V3.glass,
+      glassBorderColor:
+          borderColor ?? Colors.white.withValues(alpha: V3.opacityBorder),
+      glassBlur: blur,
+      child: child,
     );
   }
 }

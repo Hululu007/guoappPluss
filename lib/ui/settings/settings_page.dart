@@ -163,11 +163,11 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.playback => tr('倍速、清晰度、解码与手势'),
       SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
       SettingsGroup.bindings =>
-        Platform.isWindows || Platform.isMacOS
-            ? tr('老板键、播放器键位与鼠标控制')
+        Platform.isWindows
+            ? tr('老板键、小窗贴边与播放器键位')
+            : Platform.isMacOS
+            ? tr('老板键与播放器键位')
             : tr('播放器键位与鼠标控制'),
-      SettingsGroup.slacking =>
-        Platform.isWindows ? tr('老板键开关、小窗贴边隐藏') : tr('老板键开关'),
       SettingsGroup.download =>
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
@@ -181,7 +181,6 @@ class _SettingsPageState extends State<SettingsPage> {
         scope.version.isEmpty
             ? tr('版本未知')
             : tr('版本 {0}', [formatDisplayVersion(scope.version)]),
-      SettingsGroup.diagnostics => tr('播放调试日记'),
     };
   }
 

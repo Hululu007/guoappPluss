@@ -28,7 +28,7 @@ class BossKeyTile extends StatelessWidget {
       return SettingsTile(
         title: tr('老板键'),
         subtitle: value != null && !bossKeyEnabled.value
-            ? tr('已在摸鱼设置中关闭，可在摸鱼里重新开启')
+            ? tr('已关闭，可用下方开关重新开启')
             : tr('在任何程序里按下快捷键，隐藏或恢复窗口，隐藏时暂停播放'),
         value: value?.label ?? tr('未设置'),
         onTap: () => _choose(context),
@@ -46,9 +46,9 @@ class BossKeySwitchTile extends StatelessWidget {
     builder: (context, _) {
       final value = bossKey.value;
       return SwitchTile(
-        title: tr('老板键'),
+        title: tr('启用老板键'),
         subtitle: value == null
-            ? tr('请先在「控制」中设置快捷键')
+            ? tr('先点上方「老板键」设置快捷键，再开启')
             : tr('全局快捷键：{0}，按下后隐藏或恢复窗口并暂停播放', [value.label]),
         value: value != null && bossKeyEnabled.value,
         onChanged: value == null

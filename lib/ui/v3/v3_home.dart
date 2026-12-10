@@ -14,11 +14,13 @@ import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../history/history_page.dart';
-import '../modules/modules_page.dart';
+import '../mine/vod_config_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
 import '../settings/sync_code_dialog.dart';
 import '../shell/app_shell.dart';
+import '../ranking/ranking_page.dart';
+import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
@@ -30,7 +32,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
-/// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/换一换/画质圆形钮
+/// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/刷一刷/画质圆形钮
 /// 叠在封面上，搜索在底栏独立圆钮，
 /// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
 /// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
@@ -107,23 +109,6 @@ class V3HomeState extends State<V3Home> {
   void reselect() {
     if (_scroll.hasClients) {
       _scroll.animateTo(0, duration: V3.long, curve: V3.ease);
-    }
-  }
-
-  /// 顶部「换一换」：轮换为你推荐并切到下一张 Hero。
-  void _shuffleHome(int recommendCount) {
-    if (recommendCount > 0) {
-      setState(
-        () => _recommendOffset = (_recommendOffset + 6) % recommendCount,
-      );
-    }
-    if (_heroCount > 1 && _pager.hasClients) {
-      _heroHoldUntil = DateTime.now().add(const Duration(seconds: 9));
-      _pager.animateToPage(
-        (_heroIndex + 1) % _heroCount,
-        duration: V3.long,
-        curve: V3.ease,
-      );
     }
   }
 
@@ -358,14 +343,14 @@ class V3HomeState extends State<V3Home> {
               title: tr('还没有站源'),
               message: SourceSite.values.isEmpty
                   ? tr('先添加一个站源模块，再回来发现好剧')
-                  : tr('站源都关掉了，在模块页开启一个再回来'),
+                  : tr('站源都关掉了，在 我的 › 影视配置 开启一个再回来'),
               icon: Icons.extension_outlined,
               action: widget.store.profile.admin ? tr('管理站源') : null,
               autofocus: true,
               onAction: widget.store.profile.admin
                   ? () => openPage(
                       context,
-                      (_) => ModulesPage(store: widget.store),
+                      (_) => VodConfigPage(store: widget.store),
                     )
                   : null,
             ),
@@ -386,10 +371,49 @@ class V3HomeState extends State<V3Home> {
         final feed = recommendTab == null
             ? null
             : _explore.feedOf(recommendTab);
-        final hero = (feed?.items ?? const <Drama>[])
-            .where((drama) => drama.cover.isNotEmpty)
+        final favorites = widget.store.favorites.take(12).toList();
+        final history = widget.store.history.take(12).toList();
+        final rankItems = (_rankFeed?.items ?? const <Drama>[])
+            .take(12)
+            .toList();
+        final sections = _homeSections(hasRank: _rankTab != null);
+        _scheduleSections(source.id, sections);
+        // 同一剧在榜单与多个板块重复出现时 Hero 只留一页，
+        // 轮播不重复翻同一张封面（推荐 feed 同样去重）。
+        final heroSeen = <String>{};
+        bool heroFresh(Drama drama) =>
+            drama.cover.isNotEmpty &&
+            heroSeen.add('${drama.source}|${drama.id}');
+        var hero = (feed?.items ?? const <Drama>[])
+            .where(heroFresh)
             .take(ExploreFeed.featuredCount)
             .toList();
+        final heroFromFeed = hero.isNotEmpty;
+        if (hero.isEmpty) {
+          // 推荐为空/失败但分类板块已有内容（如贝乐虎 home 只给
+          // 分类）：用同站榜单/板块条目兜底 Hero，不让上半屏
+          // 空白转圈，下方板块却已经出内容。
+          hero =
+              [
+                    ...rankItems,
+                    for (final section in sections)
+                      ...(_sectionFeeds[section.tab.id]?.items ??
+                          const <Drama>[]),
+                  ]
+                  .where(
+                    (drama) => drama.source == source.id && heroFresh(drama),
+                  )
+                  .take(ExploreFeed.featuredCount)
+                  .toList();
+        }
+        // 板块/榜单还在路上时 Hero 空着是「加载中」不是「没有剧」，
+        // 不先闪一帧空状态+重试再被兜底内容顶掉。
+        final heroPending =
+            _sectionQueue.isNotEmpty ||
+            (_rankFeed?.loading ?? false) ||
+            sections.any(
+              (section) => _sectionFeeds[section.tab.id]?.loading ?? false,
+            );
         _heroCount = hero.length;
         if (_heroIndex >= hero.length) _heroIndex = 0;
         final heroIds = hero.map((drama) => drama.id).toSet();
@@ -408,7 +432,9 @@ class V3HomeState extends State<V3Home> {
           });
         }
         // 拉不到更多时用 Hero 条目补齐，避免推荐排大片空白。
-        if (recommendAll.length < 6 &&
+        // 兜底 Hero 来自板块时不补，避免与板块整排重复。
+        if (heroFromFeed &&
+            recommendAll.length < 6 &&
             feed != null &&
             !feed.loading &&
             !feed.canLoadMore) {
@@ -421,13 +447,6 @@ class V3HomeState extends State<V3Home> {
           recommendAll,
           _recommendOffset,
         ).take(12).toList();
-        final favorites = widget.store.favorites.take(12).toList();
-        final history = widget.store.history.take(12).toList();
-        final rankItems = (_rankFeed?.items ?? const <Drama>[])
-            .take(12)
-            .toList();
-        final sections = _homeSections(hasRank: _rankTab != null);
-        _scheduleSections(source.id, sections);
 
         return Scaffold(
           backgroundColor: V3.bgPrimary,
@@ -467,6 +486,12 @@ class V3HomeState extends State<V3Home> {
                               child: _HeroCard(
                                 form: form,
                                 items: hero,
+                                loading:
+                                    (feed?.loading ?? false) || heroPending,
+                                error: feed?.error ?? '',
+                                onRetry: feed == null
+                                    ? null
+                                    : () => unawaited(feed.reload(force: true)),
                                 pager: _pager,
                                 index: _heroIndex,
                                 inset: inset,
@@ -520,7 +545,7 @@ class V3HomeState extends State<V3Home> {
                                           pickSource(anchor, widget.store),
                                       // 顶部圆形图标组逐个接真实功能：
                                       // 设备互联=同步码配对、小智面板、
-                                      // 换一换=轮换推荐+Hero 下一页、
+                                      // 刷一刷=上下滑随机看、
                                       // 榜单/分类走 Hero 下分类胶囊与板块标题，不在顶栏重复、
                                       // 画质=播放设置（清晰度/解码）。
                                       actions: [
@@ -544,9 +569,14 @@ class V3HomeState extends State<V3Home> {
                                         const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.shuffle_rounded,
-                                          tooltip: tr('换一换'),
-                                          onTap: () =>
-                                              _shuffleHome(recommendAll.length),
+                                          tooltip: tr('刷一刷'),
+                                          onTap: () => openPage(
+                                            context,
+                                            (_) => SwipeFeedPage(
+                                              store: widget.store,
+                                              seed: [...hero, ...recommendAll],
+                                            ),
+                                          ),
                                         ),
                                         // 分类胶囊行已有榜单/全部分类入口，顶栏不再
                                         // 重复放榜单钮；无分类行时保留作发现入口。
@@ -623,6 +653,25 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
+                    if (form != FormFactor.television && history.isNotEmpty)
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
+                          child: _ContinueRail(
+                            entries: history,
+                            width: cardWidth,
+                            inset: inset,
+                            onTitleTap: () => openPage(
+                              context,
+                              (_) => HistoryPage(store: widget.store),
+                            ),
+                            onOpen: (entry) =>
+                                _open(entry.drama, autoplay: true),
+                            onCardFocus: (drama) =>
+                                _cardFocused(tr('继续观看'), drama),
+                          ),
+                        ),
+                      ),
                     if (rankItems.isNotEmpty && _rankTab != null)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -631,10 +680,7 @@ class V3HomeState extends State<V3Home> {
                             title: tr('热门剧'),
                             onTitleTap: () => openPage(
                               context,
-                              (_) => ExplorePage(
-                                store: widget.store,
-                                initialTabId: _rankTab!.id,
-                              ),
+                              (_) => RankingCalendarPage(store: widget.store),
                             ),
                             items: rankItems,
                             width: cardWidth,
@@ -702,7 +748,7 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (history.isNotEmpty)
+                    if (form == FormFactor.television && history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
@@ -964,6 +1010,9 @@ class _HeroCard extends StatelessWidget {
   const _HeroCard({
     required this.form,
     required this.items,
+    this.loading = false,
+    this.error = '',
+    this.onRetry,
     required this.pager,
     required this.index,
     required this.inset,
@@ -978,6 +1027,12 @@ class _HeroCard extends StatelessWidget {
   });
   final FormFactor form;
   final List<Drama> items;
+
+  /// 推荐 feed 状态：加载中才转圈；加载完仍为空/失败显示
+  /// 空状态+重试，不无限转圈占上半屏。
+  final bool loading;
+  final String error;
+  final VoidCallback? onRetry;
   final PageController pager;
   final int index;
   final double inset;
@@ -1000,17 +1055,64 @@ class _HeroCard extends StatelessWidget {
     final card = ClipRRect(
       borderRadius: BorderRadius.zero,
       child: items.isEmpty
-          ? const DecoratedBox(
-              decoration: BoxDecoration(
+          ? DecoratedBox(
+              decoration: const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [V3.ambientWarm, V3.bgSecondary],
                 ),
               ),
-              child: Center(
-                child: CircularProgressIndicator(color: Colors.white),
-              ),
+              child: loading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: Colors.white),
+                    )
+                  : Center(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(28, 72, 28, 28),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              error.isEmpty
+                                  ? Icons.movie_filter_outlined
+                                  : Icons.cloud_off_rounded,
+                              size: 44,
+                              color: Colors.white.withValues(alpha: 0.72),
+                            ),
+                            const SizedBox(height: 16),
+                            Text(
+                              error.isEmpty ? tr('这里还没有剧') : tr('暂时无法加载'),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 19,
+                                fontWeight: FontWeight.w700,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              error.isEmpty ? tr('换一个分类看看') : error,
+                              textAlign: TextAlign.center,
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 14,
+                                height: 1.45,
+                                color: Colors.white.withValues(alpha: 0.78),
+                              ),
+                            ),
+                            if (onRetry != null) ...[
+                              const SizedBox(height: 20),
+                              FilledButton(
+                                onPressed: onRetry,
+                                child: Text(tr('重试')),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
             )
           : Stack(
               fit: StackFit.expand,

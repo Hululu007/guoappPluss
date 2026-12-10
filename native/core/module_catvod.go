@@ -30,6 +30,7 @@ import (
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -86,6 +87,27 @@ func transformCatvodSpider(code string) (string, error) {
 	// （CryptoJS/req），副作用 import 直接去掉，具名/默认 import 绑到全局。
 	code = catvodAssetsImport.ReplaceAllStringFunc(code, func(line string) string {
 		parts := catvodAssetsImport.FindStringSubmatch(line)
+		if parts[1] != "" {
+			// 具名 import：绑到 shim 已提供的同名全局（CryptoJS/req 等），
+			// 缺失时退到 CryptoJS 成员，避免名字未定义直接抛错。
+			statements := []string{}
+			for _, name := range strings.Split(parts[1], ",") {
+				name = strings.TrimSpace(name)
+				if name == "" {
+					continue
+				}
+				source, local := name, name
+				if alias := strings.Split(name, " as "); len(alias) == 2 {
+					source = strings.TrimSpace(alias[0])
+					local = strings.TrimSpace(alias[1])
+				}
+				statements = append(statements, "const "+local+
+					" = globalThis["+strconv.Quote(source)+
+					"] !== undefined ? globalThis["+strconv.Quote(source)+
+					"] : (globalThis.CryptoJS || {})["+strconv.Quote(source)+"];")
+			}
+			return strings.Join(statements, "\n")
+		}
 		name := parts[2]
 		if name == "" {
 			name = parts[3]
@@ -148,6 +170,31 @@ func transformCatvodSpider(code string) (string, error) {
 		code = catvodAsyncGenerator.ReplaceAllString(code, "async ")
 		code = catvodYield.ReplaceAllString(code, "${1}await ")
 	}
+	// .wv.js / 旧式顶层函数形态：无默认导出时，在同一作用域捕获
+	// homeContent 等入口与 routes/baseUrl，交给 shim 适配器。
+	// typeof 对未声明名字安全；已声明的 const/let 到文件尾已初始化。
+	code += `
+if (!__catvodExports.default) {
+  var __cvCaptured = {};
+  if (typeof init === "function") __cvCaptured.init = init;
+  if (typeof homeContent === "function") __cvCaptured.homeContent = homeContent;
+  if (typeof homeVideoContent === "function") __cvCaptured.homeVideoContent = homeVideoContent;
+  if (typeof categoryContent === "function") __cvCaptured.categoryContent = categoryContent;
+  if (typeof detailContent === "function") __cvCaptured.detailContent = detailContent;
+  if (typeof searchContent === "function") __cvCaptured.searchContent = searchContent;
+  if (typeof playerContent === "function") __cvCaptured.playerContent = playerContent;
+  if (typeof recommendContent === "function") __cvCaptured.recommendContent = recommendContent;
+  if (typeof home === "function") __cvCaptured.home = home;
+  if (typeof homeVod === "function") __cvCaptured.homeVod = homeVod;
+  if (typeof category === "function") __cvCaptured.category = category;
+  if (typeof detail === "function") __cvCaptured.detail = detail;
+  if (typeof search === "function") __cvCaptured.search = search;
+  if (typeof play === "function") __cvCaptured.play = play;
+  if (typeof routes !== "undefined" && routes && typeof routes === "object") __cvCaptured.routes = routes;
+  if (typeof baseUrl === "string") __cvCaptured.baseUrl = baseUrl;
+  if (Object.keys(__cvCaptured).length > 0) __catvodExports.default = __cvCaptured;
+}
+`
 	return code, nil
 }
 
@@ -186,7 +233,20 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 	}
 	wrapped := "(function(module, exports, host) {\n" + catvodShim +
 		"\nvar __catvodExports = {};\n(function() {\n" + transformed +
-		"\n})();\nmodule.exports = __catvodAdapt(__catvodExports.default, " + extend + ");\n})"
+		"\n})();\nvar __cvDefault = __catvodExports.default;\n" +
+		// CommonJS 形态：爬虫直接写 module.exports/exports 五入口。
+		"if (!__cvDefault) {\n" +
+		"  var __cvCandidates = [module.exports, exports];\n" +
+		"  for (var __cvI = 0; __cvI < __cvCandidates.length; __cvI++) {\n" +
+		"    var __cvCandidate = __cvCandidates[__cvI];\n" +
+		"    if (__cvCandidate && (typeof __cvCandidate.homeContent === \"function\" ||\n" +
+		"        typeof __cvCandidate.home === \"function\" ||\n" +
+		"        typeof __cvCandidate.categoryContent === \"function\" ||\n" +
+		"        typeof __cvCandidate.category === \"function\")) {\n" +
+		"      __cvDefault = __cvCandidate; break;\n" +
+		"    }\n" +
+		"  }\n" +
+		"}\nmodule.exports = __catvodAdapt(__cvDefault, " + extend + ");\n})"
 	return goja.Compile(manifest.ID+"/"+moduleEntry, wrapped, true)
 }
 
@@ -405,6 +465,42 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 // catvodHostMembers 是 shim 需要的异步原语，只注入 catvod 模块。
 func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
 	return map[string]any{
+		// __cacheKeys/__cacheDeletePrefix 供 shim 的 local.keys 与
+		// host.cache.keys/clear 真枚举底层缓存（含落盘的 catvod: 键）。
+		"__cacheKeys": func(prefix string) []string {
+			p.cacheMu.Lock()
+			defer p.cacheMu.Unlock()
+			p.loadPersistentCacheLocked()
+			keys := []string{}
+			now := time.Now()
+			for key, entry := range p.cache {
+				if !strings.HasPrefix(key, prefix) {
+					continue
+				}
+				if !entry.expires.IsZero() && !now.Before(entry.expires) {
+					continue
+				}
+				keys = append(keys, strings.TrimPrefix(key, prefix))
+			}
+			return keys
+		},
+		"__cacheDeletePrefix": func(prefix string) int {
+			p.cacheMu.Lock()
+			defer p.cacheMu.Unlock()
+			p.loadPersistentCacheLocked()
+			removed := 0
+			for key := range p.cache {
+				if strings.HasPrefix(key, prefix) {
+					delete(p.cache, key)
+					removed++
+				}
+			}
+			if removed > 0 {
+				// savePersistentCacheLocked 只认 catvod: 前缀的变更键。
+				p.savePersistentCacheLocked("catvod:__clear")
+			}
+			return removed
+		},
 		"__asyncFetch": func(request jsFetchRequest, resolve goja.Callable) {
 			if instance.catvod == nil {
 				instance.catvod = newCatvodRuntime()
