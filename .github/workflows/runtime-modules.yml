@@ -40,6 +40,11 @@ jobs:
           fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      # 仓库未提交 gradlew 脚本（主程序靠 flutter build 生成），
+      # 直接 ./gradlew 会 exit 127；装与 wrapper 同版本的 Gradle 用。
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.3.1'
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -54,7 +59,7 @@ jobs:
           FLUTTER_SDK="$(dirname "$(dirname "$(command -v flutter)")")"
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_SDK" > android/local.properties
           cd android
-          ./gradlew :runtime-jar:assembleRelease :runtime-python:assembleRelease :runtime-js:assembleRelease --no-daemon
+          gradle :runtime-jar:assembleRelease :runtime-python:assembleRelease :runtime-js:assembleRelease --no-daemon
       - name: Generate catalog
         run: |
           set -euo pipefail
@@ -62,11 +67,11 @@ jobs:
           for ID in jar python js; do
             VC=$(grep -oP 'versionCode = \K[0-9]+' "android/runtime-$ID/build.gradle.kts" | head -1)
             VN=$(grep -oP 'versionName = "\K[^"]+' "android/runtime-$ID/build.gradle.kts" | head -1)
-            # python 按 ABI splits 出多包，其余 universal 单包。
+            # python 按 ABI flavor 出多包（outputs/apk/<flavor>/release），其余 universal 单包。
             while IFS= read -r APK; do
               echo "module $ID $VN ($VC): $APK"
               ENTRIES+=(--entry "$ID:$VC:$VN:$APK")
-            done < <(find "build/runtime-$ID/outputs/apk/release" -name '*.apk' | sort)
+            done < <(find "build/runtime-$ID/outputs/apk" -name '*.apk' | sort)
           done
           python3 scripts/runtime_catalog.py \
             "${ENTRIES[@]}" \
