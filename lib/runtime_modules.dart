@@ -28,6 +28,39 @@ const runtimeModuleIds = [
 const runtimeCatalogUrl =
     'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json';
 
+/// GitHub 加速前缀（前缀 + 完整原始地址）：国内/电视盒子直连 GitHub
+/// 常超时，catalog 拉取与模块包下载都逐个试、失败自动换源、直连
+/// 兜底。与宿主 RuntimeModuleManager.MIRROR_PREFIXES 及
+/// scripts/runtime_catalog.py 同表，顺序即尝试顺序。
+const runtimeMirrorPrefixes = [
+  'https://ghproxy.imciel.com/',
+  'https://gh-proxy.org/',
+  'https://gh.nny.de5.net/',
+  'https://gh.llkk.cc/',
+  'https://edgeone.gh-proxy.org/',
+  'https://ghfast.top/',
+  'https://gh-proxy.com/',
+];
+
+/// 一个地址的全部下载线路：catalog 自带 mirrors 在前，再按加速
+/// 前缀派生（仅 GitHub 地址），原始直连最后。原生侧同一规则。
+List<String> runtimeDownloadRoutes(
+  String url, [
+  List<String> mirrors = const [],
+]) {
+  final host = Uri.tryParse(url)?.host.toLowerCase() ?? '';
+  final onGitHub =
+      host == 'github.com' ||
+      host.endsWith('.github.com') ||
+      host.endsWith('githubusercontent.com');
+  final routes = <String>[
+    ...mirrors,
+    if (onGitHub) ...runtimeMirrorPrefixes.map((prefix) => '$prefix$url'),
+    url,
+  ];
+  return routes.toSet().toList();
+}
+
 /// catalog 清单里的一个模块包（已按本机 ABI/minSdk 选好 artifact）。
 class RuntimeCatalogModule {
   const RuntimeCatalogModule({
@@ -39,6 +72,7 @@ class RuntimeCatalogModule {
     required this.size,
     required this.sha256,
     required this.url,
+    this.mirrors = const [],
   });
 
   final String id;
@@ -49,6 +83,12 @@ class RuntimeCatalogModule {
   final int size;
   final String sha256;
   final String url;
+
+  /// catalog 自带的加速地址（旧清单没有，宿主按 url 派生）。
+  final List<String> mirrors;
+
+  /// 实际尝试顺序：mirrors + 派生加速源 + 直连兜底。
+  List<String> get downloadRoutes => runtimeDownloadRoutes(url, mirrors);
 }
 
 /// 解析 catalog JSON 并选出本机可装的模块包；没有/不兼容返回 null。
@@ -91,6 +131,10 @@ RuntimeCatalogModule? selectRuntimeCatalogModule(
         size: (artifact['size'] as num?)?.toInt() ?? 0,
         sha256: sha256,
         url: url,
+        mirrors: (artifact['mirrors'] as List? ?? const [])
+            .whereType<String>()
+            .where((mirror) => mirror.isNotEmpty)
+            .toList(),
       );
     }
   }

@@ -1479,6 +1479,17 @@ const englishTexts = <String, String>{
   '{0} 个爬虫检查失败，保留现有版本': '{0} spiders failed to check; keeping current versions',
   '爬虫站源已是最新': 'Spider sources are up to date',
   '一键安装全部': 'Install all',
+  '刷新模块更新': 'Refresh module updates',
+  '三个引擎模块都已是最新': 'All three engine modules are up to date',
+  '有 {0} 个引擎模块可更新：{1}': '{0} engine module updates available: {1}',
+  '有 {0} 个引擎模块可更新': '{0} engine module updates available',
+  '模块更新检查失败，请检查网络后重试':
+      'Module update check failed; check the network and retry',
+  '当前用户无安装权限': 'Current user cannot install modules',
+  '已安装 {0} 个引擎模块，{1} 个已是最新':
+      'Installed {0} engine modules; {1} already up to date',
+  '已安装 {0} 个，失败 {1} 个：{2}': 'Installed {0}; {1} failed: {2}',
+  '有新版模块 {0}，点一键安装全部更新': 'Module {0} available; tap Install all to update',
   'type4 JSON 接口': 'type4 JSON API',
   '已安装 {0} 个站源': 'Installed {0} sources',
   '粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫与 type4 接口站': 'Paste a FongMi / TVBox config to install its JS spiders and type4 API sites',

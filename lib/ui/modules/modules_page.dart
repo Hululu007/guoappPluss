@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -89,6 +90,14 @@ class _ModulesPageState extends State<ModulesPage>
   List<SourceModule>? _modules;
   final _runtimes = <String, RuntimeModuleStatus?>{};
   final _runtimeBusy = <String>{};
+
+  /// 刷新查到的可更新版本（id -> versionName），行内徽标/摘要显示。
+  final _runtimeUpdates = <String, String>{};
+  bool _runtimeChecking = false;
+  bool _runtimeInstallingAll = false;
+
+  /// 一键安装全部时等系统确认结果，逐个装不叠确认框。
+  Completer<bool>? _runtimeInstallWaiter;
   List<String>? _moving;
   String? _error;
   ModuleStore? _index;
@@ -124,6 +133,8 @@ class _ModulesPageState extends State<ModulesPage>
   void initState() {
     super.initState();
     RuntimeModules.onInstallResult = (success, message) {
+      final waiter = _runtimeInstallWaiter;
+      if (waiter != null && !waiter.isCompleted) waiter.complete(success);
       if (!mounted) return;
       _show(success ? tr('爬虫引擎模块已安装') : tr('模块安装未完成：{0}', [message]));
       _loadRuntimes();
@@ -964,6 +975,137 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
+  String _runtimeName(String id) => switch (id) {
+    jarRuntimeModuleId => tr('Java 爬虫引擎'),
+    pythonRuntimeModuleId => 'Python',
+    _ => tr('JS 爬虫引擎'),
+  };
+
+  bool get _runtimeBatchBusy =>
+      _runtimeChecking || _runtimeInstallingAll || _runtimeBusy.isNotEmpty;
+
+  /// 刷新模块更新：逐个拉 catalog 比对（加速源自动换源在原生侧），
+  /// 结果记到行内徽标；单个失败不中断，汇总报。
+  Future<void> _refreshRuntimeUpdates() async {
+    if (!Platform.isAndroid || _runtimeBatchBusy) return;
+    setState(() => _runtimeChecking = true);
+    final updates = <String, String>{};
+    var failures = 0;
+    try {
+      for (final id in runtimeModuleIds) {
+        try {
+          final result = await RuntimeModules.checkUpdate(id);
+          if (result['available'] == true) {
+            updates[id] = '${result['versionName'] ?? ''}';
+          }
+        } catch (_) {
+          failures++;
+        }
+      }
+      if (!mounted) return;
+      if (failures < runtimeModuleIds.length) {
+        setState(() {
+          _runtimeUpdates
+            ..clear()
+            ..addAll(updates);
+        });
+      }
+      await _loadRuntimes();
+      if (!mounted) return;
+      _show(
+        updates.isEmpty
+            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('三个引擎模块都已是最新'))
+            : tr('有 {0} 个引擎模块可更新：{1}', [
+                updates.length,
+                updates.entries
+                    .map((e) => '${_runtimeName(e.key)} ${e.value}')
+                    .join(tr('，')),
+              ]),
+      );
+    } finally {
+      if (mounted) setState(() => _runtimeChecking = false);
+    }
+  }
+
+  /// 一键安装全部：未装的装上、已装有新版的更新，逐个下载提交
+  /// 系统安装并等确认结果再装下一个（电视盒子不叠确认框）；
+  /// 单个失败/取消不中断整批，最后汇总。已是最新则不重复装。
+  Future<void> _installAllRuntimes() async {
+    if (!Platform.isAndroid || _runtimeBatchBusy) return;
+    if (!_store.profile.admin || _store.locked) {
+      _show(tr('当前用户无安装权限'));
+      return;
+    }
+    setState(() => _runtimeInstallingAll = true);
+    var installed = 0;
+    var skipped = 0;
+    final failures = <String>[];
+    try {
+      await _loadRuntimes();
+      for (final id in runtimeModuleIds) {
+        if (!mounted) return;
+        final status = _runtimes[id];
+        var needsInstall = status?.usable != true;
+        if (!needsInstall) {
+          try {
+            final result = await RuntimeModules.checkUpdate(id);
+            needsInstall = result['available'] == true;
+            if (needsInstall && mounted) {
+              setState(
+                () => _runtimeUpdates[id] = '${result['versionName'] ?? ''}',
+              );
+            }
+          } catch (_) {
+            // 查不到更新时已装的保持现状，不误报失败。
+          }
+        }
+        if (!needsInstall) {
+          skipped++;
+          continue;
+        }
+        _show(tr('正在下载 {0} 模块…', [_runtimeName(id)]));
+        final waiter = Completer<bool>();
+        _runtimeInstallWaiter = waiter;
+        try {
+          await RuntimeModules.install(id);
+          if (mounted) _show(tr('已提交系统安装，请在系统确认框完成'));
+          final success = await waiter.future.timeout(
+            const Duration(minutes: 10),
+            onTimeout: () => false,
+          );
+          if (success) {
+            installed++;
+            _runtimeUpdates.remove(id);
+          } else {
+            failures.add(_runtimeName(id));
+          }
+        } catch (failure) {
+          failures.add('${_runtimeName(id)}：$failure');
+        } finally {
+          if (identical(_runtimeInstallWaiter, waiter)) {
+            _runtimeInstallWaiter = null;
+          }
+        }
+        await _loadRuntimes();
+      }
+      if (!mounted) return;
+      _show(
+        failures.isEmpty
+            ? (installed == 0
+                  ? tr('三个引擎模块都已是最新')
+                  : tr('已安装 {0} 个引擎模块，{1} 个已是最新', [installed, skipped]))
+            : tr('已安装 {0} 个，失败 {1} 个：{2}', [
+                installed,
+                failures.length,
+                failures.join(tr('；')),
+              ]),
+      );
+    } finally {
+      if (mounted) setState(() => _runtimeInstallingAll = false);
+      await _loadRuntimes();
+    }
+  }
+
   /// 运行时模块：引擎本身，不是站点。已内置的随应用版本更新，
   /// 不能单独下载/卸载；本平台没有的如实标明，不做假按钮。
   /// 每行附带当前有多少已装站点在用这个引擎。
@@ -1045,6 +1187,44 @@ class _ModulesPageState extends State<ModulesPage>
     ];
     return _list([
       _Note(tr('模块是运行时引擎，不是站点。站点在「站点」页签管理，导入的配置在「配置」页签管理。已内置的引擎随应用版本一起更新。')),
+      if (android)
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            FocusRing(
+              radius: 20,
+              child: FilledButton.icon(
+                onPressed: _runtimeBatchBusy ? null : _installAllRuntimes,
+                icon: _runtimeInstallingAll
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.download_rounded, size: 18),
+                label: Text(tr('一键安装全部')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: OutlinedButton.icon(
+                onPressed: _runtimeBatchBusy ? null : _refreshRuntimeUpdates,
+                icon: _runtimeChecking
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(tr('刷新模块更新')),
+              ),
+            ),
+            if (_runtimeUpdates.isNotEmpty)
+              Text(tr('有 {0} 个引擎模块可更新', [_runtimeUpdates.length])),
+          ],
+        ),
       if (_error case final error?) _Note(error),
       GroupCard(
         children: [
@@ -1073,6 +1253,10 @@ class _ModulesPageState extends State<ModulesPage>
   String _runtimeSummary(String id) {
     final status = _runtimes[id];
     if (status == null) return tr('模块状态读取中');
+    final update = _runtimeUpdates[id];
+    if (update != null) {
+      return tr('有新版模块 {0}，点一键安装全部更新', [update]);
+    }
     if (status.usable) {
       return status.restartRequired
           ? tr('模块 {0} 已更新，重启应用后生效', [status.versionName])
@@ -1083,6 +1267,16 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Widget _runtimeBadge(String id) {
+    if (_runtimeUpdates.containsKey(id)) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.system_update_rounded, size: 20),
+          const SizedBox(width: 4),
+          Text(tr('有更新')),
+        ],
+      );
+    }
     final status = _runtimes[id];
     if (status != null && status.usable) {
       return Row(

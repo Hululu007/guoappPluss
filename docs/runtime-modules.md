@@ -62,7 +62,14 @@ FongMi 仓库的模块是独立签名 APK（Python/Node/QuickJS/MPV 等），
 
 照 FongMi schema 1：`{schema, modules:[{id, packageName,
 compatibilityId, versionCode, versionName, artifacts:[{abi, minSdk,
-size, sha256, url}]}]}`，python 多 ABI 多 artifact。默认地址写在
+size, sha256, url, mirrors}]}]}`，python 多 ABI 多 artifact。
+`mirrors` 是可选的加速地址数组（生成脚本按 GitHub 地址自动派生）：
+国内/电视盒子直连 GitHub 常超时，宿主拉 catalog 与下载模块包都
+按 mirrors → 派生加速源（ghproxy.imciel.com、gh-proxy.org、
+gh.nny.de5.net、gh.llkk.cc、edgeone.gh-proxy.org、ghfast.top、
+gh-proxy.com）→ GitHub 直连的顺序逐条试，失败/太慢/内容校验
+不过自动换源，`.part` 断点跨线路续传；旧清单没有 mirrors 时
+宿主按 url 自行派生。默认地址写在
 宿主 Manifest meta-data `com.jiaguoliang.candy.runtime.catalog`：
 `https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json`
 模板见 `docs/runtime/catalog.example.json`。

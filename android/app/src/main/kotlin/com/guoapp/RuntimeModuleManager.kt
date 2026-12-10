@@ -26,7 +26,8 @@ import java.util.zip.ZipFile
  * 三个引擎模块 jar / python / js，装上即可兼容任意 FongMi/TVBox
  * 接口，换接口只换站点脚本与 ext，引擎不变。流程：
  * 拉 catalog 清单 -> 按 id/packageName/compatibilityId/ABI/minSdk 选包 ->
- * 下载校验 size/sha256 -> 校验包名、签名、runtime.json ->
+ * 多加速源下载（国内/电视盒子 GitHub 直连常超时，失败自动换源、
+ * 断点续传）校验 size/sha256 -> 校验包名、签名、runtime.json ->
  * PackageInstaller 安装（系统确认框）-> DexClassLoader 加载入口类。
  *
  * 签名默认须与宿主一致；其他宿主（如上游小果）复用同一批模块包时，
@@ -230,6 +231,8 @@ class RuntimeModuleManager(context: Context) {
         val size: Long,
         val sha256: String,
         val url: String,
+        /** catalog 里可选的加速地址（新清单自带，旧清单靠宿主按 url 派生）。 */
+        val mirrors: List<String> = emptyList(),
     )
 
     data class CatalogModule(
@@ -266,6 +269,15 @@ class RuntimeModuleManager(context: Context) {
                         size = it.get("size")?.asLong ?: 0L,
                         sha256 = it.get("sha256")?.asString ?: "",
                         url = it.get("url")?.asString ?: "",
+                        mirrors = it.getAsJsonArray("mirrors")
+                            ?.mapNotNull { mirror ->
+                                mirror.takeIf { element ->
+                                    element.isJsonPrimitive
+                                }?.asString?.takeIf { value ->
+                                    value.isNotBlank()
+                                }
+                            }
+                            ?: emptyList(),
                     )
                 }
                 .filter { candidate ->
@@ -341,7 +353,12 @@ class RuntimeModuleManager(context: Context) {
                     "-${catalog.artifact.abi}.apk"
                 },
         )
-        download(catalog.artifact.url, apk)
+        download(
+            downloadRoutes(catalog.artifact.url, catalog.artifact.mirrors),
+            apk,
+            catalog.artifact.size,
+            catalog.artifact.sha256,
+        )
         verifyDownloaded(apk, spec, catalog)
         commitInstall(spec, apk)
         return mapOf(
@@ -513,16 +530,35 @@ class RuntimeModuleManager(context: Context) {
         return engine
     }
 
+    /**
+     * 拉 catalog：加速源逐个试（清单本身也在 GitHub Release 上，
+     * 国内直连同样会超时），返回内容不是 JSON 当该源失败继续换。
+     */
     private fun httpGetText(url: String): String {
+        val failures = mutableListOf<String>()
+        for (route in downloadRoutes(url)) {
+            try {
+                val text = httpGetTextOnce(route)
+                if (text.trimStart().startsWith("{")) return text
+                failures += "${routeHost(route)}：返回的不是清单"
+            } catch (failure: Exception) {
+                failures += "${routeHost(route)}：${failure.message}"
+            }
+        }
+        throw IllegalStateException(
+            "拉取模块清单失败（已试 ${failures.size} 条线路）：" +
+                failures.joinToString("；"),
+        )
+    }
+
+    private fun httpGetTextOnce(url: String): String {
         val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 15_000
+        connection.connectTimeout = 10_000
         connection.readTimeout = 15_000
         connection.setRequestProperty("User-Agent", "Candy (Android)")
         try {
             if (connection.responseCode !in 200..299) {
-                throw IllegalStateException(
-                    "拉取模块清单失败：HTTP ${connection.responseCode}",
-                )
+                throw IllegalStateException("HTTP ${connection.responseCode}")
             }
             return connection.inputStream.bufferedReader().readText()
         } finally {
@@ -530,29 +566,168 @@ class RuntimeModuleManager(context: Context) {
         }
     }
 
-    private fun download(url: String, target: File) {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 60_000
+    /**
+     * 多线路下载模块包：加速源在前、GitHub 直连兜底，逐条试；
+     * .part 断点跨线路保留（Range 续传，电视盒子弱网不用重下），
+     * 单条线路太慢/断流/内容不对（大小或 sha256 不符，如加速站
+     * 返回落地页）自动换下一条，全部失败才报错。
+     */
+    private fun download(
+        routes: List<String>,
+        target: File,
+        expectedSize: Long,
+        expectedSha256: String,
+    ) {
+        val temp = File(target.parentFile, target.name + ".part")
+        val failures = mutableListOf<String>()
+        for (route in routes) {
+            try {
+                downloadOnce(route, temp, expectedSize)
+                if (expectedSize > 0 && temp.length() != expectedSize) {
+                    val actual = temp.length()
+                    temp.delete()
+                    throw IllegalStateException(
+                        "大小不一致（$actual != $expectedSize）",
+                    )
+                }
+                if (expectedSha256.isNotBlank() &&
+                    !sha256Of(temp).equals(expectedSha256, ignoreCase = true)
+                ) {
+                    temp.delete()
+                    throw IllegalStateException("sha256 校验失败")
+                }
+                if (target.exists()) target.delete()
+                check(temp.renameTo(target)) { "模块包落盘失败" }
+                return
+            } catch (failure: Exception) {
+                failures += "${routeHost(route)}：${failure.message}"
+            }
+        }
+        throw IllegalStateException(
+            "下载模块包失败（已试 ${failures.size} 条线路）：" +
+                failures.joinToString("；"),
+        )
+    }
+
+    private fun downloadOnce(route: String, temp: File, expectedSize: Long) {
+        var existing = if (temp.exists()) temp.length() else 0L
+        if (expectedSize > 0 && existing > expectedSize) {
+            temp.delete()
+            existing = 0L
+        }
+        if (expectedSize > 0 && existing == expectedSize) return
+        val connection = URL(route).openConnection() as HttpURLConnection
+        connection.connectTimeout = 10_000
+        // 读超时只卡断流：有数据在流就不误杀慢速盒子。
+        connection.readTimeout = 30_000
         connection.setRequestProperty("User-Agent", "Candy (Android)")
+        if (existing > 0) {
+            connection.setRequestProperty("Range", "bytes=$existing-")
+        }
         try {
-            if (connection.responseCode !in 200..299) {
+            val code = connection.responseCode
+            if (code == 416 && expectedSize > 0 && existing == expectedSize) {
+                return
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException("HTTP $code")
+            }
+            // 服务器忽略 Range 回 200 时从头写，避免拼出坏包。
+            val append = existing > 0 && code == 206
+            var received = if (append) existing else 0L
+            val startedAt = System.currentTimeMillis()
+            val startedBytes = received
+            connection.inputStream.use { input ->
+                java.io.FileOutputStream(temp, append).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        received += read
+                        if (expectedSize > 0 && received > expectedSize) {
+                            throw IllegalStateException("下载内容大于清单大小")
+                        }
+                        // 线路几乎跑不动就换源（.part 保留续传）：
+                        // 国内裸连 GitHub 常见只跑几 KB/s，干等不如换。
+                        val elapsed = System.currentTimeMillis() - startedAt
+                        if (elapsed > SLOW_ROUTE_WINDOW_MS &&
+                            received - startedBytes <
+                            SLOW_ROUTE_MIN_BYTES &&
+                            (expectedSize <= 0 || received < expectedSize)
+                        ) {
+                            throw IllegalStateException("线路太慢，已换源")
+                        }
+                    }
+                }
+            }
+            if (expectedSize > 0 && received < expectedSize) {
                 throw IllegalStateException(
-                    "下载模块包失败：HTTP ${connection.responseCode}",
+                    "下载中断（$received/$expectedSize）",
                 )
             }
-            val temp = File(target.parentFile, target.name + ".part")
-            connection.inputStream.use { input ->
-                temp.outputStream().use { output -> input.copyTo(output) }
-            }
-            if (target.exists()) target.delete()
-            check(temp.renameTo(target)) { "模块包落盘失败" }
         } finally {
             connection.disconnect()
         }
     }
 
+    private fun sha256Of(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun routeHost(route: String): String =
+        runCatching { URL(route).host }.getOrNull() ?: route
+
     companion object {
+        /**
+         * GitHub 加速前缀（前缀 + 完整原始地址）：与应用内更新同一批
+         * 实测源（ghproxy.imciel.com 最快，gh-proxy.com 偏慢靠后），
+         * 再补 Jordan 下载脚本里实测的 gh.nny.de5.net/gh.llkk.cc 等；
+         * 顺序即尝试顺序，GitHub 直连永远最后兜底。catalog 生成脚本
+         * scripts/runtime_catalog.py 与 Dart runtime_modules.dart 同表。
+         */
+        val MIRROR_PREFIXES = listOf(
+            "https://ghproxy.imciel.com/",
+            "https://gh-proxy.org/",
+            "https://gh.nny.de5.net/",
+            "https://gh.llkk.cc/",
+            "https://edgeone.gh-proxy.org/",
+            "https://ghfast.top/",
+            "https://gh-proxy.com/",
+        )
+
+        /** 单条线路慢速判定：窗口内没跑够字节数就换源续传。 */
+        private const val SLOW_ROUTE_WINDOW_MS = 15_000L
+        private const val SLOW_ROUTE_MIN_BYTES = 256L * 1024
+
+        /**
+         * 一个 GitHub 地址的全部下载线路：catalog 自带 mirrors 在前，
+         * 再按加速前缀派生，原始直连最后；非 GitHub 地址不派生
+         * （自建清单/内网地址原样用，只试 mirrors + 原始地址）。
+         */
+        fun downloadRoutes(
+            url: String,
+            mirrors: List<String> = emptyList(),
+        ): List<String> {
+            val host = runCatching { URL(url).host.lowercase() }
+                .getOrNull() ?: return (mirrors + url).distinct()
+            val onGitHub = host == "github.com" ||
+                host.endsWith(".github.com") ||
+                host.endsWith("githubusercontent.com")
+            if (!onGitHub) return (mirrors + url).distinct()
+            return (mirrors + MIRROR_PREFIXES.map { it + url } + url)
+                .distinct()
+        }
+
         const val ACTION_INSTALL_RESULT =
             "com.jiaguoliang.candy.runtime.INSTALL_RESULT"
 

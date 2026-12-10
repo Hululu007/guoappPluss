@@ -53,6 +53,20 @@ MODULES = {
 }
 
 KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
+
+# GitHub 加速前缀（前缀 + 完整原始地址）：国内/电视盒子直连 GitHub
+# 常超时，catalog 每个 artifact 自带 mirrors，宿主逐个试、失败换源、
+# 直连兜底。顺序即尝试顺序，与宿主 RuntimeModuleManager.MIRROR_PREFIXES
+# 及 Dart runtimeMirrorPrefixes 同表（实测速度排序，gh-proxy.com 偏慢靠后）。
+MIRROR_PREFIXES = (
+    "https://ghproxy.imciel.com/",
+    "https://gh-proxy.org/",
+    "https://gh.nny.de5.net/",
+    "https://gh.llkk.cc/",
+    "https://edgeone.gh-proxy.org/",
+    "https://ghfast.top/",
+    "https://gh-proxy.com/",
+)
 # python 模块用 productFlavors 按 ABI 出包，产物名带 flavor 名。
 FLAVOR_ABIS = {"arm64V8a": "arm64-v8a", "armeabiV7a": "armeabi-v7a", "x86_64": "x86_64"}
 
@@ -76,13 +90,20 @@ def artifact_for(module_id, version_name, apk_path, base_url):
     else:
         file_name = f"runtime-{module_id}-{version_name}.apk"
     digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+    url = f"{base_url.rstrip('/')}/{file_name}"
     artifact = {
         "abi": abi,
         "minSdk": spec["minSdk"],
         "size": apk.stat().st_size,
         "sha256": digest,
-        "url": f"{base_url.rstrip('/')}/{file_name}",
+        "url": url,
     }
+    # 只有 GitHub 地址才派生加速 mirrors；自建/内网 base-url 不加。
+    host = base_url.split("://", 1)[-1].split("/", 1)[0].lower()
+    if host == "github.com" or host.endswith(".github.com") or host.endswith(
+        "githubusercontent.com"
+    ):
+        artifact["mirrors"] = [prefix + url for prefix in MIRROR_PREFIXES]
     return artifact, file_name, apk
 
 

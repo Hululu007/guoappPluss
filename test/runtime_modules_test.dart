@@ -17,7 +17,10 @@ void main() {
             'minSdk': 24,
             'size': 1234567,
             'sha256': 'abc',
-            'url': 'https://example.com/runtime-jar-1.0.0.apk',
+            'url': 'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-jar-1.0.0.apk',
+            'mirrors': [
+              'https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-jar-1.0.0.apk',
+            ],
           },
         ],
       },
@@ -86,5 +89,19 @@ void main() {
       sdkInt: 34,
     );
     expect(none, isNull);
+  });
+
+  test('下载线路加速源在前直连兜底且去重', () {
+    final module = select();
+    final routes = module!.downloadRoutes;
+    // catalog 自带 mirrors 第一，其余派生加速源随后，直连最后。
+    expect(routes.first, startsWith('https://gh-proxy.com/'));
+    expect(routes[1], startsWith('https://ghproxy.imciel.com/'));
+    expect(routes.last, module.url);
+    expect(routes.toSet().length, routes.length);
+    // 非 GitHub 地址不派生加速源。
+    expect(runtimeDownloadRoutes('https://example.com/a.apk'), [
+      'https://example.com/a.apk',
+    ]);
   });
 }
