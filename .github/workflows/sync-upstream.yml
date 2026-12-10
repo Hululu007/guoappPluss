@@ -5,7 +5,7 @@ name: Sync upstream
 # 触发正式编译发布；合并冲突则停下报错，不硬合。
 on:
   schedule:
-    - cron: '0 21 * * *'
+    - cron: '17 21 * * *'
   workflow_dispatch:
 
 permissions:
