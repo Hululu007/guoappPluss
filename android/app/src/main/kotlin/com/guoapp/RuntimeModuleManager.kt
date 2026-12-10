@@ -127,7 +127,8 @@ class RuntimeModuleManager(context: Context) {
     fun status(moduleId: String): Map<String, Any?> {
         val spec = specFor(moduleId)
         val info = installedInfo(spec)
-        val runtimeJson = info?.let { readRuntimeJson(File(it.applicationInfo.sourceDir)) }
+        val runtimeJson = info?.applicationInfo?.sourceDir
+            ?.let { readRuntimeJson(File(it)) }
         val compatibilityOk = runtimeJson != null &&
             runtimeJson.get("compatibilityId")?.asString == spec.compatibilityId &&
             runtimeJson.get("entryClass")?.asString == spec.entryClass
@@ -474,7 +475,9 @@ class RuntimeModuleManager(context: Context) {
             return current.engine
         }
         if (!signatureTrusted(info)) return null
-        val runtimeJson = readRuntimeJson(File(info.applicationInfo.sourceDir))
+        val appInfo = info.applicationInfo ?: return null
+        val sourceDir = appInfo.sourceDir ?: return null
+        val runtimeJson = readRuntimeJson(File(sourceDir))
             ?: return null
         if (runtimeJson.get("compatibilityId")?.asString !=
             spec.compatibilityId
@@ -486,10 +489,10 @@ class RuntimeModuleManager(context: Context) {
             "runtime-$moduleId/$installedVersion",
         ).apply { mkdirs() }
         val loader = RuntimeDexClassLoader(
-            info.applicationInfo.sourceDir,
+            sourceDir,
             optimized.absolutePath,
             // Python 带 .so：native 库目录指向模块已安装的 lib 目录。
-            info.applicationInfo.nativeLibraryDir,
+            appInfo.nativeLibraryDir,
             appContext.classLoader,
             spec.childFirstPrefixes,
         )
