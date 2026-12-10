@@ -23,9 +23,22 @@ import 'television_player_page.dart';
 import 'window_fullscreen.dart';
 
 class PlaybackPage extends StatefulWidget {
-  const PlaybackPage({super.key, required this.store, required this.handle});
+  const PlaybackPage({
+    super.key,
+    required this.store,
+    required this.handle,
+    this.startFullscreen = false,
+    this.returnHandleOnExit = false,
+  });
   final LocalStore store;
   final PlaybackHandle handle;
+
+  /// 手机宽视频入页即转横屏全屏，全屏返回直接退页，不落横屏小窗页。
+  final bool startFullscreen;
+
+  /// 退页时把句柄交还停靠（供详情悬浮窗取回，含暂停态），
+  /// 不受 keepPlayingOnExit 限制。
+  final bool returnHandleOnExit;
 
   @override
   State<PlaybackPage> createState() => _PlaybackPageState();
@@ -105,15 +118,19 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
     unawaited(AppDevice.resetBrightness());
+    // returnHandleOnExit 时无条件交还停靠：不受 keepPlayingOnExit
+    // 限制，暂停/报错态也交回；只保留显式关闭、电视、会话失效、
+    // 资料锁定与无停靠控制器这几道安全闸。
     final canDock =
         !_forceDispose &&
         !_televisionCached &&
-        _session.keepPlayingOnExit &&
         _session.usable &&
         !widget.store.locked &&
-        !_session.paused &&
-        _session.error == null &&
-        _backgroundPlayback != null;
+        _backgroundPlayback != null &&
+        (widget.returnHandleOnExit ||
+            (_session.keepPlayingOnExit &&
+                !_session.paused &&
+                _session.error == null));
     if (canDock) {
       _backgroundPlayback!.dock(widget.handle, deferNotify: true);
     } else {
@@ -389,7 +406,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
             offstage: shown,
             child: MediaQuery(
               data: _media!,
-              child: Builder(builder: _page),
+              child: Builder(
+                builder: (context) => _page(context, videoVisible: !shown),
+              ),
             ),
           ),
         ),
@@ -414,7 +433,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     );
   }
 
-  Widget _page(BuildContext context) {
+  Widget _page(BuildContext context, {required bool videoVisible}) {
     final form = AppScope.formFactorOf(context);
     final mini = _pip.available && (!Platform.isIOS || !_audio)
         ? () => unawaited(_enterMini())
@@ -429,7 +448,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (desktopPlatform) {
       final size = MediaQuery.sizeOf(context);
       return switch (form) {
-        FormFactor.phone when _padFullscreen.value => _padPage(context, mini),
+        FormFactor.phone when _padFullscreen.value => _padPage(
+          context,
+          mini,
+          videoVisible: videoVisible,
+        ),
         FormFactor.phone
             when _wideVideo &&
                 !widget.store.playbackPreferences.portraitStyleForWide =>
@@ -438,39 +461,47 @@ class _PlaybackPageState extends State<PlaybackPage> {
             handle: widget.handle,
             onFullscreen: () => _padFullscreen.value = true,
             onMiniWindow: mini,
+            videoVisible: videoVisible,
           ),
         FormFactor.phone => PortraitPlayerPage(
           store: widget.store,
           handle: widget.handle,
           onShortcutFullscreen: () => _padFullscreen.value = true,
           onMiniWindow: mini,
+          videoVisible: videoVisible,
         ),
-        FormFactor.pad => _padPage(context, mini),
+        FormFactor.pad => _padPage(context, mini, videoVisible: videoVisible),
         FormFactor.window
             when !_windowFullscreen &&
                 (_padFullscreen.value || size.width <= size.height) =>
-          _padPage(context, mini),
+          _padPage(context, mini, videoVisible: videoVisible),
         FormFactor.window => PlayerPage(
           store: widget.store,
           handle: widget.handle,
           onWindowFullscreen: (value) => _windowFullscreen = value,
           onMiniWindow: mini,
+          videoVisible: videoVisible,
         ),
         FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
       };
     }
     final portraitStyle = widget.store.playbackPreferences.portraitStyleForWide;
     return switch (form) {
-      FormFactor.pad || FormFactor.window => _padPage(context, mini),
+      FormFactor.pad ||
+      FormFactor.window => _padPage(context, mini, videoVisible: videoVisible),
       FormFactor.phone
           when _wideVideo &&
-              !(portraitStyle &&
-                  MediaQuery.orientationOf(context) == Orientation.portrait) =>
+              (widget.startFullscreen ||
+                  !(portraitStyle &&
+                      MediaQuery.orientationOf(context) ==
+                          Orientation.portrait)) =>
         LandscapePlayerPage(
           store: widget.store,
           handle: widget.handle,
           followSensor: !portraitStyle,
+          startFullscreen: widget.startFullscreen,
           onMiniWindow: mini,
+          videoVisible: videoVisible,
         ),
       FormFactor.phone => PortraitPlayerPage(
         store: widget.store,
@@ -481,12 +512,17 @@ class _PlaybackPageState extends State<PlaybackPage> {
               )
             : null,
         onMiniWindow: mini,
+        videoVisible: videoVisible,
       ),
       FormFactor.television => TelevisionPlayerPage(handle: widget.handle),
     };
   }
 
-  Widget _padPage(BuildContext context, VoidCallback? mini) {
+  Widget _padPage(
+    BuildContext context,
+    VoidCallback? mini, {
+    required bool videoVisible,
+  }) {
     final size = MediaQuery.sizeOf(context);
     if (_padFullscreen.value || size.width > size.height) {
       return PlayerPage(
@@ -494,6 +530,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         handle: widget.handle,
         padFullscreen: _padFullscreen,
         onMiniWindow: mini,
+        videoVisible: videoVisible,
       );
     }
     final portraitStyle = widget.store.playbackPreferences.portraitStyleForWide;
@@ -503,6 +540,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             handle: widget.handle,
             onFullscreen: () => _padFullscreen.value = true,
             onMiniWindow: mini,
+            videoVisible: videoVisible,
           )
         : PortraitPlayerPage(
             store: widget.store,
@@ -512,6 +550,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 ? () => _padFullscreen.value = true
                 : null,
             onMiniWindow: mini,
+            videoVisible: videoVisible,
           );
   }
 }

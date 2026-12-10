@@ -240,19 +240,33 @@ class _ModulesPageState extends State<ModulesPage>
     if (accepted != true) return;
     final warning = await _applyInstall(module);
     if (!mounted) return;
-    _show(warning ?? tr('{0} 已安装', [module.name]));
-    final switchNow = await showDialog<bool>(
-      context: context,
-      builder: (_) => _InstalledDialog(module: module, warning: warning),
-    );
-    if (switchNow == true && mounted) {
-      try {
-        await _store.setSource(module.id);
-        _show(tr('已切换到 {0}', [module.name]));
-      } catch (_) {
-        _show(tr('未能切换站源，请重试'));
-      }
-    }
+    // 装完不再弹「立即切换」框打断操作：SnackBar 提示，
+    // 想切点动作按钮即可（已是当前站源则不给动作）。
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(
+            [
+              warning ?? tr('{0} 已安装', [module.name]),
+              if (module.bundled) tr('已替换内置站源，卸载后会恢复随包内置的版本。'),
+            ].join('\n'),
+          ),
+          action: _store.source == module.id
+              ? null
+              : SnackBarAction(
+                  label: tr('立即切换'),
+                  onPressed: () async {
+                    try {
+                      await _store.setSource(module.id);
+                      _show(tr('已切换到 {0}', [module.name]));
+                    } catch (_) {
+                      _show(tr('未能切换站源，请重试'));
+                    }
+                  },
+                ),
+        ),
+      );
   }
 
   Future<String?> _applyInstall(SourceModule module) =>
@@ -2151,52 +2165,6 @@ class _FullTextDialogState extends State<_FullTextDialog> {
       ),
     ),
   );
-}
-
-class _InstalledDialog extends StatelessWidget {
-  const _InstalledDialog({required this.module, this.warning});
-  final SourceModule module;
-  final String? warning;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    return AlertDialog(
-      title: Text(tr('{0} 已安装', [module.name])),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 10,
-        children: [
-          Text(tr('版本 {0} · 标识 {1}', [module.version, module.id])),
-          if (module.bundled)
-            Text(
-              tr('已替换内置站源，卸载后会恢复随包内置的版本。'),
-              style: TextStyle(color: colors.primary),
-            ),
-          if (warning case final warning?)
-            Text(warning, style: TextStyle(color: colors.error)),
-        ],
-      ),
-      actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: Text(tr('知道了')),
-          ),
-        ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(context, true),
-            child: Text(tr('立即切换')),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
 class _ModuleDialog extends StatelessWidget {

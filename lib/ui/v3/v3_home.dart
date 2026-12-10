@@ -82,14 +82,26 @@ class V3HomeState extends State<V3Home> {
 
   /// 最近聚焦的行（焦点记忆还焦用）。
   String? _lastRailScope;
-  DateTime _heroHoldUntil = DateTime.fromMillisecondsSinceEpoch(0);
 
-  static const _heroInterval = Duration(milliseconds: 5500);
+  /// build 时记录的可见状态：切到其他 tab、详情页盖住首页时
+  /// 暂停轮播，回来再继续，不在后台空转换页。
+  bool _heroTabActive = true;
+  bool _heroForeground = true;
+  double _screenHeight = 0;
+
+  /// 海报停留 5 秒一换（与原版主题一致）：够看清标题简介，
+  /// 又不至于久等；手动滑动/点圆点后重新计时满 5 秒。
+  static const _heroInterval = Duration(seconds: 5);
 
   @override
   void initState() {
     super.initState();
-    _heroTimer = Timer.periodic(_heroInterval, (_) => _advanceHero());
+    _scheduleHero();
+  }
+
+  void _scheduleHero([Duration delay = _heroInterval]) {
+    _heroTimer?.cancel();
+    _heroTimer = Timer(delay, _advanceHero);
   }
 
   @override
@@ -147,13 +159,30 @@ class V3HomeState extends State<V3Home> {
       TmdbService.matchedScore(_tmdbTrends, drama.title);
 
   void _advanceHero() {
-    if (!mounted || _heroCount <= 1 || !_pager.hasClients) return;
-    // 遥控焦点停在 Hero 按钮上时暂停轮播，避免焦点被换页带到屏外。
-    if (_heroFocusCount > 0) return;
-    if (DateTime.now().isBefore(_heroHoldUntil)) return;
-    if (!(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    if (!mounted) return;
+    // 不可见（其他 tab/被详情盖住/已滚过海报）或遥控焦点停在
+    // Hero 按钮上时不换页，稍后再查；焦点在时勤查一点，
+    // 焦点移开后尽快恢复轮播。
+    final scrolledPast =
+        _scroll.hasClients &&
+        _screenHeight > 0 &&
+        _scroll.offset > _screenHeight * 0.45;
+    if (_heroCount <= 1 ||
+        !_pager.hasClients ||
+        !_heroTabActive ||
+        !_heroForeground ||
+        scrolledPast) {
+      _scheduleHero();
+      return;
+    }
+    if (_heroFocusCount > 0) {
+      _scheduleHero(const Duration(seconds: 1));
+      return;
+    }
     final next = (_heroIndex + 1) % _heroCount;
     _pager.animateToPage(next, duration: V3.long, curve: V3.ease);
+    // onPageChanged 会重新计时；兜底再排一次防动画被打断后停转。
+    _scheduleHero();
   }
 
   void _open(Drama drama, {bool autoplay = false}) {
@@ -310,6 +339,9 @@ class V3HomeState extends State<V3Home> {
 
   @override
   Widget build(BuildContext context) {
+    _heroTabActive = TickerMode.of(context);
+    _heroForeground = ShellForeground.of(context);
+    _screenHeight = MediaQuery.sizeOf(context).height;
     final form = AppScope.formFactorOf(context);
     final screenWidth = MediaQuery.sizeOf(context).width;
     // 参考图手机左右边距约 16（令牌 pageInset 手机档 24 偏大，见汇报令牌建议）。
@@ -499,15 +531,18 @@ class V3HomeState extends State<V3Home> {
                                     widget.store.isFavorite(drama.id),
                                 onPageChanged: (i) {
                                   setState(() => _heroIndex = i);
+                                  // 自动/手动换页后都停留满 5 秒再换。
+                                  _scheduleHero();
                                   if (form == FormFactor.television &&
                                       i < hero.length) {
                                     _backdrop.value = hero[i];
                                   }
                                 },
+                                // 手动滑动先停表；换页成功由
+                                // onPageChanged 重新计时，没换页
+                                // （滑回去）则 8 秒后恢复轮播。
                                 onUserDrag: () =>
-                                    _heroHoldUntil = DateTime.now().add(
-                                      const Duration(seconds: 9),
-                                    ),
+                                    _scheduleHero(const Duration(seconds: 8)),
                                 onPlay: (drama) => _open(drama, autoplay: true),
                                 onDetail: _open,
                                 onToggleFavorite: _toggleFavorite,

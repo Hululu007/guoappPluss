@@ -282,7 +282,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
 
   Future<void> _openFull() async {
     final drama = _current;
-    // 「看全集」与侧栏「详情」连点不能叠开两个详情页。
+    // 「看全集」连点不能叠开两个详情页。
     if (drama == null || _covered) return;
     final session = _handle?.session;
     final wasPlaying = session != null && !session.paused;
@@ -451,13 +451,16 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CoverImage(
-            drama: drama,
-            repository: _repository,
-            placeholder: const ColoredBox(color: V3.bgPrimary),
-            decodeWidth: 720,
-          ),
-          if (handle != null)
+          // 封面只作未起播占位：视频层自带黑底，起播后再垫封面
+          // 就是画面里多一层重复图，白耗解码。
+          if (handle == null)
+            CoverImage(
+              drama: drama,
+              repository: _repository,
+              placeholder: const ColoredBox(color: V3.bgPrimary),
+              decodeWidth: 720,
+            )
+          else
             PlayerVideo(handle: handle, player: handle.session.player),
           const DecoratedBox(
             decoration: BoxDecoration(
@@ -622,12 +625,6 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             label: tr('追剧'),
             color: favorite ? const Color(0xFFFF4D6D) : Colors.white,
             onTap: () => _toggleFavorite(drama),
-          ),
-          const SizedBox(height: 18),
-          _railButton(
-            icon: Icons.info_outline_rounded,
-            label: tr('详情'),
-            onTap: () => unawaited(_openFull()),
           ),
           const SizedBox(height: 18),
           _railButton(

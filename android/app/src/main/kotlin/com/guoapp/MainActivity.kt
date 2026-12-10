@@ -357,6 +357,27 @@ class MainActivity : FlutterActivity() {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
                 val action = intent.getStringExtra("action") ?: return
+                if (action == "fullscreen") {
+                    // 系统画中画点「全屏」：把本 Activity 拉回前台退出小窗。
+                    // 不只依赖系统展开按钮，部分机型点了不回全屏。
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, MainActivity::class.java).apply {
+                                flags = Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            }
+                        )
+                    }
+                    // 展开动画后按真实状态对账，避免 Dart 侧还停在小窗视图、
+                    // 画面回来却没有控件（单击全屏切不回）。
+                    window.decorView.postDelayed({
+                        deviceChannel?.invokeMethod(
+                            "pictureInPictureChanged",
+                            mapOf("active" to isInPictureInPictureMode)
+                        )
+                    }, 600)
+                    return
+                }
                 deviceChannel?.invokeMethod("pictureInPictureAction", mapOf("action" to action))
             }
         }
@@ -413,6 +434,14 @@ class MainActivity : FlutterActivity() {
     override fun onResume() {
         super.onResume()
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        // 从画中画展开回前台时按真实状态对账：个别机型展开后
+        // onPictureInPictureModeChanged 不回调，Dart 会一直停在小窗视图。
+        if (pictureInPictureSupported() && !isInPictureInPictureMode) {
+            deviceChannel?.invokeMethod(
+                "pictureInPictureChanged",
+                mapOf("active" to false)
+            )
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -787,7 +816,8 @@ class MainActivity : FlutterActivity() {
                 } else {
                     pictureInPictureAction(2, "toggle", R.drawable.ic_pip_play, "播放", true)
                 },
-                pictureInPictureAction(3, "next", R.drawable.ic_pip_next, "下一集", state.hasNext)
+                pictureInPictureAction(3, "next", R.drawable.ic_pip_next, "下一集", state.hasNext),
+                pictureInPictureAction(4, "fullscreen", R.drawable.ic_pip_fullscreen, "全屏", true)
             ))
         } else {
             builder.setActions(emptyList())

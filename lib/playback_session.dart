@@ -334,6 +334,14 @@ class PlaybackSession extends ChangeNotifier {
   final bool preview;
   VoidCallback? onPreviewEnded;
 
+  /// 已真正开始播放（非预开）：CurrentPlayback 只认 engaged 会话，
+  /// 预开/预览句柄不能抢占停靠会话的指令目标。
+  bool get engaged => _engaged;
+
+  /// start() 时回调（句柄据此注册 CurrentPlayback）；预开句柄
+  /// 创建时不注册，用户真正点播才注册。
+  VoidCallback? onEngaged;
+
   bool get _autoAdvance => !preview && store.playbackPreferences.autoAdvance;
   Player _player;
   Player? _standby;
@@ -407,6 +415,9 @@ class PlaybackSession extends ChangeNotifier {
   bool _audioDetected = false;
   bool _skipIntroDone = false;
   bool _skipOutroDone = false;
+
+  /// 本集以续播点打开、尚未判定续播点是否已在片尾区间。
+  bool _outroResumeCheckPending = false;
   bool _stalled = false;
   String _loadingMessage = tr('正在准备播放');
   String? _error;
@@ -450,8 +461,13 @@ class PlaybackSession extends ChangeNotifier {
 
   Player get player => _player;
 
-  Player? get standby => _standbyOpen ? _standby : null;
-  int get standbyIndex => _standbyOpen ? _standbyIndex : -1;
+  // 下一季首集预开在 standby 时 _standbyIndex==0，但它不是本季
+  // 第 1 集：对外暴露与 swap 都必须核对季 id，否则手动点本季
+  // 第 1 集会把下一季内容当本季播、UI 也会错显 standby 画面。
+  bool get _standbyIsCurrentSeason =>
+      _standbyOpen && _standbySeasonId == detail.drama.id;
+  Player? get standby => _standbyIsCurrentSeason ? _standby : null;
+  int get standbyIndex => _standbyIsCurrentSeason ? _standbyIndex : -1;
   int get index => _index;
   Episode get episode => detail.episodes[_index];
   bool get loading => _loading;
@@ -767,7 +783,6 @@ class PlaybackSession extends ChangeNotifier {
     _stop();
     _cancelResumeWatchdog();
     _pausedSince = DateTime.now();
-    _scheduleStandbyIdle();
     _notify();
   }
 
@@ -1036,9 +1051,23 @@ class PlaybackSession extends ChangeNotifier {
       return;
     }
     final rule = skipRule;
-    if (rule.isEmpty) return;
     final position = player.state.position.inMilliseconds / 1000;
     final duration = player.state.duration.inMilliseconds / 1000;
+    // 续播点本身已在片尾区间（上次停播存的就是这个位置）：
+    // 预置 outroDone 让它自然播完走 _completed，否则一续播就
+    // 立刻停播、存回同一位置，反复进出永远播不完也存不了
+    // finished。只在打开后首次拿到时长时判定，手动拖进片尾
+    // 区间仍正常触发跳过。
+    if (_outroResumeCheckPending && duration > 0) {
+      _outroResumeCheckPending = false;
+      if (rule.outroSeconds > 0 &&
+          duration > rule.outroSeconds &&
+          _openedAt > 0 &&
+          duration - _openedAt <= rule.outroSeconds) {
+        _skipOutroDone = true;
+      }
+    }
+    if (rule.isEmpty) return;
     // 自然播过/续播越过片头后，手动拖回片头内也不再重复跳。
     if (rule.introSeconds > 0 && position >= rule.introSeconds) {
       _skipIntroDone = true;
@@ -1115,6 +1144,10 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     unawaited(player.pause());
     unawaited(saveProgress());
+    // 停播（片尾/播完/睡眠/暂停）后 standby 不再无限期占着
+    // 播放器与下一集计划：统一走 idle 释放，1 分钟内恢复播放
+    // 则由 _setPlaying 取消。
+    _scheduleStandbyIdle();
   }
 
   void syncSeasons(List<DramaSeason> seasons) {
@@ -1162,12 +1195,23 @@ class PlaybackSession extends ChangeNotifier {
       lineId: line.id,
     );
     _dropStandby();
+    // 队列里排的是旧线路的下一集，不丢会串到旧线路续播，
+    // 且下标错位时还可能被 play() 当成本集 commit。
+    _dropQueuedNext();
     _preloader.clear();
     unawaited(
       store.setPlayLine(detail.drama.id, line.id).catchError((_) => false),
     );
     _notify();
-    unawaited(play(index, position: position, autoSwitch: auto));
+    // 暂停中换线只换地址不擅自开播（自动换线同理）。
+    unawaited(
+      play(
+        index,
+        position: position,
+        playWhenReady: _playIntent,
+        autoSwitch: auto,
+      ),
+    );
   }
 
   bool get switchingSeason => _advancingSeason;
@@ -1205,6 +1249,8 @@ class PlaybackSession extends ChangeNotifier {
         _standbyIndex == 0 &&
         _standbySeasonId == season.drama.id;
     if (!keepStandby) _dropStandby();
+    // 队列里排的是旧季的下一集，换季等待期间也不能让它串播。
+    _dropQueuedNext();
     if (preloaded == null) _preloader.clear();
     _notify();
     try {
@@ -1240,7 +1286,8 @@ class PlaybackSession extends ChangeNotifier {
       _online = false;
       _resetSkip();
       _notify();
-      await play(index, position: position);
+      // 手动换季尊重暂停；自动接下一季时 _playIntent 本就为真。
+      await play(index, position: position, playWhenReady: _playIntent);
       return true;
     } catch (error) {
       _diary('[Play] 切换${season.label}失败：${_diagnostic(error)}');
@@ -1384,6 +1431,9 @@ class PlaybackSession extends ChangeNotifier {
         : detail.playLines.length > 1
         ? tr('{0}，全部线路都试过了。可重试、换源或换一集。', [symptom])
         : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
+    // 报错停下后 standby 同样走 idle 释放（见 _scheduleStandbyIdle
+    // 对 _error 的判定）；1 分钟内重试成功则保留。
+    _scheduleStandbyIdle();
     _notify();
   }
 
@@ -1483,10 +1533,18 @@ class PlaybackSession extends ChangeNotifier {
         _triedLines.clear();
         if (detail.lineId.isNotEmpty) _triedLines.add(detail.lineId);
         _dropStandby();
+        // 队列里排的是旧站点的下一集，换站后不能串播。
+        _dropQueuedNext();
         _preloader.clear();
         _resetSkip();
         _notify();
-        await play(index, position: position, autoSwitch: true);
+        // 暂停中自动换站只换地址不擅自开播。
+        await play(
+          index,
+          position: position,
+          playWhenReady: _playIntent,
+          autoSwitch: true,
+        );
         return true;
       }
       return false;
@@ -1607,9 +1665,10 @@ class PlaybackSession extends ChangeNotifier {
     if (Platform.isLinux) {
       await platform.setProperty('audio-stream-silence', 'yes');
     }
-    if (Platform.isIOS || _listenOnly) {
-      await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
-    }
+    // 无条件按 _videoHidden 写 vid：只在 iOS/听剧时写的话，
+    // 非 iOS 听剧期间新开的集 vid=no，关听剧后没人写回 auto，
+    // 永久黑屏只剩声音。
+    await platform.setProperty('vid', _videoHidden ? 'no' : 'auto');
   }
 
   Future<void> play(
@@ -1635,7 +1694,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (recovery == null &&
         position == 0 &&
-        _standbyOpen &&
+        _standbyIsCurrentSeason &&
         _standbyIndex == index &&
         !_online) {
       return _swap(index, playWhenReady);
@@ -1651,11 +1710,7 @@ class PlaybackSession extends ChangeNotifier {
             .advanceNextItem(play: _foreground && playWhenReady)
             .catchError((Object _) => false);
         if (advanced) {
-          _commitQueuedTransition(
-            index: index,
-            playWhenReady: playWhenReady,
-            auto: false,
-          );
+          _commitQueuedTransition(index: index, playWhenReady: playWhenReady);
           return;
         }
       }
@@ -1687,6 +1742,7 @@ class PlaybackSession extends ChangeNotifier {
     _resumePosition = position;
     _seekAllowDropUntil = null;
     _openedAt = position;
+    _outroResumeCheckPending = position > 0;
     _index = index;
     _audioDetected = false;
     _loading = true;
@@ -1843,6 +1899,7 @@ class PlaybackSession extends ChangeNotifier {
     _loading = false;
     _standbyPlan = null;
     _standbyIndex = -1;
+    _standbySeasonId = '';
     _standbyOpen = false;
     _player = next;
     _standby = previous;
@@ -2011,25 +2068,21 @@ class PlaybackSession extends ChangeNotifier {
         ).catchError((Object _) {}),
       );
     }
-    _commitQueuedTransition(
-      index: _queuedIndex,
-      playWhenReady: _playIntent,
-      auto: event.auto,
-    );
+    _commitQueuedTransition(index: _queuedIndex, playWhenReady: _playIntent);
   }
 
   void _commitQueuedTransition({
     required int index,
     required bool playWhenReady,
-    required bool auto,
   }) {
     final plan = _queuedPlan;
     if (plan == null || _closed) return;
     _queueRetryAt = DateTime(2000);
     final previousPlan = _plan;
-    if (auto) {
-      unawaited(saveProgress());
-    }
+    // 手动切集（advance）与自动连播一样先存上一集进度；
+    // player 位置已切到下一集时靠 _effectivePosition 的
+    // 异常回落保护取续播点。
+    unawaited(saveProgress());
     _queuedPlan = null;
     _queuedIndex = -1;
     _queuedTag = '';
@@ -2258,6 +2311,9 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable) return;
     final wasEngaged = _engaged;
     _engaged = true;
+    // 预开句柄此时才真正成为当前播放，注册 CurrentPlayback
+    // （预览会话由注册方守卫挡下）。
+    onEngaged?.call();
     if (index != _index ||
         (position - _openedAt).abs() > .5 ||
         _error != null) {
@@ -2436,7 +2492,11 @@ class PlaybackSession extends ChangeNotifier {
     if (_standby == null) return;
     _standbyIdleTimer = Timer(const Duration(minutes: 1), () {
       _standbyIdleTimer = null;
-      if (_closed || _playIntent || _standbyIndex < 0) return;
+      // 报错停下时 _playIntent 可能仍为真，同样要释放；
+      // 已重试恢复播放（无 error 且有播放意图）才保留。
+      if (_closed || (_playIntent && _error == null) || _standbyIndex < 0) {
+        return;
+      }
       _dropStandby();
     });
   }
@@ -2448,6 +2508,8 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<bool> seekTo(Duration target) async {
     if (!_usable || !ready) return false;
+    // 显式拖动后不再按续播点预置片尾跳过（见 _checkSkip）。
+    _outroResumeCheckPending = false;
     _cancelResumeWatchdog();
     final ticket = ++_seekSequence;
     final generation = _generation;
@@ -2851,8 +2913,9 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _syncVideoVisibility() {
-    // 听剧模式全平台关视频轨省解码；其余情况沿用 iOS 后台隐藏。
-    if (!Platform.isIOS && !_listenOnly) return;
+    // 无条件按 _videoHidden 写 vid：非 iOS 关听剧时 _listenOnly
+    // 已为 false，旧守卫会直接 return，vid=no 永远写不回 auto，
+    // 永久黑屏。听剧全平台关视频轨省解码，iOS 后台隐藏同理。
     for (final target in [_player, ?_standby]) {
       final platform = target.platform;
       if (platform is! NativePlayer) continue;

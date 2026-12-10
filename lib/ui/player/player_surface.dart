@@ -53,6 +53,7 @@ class PlayerSurface extends StatefulWidget {
     this.episodesButton = true,
     required this.onSurface,
     required this.onSay,
+    this.videoVisible = true,
   });
   final PlaybackHandle handle;
   final ValueListenable<String> hint;
@@ -69,6 +70,7 @@ class PlayerSurface extends StatefulWidget {
   final bool episodesButton;
   final VoidCallback onSurface;
   final ValueChanged<String> onSay;
+  final bool videoVisible;
 
   @override
   State<PlayerSurface> createState() => _PlayerSurfaceState();
@@ -255,7 +257,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   void _tapUp(TapUpDetails details, double width) {
     widget.onSurface();
     final x = details.localPosition.dx;
-    final side = !_session.store.playbackPreferences.doubleTapSeek
+    // 小屏（未全屏）双击任意位置进全屏，与全屏按钮同路；
+    // 全屏里双击仍是中间暂停、两侧快进/快退，不抢。
+    final side =
+        !widget.fullscreen || !_session.store.playbackPreferences.doubleTapSeek
         ? 0
         : x < width / 4
         ? -1
@@ -268,7 +273,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     }
     if (_tapTimer?.isActive ?? false) {
       _tapTimer!.cancel();
-      if (side == 0) {
+      if (!widget.fullscreen) {
+        widget.onFullscreen();
+      } else if (side == 0) {
         _session.togglePlayback();
       } else {
         _startStreak(side);
@@ -470,6 +477,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 handle: widget.handle,
                 player: _session.player,
                 fit: _session.videoFit,
+                visible: widget.videoVisible,
               ),
             ),
             DanmakuOverlay(
@@ -609,7 +617,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             if (_session.saveWarning case final warning?) _saveWarning(warning),
             PlayerLockOverlay(
               locked: locked,
-              alignments: [Alignment.centerLeft, Alignment.centerRight],
+              alignments: const [Alignment.centerLeft],
               padding: const EdgeInsets.only(left: 20, right: 20),
               onUnlock: _unlock,
               onBlocked: () => widget.onSay(tr('已锁定，点击锁图标解锁')),

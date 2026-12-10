@@ -40,6 +40,7 @@ class RankingCalendarPage extends StatefulWidget {
 class _RankingCalendarPageState extends State<RankingCalendarPage> {
   bool _started = false;
   bool _loading = true;
+  bool _busy = false;
   String? _error;
   late bool _calendar = widget.calendar;
   bool _calendarGrid = false;
@@ -86,6 +87,9 @@ class _RankingCalendarPageState extends State<RankingCalendarPage> {
   }
 
   Future<void> _load({bool force = false}) async {
+    // 防重入：连点刷新不叠发请求，后到结果也不覆盖先到。
+    if (_busy) return;
+    _busy = true;
     setState(() {
       _loading = true;
       _error = null;
@@ -156,6 +160,9 @@ class _RankingCalendarPageState extends State<RankingCalendarPage> {
         _loading = false;
         _error = '$error';
       });
+    } finally {
+      _busy = false;
+      if (mounted) setState(() {});
     }
   }
 
@@ -269,7 +276,7 @@ class _RankingCalendarPageState extends State<RankingCalendarPage> {
                   _CircleButton(
                     icon: Icons.refresh_rounded,
                     tooltip: tr('刷新'),
-                    onTap: () => unawaited(_load(force: true)),
+                    onTap: _busy ? null : () => unawaited(_load(force: true)),
                   ),
                 ],
               ),
@@ -542,7 +549,7 @@ class _CircleButton extends StatelessWidget {
   });
   final IconData icon;
   final String tooltip;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -556,7 +563,11 @@ class _CircleButton extends StatelessWidget {
         child: SizedBox(
           width: 44,
           height: 44,
-          child: Icon(icon, color: V3.textPrimary, size: 21),
+          child: Icon(
+            icon,
+            color: onTap == null ? V3.textSecondary : V3.textPrimary,
+            size: 21,
+          ),
         ),
       ),
     ),

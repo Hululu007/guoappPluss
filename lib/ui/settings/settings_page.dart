@@ -101,13 +101,11 @@ void _openFullPage(BuildContext context, String title, WidgetBuilder body) =>
     );
 
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({
-    super.key,
-    required this.store,
-    this.initialGroup = SettingsGroup.appearance,
-  });
+  const SettingsPage({super.key, required this.store, this.initialGroup});
   final LocalStore store;
-  final SettingsGroup initialGroup;
+
+  /// 深链直达的分组；为空时手机先显示分组列表、宽屏默认外观分组。
+  final SettingsGroup? initialGroup;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -124,7 +122,10 @@ class _SettingsPageState extends State<SettingsPage> {
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
-  late var _group = widget.initialGroup;
+  late var _group = widget.initialGroup ?? SettingsGroup.appearance;
+
+  /// 手机深链直达的分组；返回先回分组列表，再返回才离开设置。
+  late SettingsGroup? _phoneGroup = widget.initialGroup;
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
@@ -264,6 +265,18 @@ class _SettingsPageState extends State<SettingsPage> {
       settingsSplit(context) ? _split(context) : _phone(context);
 
   Widget _phone(BuildContext context) {
+    if (_phoneGroup case final group?) {
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) setState(() => _phoneGroup = null);
+        },
+        child: _groupPage(
+          group,
+          onBack: () => setState(() => _phoneGroup = null),
+        ),
+      );
+    }
     final scope = AppScope.of(context);
     final television = scope.television;
     return Theme(
@@ -295,16 +308,16 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  void _openGroup(SettingsGroup group) => openPage<void>(
-    context,
-    (context) => Theme(
-      data: glassOverlayTheme(context),
-      child: Scaffold(
-        appBar: GlassAppBar(title: group.label),
-        body: ListView(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
-          children: [_section(group)],
-        ),
+  void _openGroup(SettingsGroup group) =>
+      openPage<void>(context, (_) => _groupPage(group));
+
+  Widget _groupPage(SettingsGroup group, {VoidCallback? onBack}) => Theme(
+    data: glassOverlayTheme(context),
+    child: Scaffold(
+      appBar: GlassAppBar(title: group.label, onBack: onBack),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+        children: [_section(group)],
       ),
     ),
   );

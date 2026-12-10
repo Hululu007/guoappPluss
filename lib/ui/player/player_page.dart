@@ -31,12 +31,14 @@ class PlayerPage extends StatefulWidget {
     this.padFullscreen,
     this.onWindowFullscreen,
     this.onMiniWindow,
+    this.videoVisible = true,
   });
   final LocalStore store;
   final PlaybackHandle handle;
   final ValueNotifier<bool>? padFullscreen;
   final ValueChanged<bool>? onWindowFullscreen;
   final VoidCallback? onMiniWindow;
+  final bool videoVisible;
 
   @override
   State<PlayerPage> createState() => _PlayerPageState();
@@ -297,6 +299,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
             onWheel: (event) => _inputs.wheel(event, context),
             onPointerDown: (event) => _inputs.pointerDown(event, context),
             onMiniWindow: widget.onMiniWindow,
+            videoVisible: widget.videoVisible,
             // 常驻选集侧栏可见时工具栏不再放选集键（侧栏含线路切换）。
             episodesButton: _filled || !panel,
             onSurface: _focus.requestFocus,

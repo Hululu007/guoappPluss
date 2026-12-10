@@ -16,6 +16,7 @@ import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
+import '../mine/vod_config_page.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
@@ -222,11 +223,33 @@ class ExplorePageState extends State<ExplorePage> {
                               ? tr('站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。')
                               : tr('请联系管理员安装站源模块。'),
                           icon: Icons.extension_off_rounded,
+                          // 与 V3 首页空态一致：管理员可直接去管理站源，
+                          // 不用自己摸去我的页。
+                          action: widget.store.profile.admin
+                              ? tr('管理站源')
+                              : null,
+                          autofocus: true,
+                          onAction: widget.store.profile.admin
+                              ? () => openPage(
+                                  context,
+                                  (_) => VodConfigPage(store: widget.store),
+                                )
+                              : null,
                         )
                       : StatusView(
                           title: tr('暂无可用站源'),
                           message: tr('请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。'),
                           icon: Icons.public_off_rounded,
+                          action: widget.store.profile.admin
+                              ? tr('管理站源')
+                              : null,
+                          autofocus: true,
+                          onAction: widget.store.profile.admin
+                              ? () => openPage(
+                                  context,
+                                  (_) => VodConfigPage(store: widget.store),
+                                )
+                              : null,
                         ),
                 ),
               ],

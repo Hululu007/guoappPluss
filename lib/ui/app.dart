@@ -554,8 +554,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   }
 }
 
-/// 初始化等待占位：纯色底（与原生启动主题同色，避免闪烁），无启动动画；
-/// 初始化完成直接进首页。仅启动失败时显示错误与重试。
+/// 初始化等待占位：底色与原生启动主题 #0E1014 统一，避免闪烁；
+/// 转圈 + 文案让慢启动时不像卡死。仅启动失败时显示错误与重试。
 class _BootScreen extends StatelessWidget {
   const _BootScreen({this.error, this.onRetry});
   final String? error;
@@ -565,9 +565,24 @@ class _BootScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final error = this.error;
     return ColoredBox(
-      color: V3.bgPrimary,
+      color: const Color(0xFF0E1014),
       child: error == null
-          ? const SizedBox.expand()
+          ? Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const CircularProgressIndicator(color: V3.textSecondary),
+                  const SizedBox(height: 16),
+                  Text(
+                    tr('正在加载'),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: V3.textSecondary,
+                    ),
+                  ),
+                ],
+              ),
+            )
           : Center(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 48),

@@ -188,16 +188,28 @@ Future<void> showDanmakuSettingsDrawer(
   );
 }
 
+/// 播放设置定位段：竖屏倍速/清晰度/比例方卡点开直接落到对应段，
+/// 与横屏点倍速/清晰度/比例出对应面板的口径一致，不再都落到顶部。
+enum PlaybackSettingsSection { speed, quality, fit, danmaku }
+
 class PlaybackSettings extends StatelessWidget {
   const PlaybackSettings({
     super.key,
     required this.session,
     required this.onFailure,
     this.onMiniWindow,
+    this.section,
+    this.showMiniWindow = true,
+    this.showCast = true,
   });
   final PlaybackSession session;
   final VoidCallback onFailure;
   final VoidCallback? onMiniWindow;
+  final PlaybackSettingsSection? section;
+
+  /// 入口表面已有小窗/投屏钮时传 false，设置表不再重复这两行。
+  final bool showMiniWindow;
+  final bool showCast;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -218,6 +230,9 @@ class PlaybackSettings extends StatelessWidget {
           session: session,
           onFailure: onFailure,
           onMiniWindow: onMiniWindow,
+          section: section,
+          showMiniWindow: showMiniWindow,
+          showCast: showCast,
           onCast: () {
             final navigator = Navigator.of(context);
             navigator.pop();
@@ -229,18 +244,60 @@ class PlaybackSettings extends StatelessWidget {
   );
 }
 
-class PlaybackSettingsList extends StatelessWidget {
+class PlaybackSettingsList extends StatefulWidget {
   const PlaybackSettingsList({
     super.key,
     required this.session,
     required this.onFailure,
     this.onMiniWindow,
     required this.onCast,
+    this.section,
+    this.showMiniWindow = true,
+    this.showCast = true,
   });
   final PlaybackSession session;
   final VoidCallback onFailure;
   final VoidCallback? onMiniWindow;
   final VoidCallback onCast;
+  final PlaybackSettingsSection? section;
+
+  /// 入口表面已有小窗/投屏钮时传 false，设置表不再重复这两行。
+  final bool showMiniWindow;
+  final bool showCast;
+
+  @override
+  State<PlaybackSettingsList> createState() => _PlaybackSettingsListState();
+}
+
+class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
+  final _keys = {
+    for (final section in PlaybackSettingsSection.values) section: GlobalKey(),
+  };
+
+  PlaybackSession get session => widget.session;
+  VoidCallback get onFailure => widget.onFailure;
+  VoidCallback? get onMiniWindow => widget.onMiniWindow;
+  VoidCallback get onCast => widget.onCast;
+
+  @override
+  void initState() {
+    super.initState();
+    final section = widget.section;
+    if (section == null || section == PlaybackSettingsSection.speed) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final target = _keys[section]?.currentContext;
+      if (target != null) {
+        unawaited(
+          Scrollable.ensureVisible(
+            target,
+            duration: Motion.of(context, Motion.medium),
+            curve: Motion.standard,
+          ),
+        );
+      }
+    });
+  }
 
   Future<void> _change(Future<void> Function() change) async {
     try {
@@ -259,7 +316,11 @@ class PlaybackSettingsList extends StatelessWidget {
       return ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
         children: [
-          Text(tr('倍速'), style: label),
+          Text(
+            tr('倍速'),
+            key: _keys[PlaybackSettingsSection.speed],
+            style: label,
+          ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -274,7 +335,11 @@ class PlaybackSettingsList extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          Text(tr('清晰度'), style: label),
+          Text(
+            tr('清晰度'),
+            key: _keys[PlaybackSettingsSection.quality],
+            style: label,
+          ),
           const SizedBox(height: 10),
           Wrap(
             spacing: 8,
@@ -304,7 +369,11 @@ class PlaybackSettingsList extends StatelessWidget {
           ),
           if (!session.audio) ...[
             const SizedBox(height: 18),
-            Text(tr('画面比例'), style: label),
+            Text(
+              tr('画面比例'),
+              key: _keys[PlaybackSettingsSection.fit],
+              style: label,
+            ),
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
@@ -368,6 +437,7 @@ class PlaybackSettingsList extends StatelessWidget {
           if (session.danmakuSupported) ...[
             const SizedBox(height: 8),
             SwitchListTile(
+              key: _keys[PlaybackSettingsSection.danmaku],
               activeThumbColor: V3.switchOn,
               contentPadding: EdgeInsets.zero,
               title: Text(tr('弹幕')),
@@ -436,14 +506,15 @@ class PlaybackSettingsList extends StatelessWidget {
                           _change(() => session.setKeepPlayingOnExit(value)),
               ),
           ],
-          if (onMiniWindow case final onMiniWindow?)
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.picture_in_picture_alt_rounded),
-              title: Text(tr('小窗播放')),
-              onTap: onMiniWindow,
-            ),
-          if (castSupported)
+          if (widget.showMiniWindow)
+            if (onMiniWindow case final onMiniWindow?)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.picture_in_picture_alt_rounded),
+                title: Text(tr('小窗播放')),
+                onTap: onMiniWindow,
+              ),
+          if (widget.showCast && castSupported)
             ListTile(
               contentPadding: EdgeInsets.zero,
               leading: const Icon(Icons.cast_rounded),
@@ -518,7 +589,7 @@ class _SkipRow extends StatelessWidget {
                 onSelected: () => onChanged(preset),
               ),
             if (!skipPresetSeconds.contains(seconds))
-              _Choice(label: '${seconds}s', selected: true, onSelected: () {}),
+              _Choice(label: '${seconds}s', selected: true, onSelected: null),
           ],
         ),
       ),

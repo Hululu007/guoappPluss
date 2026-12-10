@@ -157,7 +157,9 @@ class _SearchPageState extends State<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final field = SearchField(
-      hint: tr('在 {0} 中搜索', [widget.source.name]),
+      hint: _aggregate && _canAggregate
+          ? tr('聚合搜索全部站源')
+          : tr('在 {0} 中搜索', [widget.source.name]),
       controller: _controller,
       focusNode: _focus,
       autofocus: widget.query.isEmpty,
@@ -507,25 +509,38 @@ class _SearchPageState extends State<SearchPage> {
         child: _recent(context),
       );
     }
+    // 本站结果页（加载/空/错/结果）保留模式胶囊，可切回聚合搜索。
+    Widget withChips(Widget child) => Column(
+      children: [
+        _modeChips(context),
+        Expanded(child: child),
+      ],
+    );
     if (results.items.isEmpty) {
       if (results.loading) {
-        return StatusView.loading(key: ValueKey('loading'), title: tr('正在搜索'));
-      }
-      if (results.error.isNotEmpty) {
-        return StatusView(
-          key: const ValueKey('error'),
-          title: tr('搜索失败'),
-          message: results.error,
-          icon: Icons.cloud_off_rounded,
-          action: tr('重试'),
-          onAction: () => results.reload(),
+        return withChips(
+          StatusView.loading(key: ValueKey('loading'), title: tr('正在搜索')),
         );
       }
-      return StatusView(
-        key: const ValueKey('empty'),
-        title: tr('没有找到「{0}」', [_submitted]),
-        message: tr('换个关键词试试'),
-        icon: Icons.search_off_rounded,
+      if (results.error.isNotEmpty) {
+        return withChips(
+          StatusView(
+            key: const ValueKey('error'),
+            title: tr('搜索失败'),
+            message: results.error,
+            icon: Icons.cloud_off_rounded,
+            action: tr('重试'),
+            onAction: () => results.reload(),
+          ),
+        );
+      }
+      return withChips(
+        StatusView(
+          key: const ValueKey('empty'),
+          title: tr('没有找到「{0}」', [_submitted]),
+          message: tr('换个关键词试试'),
+          icon: Icons.search_off_rounded,
+        ),
       );
     }
     final inset = television
@@ -533,40 +548,44 @@ class _SearchPageState extends State<SearchPage> {
         : AppScope.formFactorOf(context) == FormFactor.phone
         ? 16.0
         : 24.0;
-    return ListenableBuilder(
-      key: ValueKey(('results', _submitted)),
-      listenable: widget.store,
-      builder: (context, _) => LayoutBuilder(
-        builder: (context, constraints) => AutoLoadMore(
-          feed: results,
-          child: CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  television ? 16 : 8,
-                  inset,
-                  0,
+    return withChips(
+      ListenableBuilder(
+        key: ValueKey(('results', _submitted)),
+        listenable: widget.store,
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, constraints) => AutoLoadMore(
+            feed: results,
+            child: CustomScrollView(
+              slivers: [
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    television ? 16 : 8,
+                    inset,
+                    0,
+                  ),
+                  sliver: DramaSliverGrid(
+                    width: constraints.maxWidth - inset * 2,
+                    items: results.items,
+                    watchedOf: (drama) =>
+                        widget.store.watched(drama.id) != null,
+                    autofocus: television,
+                    onOpen: _open,
+                    onMore: (drama) =>
+                        quickFollow(context, widget.store, drama),
+                  ),
                 ),
-                sliver: DramaSliverGrid(
-                  width: constraints.maxWidth - inset * 2,
-                  items: results.items,
-                  watchedOf: (drama) => widget.store.watched(drama.id) != null,
-                  autofocus: television,
-                  onOpen: _open,
-                  onMore: (drama) => quickFollow(context, widget.store, drama),
+                SliverPadding(
+                  padding: EdgeInsets.fromLTRB(
+                    inset,
+                    8,
+                    inset,
+                    television ? 27 : 16,
+                  ),
+                  sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
                 ),
-              ),
-              SliverPadding(
-                padding: EdgeInsets.fromLTRB(
-                  inset,
-                  8,
-                  inset,
-                  television ? 27 : 16,
-                ),
-                sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

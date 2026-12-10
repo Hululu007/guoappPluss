@@ -128,7 +128,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       context.findAncestorStateOfType<AppShellState>();
 
   /// 供首页板块标题/「全部」等入口切到追剧等 tab。
-  void selectTab(AppTab tab) => _select(tab);
+  /// 不可见的 tab（如关掉的历史）不切，免得 build 把它重置跳发现。
+  void selectTab(AppTab tab) {
+    if (_tabs.contains(tab)) _select(tab);
+  }
 
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
@@ -561,8 +564,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         ],
                         selected: tabs.indexOf(_tab),
                         v3: _v3Ui,
+                        // 搜索圆钮只在 V3 底栏出现；经典主题顶栏已有
+                        // 搜索钮，底栏不再重复放一个。
                         onSearch:
-                            widget.store.canBrowse &&
+                            _v3Ui &&
+                                widget.store.canBrowse &&
                                 widget.store.source.isNotEmpty
                             ? () => openSearch(
                                 context,

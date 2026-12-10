@@ -93,10 +93,7 @@ class MinePage extends StatelessWidget {
   Future<void> _openSettings(BuildContext context, [SettingsGroup? group]) =>
       openPage<void>(
         context,
-        (_) => SettingsPage(
-          store: store,
-          initialGroup: group ?? SettingsGroup.appearance,
-        ),
+        (_) => SettingsPage(store: store, initialGroup: group),
       );
 
   void _openMusic(BuildContext context) =>
@@ -340,8 +337,15 @@ class MinePage extends StatelessWidget {
               onLogin: () => _openSettings(context, SettingsGroup.backup),
               onFollow: () =>
                   AppShellState.of(context)?.selectTab(AppTab.follow),
-              onHistory: () =>
-                  AppShellState.of(context)?.selectTab(AppTab.history),
+              // 历史 tab 不可见（关了开关/TV）时压历史页，
+              // 不能 selectTab 一个不在底栏的 tab 被重置跳发现。
+              onHistory: () {
+                if (store.historyTab && !AppScope.of(context).television) {
+                  AppShellState.of(context)?.selectTab(AppTab.history);
+                } else {
+                  _openHistory(context);
+                }
+              },
               onReserve: () => _openReserve(context),
             ),
           ),

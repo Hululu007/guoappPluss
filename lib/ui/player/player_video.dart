@@ -22,22 +22,30 @@ class PlayerVideo extends StatelessWidget {
     required this.handle,
     required this.player,
     this.fit = VideoFit.auto,
+    this.visible = true,
   });
   final PlaybackHandle handle;
   final Player player;
   final VideoFit fit;
 
+  /// 小窗/PiP 显示时原播放页仍在栈里保状态，但不能再挂第二个视频面
+  /// （同一播放器两个 Surface/Texture，画面里多一层、还抢表面）：
+  /// 不可见时只留黑底，唯一视频面在小窗里。
+  final bool visible;
+
   @override
-  Widget build(BuildContext context) => StreamBuilder(
-    stream: player.stream.tracks,
-    initialData: player.state.tracks,
-    builder: (context, snapshot) {
-      final session = handle.session;
-      return session.audio || audioOnly(snapshot.requireData)
-          ? AudioArtwork(drama: session.detail.drama)
-          : _video(context);
-    },
-  );
+  Widget build(BuildContext context) => !visible
+      ? const ColoredBox(color: Colors.black)
+      : StreamBuilder(
+          stream: player.stream.tracks,
+          initialData: player.state.tracks,
+          builder: (context, snapshot) {
+            final session = handle.session;
+            return session.audio || audioOnly(snapshot.requireData)
+                ? AudioArtwork(drama: session.detail.drama)
+                : _video(context);
+          },
+        );
 
   Widget _video(BuildContext context) {
     final platform = player.platform;

@@ -54,6 +54,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     _controller.text = _store.vodConfigAddress.isNotEmpty
         ? _store.vodConfigAddress
         : (_history.isEmpty ? '' : _history.first);
+    _controller.addListener(_onInputChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await _reload();
       // 订阅站点静默刷新（Go 侧 24 小时节流），有更新再刷列表。
@@ -66,8 +67,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
   }
 
+  void _onInputChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _controller.removeListener(_onInputChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -315,7 +321,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
       ),
     );
     if (!mounted) return false;
-    if (installModule == true) {
+    // 系统返回关掉弹窗（null）视为取消载入，不默认用内置引擎继续。
+    if (installModule == null) return false;
+    if (installModule) {
       for (final id in missing.keys) {
         try {
           await RuntimeModules.install(id);
@@ -416,200 +424,215 @@ class _VodConfigPageState extends State<VodConfigPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final sites = _sites;
-    return ListenableBuilder(
-      listenable: _store,
-      builder: (context, _) => Scaffold(
-        appBar: AppBar(
-          title: Text(tr('影视配置')),
-          actions: [
-            if (_store.vodConfigAddress.isNotEmpty)
-              IconButton(
-                tooltip: tr('刷新接口'),
-                icon: const Icon(Icons.refresh_rounded),
-                onPressed: _canManage
-                    ? () {
-                        // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
-                        _controller.text = _store.vodConfigAddress;
-                        _apply();
-                      }
-                    : null,
-              ),
-            const SizedBox(width: 8),
-          ],
-        ),
-        body: LayoutBuilder(
-          builder: (_, constraints) {
-            final side = ((constraints.maxWidth - 720) / 2).clamp(
-              16.0,
-              double.infinity,
-            );
-            return ListView(
-              padding: EdgeInsets.fromLTRB(side, 12, side, 32),
-              children: [
-                Text(
-                  Platform.isAndroid
-                      ? tr(
-                          '输入 FongMi 影视接口，站点由内置 Java / Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
-                        )
-                      : tr(
-                          '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Java / Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
-                        ),
-                  style: theme.textTheme.bodyMedium,
+    // 载入中拦截返回：中途离开会让安装在后台继续、结果无处提示；
+    // 要停先点「停止载入」。
+    return PopScope(
+      canPop: !_busy,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) {
+          _show(
+            _installing
+                ? tr('正在载入 {0}/{1}{2}', [_done, _total, ''])
+                : tr('读取中…'),
+          );
+        }
+      },
+      child: ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) => Scaffold(
+          appBar: AppBar(
+            title: Text(tr('影视配置')),
+            actions: [
+              if (_store.vodConfigAddress.isNotEmpty)
+                IconButton(
+                  tooltip: tr('刷新接口'),
+                  icon: const Icon(Icons.refresh_rounded),
+                  onPressed: _canManage
+                      ? () {
+                          // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
+                          _controller.text = _store.vodConfigAddress;
+                          _apply();
+                        }
+                      : null,
                 ),
-                const SizedBox(height: 16),
-                FormTextField(
-                  controller: _controller,
-                  multiline: true,
-                  decoration: InputDecoration(
-                    labelText: tr('点播接口'),
-                    hintText: tr('https://…/config.json 或粘贴 JSON'),
+              const SizedBox(width: 8),
+            ],
+          ),
+          body: LayoutBuilder(
+            builder: (_, constraints) {
+              final side = ((constraints.maxWidth - 720) / 2).clamp(
+                16.0,
+                double.infinity,
+              );
+              return ListView(
+                padding: EdgeInsets.fromLTRB(side, 12, side, 32),
+                children: [
+                  Text(
+                    Platform.isAndroid
+                        ? tr(
+                            '输入 FongMi 影视接口，站点由内置 Java / Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
+                          )
+                        : tr(
+                            '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Java / Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
+                          ),
+                    style: theme.textTheme.bodyMedium,
                   ),
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FocusRing(
-                      radius: 20,
-                      child: FilledButton.icon(
-                        onPressed: _installing
-                            ? () => setState(() => _cancelRequested = true)
-                            : _canManage
-                            ? _apply
-                            : null,
-                        icon: Icon(
-                          _installing
-                              ? Icons.stop_rounded
-                              : Icons.download_rounded,
-                          size: 18,
-                        ),
-                        label: Text(
-                          _installing
-                              ? tr('停止载入')
-                              : _busy
-                              ? tr('读取中…')
-                              : tr('载入接口'),
-                        ),
-                      ),
+                  const SizedBox(height: 16),
+                  FormTextField(
+                    controller: _controller,
+                    multiline: true,
+                    decoration: InputDecoration(
+                      labelText: tr('点播接口'),
+                      hintText: tr('https://…/config.json 或粘贴 JSON'),
                     ),
-                    if (sites != null && sites.isNotEmpty)
+                  ),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
                       FocusRing(
                         radius: 20,
-                        child: OutlinedButton.icon(
-                          onPressed: _canManage ? _clear : null,
-                          icon: const Icon(
-                            Icons.delete_outline_rounded,
+                        child: FilledButton.icon(
+                          onPressed: _installing
+                              ? () => setState(() => _cancelRequested = true)
+                              : _canManage && _controller.text.trim().isNotEmpty
+                              ? _apply
+                              : null,
+                          icon: Icon(
+                            _installing
+                                ? Icons.stop_rounded
+                                : Icons.download_rounded,
                             size: 18,
                           ),
-                          label: Text(tr('清除接口')),
+                          label: Text(
+                            _installing
+                                ? tr('停止载入')
+                                : _busy
+                                ? tr('读取中…')
+                                : tr('载入接口'),
+                          ),
                         ),
                       ),
-                  ],
-                ),
-                if (_installing) ...[
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(
-                    value: _total == 0 ? null : _done / _total,
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    tr('正在载入 {0}/{1}{2}', [
-                      _done,
-                      _total,
-                      _current.isEmpty ? '' : ' · $_current',
-                    ]),
-                    style: theme.textTheme.labelLarge,
-                  ),
-                ],
-                if (_error.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    _error,
-                    style: TextStyle(color: theme.colorScheme.error),
-                  ),
-                ],
-                if (_history.isNotEmpty) ...[
-                  const SizedBox(height: 20),
-                  Text(tr('历史接口'), style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 8),
-                  GroupCard(
-                    children: [
-                      for (final address in _history)
-                        SettingsTile(
-                          icon: Icons.history_rounded,
-                          title: address,
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (address == _store.vodConfigAddress)
-                                const Icon(Icons.check_rounded, size: 20),
-                              IconButton(
-                                tooltip: tr('删除'),
-                                icon: const Icon(Icons.delete_outline),
-                                onPressed: !_canManage
-                                    ? null
-                                    : () async {
-                                        await _store.removeCatvodImportHistory(
-                                          address,
-                                        );
-                                        if (mounted) {
-                                          setState(
-                                            () => _history =
-                                                _store.catvodImportHistory,
-                                          );
-                                        }
-                                      },
-                              ),
-                            ],
+                      if (sites != null && sites.isNotEmpty)
+                        FocusRing(
+                          radius: 20,
+                          child: OutlinedButton.icon(
+                            onPressed: _canManage ? _clear : null,
+                            icon: const Icon(
+                              Icons.delete_outline_rounded,
+                              size: 18,
+                            ),
+                            label: Text(tr('清除接口')),
                           ),
-                          // 点选只填入输入框，确认后点「载入接口」才换接口，
-                          // 避免误触直接把当前站点全换掉。
-                          onTap: _busy
-                              ? null
-                              : () {
-                                  _controller.value = TextEditingValue(
-                                    text: address,
-                                    selection: TextSelection.collapsed(
-                                      offset: address.length,
-                                    ),
-                                  );
-                                },
                         ),
                     ],
                   ),
+                  if (_installing) ...[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(
+                      value: _total == 0 ? null : _done / _total,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      tr('正在载入 {0}/{1}{2}', [
+                        _done,
+                        _total,
+                        _current.isEmpty ? '' : ' · $_current',
+                      ]),
+                      style: theme.textTheme.labelLarge,
+                    ),
+                  ],
+                  if (_error.isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      _error,
+                      style: TextStyle(color: theme.colorScheme.error),
+                    ),
+                  ],
+                  if (_history.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Text(tr('历史接口'), style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                    GroupCard(
+                      children: [
+                        for (final address in _history)
+                          SettingsTile(
+                            icon: Icons.history_rounded,
+                            title: address,
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (address == _store.vodConfigAddress)
+                                  const Icon(Icons.check_rounded, size: 20),
+                                IconButton(
+                                  tooltip: tr('删除'),
+                                  icon: const Icon(Icons.delete_outline),
+                                  onPressed: !_canManage
+                                      ? null
+                                      : () async {
+                                          await _store
+                                              .removeCatvodImportHistory(
+                                                address,
+                                              );
+                                          if (mounted) {
+                                            setState(
+                                              () => _history =
+                                                  _store.catvodImportHistory,
+                                            );
+                                          }
+                                        },
+                                ),
+                              ],
+                            ),
+                            // 点选只填入输入框，确认后点「载入接口」才换接口，
+                            // 避免误触直接把当前站点全换掉。
+                            onTap: _busy
+                                ? null
+                                : () {
+                                    _controller.value = TextEditingValue(
+                                      text: address,
+                                      selection: TextSelection.collapsed(
+                                        offset: address.length,
+                                      ),
+                                    );
+                                  },
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: 24),
+                  Text(
+                    sites == null ? tr('站点') : tr('站点（{0} 个）', [sites.length]),
+                    style: theme.textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  if (sites == null)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (sites.isEmpty && _unsupported.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
+                    )
+                  else
+                    GroupCard(
+                      children: [
+                        for (final site in sites) _siteRow(site),
+                        for (final site in _unsupported)
+                          SettingsTile(
+                            icon: Icons.block_rounded,
+                            title: site.name,
+                            subtitle: site.reason,
+                          ),
+                      ],
+                    ),
                 ],
-                const SizedBox(height: 24),
-                Text(
-                  sites == null ? tr('站点') : tr('站点（{0} 个）', [sites.length]),
-                  style: theme.textTheme.titleSmall,
-                ),
-                const SizedBox(height: 8),
-                if (sites == null)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (sites.isEmpty && _unsupported.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
-                  )
-                else
-                  GroupCard(
-                    children: [
-                      for (final site in sites) _siteRow(site),
-                      for (final site in _unsupported)
-                        SettingsTile(
-                          icon: Icons.block_rounded,
-                          title: site.name,
-                          subtitle: site.reason,
-                        ),
-                    ],
-                  ),
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );

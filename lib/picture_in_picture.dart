@@ -104,8 +104,14 @@ class PictureInPicture extends ChangeNotifier {
       );
       _supported = status?['supported'] == true;
       _iosPossible = status?['possible'] == true;
+      // 回前台对账：系统展开画中画后若状态回调丢失，
+      // 以原生真实状态为准退出小窗视图，别停在无控件画面。
+      if (!_ios && _active && status?['active'] == false) {
+        _setActive(false);
+        return;
+      }
     } catch (_) {
-      _supported = false;
+      if (!_active) _supported = false;
     }
     notifyListeners();
   }
@@ -186,7 +192,13 @@ class PictureInPicture extends ChangeNotifier {
   }
 
   void _lifecycleChanged(AppLifecycleState state) {
-    if (_ios || !_pending || state == AppLifecycleState.inactive) return;
+    if (_ios || state == AppLifecycleState.inactive) return;
+    if (state == AppLifecycleState.resumed && _active) {
+      // 已回前台却还记着小窗：向原生对账，展开后恢复播放页控件。
+      unawaited(_status());
+      return;
+    }
+    if (!_pending) return;
     _pending = false;
     notifyListeners();
   }
