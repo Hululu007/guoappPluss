@@ -528,7 +528,7 @@ class MinePage extends StatelessWidget {
                           v3: _v3,
                           color: const Color(0xFF8B5CF6),
                           title: tr('模块'),
-                          subtitle: tr('安装与管理站源模块'),
+                          subtitle: tr('运行时引擎与站源配置'),
                           onTap: () => _openModules(context),
                         ),
                       ),

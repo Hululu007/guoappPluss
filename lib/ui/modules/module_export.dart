@@ -40,33 +40,13 @@ Future<String> saveModuleArchive(Uint8List bytes, String name) async {
       if (path.isNotEmpty) return path;
     } catch (_) {
       // 公共下载目录写不进去时退回兜底目录；热加载两个目录都扫，
-      // 导出的包不会落在扫不到的地方。
+      // 下载的包不会落在扫不到的地方。
     }
   }
   final directory = await moduleArchiveDirectory();
   final file = File('${directory.path}/$name');
   await file.writeAsBytes(bytes);
   return file.path;
-}
-
-/// 导出已安装（或随包内置）的模块，生成可直接再次安装的 zip。
-Future<String> exportModuleArchive(
-  AppRepository repository,
-  SourceModule module,
-) async {
-  final code = await repository.moduleCode(module.id);
-  if (code.manifest.isEmpty || code.code.isEmpty) {
-    throw AppFailure(tr('模块文件不完整，无法导出'));
-  }
-  final name =
-      '${code.id}-${code.version.isEmpty ? 'unknown' : code.version}.zip';
-  return saveModuleArchive(
-    buildStoreZip({
-      'manifest.json': Uint8List.fromList(utf8.encode(code.manifest)),
-      'main.js': Uint8List.fromList(utf8.encode(code.code)),
-    }),
-    name,
-  );
 }
 
 /// 把在线仓库里的模块直接下载成 zip，不安装、不覆盖本地版本。
@@ -171,11 +151,3 @@ int _crc32(Uint8List data, int start, int length) {
   }
   return crc ^ 0xffffffff;
 }
-
-/// 供调试用：把模块内容行数算出来，导出时顺带报告规模。
-String moduleSizeHint(ModuleCode code) =>
-    tr('清单 {0} 字符，脚本 {1} 字符', [code.manifest.length, code.code.length]);
-
-/// 只是一个编译期开关，方便在测试里跳过真实写盘。
-@visibleForTesting
-bool moduleExportDisabled = false;

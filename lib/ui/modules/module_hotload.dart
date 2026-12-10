@@ -42,12 +42,11 @@ class ModuleArchiveFile {
 }
 
 /// 两类目录不是一回事，界面上必须分开说清：
-/// - [archivePaths]：热加载扫描的 .zip 模块包目录（导出/下载也落这里，
+/// - [archivePaths]：热加载扫描的 .zip 模块包目录（在线下载也落这里，
 ///   用户自己拷进来的包放这里）；
 /// - [installedPath]：已安装模块的应用内部目录（每个模块一个子目录，
 ///   不是 zip，文件管理器一般看不到，热加载也不会扫描这里）。
-/// 对比对话框里的「本地 N 个」数的是已安装模块，所以不会出现在热加载列表里；
-/// 想把已安装的拷走，要先在对比里勾选导出成 zip。
+/// 对比对话框里的「本地 N 个」数的是已安装模块，所以不会出现在热加载列表里。
 class ModuleDirectories {
   const ModuleDirectories({
     required this.archivePaths,
@@ -240,19 +239,4 @@ Future<void> deleteModuleArchive(ModuleArchiveFile file) async {
     throw const FormatException('模块包删除失败');
   }
   await File(file.location).delete();
-}
-
-/// 通过系统分享面板分享选中的模块包。仅安卓有原生实现；
-/// 返回 false 表示当前平台不支持，调用方退回复制路径。
-Future<bool> shareModuleArchives(List<ModuleArchiveFile> files) async {
-  if (!Platform.isAndroid || files.isEmpty) return false;
-  try {
-    return await _channel.invokeMethod<bool>('shareModuleArchives', {
-          'locations': [for (final file in files) file.location],
-          'names': [for (final file in files) file.name],
-        }) ??
-        false;
-  } catch (_) {
-    return false;
-  }
 }

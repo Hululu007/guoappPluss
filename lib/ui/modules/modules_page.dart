@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -71,12 +70,15 @@ List<SourceModule> _arranged(List<SourceModule> modules, List<String> order) {
   return [for (final id in order) ?byId.remove(id), ...byId.values];
 }
 
+/// 模块 = 运行时引擎（MPV/Java/Python/JS…），不是站点。
+/// 站点在「站点」页签，导入的配置在「配置」页签管理。
 List<String> get _tabLabels => [
-  tr('已安装'),
+  tr('运行时'),
+  tr('站点'),
   tr('在线仓库'),
   tr('内置'),
-  tr('手动'),
-  tr('热加载模块'),
+  tr('配置'),
+  tr('热加载'),
 ];
 
 class _ModulesPageState extends State<ModulesPage>
@@ -488,9 +490,7 @@ class _ModulesPageState extends State<ModulesPage>
       builder: (context) => AlertDialog(
         title: Text(tr('删除全部 {0} 个已安装模块？', [modules.length])),
         content: Text(
-          tr(
-            '全部已安装站源都会被卸载，重新使用需重新安装或导入。追剧、观看记录和已下载视频都会保留；内置站源卸载后恢复随包内置版本。想留备份请先一键导出全部。',
-          ),
+          tr('全部已安装站源都会被卸载，重新使用需重新安装或导入。追剧、观看记录和已下载视频都会保留；内置站源卸载后恢复随包内置版本。'),
         ),
         actions: [
           FocusRing(
@@ -549,145 +549,6 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
-  /// Java/Python 爬虫没有可导出的模块包：把来源配置地址给用户，
-  /// 换设备重新导入同一配置即可，不假装导出了 zip。
-  Future<void> _showSpiderExportInfo(SourceModule module) => showDialog<void>(
-    context: context,
-    builder: (dialog) => AlertDialog(
-      title: Text(tr('导出 {0}', [module.name])),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(tr('这是安卓爬虫站源，没有可导出的模块包文件。换设备时重新导入下面这个配置地址即可：')),
-          const SizedBox(height: 8),
-          SelectableText(
-            module.configUrl.isEmpty
-                ? tr('（粘贴导入的配置，没有地址记录）')
-                : module.configUrl,
-          ),
-        ],
-      ),
-      actions: [
-        if (module.configUrl.isNotEmpty)
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () {
-                Clipboard.setData(ClipboardData(text: module.configUrl));
-                Navigator.pop(dialog);
-                _show(tr('配置地址已复制'));
-              },
-              child: Text(tr('复制配置地址')),
-            ),
-          ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            onPressed: () => Navigator.pop(dialog),
-            child: Text(tr('好')),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Future<void> _export(SourceModule module) async {
-    if (module.runtime == 'catvod-java' || module.runtime == 'catvod-python') {
-      await _showSpiderExportInfo(module);
-      return;
-    }
-    await _run(() async {
-      final path = await exportModuleArchive(_repository, module);
-      if (!mounted) return;
-      await _scanArchives();
-      if (!mounted) return;
-      await _showArchivePath(tr('已导出 {0}', [module.name]), path);
-    });
-  }
-
-  /// 一键导出全部已安装模块到热加载扫描目录。
-  /// Java/Python 爬虫没有模块包，跳过并在结果里列出其配置地址；
-  /// 单个导出失败不中断整批。
-  Future<void> _exportAll(List<SourceModule> modules) async {
-    if (modules.isEmpty) return;
-    await _run(() async {
-      final saved = <String>[];
-      final failed = <String>[];
-      final spiderConfigs = <String>{};
-      var spiders = 0;
-      for (final module in modules) {
-        if (module.isAndroidSpider) {
-          spiders++;
-          if (module.configUrl.isNotEmpty) spiderConfigs.add(module.configUrl);
-          continue;
-        }
-        try {
-          saved.add(await exportModuleArchive(_repository, module));
-        } catch (_) {
-          failed.add(module.name);
-        }
-      }
-      if (!mounted) return;
-      await _scanArchives();
-      if (!mounted) return;
-      final notes = [
-        if (spiders > 0) tr('{0} 个安卓爬虫站源没有可导出的模块包，换设备时重新导入其配置地址即可：', [spiders]),
-        ...spiderConfigs,
-        if (failed.isNotEmpty)
-          tr('{0} 个导出失败：{1}', [failed.length, failed.take(5).join(tr('、'))]),
-      ];
-      if (saved.isEmpty) {
-        _show(
-          notes.isEmpty
-              ? tr('没有可导出的模块')
-              : tr('没有导出任何模块包，{0} 个失败', [failed.length + spiders]),
-        );
-        if (spiderConfigs.isNotEmpty) {
-          await showDialog<void>(
-            context: context,
-            builder: (dialog) => AlertDialog(
-              title: Text(tr('一键导出全部')),
-              content: SingleChildScrollView(
-                child: SelectableText(notes.join('\n')),
-              ),
-              actions: [
-                FocusRing(
-                  radius: 20,
-                  child: TextButton(
-                    autofocus: true,
-                    onPressed: () {
-                      Clipboard.setData(
-                        ClipboardData(text: spiderConfigs.join('\n')),
-                      );
-                      Navigator.pop(dialog);
-                      _show(tr('配置地址已复制'));
-                    },
-                    child: Text(tr('复制配置地址')),
-                  ),
-                ),
-                FocusRing(
-                  radius: 20,
-                  child: FilledButton(
-                    onPressed: () => Navigator.pop(dialog),
-                    child: Text(tr('好')),
-                  ),
-                ),
-              ],
-            ),
-          );
-        }
-        return;
-      }
-      await _showArchivePath(
-        tr('已导出 {0} 个模块包', [saved.length]),
-        saved.join('\n'),
-        note: notes.isEmpty ? null : notes.join('\n'),
-      );
-    });
-  }
-
   Future<void> _download(ModuleIndexEntry entry) => _run(() async {
     final path = await downloadModuleArchive(_repository, entry);
     if (!mounted) return;
@@ -740,9 +601,7 @@ class _ModulesPageState extends State<ModulesPage>
                 const SizedBox(height: 12),
               ],
               Text(
-                tr(
-                  '这个目录就是「热加载模块」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。',
-                ),
+                tr('这个目录就是「热加载」页签扫描的目录：回到热加载页签就能扫到并安装，也可以用「选择本地文件」安装。'),
                 style: Theme.of(dialog).textTheme.bodySmall,
               ),
             ],
@@ -802,14 +661,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _details(SourceModule module) => showDialog<void>(
     context: context,
-    builder: (dialog) => _ModuleDialog(
-      module: module,
-      install: false,
-      onExport: () {
-        Navigator.pop(dialog);
-        _export(module);
-      },
-    ),
+    builder: (dialog) => _ModuleDialog(module: module, install: false),
   );
 
   Future<void> _menu(SourceModule module, ModuleIndexEntry? update) =>
@@ -831,10 +683,6 @@ class _ModulesPageState extends State<ModulesPage>
                       _installIndexed(update);
                     }
                   : null,
-              onExport: () {
-                Navigator.pop(menu);
-                _export(module);
-              },
               onUninstall: enabled
                   ? () async {
                       if (!await _confirmUninstall(module) || !menu.mounted) {
@@ -999,8 +847,8 @@ class _ModulesPageState extends State<ModulesPage>
         ),
       );
       if (selection == null) return;
-      if (selection.download.isNotEmpty || selection.export.isNotEmpty) {
-        await _downloadSelection(selection.download, selection.export);
+      if (selection.download.isNotEmpty) {
+        await _downloadSelection(selection.download);
       }
       if (selection.install.isNotEmpty) {
         await _installMissing(selection.install);
@@ -1042,12 +890,9 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  /// 勾选执行：在线模块下载成 zip，已安装模块导出成 zip，都落到热加载扫描目录。
-  Future<void> _downloadSelection(
-    List<ModuleIndexEntry> online,
-    List<SourceModule> local,
-  ) async {
-    if (online.isEmpty && local.isEmpty) {
+  /// 勾选执行：在线模块下载成 zip，落到热加载扫描目录。
+  Future<void> _downloadSelection(List<ModuleIndexEntry> online) async {
+    if (online.isEmpty) {
       _show(tr('没有选中任何模块'));
       return;
     }
@@ -1056,9 +901,6 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       for (final entry in online) {
         saved.add(await downloadModuleArchive(_repository, entry));
-      }
-      for (final module in local) {
-        saved.add(await exportModuleArchive(_repository, module));
       }
     } catch (failure) {
       _show('$failure');
@@ -1073,6 +915,145 @@ class _ModulesPageState extends State<ModulesPage>
       saved.join('\n'),
     );
   }
+
+  /// 运行时模块：引擎本身，不是站点。已内置的随应用版本更新，
+  /// 不能单独下载/卸载；本平台没有的如实标明，不做假按钮。
+  /// 每行附带当前有多少已装站点在用这个引擎。
+  Widget _runtimeTab() {
+    final modules = _modules;
+    int count(bool Function(SourceModule) test) =>
+        modules?.where(test).length ?? 0;
+    final android = Platform.isAndroid;
+    final runtimes = <_RuntimeInfo>[
+      _RuntimeInfo(
+        name: 'MPV',
+        icon: Icons.play_circle_fill_rounded,
+        color: const Color(0xFFFF375F),
+        purpose: tr('播放引擎，解码与渲染视频'),
+        status: _RuntimeStatus.bundled,
+      ),
+      _RuntimeInfo(
+        name: 'ExoPlayer',
+        icon: Icons.smart_display_rounded,
+        color: const Color(0xFF30D158),
+        purpose: tr('安卓默认播放引擎，占用更低'),
+        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
+      ),
+      _RuntimeInfo(
+        name: tr('Java 爬虫引擎'),
+        icon: Icons.coffee_rounded,
+        color: const Color(0xFFFF9500),
+        purpose: tr('运行配置里的 csp_ Java 爬虫（jar）'),
+        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
+        sites: count((m) => m.runtime == 'catvod-java'),
+      ),
+      _RuntimeInfo(
+        name: 'Python',
+        icon: Icons.terminal_rounded,
+        color: const Color(0xFF0A84FF),
+        purpose: tr('运行配置里的 .py 爬虫'),
+        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
+        sites: count((m) => m.runtime == 'catvod-python'),
+      ),
+      _RuntimeInfo(
+        name: tr('JS 爬虫引擎'),
+        icon: Icons.javascript_rounded,
+        color: const Color(0xFFFFD60A),
+        purpose: tr('运行 JS 爬虫与 type4 接口站，全平台可用'),
+        status: _RuntimeStatus.bundled,
+        sites: count((m) => m.runtime == 'catvod-js'),
+      ),
+      _RuntimeInfo(
+        name: 'Node.js',
+        icon: Icons.hexagon_rounded,
+        color: const Color(0xFF64D2FF),
+        purpose: tr('JS 爬虫已由内置 JS 引擎运行，不需要单独的 Node'),
+        status: _RuntimeStatus.notIntegrated,
+      ),
+      _RuntimeInfo(
+        name: 'QuickJS',
+        icon: Icons.bolt_rounded,
+        color: const Color(0xFF5E5CE6),
+        purpose: tr('JS 爬虫已由内置 JS 引擎运行，不需要单独的 QuickJS'),
+        status: _RuntimeStatus.notIntegrated,
+      ),
+      _RuntimeInfo(
+        name: 'BD-J',
+        icon: Icons.album_rounded,
+        color: const Color(0xFF8E8E93),
+        purpose: tr('蓝光菜单运行时'),
+        status: _RuntimeStatus.notIntegrated,
+      ),
+      _RuntimeInfo(
+        name: 'Thunder',
+        icon: Icons.cloud_download_rounded,
+        color: const Color(0xFFBF5AF2),
+        purpose: tr('迅雷下载引擎'),
+        status: _RuntimeStatus.notIntegrated,
+      ),
+    ];
+    return _list([
+      _Note(tr('模块是运行时引擎，不是站点。站点在「站点」页签管理，导入的配置在「配置」页签管理。已内置的引擎随应用版本一起更新。')),
+      if (_error case final error?) _Note(error),
+      GroupCard(
+        children: [
+          for (final runtime in runtimes)
+            SettingsTile(
+              title: runtime.name,
+              subtitle: [
+                runtime.purpose,
+                if (modules != null && runtime.sites != null)
+                  tr('已装 {0} 个站点在用', [runtime.sites]),
+              ].join(tr('；')),
+              icon: runtime.icon,
+              iconColor: runtime.color,
+              trailing: _runtimeStatusBadge(runtime.status),
+              onTap: () => _runtimeDetails(runtime),
+            ),
+        ],
+      ),
+    ]);
+  }
+
+  Widget _runtimeStatusBadge(_RuntimeStatus status) => switch (status) {
+    _RuntimeStatus.bundled => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Icon(Icons.check_rounded, size: 20),
+        const SizedBox(width: 4),
+        Text(tr('已内置')),
+      ],
+    ),
+    _RuntimeStatus.notOnPlatform => Text(tr('本平台未包含')),
+    _RuntimeStatus.notIntegrated => Text(tr('未集成')),
+  };
+
+  Future<void> _runtimeDetails(_RuntimeInfo runtime) => showDialog<void>(
+    context: context,
+    builder: (_) => AlertDialog(
+      title: Text(runtime.name),
+      content: Text(
+        [
+          runtime.purpose,
+          switch (runtime.status) {
+            _RuntimeStatus.bundled => tr(
+              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「站点」页签卸载，或在「配置」页签按配置删除。',
+            ),
+            _RuntimeStatus.notOnPlatform => tr(
+              '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。',
+            ),
+            _RuntimeStatus.notIntegrated => tr('暂未集成，没有可下载的版本。'),
+          },
+        ].join('\n\n'),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(tr('知道了')),
+        ),
+      ],
+    ),
+  );
 
   Widget _installedTab() {
     final modules = switch (_modules) {
@@ -1150,14 +1131,6 @@ class _ModulesPageState extends State<ModulesPage>
           FocusRing(
             radius: 20,
             child: OutlinedButton.icon(
-              onPressed: enabled ? () => _exportAll(modules!) : null,
-              icon: const Icon(Icons.ios_share_rounded, size: 18),
-              label: Text(tr('一键导出全部')),
-            ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: OutlinedButton.icon(
               onPressed: enabled ? () => _deleteAll(modules!) : null,
               icon: const Icon(Icons.delete_sweep_outlined, size: 18),
               label: Text(tr('删除全部')),
@@ -1223,7 +1196,7 @@ class _ModulesPageState extends State<ModulesPage>
       if (modules == null && _error == null)
         const _Loading()
       else if (modules != null && modules.isEmpty)
-        _Note(tr('还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。'))
+        _Note(tr('还没有安装站点。可以从在线仓库、内置安装，或在「配置」页签导入爬虫配置。'))
       else if (modules != null)
         for (final module in modules) card(module),
     ]);
@@ -1266,9 +1239,9 @@ class _ModulesPageState extends State<ModulesPage>
       else if (_index == null || _modules == null)
         const _Loading()
       else if (listed.isEmpty && warning.isEmpty)
-        _Note(bundled ? tr('这个安装包没有内置模块。') : tr('仓库里还没有模块。'))
+        _Note(bundled ? tr('这个安装包没有内置站点。') : tr('仓库里还没有站点。'))
       else if (entries.isEmpty && listed.isNotEmpty)
-        _Note(bundled ? tr('内置模块都已安装。') : tr('仓库里的模块都已安装。'))
+        _Note(bundled ? tr('内置站点都已安装。') : tr('仓库里的站点都已安装。'))
       else
         for (final entry in entries)
           _IndexCard(
@@ -1280,27 +1253,12 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  Widget _manualTab() {
+  /// 配置管理：站点归配置管——导入/已导入/刷新在前，
+  /// 站源包安装与 Emby 服务器在后，功能一个不少。
+  Widget _configTab() {
     final enabled = _canInstall;
     return _list([
-      GroupCard(
-        children: [
-          SettingsTile(
-            title: tr('选择本地文件'),
-            enabled: enabled,
-            onTap: enabled ? _installFile : null,
-          ),
-        ],
-      ),
-      GroupCard(
-        children: [
-          SettingsTile(
-            title: tr('输入下载地址'),
-            enabled: enabled,
-            onTap: enabled ? _installAddress : null,
-          ),
-        ],
-      ),
+      _Note(tr('站点来自配置：导入 FongMi / TVBox 配置后，其中的站点出现在「站点」页签，在这里按配置刷新或删除。')),
       GroupCard(
         children: [
           SettingsTile(
@@ -1309,20 +1267,12 @@ class _ModulesPageState extends State<ModulesPage>
             enabled: enabled,
             onTap: enabled ? _importCatvod : null,
           ),
-        ],
-      ),
-      GroupCard(
-        children: [
           SettingsTile(
             title: tr('已导入配置'),
             subtitle: tr('按配置查看、刷新、重命名或删除其站点'),
             enabled: enabled,
             onTap: enabled ? _manageCatvodConfigs : null,
           ),
-        ],
-      ),
-      GroupCard(
-        children: [
           SettingsTile(
             title: tr('检查爬虫更新'),
             subtitle: tr('按订阅配置刷新已装 JS 爬虫与 type4 接口站，有新版自动更新'),
@@ -1334,20 +1284,28 @@ class _ModulesPageState extends State<ModulesPage>
       GroupCard(
         children: [
           SettingsTile(
-            title: tr('添加 Emby 服务器'),
-            subtitle: tr('媒体库作为站源浏览、搜索和播放，进度回写 Emby'),
+            title: tr('选择本地文件'),
+            subtitle: tr('安装 .zip 站源包'),
             enabled: enabled,
-            onTap: enabled ? _manageEmby : null,
+            onTap: enabled ? _installFile : null,
           ),
-        ],
-      ),
-      GroupCard(
-        children: [
+          SettingsTile(
+            title: tr('输入下载地址'),
+            subtitle: tr('从地址下载 .zip 站源包安装'),
+            enabled: enabled,
+            onTap: enabled ? _installAddress : null,
+          ),
           SettingsTile(
             title: tr('局域网传输安装'),
             subtitle: tr('同一局域网下扫码发送地址或上传 .zip 安装包'),
             enabled: enabled,
             onTap: enabled ? _installLan : null,
+          ),
+          SettingsTile(
+            title: tr('添加 Emby 服务器'),
+            subtitle: tr('媒体库作为站源浏览、搜索和播放，进度回写 Emby'),
+            enabled: enabled,
+            onTap: enabled ? _manageEmby : null,
           ),
         ],
       ),
@@ -1363,7 +1321,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里扫描的是 .zip 模块包目录：把包放进下面的扫描目录，进这个页签会自动扫描，可单个安装，也可全选装。已安装的模块在应用内部目录里（不是 zip），不会出现在这里；想拷走已安装的，先在「对比在线与本地」里勾选导出成 zip。',
+          '这里扫描的是 .zip 模块包目录：把包放进下面的扫描目录，进这个页签会自动扫描，可单个安装，也可全选装。已安装的站点在应用内部目录里（不是 zip），不会出现在这里。',
         ),
       ),
       if (Platform.isAndroid && _archiveAccess != 'path')
@@ -1438,10 +1396,9 @@ class _ModulesPageState extends State<ModulesPage>
         _Note(
           installedCount == null || installedCount == 0
               ? tr('扫描目录里还没有 .zip 模块包。')
-              : tr(
-                  '扫描目录里还没有 .zip 模块包。已安装的 {0} 个模块在应用内部目录，不在这里，所以扫不到；导出成 zip 后才会出现。',
-                  [installedCount],
-                ),
+              : tr('扫描目录里还没有 .zip 模块包。已安装的 {0} 个站点在应用内部目录，不在这里，所以扫不到。', [
+                  installedCount,
+                ]),
         )
       else if (files != null) ...[
         _archiveToolbar(files, enabled),
@@ -1626,20 +1583,6 @@ class _ModulesPageState extends State<ModulesPage>
                 : null,
           ),
           button(
-            Icons.archive_rounded,
-            tr('导出压缩包'),
-            enabled && selected.isNotEmpty
-                ? () => _exportArchives(selected)
-                : null,
-          ),
-          button(
-            Icons.share_rounded,
-            tr('分享'),
-            enabled && selected.isNotEmpty
-                ? () => _shareArchives(selected)
-                : null,
-          ),
-          button(
             Icons.delete_outline_rounded,
             tr('删除所选'),
             enabled && selected.isNotEmpty
@@ -1649,41 +1592,6 @@ class _ModulesPageState extends State<ModulesPage>
         ],
       ),
     );
-  }
-
-  /// 把勾选的模块包打成一个 zip，落回默认扫描目录，可整包拷走/分享。
-  Future<void> _exportArchives(List<ModuleArchiveFile> files) => _run(() async {
-    final entries = <String, Uint8List>{};
-    for (final file in files) {
-      var name = file.name;
-      var suffix = 2;
-      while (entries.containsKey(name)) {
-        name = file.name.replaceFirst(
-          RegExp(r'\.zip$', caseSensitive: false),
-          ' (${suffix++}).zip',
-        );
-      }
-      entries[name] = await readModuleArchiveBytes(file);
-    }
-    final now = DateTime.now();
-    String two(int value) => value.toString().padLeft(2, '0');
-    final bundle =
-        'candy-modules-${now.year}${two(now.month)}${two(now.day)}'
-        '-${two(now.hour)}${two(now.minute)}.zip';
-    final path = await saveModuleArchive(buildStoreZip(entries), bundle);
-    await _scanArchives();
-    if (mounted) {
-      await _showArchivePath(tr('已导出 {0} 个模块包', [files.length]), path);
-    }
-  });
-
-  Future<void> _shareArchives(List<ModuleArchiveFile> files) async {
-    if (await shareModuleArchives(files)) return;
-    // 非安卓没有系统分享面板：退回复制完整路径。
-    await Clipboard.setData(
-      ClipboardData(text: files.map((file) => file.location).join('\n')),
-    );
-    _show(tr('当前平台不支持直接分享，已复制 {0} 个模块包的路径', [files.length]));
   }
 
   Future<void> _deleteArchives(List<ModuleArchiveFile> files) async {
@@ -1838,7 +1746,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   // 热加载页签内已有「扫描目录」行（同为重新扫描），顶部只给在线仓库刷新。
   Widget? _refreshButton() => switch (_tabs.index) {
-    1 => BarButton(
+    2 => BarButton(
       icon: Icons.refresh_rounded,
       tooltip: tr('刷新'),
       onPressed: _index == null && _indexError == null ? null : _loadIndex,
@@ -1868,10 +1776,11 @@ class _ModulesPageState extends State<ModulesPage>
         child: TabBarView(
           controller: _tabs,
           children: [
+            _runtimeTab(),
             _installedTab(),
             _catalogTab(bundled: false),
             _catalogTab(bundled: true),
-            _manualTab(),
+            _configTab(),
             _hotLoadTab(),
           ],
         ),
@@ -1880,10 +1789,11 @@ class _ModulesPageState extends State<ModulesPage>
   );
 
   Widget _content() => switch (_tabs.index) {
-    0 => _installedTab(),
-    1 => _catalogTab(bundled: false),
-    2 => _catalogTab(bundled: true),
-    3 => _manualTab(),
+    0 => _runtimeTab(),
+    1 => _installedTab(),
+    2 => _catalogTab(bundled: false),
+    3 => _catalogTab(bundled: true),
+    4 => _configTab(),
     _ => _hotLoadTab(),
   };
 
@@ -2056,6 +1966,27 @@ class _ModulesPageState extends State<ModulesPage>
             body: _body(),
           ),
   );
+}
+
+enum _RuntimeStatus { bundled, notOnPlatform, notIntegrated }
+
+class _RuntimeInfo {
+  const _RuntimeInfo({
+    required this.name,
+    required this.icon,
+    required this.color,
+    required this.purpose,
+    required this.status,
+    this.sites,
+  });
+  final String name;
+  final IconData icon;
+  final Color color;
+  final String purpose;
+  final _RuntimeStatus status;
+
+  /// 当前有多少已装站点在用这个引擎；与站点无关的引擎为 null。
+  final int? sites;
 }
 
 class _ModuleCard extends StatelessWidget {
@@ -2715,14 +2646,9 @@ class _InstalledDialog extends StatelessWidget {
 }
 
 class _ModuleDialog extends StatelessWidget {
-  const _ModuleDialog({
-    required this.module,
-    required this.install,
-    this.onExport,
-  });
+  const _ModuleDialog({required this.module, required this.install});
   final SourceModule module;
   final bool install;
-  final VoidCallback? onExport;
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -2754,10 +2680,6 @@ class _ModuleDialog extends StatelessWidget {
       ] else ...[
         FocusRing(
           radius: 20,
-          child: TextButton(onPressed: onExport, child: Text(tr('导出模块'))),
-        ),
-        FocusRing(
-          radius: 20,
           child: TextButton(
             autofocus: true,
             onPressed: () => Navigator.pop(context),
@@ -2778,7 +2700,6 @@ class _ModuleMenu extends StatelessWidget {
     required this.admin,
     required this.onUpdate,
     required this.onUninstall,
-    this.onExport,
   });
   final SourceModule module;
   final ModuleIndexEntry? update;
@@ -2787,7 +2708,6 @@ class _ModuleMenu extends StatelessWidget {
   final bool admin;
   final VoidCallback? onUpdate;
   final VoidCallback? onUninstall;
-  final VoidCallback? onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -2824,14 +2744,6 @@ class _ModuleMenu extends StatelessWidget {
               label: Text(tr('更新')),
             ),
           ),
-        FocusRing(
-          radius: 20,
-          child: FilledButton.tonalIcon(
-            onPressed: onExport,
-            icon: const Icon(Icons.save_alt_rounded),
-            label: Text(tr('导出')),
-          ),
-        ),
         FocusRing(
           radius: 20,
           child: FilledButton.tonalIcon(
@@ -2931,18 +2843,13 @@ class _Note extends StatelessWidget {
 }
 
 class _CompareSelection {
-  const _CompareSelection({
-    this.install = const [],
-    this.download = const [],
-    this.export = const [],
-  });
+  const _CompareSelection({this.install = const [], this.download = const []});
   final List<ModuleIndexEntry> install;
   final List<ModuleIndexEntry> download;
-  final List<SourceModule> export;
 }
 
 /// 对比结果对话框：逐项勾选，默认只勾「本地没有」的模块，
-/// 已安装的默认不勾，做到差异化安装；本地已有的模块可以勾出来导出成 zip。
+/// 已安装的默认不勾，做到差异化安装。
 class _CompareDialog extends StatefulWidget {
   const _CompareDialog({
     required this.onlineCount,
@@ -2979,7 +2886,6 @@ class _CompareDialog extends StatefulWidget {
 
 class _CompareDialogState extends State<_CompareDialog> {
   final _selectedOnline = <String>{};
-  final _selectedLocal = <String>{};
 
   @override
   void initState() {
@@ -3006,36 +2912,20 @@ class _CompareDialogState extends State<_CompareDialog> {
 
   List<ModuleIndexEntry> get _downloadEntries => _installEntries;
 
-  List<SourceModule> get _exportEntries => [
-    for (final module in widget.localModules)
-      if (_selectedLocal.contains(module.id)) module,
-  ];
-
   void _toggle(String key, bool value) => setState(() {
-    if (key.startsWith('online:')) {
-      final id = key.substring(7);
-      value ? _selectedOnline.add(id) : _selectedOnline.remove(id);
-    } else {
-      final id = key.substring(6);
-      value ? _selectedLocal.add(id) : _selectedLocal.remove(id);
-    }
+    final id = key.substring(7);
+    value ? _selectedOnline.add(id) : _selectedOnline.remove(id);
   });
 
-  bool _on(String key) => key.startsWith('online:')
-      ? _selectedOnline.contains(key.substring(7))
-      : _selectedLocal.contains(key.substring(6));
+  bool _on(String key) => _selectedOnline.contains(key.substring(7));
 
   void _selectAllMissing() => setState(() {
     _selectedOnline
       ..clear()
       ..addAll([for (final entry in widget.added) entry.id]);
-    _selectedLocal.clear();
   });
 
-  void _clear() => setState(() {
-    _selectedOnline.clear();
-    _selectedLocal.clear();
-  });
+  void _clear() => setState(_selectedOnline.clear);
 
   Widget _row({
     required String key,
@@ -3079,7 +2969,7 @@ class _CompareDialogState extends State<_CompareDialog> {
   @override
   Widget build(BuildContext context) {
     final installCount = _installEntries.length;
-    final downloadCount = _downloadEntries.length + _exportEntries.length;
+    final downloadCount = _downloadEntries.length;
     return AlertDialog(
       title: Text(tr('在线与本地模块对比')),
       content: SizedBox(
@@ -3106,13 +2996,10 @@ class _CompareDialogState extends State<_CompareDialog> {
             ),
             Text(
               widget.installedPath.isEmpty
-                  ? tr(
-                      '已安装模块在应用内部目录里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。',
-                    )
-                  : tr(
-                      '已安装模块在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。',
-                      [widget.installedPath],
-                    ),
+                  ? tr('已安装站点在应用内部目录里，不是 .zip 包，热加载页签扫不到它们。')
+                  : tr('已安装站点在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们。', [
+                      widget.installedPath,
+                    ]),
               style: Theme.of(context).textTheme.bodySmall,
             ),
             Row(
@@ -3123,7 +3010,7 @@ class _CompareDialogState extends State<_CompareDialog> {
                 ),
                 TextButton(onPressed: _clear, child: Text(tr('全部取消'))),
                 const Spacer(),
-                Text(tr('已选 {0} 项', [installCount + _exportEntries.length])),
+                Text(tr('已选 {0} 项', [installCount])),
               ],
             ),
             Expanded(
@@ -3213,24 +3100,6 @@ class _CompareDialogState extends State<_CompareDialog> {
                               ],
                             ),
                     ),
-                    _group(
-                      tr('已安装已有（勾选可导出为 zip）'),
-                      widget.localModules.isEmpty
-                          ? _info(tr('还没有已安装模块'))
-                          : Column(
-                              children: [
-                                for (final module in widget.localModules)
-                                  _row(
-                                    key: 'local:${module.id}',
-                                    title:
-                                        '${module.name} · ${module.version} · ${module.id}',
-                                    subtitle: module.bundled
-                                        ? tr('随包内置，导出后可直接再安装')
-                                        : tr('已安装，导出的是当前内部文件'),
-                                  ),
-                              ],
-                            ),
-                    ),
                   ],
                 ),
               ),
@@ -3247,10 +3116,7 @@ class _CompareDialogState extends State<_CompareDialog> {
                 ? null
                 : () => Navigator.pop(
                     context,
-                    _CompareSelection(
-                      download: _downloadEntries,
-                      export: _exportEntries,
-                    ),
+                    _CompareSelection(download: _downloadEntries),
                   ),
             child: Text(tr('下载选中（{0}）', [downloadCount])),
           ),
