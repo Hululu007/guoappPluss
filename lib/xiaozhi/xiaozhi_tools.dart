@@ -96,7 +96,8 @@ class XiaozhiTools {
   }
 
   String _describe(List<Drama> rows, String label) {
-    if (rows.isEmpty) return '片库里没找到合适的。卡片没有展示，跟用户说没搜到，问他换个题材试试，不要编剧名。';
+    if (rows.isEmpty)
+      return '片库里没找到合适的，卡片没有展示。可以换一个更宽的标签再搜一次（只许一次）；还搜不到就跟用户说没找到，问他换个题材试试，不要编剧名。';
     final names = rows.take(3).map((d) => '《${d.title}》').join('、');
     return '已找到 ${rows.length} 部（$label），卡片已展示在界面上。'
         '真实片名只有这些，最多原样引用 3 个：$names。不要逐条念，不要编造其他剧名。';
@@ -167,8 +168,15 @@ class XiaozhiTools {
       return value;
     }
 
+    // “换一批”不要原样再推同一批：刚推过的排后面，池子不够时才补位。
+    final pushedIds = {for (final d in memory.pushed) d.id};
     final rows = pool.values.where((d) => !watchedIds.contains(d.id)).toList()
-      ..sort((a, b) => score(b).compareTo(score(a)));
+      ..sort((a, b) {
+        final pushed = (pushedIds.contains(a.id) ? 1 : 0).compareTo(
+          pushedIds.contains(b.id) ? 1 : 0,
+        );
+        return pushed != 0 ? pushed : score(b).compareTo(score(a));
+      });
     return rows.take(limit).toList();
   }
 

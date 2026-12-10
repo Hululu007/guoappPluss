@@ -77,9 +77,13 @@ void main() {
     expect(normalizeDanmakuWords([long]), isEmpty);
   });
 
-  test('invalid speed still rejects the payload', () {
+  test('custom speed round trips, out of range still rejects', () {
+    expect(PlaybackPreferences.fromJson(const {'speed': 1.35}).speed, 1.35);
+    expect(clampCustomSpeed(0.1), customSpeedMin);
+    expect(clampCustomSpeed(9), customSpeedMax);
+    expect(clampCustomSpeed(1.234), 1.23);
     expect(
-      () => PlaybackPreferences.fromJson(const {'speed': 1.3}),
+      () => PlaybackPreferences.fromJson(const {'speed': 9}),
       throwsFormatException,
     );
   });

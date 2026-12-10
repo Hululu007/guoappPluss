@@ -124,7 +124,9 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # 步骤各自有超时兜底（见下），job 超时只作最后防线：
+    # job 被超时取消会连带跳过 release，步骤超时则只记该步失败。
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -146,12 +148,17 @@ jobs:
       - run: dart analyze --fatal-infos lib test
         continue-on-error: true
       # 测试当前不阻塞出包（开发优先、集中验证暂缓），结果仍会显示在运行详情里。
-      - run: flutter test --dart-define=DISABLE_REMOTE_IMAGES=true
+      # --timeout 把单个挂死测试的默认 10 分钟压到 90 秒，步骤超时再兜底，
+      # 避免 checks job 被超时取消后 release 被跳过（2.3.0 首跑即因此未发布）。
+      - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true
+        timeout-minutes: 12
         continue-on-error: true
-      - run: flutter test --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
+      - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
+        timeout-minutes: 12
         continue-on-error: true
       - run: go test -race ./...
         working-directory: native
+        timeout-minutes: 8
         continue-on-error: true
 
   android:

@@ -2,6 +2,7 @@ import '../current_playback.dart';
 import '../local_store.dart';
 import '../models.dart';
 import 'xiaozhi_memory.dart';
+import 'xiaozhi_search.dart';
 import 'xiaozhi_tools.dart';
 
 /// 本地指令层结果：handled=false 表示没接住，整句上云。
@@ -113,8 +114,96 @@ class XiaozhiLocal {
     return value > 0 ? value : null;
   }
 
+  /// 纯确认回话：OK/好的/可以/就这个/播吧…整句只有确认词才算，
+  /// “可以吗”是提问、“好看”是夸奖、“随便”是没条件推荐，都不算。
+  static bool isConfirmation(String raw) {
+    final text = _bareUtterance(raw);
+    if (text.isEmpty) return false;
+    const words = {
+      'ok',
+      'okay',
+      '欧克',
+      '哦克',
+      '好',
+      '好的',
+      '好啊',
+      '好呀',
+      '好哒',
+      '好嘞',
+      '好咧',
+      '好吧',
+      '可以',
+      '可以的',
+      '阔以',
+      '行',
+      '行啊',
+      '行吧',
+      '嗯',
+      '嗯嗯',
+      '嗯呢',
+      '嗯好',
+      '对',
+      '对的',
+      '是',
+      '是的',
+      '没问题',
+      '没毛病',
+      '成',
+      '中',
+      '要得',
+      '得嘞',
+      '就这个',
+      '就它了',
+      '就这部',
+      '就它吧',
+      '就这个吧',
+      '就它',
+      '来吧',
+      '播吧',
+      '打开吧',
+      '放吧',
+      '听你的',
+      '你看着办',
+      '你定',
+      '随便你',
+    };
+    if (words.contains(text)) return true;
+    // 连说：好好好/对对对/嗯嗯嗯。
+    if (RegExp(r'^(好|对|嗯)\1+$').hasMatch(text)) return true;
+    // 组合：好的就这个/好就这部/可以播吧/行来吧。
+    return RegExp(
+      r'^(好的|好|可以|行|嗯|对)[，,]?'
+      r'(就这个|就它了|就这部|就它|播吧|打开吧|来吧)$',
+    ).hasMatch(text);
+  }
+
+  /// 纯否定回话：不要/不行/不是这个/算了…整句只有否定词才算。
+  static bool isRejection(String raw) {
+    const words = {
+      '不要',
+      '不行',
+      '不好',
+      '不是这个',
+      '不是这部',
+      '没兴趣',
+      '不想看',
+      '再看看',
+      '换一批',
+      '换几部',
+      '算了',
+      '算了吧',
+    };
+    return words.contains(_bareUtterance(raw));
+  }
+
+  /// 去掉首尾标点/语气符号，只留回话本体比对。
+  static String _bareUtterance(String raw) =>
+      XiaozhiSearch.fixHomophones(raw.trim().toLowerCase())
+          .replaceAll(RegExp(r'^[。！!~～、，,\s]+|[。！!~～、，,\s]+$'), '');
+
   Future<XiaozhiLocalResult> handle(String raw) async {
-    final text = raw.trim();
+    // 语音同音错字先纠正再匹配指令/题材，剧名里的错字也一并受益。
+    final text = XiaozhiSearch.fixHomophones(raw.trim());
     if (text.isEmpty) return const XiaozhiLocalResult.pass();
 
     // 复杂条件长句整句上云，靠记忆回注理解。
@@ -206,6 +295,71 @@ class XiaozhiLocal {
       return const XiaozhiLocalResult.handled(say: '还没有观看记录，先找一部看看吧。');
     }
 
+    // 纯确认：同意上一句提议。问的是暂停/下一集就执行那个动作；
+    // 否则播刚才推的那部（正在播同一部只续播，不重开详情页）。
+    if (isConfirmation(text)) {
+      final session = CurrentPlayback.session;
+      final proposal = memory.turns.reversed
+          .where((turn) => turn.role == 'assistant')
+          .firstOrNull
+          ?.text;
+      if (session != null && proposal != null) {
+        if (proposal.contains('暂停') &&
+            (proposal.contains('吗') || proposal.contains('？'))) {
+          return const XiaozhiLocalResult.handled(
+            say: '好，暂停了。',
+            action: 'pause',
+          );
+        }
+        if (proposal.contains('下一集') &&
+            (proposal.contains('吗') || proposal.contains('？'))) {
+          return const XiaozhiLocalResult.handled(
+            say: '好，下一集。',
+            action: 'next',
+          );
+        }
+      }
+      final drama = memory.lastDiscussed();
+      if (drama != null) {
+        if (session?.detail.drama.id == drama.id) {
+          return XiaozhiLocalResult.handled(
+            say: '好，继续看《${drama.title}》。',
+            action: 'play',
+          );
+        }
+        memory.anchorTo(drama);
+        return XiaozhiLocalResult.handled(
+          say: '好，就看《${drama.title}》，这就打开。',
+          cards: [drama],
+          label: '就这部',
+          openDrama: drama,
+        );
+      }
+      // 没推过也没在看，确认的到底是什么交给上云/闲聊。
+      return const XiaozhiLocalResult.pass();
+    }
+
+    // 纯否定：不要刚才那部。正在播就别乱动；没在播换一批新的，
+    // “算了”直接停下陪聊，不硬推。
+    if (isRejection(text)) {
+      if (text.startsWith('算了')) {
+        return const XiaozhiLocalResult.handled(say: '好，那先不找了，想看再喊我。');
+      }
+      if (CurrentPlayback.session != null) {
+        return const XiaozhiLocalResult.handled(say: '好，那就不动它，接着看。');
+      }
+      final rows = await tools.recommendRows();
+      if (rows.isNotEmpty) {
+        memory.rememberPushed(rows);
+        return XiaozhiLocalResult.handled(
+          say: '好，换几部新的，看看合不合口味。',
+          cards: rows,
+          label: '换一批',
+        );
+      }
+      return const XiaozhiLocalResult.pass();
+    }
+
     // 播放器指令（有正在播放的 session 才接）。
     final player = _playerCommand(text);
     if (player != null) return player;
@@ -228,14 +382,22 @@ class XiaozhiLocal {
       }
     }
 
-    // 题材/榜单/口味本地出卡。
-    final genre = _genres.where(text.contains).firstOrNull;
+    // 题材/榜单/口味本地出卡。口语词（磕糖/带劲/下饭）先转标签。
+    final genre =
+        _genres.where(text.contains).firstOrNull ??
+        XiaozhiSearch.spokenTags.entries
+            .where((e) => text.contains(e.key))
+            .map((e) => e.value)
+            .firstOrNull;
     if (genre != null &&
         (text.contains('推荐') ||
             text.contains('找') ||
             text.contains('想看') ||
             text.contains('来点') ||
             text.contains('来一部') ||
+            text.contains('整') ||
+            text.contains('搞') ||
+            text.contains('瞅') ||
             text.length <= 8)) {
       final rows = await tools.search.search(genre);
       if (rows.isNotEmpty) {

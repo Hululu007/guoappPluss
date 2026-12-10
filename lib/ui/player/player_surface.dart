@@ -18,6 +18,7 @@ import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'cast_page.dart';
+import 'custom_speed_slider.dart';
 import 'danmaku_overlay.dart';
 import 'episode_grid.dart';
 import 'fade_presence.dart';
@@ -947,7 +948,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       color: Colors.white.withValues(alpha: .86),
       fontFeatures: const [FontFeature.tabularFigures()],
     );
-    final speed = '${_session.speed}x';
+    final speed = speedLabel(_session.speed);
     // 固定占位：上集/播放/下集 +（非全屏时）全屏键；全屏退出在顶栏返回键。
     var room =
         width -
@@ -1297,11 +1298,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Widget _popupBody(BuildContext context, _Popup popup) {
     final body = switch (popup) {
       _Popup.volume => _volume(context),
-      _Popup.speed => _options<double>(
-        values: playbackSpeeds.reversed.toList(),
-        selected: _session.speed,
-        label: (value) => '${value}x',
-        onSelected: (value) => _change(() => _session.setSpeed(value)),
+      _Popup.speed => SizedBox(
+        width: 260,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _options<double>(
+              values: playbackSpeeds.reversed.toList(),
+              selected: _session.speed,
+              label: speedLabel,
+              onSelected: (value) => _change(() => _session.setSpeed(value)),
+            ),
+            CustomSpeedSlider(
+              speed: _session.speed,
+              dark: true,
+              onSelected: (speed) => _change(() => _session.setSpeed(speed)),
+            ),
+          ],
+        ),
       ),
       _Popup.quality => _options<int>(
         values: [..._session.qualities, 0],

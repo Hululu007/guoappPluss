@@ -20,6 +20,7 @@ import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
 import '../live/live_settings.dart';
+import '../player/custom_speed_slider.dart';
 import '../player/danmaku_settings.dart';
 import '../player/direct_play_page.dart';
 import '../update_prompt.dart';
@@ -560,6 +561,11 @@ class SettingsSection extends StatelessWidget {
             },
             value: preferences.speed,
             onChanged: (speed) => save(preferences.copyWith(speed: speed)),
+          ),
+          CustomSpeedSlider(
+            speed: preferences.speed,
+            onSelected: (speed) async =>
+                save(preferences.copyWith(speed: speed)),
           ),
         ],
       ),

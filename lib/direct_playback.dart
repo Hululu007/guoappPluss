@@ -121,9 +121,15 @@ String? normalizePlayUrl(String input) {
 
 String urlTitleOf(String url) {
   final uri = Uri.tryParse(url);
-  final segment = uri == null || uri.pathSegments.isEmpty
+  // pathSegments 已解码一层；再解一层兼容双重编码，裸 Unicode 会抛错则用原样。
+  var segment = uri == null || uri.pathSegments.isEmpty
       ? ''
-      : Uri.decodeComponent(uri.pathSegments.last);
+      : uri.pathSegments.last;
+  try {
+    segment = Uri.decodeComponent(segment);
+  } on ArgumentError {
+    // 保持已解码的 segment。
+  }
   if (segment.isNotEmpty) return directTitleOf(segment);
   return uri?.host ?? tr('网址播放');
 }

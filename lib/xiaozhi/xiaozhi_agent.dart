@@ -4,6 +4,7 @@ import 'dart:io';
 
 import '../models.dart';
 import 'xiaozhi_device.dart';
+import 'xiaozhi_search.dart';
 import 'xiaozhi_tools.dart';
 
 /// 小智真会话：按官方 WebSocket 协议连绑定设备所属智能体，
@@ -71,6 +72,16 @@ class XiaozhiAgent {
     '年代',
     '宫斗',
     '修仙',
+    '磕糖',
+    '嗑糖',
+    '带劲',
+    '下饭',
+    '电子榨菜',
+    '打脸',
+    '马甲',
+    '带球跑',
+    '火葬场',
+    '发刀',
   ];
   static const _genres = [
     '玄幻',
@@ -93,7 +104,7 @@ class XiaozhiAgent {
 
   /// 官方文本通道只接受 16 字以内的短句；完整原话走本机记忆回注。
   static String compact(String text) {
-    final clean = text.trim();
+    final clean = XiaozhiSearch.fixHomophones(text.trim());
     if (clean.isEmpty) return clean;
     final positive = clean
         .replaceAll(RegExp(r'不要[^，。；、,;]*'), '')
@@ -103,7 +114,7 @@ class XiaozhiAgent {
     final keyword = positive
         .replaceAll(
           RegExp(
-            r'推荐|帮我|帮忙|给我|找|搜索|搜|想看|看看|一部|几部|短剧|电视剧|剧|的|了|吧|吗|呢|啊|。|，|、|！|？|\s',
+            r'推荐|帮我|帮忙|给我|找|搜索|搜|想看|看看|瞅瞅|一部|几部|短剧|电视剧|那个|就是|整|搞|来|剧|的|了|吧|吗|呢|啊|嗯|。|，|、|！|？|\s',
           ),
           '',
         )
@@ -460,16 +471,24 @@ class XiaozhiAgent {
   ) => {'name': name, 'description': description, 'inputSchema': schema};
 
   static final _toolDefs = <Map<String, Object?>>[
-    _tool('self.drama.search', '在糖果片库搜索短剧。用户说出题材、关键词、剧名时调用，返回可直接点击播放的短剧卡片。', {
-      'type': 'object',
-      'properties': {
-        'keyword': {'type': 'string', 'description': '剧名或题材关键词，例如 玄幻、逆袭、复仇'},
+    _tool(
+      'self.drama.search',
+      '在糖果片库搜索短剧，返回可直接点击播放的卡片。用户只要说出具体条件（题材、人设、情节、年代、演员、剧名）就调用，哪怕同时说了“推荐”；只有完全没条件时才改用 recommend。keyword 只放一个短标签，不要传整句，不要把“不要XX”写进去（换成想要的正向标签）；语音同音错字先按发音纠正再传。',
+      {
+        'type': 'object',
+        'properties': {
+          'keyword': {
+            'type': 'string',
+            'description':
+                '单个题材标签或剧名，例如 甜宠、大女主、玄幻、逆袭；口语先转标签：女主搞事业→大女主，霸总→总裁，虐→虐恋',
+          },
+        },
+        'required': ['keyword'],
       },
-      'required': ['keyword'],
-    }),
+    ),
     _tool(
       'self.drama.recommend',
-      '根据用户在本机的观看记录和收藏推荐短剧，返回可点击的卡片。用户说“猜我喜欢”“推荐几部”时调用。',
+      '根据用户在本机的观看记录和收藏推荐短剧，返回可点击的卡片。只在用户完全没给具体条件时调用（“随便、猜我喜欢、按我口味、换一批”）；只要说了题材等条件就改用 search，不要用这个。',
       {'type': 'object', 'properties': <String, Object?>{}},
     ),
     _tool('self.drama.trending', '读取糖果当前热播榜，返回排名靠前的短剧卡片。用户问最近什么火、热门榜时调用。', {
@@ -478,7 +497,7 @@ class XiaozhiAgent {
     }),
     _tool(
       'self.drama.play',
-      '在糖果直接打开并播放短剧。用户说“播放某某剧”时 title 传剧名；用户只说“播放”“播放吧”“继续看”时 title 留空，直接续播上次观看，不要反问剧名。',
+      '在糖果直接打开并播放短剧。用户说“播放某某剧”时 title 传剧名（“刚才那部、第二部”用记忆里的真实剧名，剧名有同音错字按发音最接近的常见剧名传）；用户只说“播放”“播放吧”“继续看”时 title 留空，直接续播上次观看，不要反问剧名。',
       {
         'type': 'object',
         'properties': {
@@ -511,12 +530,12 @@ class XiaozhiAgent {
     ),
     _tool(
       'self.drama.continue_watching',
-      '读取用户的观看进度，列出上次没看完的短剧。用户说“继续观看”“上次没看完”“看到第几集”时调用。',
+      '读取用户的观看进度，列出上次没看完的短剧。只在用户明确问“继续观看”“上次没看完”“看到第几集”时调用，不要拿来确认或凑数。',
       {'type': 'object', 'properties': <String, Object?>{}},
     ),
     _tool(
       'self.drama.reservations',
-      '读取用户追剧的新更新。用户说“我的追剧”“追剧更新了什么”“预约了哪些新剧”时调用。',
+      '读取用户追剧的新更新。只在用户明确问“我的追剧”“追剧更新了什么”“预约了哪些新剧”时调用，不要拿来确认或凑数。',
       {'type': 'object', 'properties': <String, Object?>{}},
     ),
   ];

@@ -31,6 +31,7 @@ class FakeSeamlessPlatform extends PlatformPlayer
     required String tag,
     String? cacheKey,
     bool preCache = true,
+    List<ExternalSubtitle> subtitles = const [],
   }) async {
     if (enqueueError case final error?) throw error;
     queued.add((url: url, headers: headers, tag: tag));

@@ -878,9 +878,11 @@ class PlaybackSession extends ChangeNotifier {
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
         _dropStandby();
       }
+      // 参考 FongMi：播满 15 秒就准备下一集（只预一集），不挤在片尾
+      // 45 秒内突发解析+预取与当前播放抢带宽/解码。
       if (_standbyIndex >= 0 ||
           duration <= 0 ||
-          duration - position > 45000 ||
+          position < 15000 ||
           (local ? !localReady : ahead < 3000)) {
         return;
       }
@@ -904,7 +906,7 @@ class PlaybackSession extends ChangeNotifier {
           : ahead >= 3000;
       if (_queuedIndex >= 0 ||
           duration <= 0 ||
-          duration - position > 45000 ||
+          position < 15000 ||
           !canPrepare) {
         _tracePreload(_queuedIndex >= 0 ? 'queued' : 'wait');
         return;
@@ -914,25 +916,24 @@ class PlaybackSession extends ChangeNotifier {
         _preloader.pause();
         return;
       }
-      if (duration <= 0 || position < 2000 || (!local && ahead < 5000)) {
+      // 无 standby/queue 时计划只躺槽位（2 分钟过期），太早解析会
+      // 过期后反复重解析；留到片尾 90 秒内再排。
+      if (duration <= 0 ||
+          position < 2000 ||
+          duration - position > 90000 ||
+          (!local && ahead < 5000)) {
         return;
       }
     }
     _tracePreload('schedule');
-    _schedulePreload(duration);
+    _schedulePreload();
   }
 
-  /// 按单集时长决定往前预载几集：
-  /// 短剧（≤15 分钟）一次排 5 集，中等（15–30 分钟）排 2 集，长剧（≥30 分钟）只排 1 集。
-  int _preloadDepth(int durationMs) {
-    final duration = Duration(milliseconds: durationMs);
-    if (duration >= const Duration(minutes: 30)) return 1;
-    if (duration >= const Duration(minutes: 15)) return 2;
-    return 5;
-  }
-
-  void _schedulePreload(int durationMs) {
-    final depth = _preloadDepth(durationMs);
+  void _schedulePreload() {
+    // 参考 FongMi：只预载下一集。旧深度 5 与槽位 2 分钟 TTL 矛盾，
+    // 深层计划过期前用不上，却在片尾串行解析+预取 5 集（每集最高
+    // 4MB）抢带宽，并把 Go 流会话推向 8 个上限触发淘汰，看几集卡一下。
+    const depth = 1;
     final targets =
         <({Drama drama, Episode episode, int quality, bool online})>[];
     for (var step = 1; step <= depth; step++) {
@@ -2713,7 +2714,8 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable) throw StateError(tr('当前用户已变更'));
   }
 
-  Future<void> setSpeed(double value) async {
+  Future<void> setSpeed(double rawValue) async {
+    final value = clampCustomSpeed(rawValue);
     if (value == _speed) return;
     await _savePreferences(_preferences.copyWith(speed: value));
     _speed = value;

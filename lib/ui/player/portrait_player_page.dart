@@ -1046,7 +1046,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               _squareCard(
                 icon: Icons.speed_rounded,
                 label: tr('倍速'),
-                value: '${session.speed}x',
+                value: speedLabel(session.speed),
                 onTap: () =>
                     unawaited(_openSettings(PlaybackSettingsSection.speed)),
               ),

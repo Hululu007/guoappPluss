@@ -18,6 +18,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import 'cast_page.dart';
+import 'custom_speed_slider.dart';
 import 'danmaku_overlay.dart';
 import '../widgets/follow_button.dart';
 import '../v3/v3_tokens.dart';
@@ -999,7 +1000,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 CompositedTransformTarget(
                   link: _links[_Panel.speed]!,
                   child: _textButton(
-                    '${session.speed}x',
+                    speedLabel(session.speed),
                     tr('倍速'),
                     ready ? () => _openPanel(_Panel.speed) : null,
                     bold: true,
@@ -1482,11 +1483,24 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       child: Padding(
         padding: const EdgeInsets.all(6),
         child: switch (panel) {
-          _Panel.speed => _options<double>(
-            values: playbackSpeeds.reversed.toList(),
-            selected: session.speed,
-            label: (value) => '${value}x',
-            onSelected: (value) => _change(() => session.setSpeed(value)),
+          _Panel.speed => SizedBox(
+            width: 260,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _options<double>(
+                  values: playbackSpeeds.reversed.toList(),
+                  selected: session.speed,
+                  label: speedLabel,
+                  onSelected: (value) => _change(() => session.setSpeed(value)),
+                ),
+                CustomSpeedSlider(
+                  speed: session.speed,
+                  dark: true,
+                  onSelected: (speed) => _change(() => session.setSpeed(speed)),
+                ),
+              ],
+            ),
           ),
           _Panel.fit => _options<VideoFit>(
             values: VideoFit.values,

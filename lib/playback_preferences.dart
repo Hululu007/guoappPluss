@@ -7,6 +7,19 @@ import 'desktop_player_bindings.dart';
 import 'playback_skip.dart' show clampSkipSeconds;
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
+
+/// 自定义倍速范围与步进（滑杆/遥控左右键共用）。
+const customSpeedMin = .25;
+const customSpeedMax = 4.0;
+const customSpeedStep = .05;
+
+double clampCustomSpeed(double value) =>
+    ((value.clamp(customSpeedMin, customSpeedMax) * 100).round() / 100)
+        .toDouble();
+
+String speedLabel(double speed) =>
+    '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
+
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
 const danmakuColors = [
   0xFFFFFFFF,
@@ -342,11 +355,14 @@ class PlaybackPreferences {
     final preload = value['preload'] as bool? ?? true;
     final danmakuScale = (value['danmakuScale'] as num? ?? 1).toDouble();
     final danmakuColor = value['danmakuColor'] as int? ?? 0xFFFFFFFF;
-    if (!playbackSpeeds.contains(speed) || quality < 0 || quality > 4320) {
+    if (speed < customSpeedMin ||
+        speed > customSpeedMax ||
+        quality < 0 ||
+        quality > 4320) {
       throw FormatException(tr('播放偏好无效'));
     }
     return PlaybackPreferences(
-      speed: speed,
+      speed: clampCustomSpeed(speed),
       boostSpeed: boostSpeeds.contains(boostSpeed) ? boostSpeed : 2,
       quality: quality,
       autoAdvance: autoAdvance,

@@ -165,11 +165,15 @@ void main() {
       };
       addTearDown(() => debugOnRebuildDirtyWidget = previous);
 
-      for (var width = 1272.0; width >= 1120.0; width -= 8.0) {
-        tester.view.physicalSize = Size(width, 760);
-        await tester.pump();
+      try {
+        for (var width = 1272.0; width >= 1120.0; width -= 8.0) {
+          tester.view.physicalSize = Size(width, 760);
+          await tester.pump();
+        }
+      } finally {
+        // 超时/异常也要恢复，否则同文件后续测试被 debug 变量不变式连累。
+        debugOnRebuildDirtyWidget = previous;
       }
-      debugOnRebuildDirtyWidget = previous;
 
       expect(tileBuilds, 0);
       expect(backdropBuilds, 0);

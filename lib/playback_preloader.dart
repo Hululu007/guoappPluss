@@ -18,7 +18,7 @@ typedef _Slot = ({PlaybackPlan plan, DateTime expires});
 /// 播放前的地址与片段预取。
 ///
 /// 参考 fongmi 的预加载思路：真正看进去之后才值得准备下一批。
-/// 现在支持一次排多集（短剧可排 5 集、长剧只排 1 集），逐集串行解析，
+/// 只排下一集（另留一槽给下一季首集），逐集串行解析，
 /// 已取到的放进带过期时间的槽位，切集时按集号直接命中，用完即释放。
 class PlaybackPreloader extends ChangeNotifier {
   PlaybackPreloader(
@@ -31,8 +31,8 @@ class PlaybackPreloader extends ChangeNotifier {
   final DateTime Function() _now;
   final bool Function(String source)? isIncognito;
 
-  /// 同时驻留的预载槽位上限，短剧按 5 集排，留 1 个余量给下一季首集。
-  static const int capacity = 6;
+  /// 同时驻留的预载槽位上限：下一集 + 下一季首集。
+  static const int capacity = 2;
 
   final Map<String, _Slot> _slots = {};
   List<PreloadTarget> _queue = const [];

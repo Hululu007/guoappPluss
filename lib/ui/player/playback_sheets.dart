@@ -14,6 +14,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import 'cast_page.dart';
+import 'custom_speed_slider.dart';
 import 'danmaku_settings.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
@@ -328,11 +329,15 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
             children: [
               for (final speed in playbackSpeeds)
                 _Choice(
-                  label: '${speed}x',
+                  label: speedLabel(speed),
                   selected: speed == session.speed,
                   onSelected: () => _change(() => session.setSpeed(speed)),
                 ),
             ],
+          ),
+          CustomSpeedSlider(
+            speed: session.speed,
+            onSelected: (speed) => _change(() => session.setSpeed(speed)),
           ),
           const SizedBox(height: 18),
           Text(

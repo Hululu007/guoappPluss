@@ -390,9 +390,16 @@ Future<SyncSnapshot> exchangeWithPeer({
 /// `PUT {relay}/room/{roomId}`，均带 `Authorization: Bearer <令牌>`。
 Uri _relayRoomUri(String relayUrl, String code) {
   final parsed = Uri.tryParse(relayUrl.trim());
+  // 回环 http 不出本机，与局域网私网地址同等放行。
+  final loopback =
+      parsed != null &&
+      (parsed.host == '127.0.0.1' ||
+          parsed.host == '::1' ||
+          parsed.host == 'localhost');
   if (parsed == null ||
       (parsed.scheme != 'https' &&
-          !(parsed.scheme == 'http' && isPrivateIpv4(parsed.host))) ||
+          !(parsed.scheme == 'http' &&
+              (loopback || isPrivateIpv4(parsed.host)))) ||
       parsed.host.isEmpty) {
     throw FormatException(tr('中继地址需为 https:// 开头（局域网可用 http://）'));
   }

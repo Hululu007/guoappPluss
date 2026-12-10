@@ -665,6 +665,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key) {
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
+    // 倍速菜单左右键自定义倍速（步进 0.05，菜单不关，实时生效）。
+    if (menu == _Menu.speed &&
+        (key == LogicalKeyboardKey.arrowLeft ||
+            key == LogicalKeyboardKey.arrowRight)) {
+      final delta = key == LogicalKeyboardKey.arrowRight
+          ? customSpeedStep
+          : -customSpeedStep;
+      unawaited(_change(() => _session.setSpeed(_session.speed + delta)));
+      return KeyEventResult.handled;
+    }
     final count = _values(menu).length;
     final index = _options.indexWhere((node) => node.hasPrimaryFocus);
     final step = key == LogicalKeyboardKey.arrowUp
@@ -856,7 +866,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   link: _links[_Menu.speed]!,
                   child: _pill(
                     _speed,
-                    '${_session.speed}x',
+                    speedLabel(_session.speed),
                     tr('倍速'),
                     () => _openMenu(_Menu.speed),
                   ),
@@ -1289,7 +1299,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final values = _values(menu);
     final selected = _selected(menu);
     String label(Object value) => switch (menu) {
-      _Menu.speed => '${value}x',
+      _Menu.speed => speedLabel(value as double),
       _Menu.quality => value == 0 ? tr('自动') : '${value}P',
       _Menu.fit => (value as VideoFit).label,
     };
@@ -1376,6 +1386,17 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     ),
                   );
                 },
+              ),
+            if (menu == _Menu.speed)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                child: Text(
+                  tr('自定义 {0} · ←→ 调节', [speedLabel(_session.speed)]),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .72),
+                    fontSize: 14,
+                  ),
+                ),
               ),
           ],
         ),

@@ -59,7 +59,10 @@ private const val MAX_PROGRESS_INTERVAL_MS = 5_000L
 
 /** 短剧整集缓存阈值：只有 15 分钟以内的单集才在开播后立刻整集落盘。 */
 private const val WHOLE_EPISODE_MAX_MS = 15 * 60 * 1000L
-private const val EPISODE_CACHE_BYTES = 1_500L * 1024 * 1024
+
+/** 参考 FongMi 磁盘预载：只预取前 120 秒，不整集不限速下载与播放抢带宽/IO。 */
+private const val PRE_CACHE_MAX_MS = 120_000L
+private const val EPISODE_CACHE_BYTES = 512L * 1024 * 1024
 
 /**
  * 播放器磁盘缓存。只服务播放本身，不进入下载列表，用户看不到任务和进度。
@@ -953,10 +956,11 @@ private class ExoPlayerInstance(
     }
 
     /**
-     * 单集 15 分钟以内、且进度达到 5%（与 Dart 预载闸门一致）时，
-     * 把它整集下载进播放缓存：不建下载任务、不进下载列表、不占用户
-     * 可见的下载目录，纯后台补全。点开就退不触发，避免白耗流量；
-     * 拖进度条到中后段自然满足。preload 偏好关闭时不启动。
+     * 单集 15 分钟以内、进度达到 5%（与 Dart 预载闸门一致）且缓冲
+     * 领先 10 秒以上（播放健康）时，把前 120 秒下载进播放缓存：
+     * 不建下载任务、不进下载列表，纯后台补全。旧版整集不限速下载，
+     * 几集就把 1.5GB 缓存填满触发 LRU 淘汰，与播放抢带宽/磁盘 IO，
+     * 表现为看 4-5 集卡一下。preload 偏好关闭时不启动。
      * 下载与播放共用稳定 cache key，回看/续播直接命中本地。
      */
     private fun maybeCacheWholeEpisode() {
@@ -966,6 +970,7 @@ private class ExoPlayerInstance(
         val duration = player.duration
         if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
         if (player.currentPosition.coerceAtLeast(0L) * 20 < duration) return
+        if (player.bufferedPosition - player.currentPosition < 10_000L) return
         preCacheStarted = true
         runCatching {
             val helper =
@@ -977,7 +982,7 @@ private class ExoPlayerInstance(
                 )
                     .create(buildMediaItem(url, currentTag, currentCacheKey))
             preCacheHelper = helper
-            helper.preCache(0, duration)
+            helper.preCache(0, min(duration, PRE_CACHE_MAX_MS))
         }.onFailure { preCacheStarted = false }
     }
 

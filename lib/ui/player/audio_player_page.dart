@@ -25,6 +25,7 @@ import 'cast_page.dart';
 import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
+import 'custom_speed_slider.dart';
 import 'playback_sheets.dart';
 import 'player_home_button.dart';
 import 'player_surface.dart';
@@ -240,11 +241,15 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     choices: [
       for (final speed in playbackSpeeds)
         (
-          label: '${speed}x',
+          label: speedLabel(speed),
           selected: speed == _session.speed,
           apply: () => _change(() => _session.setSpeed(speed)),
         ),
     ],
+    footer: CustomSpeedSlider(
+      speed: _session.speed,
+      onSelected: (speed) => _change(() => _session.setSpeed(speed)),
+    ),
   );
 
   Future<void> _openSleep({BuildContext? anchor}) => _choices(
@@ -264,6 +269,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     BuildContext? anchor,
     required String title,
     required List<({String label, bool selected, VoidCallback apply})> choices,
+    Widget? footer,
   }) {
     Widget body(BuildContext context, {bool compact = false}) => Column(
       mainAxisSize: MainAxisSize.min,
@@ -309,6 +315,11 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
             ],
           ),
         ),
+        if (footer != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: footer,
+          ),
       ],
     );
     if (anchor != null) {
@@ -1000,7 +1011,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                   fontWeight: FontWeight.w700,
                 ),
               ),
-              child: Text('${session.speed}x'),
+              child: Text(speedLabel(session.speed)),
             ),
           ),
         ),
