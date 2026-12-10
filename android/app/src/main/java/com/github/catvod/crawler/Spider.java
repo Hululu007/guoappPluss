@@ -107,7 +107,11 @@ public class Spider {
         return false;
     }
 
-    /** 本地代理回调（部分爬虫用它转发分片/图片）。糖果暂未接代理服务。 */
+    /**
+     * 本地代理回调：宿主 9978 服务把 /proxy?do=... 参数分发到这里，
+     * 返回 Object[]{状态码, Content-Type, InputStream/byte[]/String[, 头 Map]}，
+     * 返回 null 表示不处理（宿主再试其它已注册爬虫）。
+     */
     public Object[] proxy(Map<String, String> params) throws Exception {
         return null;
     }

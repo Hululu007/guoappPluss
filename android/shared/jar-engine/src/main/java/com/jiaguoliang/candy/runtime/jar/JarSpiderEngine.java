@@ -4,6 +4,8 @@ import android.content.Context;
 
 import com.github.catvod.Runtime;
 import com.github.catvod.crawler.SpiderApi;
+import com.github.catvod.crawler.SpiderDebug;
+import com.github.catvod.net.LocalProxy;
 import com.github.catvod.utils.Path;
 import com.github.catvod.utils.Prefers;
 import com.google.gson.Gson;
@@ -59,6 +61,10 @@ public class JarSpiderEngine implements JarSpiderRuntime {
     private final ConcurrentHashMap<String, Object> instances =
             new ConcurrentHashMap<>();
 
+    /** 已调用过 jar 内 Init.init 的 classloader（Go 代理只启一次）。 */
+    private final java.util.Set<ClassLoader> jarInits =
+            ConcurrentHashMap.newKeySet();
+
     private Context appContext;
     private Context spiderContext;
 
@@ -74,6 +80,9 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         Prefers.init(spiderContext);
         // Go 代理向宿主本地代理问签名/App 名，起身份呈现服务。
         GoProxyCompatServer.start();
+        // 宿主 9978 本地代理：playerContent 返回的 proxy 播放地址、
+        // 配置 wallpaper/danmaku、ext 里的 /file cookie 都靠它。
+        LocalProxy.start(spiderContext);
         // 新版 jar 通过 Runtime.context() 取宿主 Context，未注入会 NPE。
         Runtime.init(spiderContext);
     }
@@ -82,7 +91,9 @@ public class JarSpiderEngine implements JarSpiderRuntime {
     public void dispose() {
         instances.clear();
         loaders.clear();
+        jarInits.clear();
         GoProxyCompatServer.stop();
+        LocalProxy.stop();
     }
 
     @Override
@@ -114,6 +125,9 @@ public class JarSpiderEngine implements JarSpiderRuntime {
             throws JarSpiderException {
         List<Object> args = parseArgs(argsJson);
         Object instance = javaInstance(siteId, className, jarPath, ext);
+        // 9978 /proxy 路由优先分发给最近一次 playerContent 的实例：
+        // 播放地址是它生成的，后续分片请求也该回它。
+        if ("playerContent".equals(method)) LocalProxy.touchSpider(instance);
         Object value;
         // 同一实例串行执行：多数 csp 爬虫有内部状态，不是线程安全的。
         synchronized (instance) {
@@ -203,8 +217,12 @@ public class JarSpiderEngine implements JarSpiderRuntime {
             } catch (ReflectiveOperationException e) {
                 throw wrap(e);
             }
+            // 先启 jar 自带 Init（Go 代理 5266 等），再 init 爬虫：
+            // 部分爬虫 init/homeContent 就要连 Go 代理。
+            ensureJarInit(clazz.getClassLoader());
             initJava(instance, ext);
             instances.put(key, instance);
+            LocalProxy.registerSpider(instance);
             return instance;
         }
     }
@@ -401,34 +419,87 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         }
     }
 
+    private static final String[] INIT_CLASSES = {
+            "com.github.catvod.spider.Init",
+            "com.github.catvod.crawler.Init",
+    };
+
     /**
-     * jar 自带 Init 静态 Context 持有者（如 com.github.catvod.spider.Init）
-     * 的静态 Context 字段为空时补注入；只填空值，不覆写 jar 自己设的。
+     * 调用 jar 自带 Init.init 启动其本地服务（典型是 Go 代理，
+     * 监听 127.0.0.1:5266，网盘类站点 playerContent 靠它转发）。
+     * 每个 jar classloader 只调一次；传兼容 Context，让 Go 侧的
+     * 包名/签名/App 名校验与 Java 层同一呈现。Init 不存在或
+     * 启动失败只记日志，不阻断普通爬虫加载。
      */
-    private void injectJarStaticContext(ClassLoader loader) {
-        if (loader == null) return;
-        for (String name : new String[]{
-                "com.github.catvod.spider.Init",
-                "com.github.catvod.crawler.Init",
-        }) {
+    private void ensureJarInit(ClassLoader loader) {
+        if (loader == null || !jarInits.add(loader)) return;
+        for (String name : INIT_CLASSES) {
             Class<?> clazz;
             try {
                 clazz = Class.forName(name, false, loader);
             } catch (Throwable failure) {
                 continue;
             }
-            for (Field field : clazz.getDeclaredFields()) {
-                if (!Modifier.isStatic(field.getModifiers())
-                        || !Context.class.isAssignableFrom(field.getType())) {
-                    continue;
+            injectStaticContext(clazz);
+            Method init = findStaticMethod(clazz, "init", Context.class);
+            Object[] values = new Object[]{spiderContext};
+            if (init == null) {
+                init = findStaticMethod(clazz, "init");
+                values = new Object[0];
+            }
+            if (init == null) continue;
+            try {
+                init.invoke(null, values);
+                SpiderDebug.log("jar Init.init ok: " + name);
+            } catch (Throwable failure) {
+                SpiderDebug.log(failure instanceof InvocationTargetException
+                        && ((InvocationTargetException) failure)
+                        .getTargetException() != null
+                        ? ((InvocationTargetException) failure)
+                        .getTargetException() : failure);
+            }
+            return;
+        }
+    }
+
+    private static Method findStaticMethod(Class<?> clazz, String name,
+                                           Class<?>... types) {
+        try {
+            Method method = clazz.getDeclaredMethod(name, types);
+            if (!Modifier.isStatic(method.getModifiers())) return null;
+            method.setAccessible(true);
+            return method;
+        } catch (NoSuchMethodException failure) {
+            return null;
+        }
+    }
+
+    /**
+     * jar 自带 Init 静态 Context 持有者（如 com.github.catvod.spider.Init）
+     * 的静态 Context 字段为空时补注入；只填空值，不覆写 jar 自己设的。
+     */
+    private void injectJarStaticContext(ClassLoader loader) {
+        if (loader == null) return;
+        for (String name : INIT_CLASSES) {
+            try {
+                injectStaticContext(Class.forName(name, false, loader));
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void injectStaticContext(Class<?> clazz) {
+        for (Field field : clazz.getDeclaredFields()) {
+            if (!Modifier.isStatic(field.getModifiers())
+                    || !Context.class.isAssignableFrom(field.getType())) {
+                continue;
+            }
+            try {
+                field.setAccessible(true);
+                if (field.get(null) == null) {
+                    field.set(null, spiderContext);
                 }
-                try {
-                    field.setAccessible(true);
-                    if (field.get(null) == null) {
-                        field.set(null, spiderContext);
-                    }
-                } catch (Throwable ignored) {
-                }
+            } catch (Throwable ignored) {
             }
         }
     }

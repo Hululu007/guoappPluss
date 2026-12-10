@@ -1,5 +1,6 @@
 package com.github.catvod.crawler;
 
+import com.github.catvod.net.LocalProxy;
 import com.github.catvod.net.OkHttp;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -10,8 +11,9 @@ import java.util.Map;
 
 /**
  * 爬虫宿主 API（自写兼容面）：部分 csp_* jar 通过 Spider.initApi 拿到本对象，
- * 用它打日志、拼本地代理地址、批量请求与网页解析。糖果暂无本地代理服务，
- * getAddress 返回空串，webParse 直接返回原地址，multiReq 走宿主 OkHttp 串行执行。
+ * 用它打日志、拼本地代理地址、批量请求与网页解析。本地代理是宿主
+ * 9978 服务（见 net.LocalProxy，引擎 init 时启动），webParse 暂无
+ * WebView 嗅探返回空串，multiReq 走宿主 OkHttp 串行执行。
  */
 public class SpiderApi {
 
@@ -19,13 +21,17 @@ public class SpiderApi {
         SpiderDebug.log(message);
     }
 
-    /** 本地代理地址；糖果未提供代理服务，返回空串让爬虫走直连。 */
+    /** 本地代理地址：local=true 回环 127.0.0.1:9978，false 局域网地址。 */
     public String getAddress(boolean local) {
-        return "";
+        return LocalProxy.getAddress(local);
+    }
+
+    public String getAddress() {
+        return LocalProxy.getAddress(true);
     }
 
     public String getPort() {
-        return "";
+        return LocalProxy.getPort();
     }
 
     /** 批量请求：入参为 [{url, header:{}}] 数组，返回 JSON 数组字符串。 */
