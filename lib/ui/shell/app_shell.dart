@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
@@ -1289,7 +1290,12 @@ class _TelevisionNavAction extends StatelessWidget {
 
 /// 手机端浮动胶囊导航：64 高、32 圆角、距底 12，选中态是白色药丸 + 反色文字。
 /// 全站只保留这一种底部导航形态，读写逻辑仍走 AppShell 的 _tab / _tap。
-class FloatingTabBar extends StatelessWidget {
+///
+/// 切换动画：选中胶囊不是原地淡入淡出，而是弹簧驱动滑到目标格——
+/// 滑动中按速度横向拉伸、纵向压扁（破壳起泡的加速感），到站轻微
+/// 过冲再回弹落定；图标/文字颜色随胶囊位置渐变，胶囊压到哪格哪格亮。
+/// 两套主题（经典/V3）共用同一套滑动逻辑，只换胶囊颜色与内边距。
+class FloatingTabBar extends StatefulWidget {
   const FloatingTabBar({
     super.key,
     required this.names,
@@ -1315,9 +1321,130 @@ class FloatingTabBar extends StatelessWidget {
   final ValueChanged<int> onTap;
 
   @override
+  State<FloatingTabBar> createState() => _FloatingTabBarState();
+}
+
+class _FloatingTabBarState extends State<FloatingTabBar>
+    with SingleTickerProviderStateMixin {
+  /// 胶囊位置，单位是「第几格」，可为小数（滑动中/过冲时越界）。
+  late final AnimationController _pos = AnimationController.unbounded(
+    vsync: this,
+    value: widget.selected.toDouble(),
+  );
+
+  @override
+  void didUpdateWidget(FloatingTabBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.selected != oldWidget.selected) _slide();
+  }
+
+  void _slide() {
+    final target = widget.selected.toDouble();
+    if (Motion.reduced(context) || (target - _pos.value).abs() < 0.001) {
+      _pos.stop();
+      _pos.value = target;
+      return;
+    }
+    // 欠阻尼弹簧：起步加速、到站过冲约 4% 再回弹，连点换向时
+    // 带上当前速度，不会急停重来。stiffness 300 落定约 0.4 秒。
+    _pos.animateWith(
+      SpringSimulation(
+        SpringDescription.withDampingRatio(
+          mass: 1,
+          stiffness: 300,
+          ratio: 0.72,
+        ),
+        _pos.value,
+        target,
+        _pos.velocity,
+      ),
+    );
+  }
+
+  @override
+  void dispose() {
+    _pos.dispose();
+    super.dispose();
+  }
+
+  /// 某格被胶囊「压住」的程度 0..1（平滑阶梯），驱动颜色渐变。
+  static double _focus(double pos, int index) {
+    final f = (1 - (pos - index).abs()).clamp(0.0, 1.0);
+    return f * f * (3 - 2 * f);
+  }
+
+  /// 胶囊轨道：底层滑动胶囊 + 上层等宽格子。
+  /// [insetH]/[insetV] 是静止时胶囊距格子边缘的内边距。
+  Widget _track({
+    required Color capsuleColor,
+    required ShapeBorder capsuleShape,
+    required double insetH,
+    required double insetV,
+    required Widget Function(int index, double pos, double speed) item,
+  }) {
+    return SizedBox(
+      height: 64,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final count = widget.labels.length;
+          final slot = constraints.maxWidth / count;
+          return AnimatedBuilder(
+            animation: _pos,
+            builder: (context, _) {
+              final raw = _pos.value;
+              // 首尾格过冲不许冲出栏外：位置钳住，多出的量转成
+              // 撞墙挤压（更宽更扁），回弹感还在。
+              final pos = raw.clamp(0.0, (count - 1).toDouble());
+              final wall = (raw - pos).abs();
+              // 速度归一化 0..1：滑一格峰值约 11 格/秒。
+              final speed = (_pos.velocity.abs() / 13).clamp(0.0, 1.0);
+              // 起泡拉伸：越快拉得越长、压得越扁；中心朝运动方向
+              // 多探一点，像壳被顶破先冒头。静止时严格回到原尺寸。
+              final stretch = (speed * 0.22 + wall * 0.45).clamp(0.0, 0.3);
+              final width = slot - insetH * 2 + slot * stretch;
+              final height =
+                  (64 - insetV * 2) * (1 - speed * 0.09 - wall * 0.18);
+              final direction = _pos.velocity.sign;
+              var left =
+                  slot * (pos + 0.5) +
+                  direction * slot * stretch * 0.22 -
+                  width / 2;
+              final maxLeft = constraints.maxWidth - width - 2;
+              left = maxLeft <= 2 ? 2 : left.clamp(2.0, maxLeft);
+              return Stack(
+                children: [
+                  Positioned(
+                    left: left,
+                    top: (64 - height) / 2,
+                    width: width,
+                    height: height,
+                    child: DecoratedBox(
+                      decoration: ShapeDecoration(
+                        color: capsuleColor,
+                        shape: capsuleShape,
+                      ),
+                    ),
+                  ),
+                  Row(
+                    children: [
+                      for (var index = 0; index < count; index++)
+                        Expanded(child: item(index, pos, speed)),
+                    ],
+                  ),
+                ],
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    if (v3) return _v3Bar(context);
+    if (widget.v3) return _v3Bar(context);
     final skin = appSkinOf(context);
+    final colors = Theme.of(context).colorScheme;
     final viewPadding = MediaQuery.viewPaddingOf(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(
@@ -1332,55 +1459,78 @@ class FloatingTabBar extends StatelessWidget {
           borderRadius: BorderRadius.circular(32),
           border: Border.all(color: skin.border),
         ),
-        child: SizedBox(
-          height: 64,
-          child: Row(
-            children: [
-              for (var index = 0; index < labels.length; index++)
-                Expanded(child: _item(context, skin, index)),
-            ],
+        child: _track(
+          capsuleColor: colors.primaryContainer,
+          capsuleShape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(26),
           ),
+          insetH: 6,
+          insetV: 6,
+          item: (index, pos, speed) => _item(context, skin, index, pos, speed),
         ),
       ),
     );
   }
 
-  Widget _item(BuildContext context, AppSkin skin, int index) {
-    final active = index == selected;
+  Widget _item(
+    BuildContext context,
+    AppSkin skin,
+    int index,
+    double pos,
+    double speed,
+  ) {
+    final active = index == widget.selected;
+    final focus = _focus(pos, index);
     final colors = Theme.of(context).colorScheme;
-    final activeFill = colors.primaryContainer;
-    final activeInk = colors.onPrimaryContainer;
-    return Padding(
-      padding: const EdgeInsets.all(6),
-      child: Material(
-        color: active ? activeFill : Colors.transparent,
-        borderRadius: BorderRadius.circular(26),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          key: ValueKey('nav-${names[index]}'),
-          onTap: () => onTap(index),
-          child: Center(
+    final iconColor = Color.lerp(
+      skin.tertiaryText,
+      colors.onPrimaryContainer,
+      focus,
+    )!;
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(26),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        key: ValueKey('nav-${widget.names[index]}'),
+        onTap: () => widget.onTap(index),
+        splashColor: colors.primaryContainer.withValues(alpha: 0.35),
+        child: Center(
+          child: Transform.scale(
+            // 胶囊压到时图标轻轻鼓一下，速度越快鼓得越明显。
+            scale: 1 + 0.08 * focus * speed,
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              spacing: 6,
               children: [
                 IconTheme(
-                  data: IconThemeData(
-                    size: 22,
-                    color: active ? activeInk : skin.tertiaryText,
-                  ),
-                  child: active ? selectedIcons[index] : icons[index],
+                  data: IconThemeData(size: 22, color: iconColor),
+                  child: focus > 0.5
+                      ? widget.selectedIcons[index]
+                      : widget.icons[index],
                 ),
-                if (active)
-                  Text(
-                    labels[index],
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.2,
-                      color: skin.background,
-                    ),
-                  ),
+                // 标签随胶囊滑入展开，不在点按瞬间把图标顶偏。
+                AnimatedSize(
+                  duration: Motion.of(context, Motion.medium),
+                  curve: Motion.enter,
+                  child: active
+                      ? Padding(
+                          padding: const EdgeInsets.only(left: 6),
+                          child: Text(
+                            widget.labels[index],
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: -0.2,
+                              color: Color.lerp(
+                                skin.tertiaryText,
+                                skin.background,
+                                focus,
+                              ),
+                            ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ),
@@ -1406,18 +1556,17 @@ class FloatingTabBar extends StatelessWidget {
               radius: 999,
               color: const Color(0xE61E1713),
               borderColor: V3.glassCardBorder,
-              child: SizedBox(
-                height: 64,
-                child: Row(
-                  children: [
-                    for (var index = 0; index < labels.length; index++)
-                      Expanded(child: _v3Item(index)),
-                  ],
-                ),
+              child: _track(
+                // 参考图：选中白字压满高灰胶囊（上下各留 5）。
+                capsuleColor: Colors.white.withValues(alpha: 0.20),
+                capsuleShape: const SquircleBorder(radius: V3.radiusChip),
+                insetH: 4,
+                insetV: 5,
+                item: _v3Item,
               ),
             ),
           ),
-          if (onSearch != null) ...[
+          if (widget.onSearch != null) ...[
             const SizedBox(width: 10),
             Material(
               color: const Color(0xE61E1713),
@@ -1427,7 +1576,7 @@ class FloatingTabBar extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 key: const ValueKey('nav-search'),
-                onTap: onSearch,
+                onTap: widget.onSearch,
                 splashColor: Colors.transparent,
                 highlightColor: Colors.white.withValues(alpha: 0.06),
                 child: SizedBox(
@@ -1450,47 +1599,45 @@ class FloatingTabBar extends StatelessWidget {
     );
   }
 
-  Widget _v3Item(int index) {
-    final active = index == selected;
-    // 参考图：未选中图标/字为浅灰，选中白字压满高灰胶囊（上下各留 5）。
-    final color = active ? Colors.white : const Color(0xFFB9B1A8);
+  Widget _v3Item(int index, double pos, double speed) {
+    final focus = _focus(pos, index);
+    // 参考图：未选中图标/字为浅灰，选中白字；滑动中随胶囊渐变。
+    final color = Color.lerp(const Color(0xFFB9B1A8), Colors.white, focus)!;
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        key: ValueKey('nav-${names[index]}'),
-        onTap: () => onTap(index),
+        key: ValueKey('nav-${widget.names[index]}'),
+        onTap: () => widget.onTap(index),
         splashColor: Colors.transparent,
         highlightColor: Colors.white.withValues(alpha: 0.05),
-        child: AnimatedContainer(
-          duration: V3.medium,
-          curve: V3.ease,
-          margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
-          decoration: ShapeDecoration(
-            color: active
-                ? Colors.white.withValues(alpha: 0.20)
-                : Colors.transparent,
-            shape: const SquircleBorder(radius: V3.radiusChip),
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconTheme(
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Transform.scale(
+              scale: 1 + 0.08 * focus * speed,
+              child: IconTheme(
                 data: IconThemeData(size: 25, color: color),
-                child: active ? selectedIcons[index] : icons[index],
+                child: focus > 0.5
+                    ? widget.selectedIcons[index]
+                    : widget.icons[index],
               ),
-              const SizedBox(height: 2),
-              Text(
-                labels[index],
-                maxLines: 1,
-                style: TextStyle(
-                  fontSize: 12,
-                  height: 1.1,
-                  fontWeight: active ? FontWeight.w700 : FontWeight.w500,
-                  color: color,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              widget.labels[index],
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.1,
+                fontWeight: FontWeight.lerp(
+                  FontWeight.w500,
+                  FontWeight.w700,
+                  focus,
                 ),
+                color: color,
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

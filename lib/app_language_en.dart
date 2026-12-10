@@ -548,6 +548,7 @@ const englishTexts = <String, String>{
   '本剧已全部下载，没有需要补齐的集。{0}': 'Every episode is downloaded; nothing to fill in.{0}',
   '本剧还有 {0} 集没有下载，确认后加入下载。{1}': '{0} episodes aren\'t downloaded yet. Confirm to add them to downloads.{1}',
   '知道了': 'OK',
+  '立即切换': 'Switch now',
   '已切换到 {0}': 'Switched to {0}',
   '{0} 个旧站移除失败：{1}': 'Failed to remove {0} old sites: {1}',
   '补齐 {0} 集': 'Fill in {0} episodes',

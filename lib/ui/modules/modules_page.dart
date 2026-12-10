@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../app_language.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
+import '../../lan_module_server.dart';
 import '../../local_store.dart';
 import '../../runtime_modules.dart';
 import '../../source_modules.dart';
@@ -2150,6 +2151,52 @@ class _FullTextDialogState extends State<_FullTextDialog> {
       ),
     ),
   );
+}
+
+class _InstalledDialog extends StatelessWidget {
+  const _InstalledDialog({required this.module, this.warning});
+  final SourceModule module;
+  final String? warning;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(tr('{0} 已安装', [module.name])),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 10,
+        children: [
+          Text(tr('版本 {0} · 标识 {1}', [module.version, module.id])),
+          if (module.bundled)
+            Text(
+              tr('已替换内置站源，卸载后会恢复随包内置的版本。'),
+              style: TextStyle(color: colors.primary),
+            ),
+          if (warning case final warning?)
+            Text(warning, style: TextStyle(color: colors.error)),
+        ],
+      ),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('知道了')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('立即切换')),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _ModuleDialog extends StatelessWidget {

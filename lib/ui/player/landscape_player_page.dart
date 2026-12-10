@@ -12,6 +12,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../app_scope.dart';
 import '../detail/season_strip.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
