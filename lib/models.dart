@@ -18,6 +18,7 @@ class SourceSite {
     this.entryLabel = '',
     this.available = true,
     this.pagedSearch = false,
+    this.quickSearch = false,
     this.searchSuggestions = false,
     this.recommends = false,
     this.danmaku = false,
@@ -37,6 +38,7 @@ class SourceSite {
     entryLabel: json['entryName'] as String? ?? '',
     available: json['available'] == true,
     pagedSearch: json['search'] == true,
+    quickSearch: json['quickSearch'] == true,
     searchSuggestions: json['suggestions'] == true,
     recommends: json['recommendations'] == true,
     danmaku: json['danmaku'] == true,
@@ -55,6 +57,9 @@ class SourceSite {
   final String entryLabel;
   final bool available;
   final bool pagedSearch;
+
+  /// FongMi quickSearch：聚搜优先参与标记（不限制普通聚合）。
+  final bool quickSearch;
   final bool searchSuggestions;
   final bool recommends;
   final bool danmaku;

@@ -9,6 +9,7 @@ type nativeSourceInfo struct {
 	EntryName       string `json:"entryName"`
 	Available       bool   `json:"available"`
 	Search          bool   `json:"search"`
+	QuickSearch     bool   `json:"quickSearch"`
 	Suggestions     bool   `json:"suggestions"`
 	Recommendations bool   `json:"recommendations"`
 	Danmaku         bool   `json:"danmaku"`
@@ -37,6 +38,7 @@ func (engine *nativeEngine) sourceList() []nativeSourceInfo {
 		_, search := providerAs[Searcher](p)
 		_, warningSearch := providerAs[WarningSearcher](p)
 		info.Search = search || warningSearch
+		info.QuickSearch = descriptor.QuickSearch
 		_, info.Suggestions = providerAs[Suggester](p)
 		_, info.Recommendations = providerAs[Recommender](p)
 		_, info.Danmaku = providerAs[DanmakuProvider](p)

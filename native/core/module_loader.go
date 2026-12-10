@@ -263,6 +263,7 @@ func (module *jsModule) descriptor() SourceDescriptor {
 		GroupName:          module.manifest.GroupName,
 		EntryName:          module.manifest.EntryName,
 		Adult:              *module.manifest.Adult,
+		QuickSearch:        module.manifest.Catvod != nil && module.manifest.Catvod.QuickSearch != 0,
 		SkipVIPPrompt:      module.manifest.SkipVIPPrompt,
 		Aliases:            module.manifest.Aliases,
 		HostSuffixes:       module.manifest.HostSuffixes,

@@ -333,6 +333,10 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
+
+  /// 本集已自动试过的线路 id：失败自动换线防死循环，换集/手动
+  /// 换线时清空。
+  final _triedLines = <String>{};
   final _health = PlaybackHealth();
   final int _epoch;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
@@ -1089,12 +1093,17 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   /// 切换播放线路：保持当前集号与进度，地址随新线路重新解析。
-  void switchLine(String lineId) {
+  void switchLine(String lineId, {bool auto = false}) {
     if (!_usable || lineId == detail.lineId) return;
     final line = detail.playLines
         .where((item) => item.id == lineId)
         .firstOrNull;
     if (line == null || line.episodes.isEmpty) return;
+    if (!auto) {
+      // 手动换线重新计数；自动换线保留已试记录防来回跳。
+      _triedLines.clear();
+    }
+    _triedLines.add(lineId);
     final number = detail.episodes[_index].number;
     final position = currentPosition;
     var index = line.episodes.indexWhere((episode) => episode.number == number);
@@ -1274,6 +1283,20 @@ class PlaybackSession extends ChangeNotifier {
       await play(_index, position: position, recovery: action);
       return;
     }
+    // 换线对齐 FongMi：本线路恢复耗尽后自动切下一条未试线路
+    // 同集同进度续播，全部线路都失败才停下来报错。
+    _triedLines.add(detail.lineId);
+    final nextLine = nextUntriedLineId(
+      detail.playLines,
+      detail.lineId,
+      _triedLines,
+    );
+    if (nextLine != null) {
+      _diary('[Play] 自动换线 ${detail.lineId} -> $nextLine');
+      _acceptErrors = true;
+      switchLine(nextLine, auto: true);
+      return;
+    }
     _resumePosition = position;
     final ticket = _generation;
     try {
@@ -1302,6 +1325,8 @@ class PlaybackSession extends ChangeNotifier {
         ? tr('{0}，这个文件或网址没能播放。可重试，或换一个文件/网址。', [symptom])
         : current.local
         ? tr('{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。', [symptom])
+        : detail.playLines.length > 1
+        ? tr('{0}，全部线路都试过了。可重试、换源或换一集。', [symptom])
         : tr('{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。', [symptom]);
     _notify();
   }
@@ -1399,7 +1424,10 @@ class PlaybackSession extends ChangeNotifier {
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
-    if (index != _index) _online = false;
+    if (index != _index) {
+      _online = false;
+      _triedLines.clear();
+    }
     if (recovery == null &&
         position == 0 &&
         _standbyOpen &&

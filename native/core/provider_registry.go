@@ -20,6 +20,7 @@ type SourceDescriptor struct {
 	GroupName          string
 	EntryName          string
 	Adult              bool
+	QuickSearch        bool
 	SkipVIPPrompt      bool
 	Aliases            []string
 	HostSuffixes       []string

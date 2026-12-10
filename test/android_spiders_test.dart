@@ -33,8 +33,16 @@ void main() {
     });
 
     test('spider 字段解析 url;md5;hash', () {
+      // FongMi 真实形态 url;md5;哈希。
       final parsed = parseSpiderJarField(
-        'https://x.com/spider.jar;ABCDEF0123456789ABCDEF0123456789;deadbeef',
+        'https://x.com/spider.jar;md5;ABCDEF0123456789ABCDEF0123456789',
+      );
+      // 兼容 url;哈希 写法。
+      expect(
+        parseSpiderJarField(
+          'https://x.com/spider.jar;ABCDEF0123456789ABCDEF0123456789',
+        ).md5,
+        'abcdef0123456789abcdef0123456789',
       );
       expect(parsed.url, 'https://x.com/spider.jar');
       expect(parsed.md5, 'abcdef0123456789abcdef0123456789');

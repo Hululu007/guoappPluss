@@ -356,13 +356,21 @@ String androidSpiderKindOf(Map<String, dynamic> raw) {
 bool isAndroidSpiderSite(Map<String, dynamic> raw) =>
     androidSpiderKindOf(raw).isNotEmpty;
 
-/// 解析 spider/jar 字段："url;md5;hash" → (地址, 期望 md5)。
-/// md5 段缺失或非 32 位十六进制时返回空串（不校验，只按地址缓存）。
+/// 解析 spider/jar 字段 → (地址, 期望 md5)。
+/// FongMi 真实形态是 "url;md5;哈希"（第二段是字面量 md5，第三段
+/// 才是哈希）；也兼容少数配置写的 "url;哈希"。哈希缺失或非 32 位
+/// 十六进制时返回空串（不校验，按地址索引缓存、刷新时重拉比对）。
 ({String url, String md5}) parseSpiderJarField(String value) {
   final parts = value.split(';');
   final url = parts.first.trim();
-  var digest = parts.length > 1 ? parts[1].trim().toLowerCase() : '';
-  if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(digest)) digest = '';
+  var digest = '';
+  for (final part in parts.skip(1)) {
+    final candidate = part.trim().toLowerCase();
+    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(candidate)) {
+      digest = candidate;
+      break;
+    }
+  }
   return (url: url, md5: digest);
 }
 
@@ -744,6 +752,7 @@ class AndroidSpiderSite {
     group: 'catvod-android',
     groupLabel: tr('爬虫站源'),
     pagedSearch: searchable != 0,
+    quickSearch: quickSearch != 0,
     recommends: true,
     vipPrompt: false,
   );
@@ -874,6 +883,9 @@ class AndroidSpiderService {
   /// 不能交错，否则落盘互相覆盖。
   Future<void> _installChain = Future.value();
 
+  /// jar 索引串行写：并发批量导入不同 jar 时防同名 .tmp 互覆。
+  Future<void> _jarIndexChain = Future.value();
+
   bool get isAndroid => _android;
   List<AndroidSpiderSite> get installed => List.unmodifiable(_sites);
   List<SourceSite> get sites => [for (final site in _sites) site.site];
@@ -1003,7 +1015,9 @@ class AndroidSpiderService {
     };
     try {
       await for (final entry in directory.list()) {
-        if (entry is File && !referenced.contains(entry.path)) {
+        if (entry is File &&
+            !referenced.contains(entry.path) &&
+            !entry.path.endsWith('/jar-index.json')) {
           await entry.delete();
         }
       }
@@ -1012,8 +1026,9 @@ class AndroidSpiderService {
 
   Future<AndroidSpiderSite> _download(
     Map<String, dynamic> raw,
-    String kind,
-  ) async {
+    String kind, {
+    bool forceJar = false,
+  }) async {
     final directory = _directory;
     if (directory == null) {
       throw AndroidSpiderFailure(tr('安卓爬虫配置尚未初始化'));
@@ -1031,7 +1046,7 @@ class AndroidSpiderService {
       if (parsed.url.isEmpty) {
         throw AndroidSpiderFailure(tr('Java 爬虫缺少 spider jar 地址，无法安装'));
       }
-      jarPath = await _downloadJar(parsed.url, parsed.md5);
+      jarPath = await _downloadJar(parsed.url, parsed.md5, force: forceJar);
     } else {
       final url = _text(raw['api']).trim();
       final uri = Uri.tryParse(url);
@@ -1074,11 +1089,15 @@ class AndroidSpiderService {
     );
   }
 
-  Future<String> _downloadJar(String url, String expectedMd5) {
-    final key = '${spiderJarFileName(url, expectedMd5)}|$expectedMd5';
+  Future<String> _downloadJar(
+    String url,
+    String expectedMd5, {
+    bool force = false,
+  }) {
+    final key = '${spiderJarFileName(url, expectedMd5)}|$expectedMd5|$force';
     final inFlight = _jarInFlight[key];
     if (inFlight != null) return inFlight;
-    final future = _downloadJarNow(url, expectedMd5, key);
+    final future = _downloadJarNow(url, expectedMd5, force: force);
     _jarInFlight[key] = future;
     future.then((_) {}, onError: (_) {}).whenComplete(() {
       if (identical(_jarInFlight[key], future)) _jarInFlight.remove(key);
@@ -1086,11 +1105,15 @@ class AndroidSpiderService {
     return future;
   }
 
+  /// jar 缓存（对齐 FongMi）：内容寻址落盘（文件名=实际 md5），
+  /// 配置带 md5 时同 jar 不同镜像地址共享一份且免重下；不带 md5
+  /// 时用 jar-index.json 记 地址哈希→内容 md5，刷新 force 重拉
+  /// 比对，内容变了换新文件、旧文件由 _pruneFiles 回收。
   Future<String> _downloadJarNow(
     String url,
-    String expectedMd5,
-    String verifyKey,
-  ) async {
+    String expectedMd5, {
+    bool force = false,
+  }) async {
     final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -1098,36 +1121,93 @@ class AndroidSpiderService {
       throw AndroidSpiderFailure(tr('spider jar 地址不是 http(s) 链接'));
     }
     final directory = _directory!;
-    final file = File(
-      '${directory.path}/${spiderJarFileName(url, expectedMd5)}',
-    );
-    if (await file.exists()) {
-      if (_verifiedJars.contains(verifyKey)) return file.path;
-      // 缓存命中仍验 md5/dex，防文件损坏或被篡改后继续执行；
-      // 同进程验过一次后走上面的免验路径，批量导入不重复读包。
-      final cached = await file.readAsBytes();
-      try {
-        verifySpiderMd5(cached, expectedMd5);
-        if (!jarContainsClassesDex(cached)) {
-          throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
+    final urlKey = sha256.convert(utf8.encode(url)).toString().substring(0, 32);
+    if (!force) {
+      final index = await _readJarIndex();
+      final candidates = <String>{
+        if (expectedMd5.isNotEmpty) expectedMd5,
+        if (index[urlKey] != null) index[urlKey]!,
+        // 旧版按地址哈希命名的缓存文件，命中后迁移到内容寻址。
+        urlKey,
+      };
+      for (final name in candidates) {
+        final file = File('${directory.path}/$name.jar');
+        if (!await file.exists()) continue;
+        final verifyKey = '${file.path}|$expectedMd5';
+        if (_verifiedJars.contains(verifyKey)) return file.path;
+        final cached = await file.readAsBytes();
+        try {
+          final actual = verifySpiderMd5(cached, expectedMd5);
+          if (!jarContainsClassesDex(cached)) {
+            throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
+          }
+          if (name != actual) {
+            // 旧命名/索引漂移：迁移到内容寻址并更新索引。
+            final target = File('${directory.path}/$actual.jar');
+            if (!await target.exists()) await file.rename(target.path);
+            await _writeJarIndex(urlKey, actual);
+            _verifiedJars.add('${target.path}|$expectedMd5');
+            return target.path;
+          }
+          _verifiedJars.add(verifyKey);
+          return file.path;
+        } on AndroidSpiderFailure {
+          _verifiedJars.remove(verifyKey);
+          await file.delete();
         }
-        _verifiedJars.add(verifyKey);
-        return file.path;
-      } on AndroidSpiderFailure {
-        _verifiedJars.remove(verifyKey);
-        await file.delete();
       }
     }
     final bytes = await _fetch(url, androidSpiderJarMaxBytes);
-    verifySpiderMd5(bytes, expectedMd5);
+    final actual = verifySpiderMd5(bytes, expectedMd5);
     if (!jarContainsClassesDex(bytes)) {
       throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
     }
-    final temporary = File('${file.path}.tmp');
-    await temporary.writeAsBytes(bytes, flush: true);
-    await temporary.rename(file.path);
-    _verifiedJars.add(verifyKey);
+    final file = File('${directory.path}/$actual.jar');
+    if (!await file.exists()) {
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsBytes(bytes, flush: true);
+      await temporary.rename(file.path);
+    }
+    await _writeJarIndex(urlKey, actual);
+    _verifiedJars.add('${file.path}|$expectedMd5');
     return file.path;
+  }
+
+  Future<Map<String, String>> _readJarIndex() async {
+    try {
+      final file = File('${_directory!.path}/jar-index.json');
+      if (!await file.exists()) return {};
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is! Map) return {};
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is String) '${entry.key}': entry.value as String,
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  Future<void> _writeJarIndex(String urlKey, String actualMd5) {
+    final result = _jarIndexChain.then(
+      (_) => _writeJarIndexNow(urlKey, actualMd5),
+    );
+    _jarIndexChain = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<void> _writeJarIndexNow(String urlKey, String actualMd5) async {
+    try {
+      final index = await _readJarIndex();
+      if (index[urlKey] == actualMd5) return;
+      index[urlKey] = actualMd5;
+      final file = File('${_directory!.path}/jar-index.json');
+      final temporary = File('${file.path}.tmp');
+      await temporary.writeAsString(jsonEncode(index), flush: true);
+      await temporary.rename(file.path);
+    } catch (_) {
+      // 索引写失败只影响无 md5 时的缓存命中，不阻断安装。
+    }
   }
 
   Future<List<int>> _fetch(String url, int maxBytes) async {
@@ -1394,7 +1474,11 @@ class AndroidSpiderService {
     }
     if (site.configUrl.isEmpty) {
       // 无订阅地址：只重下载校验现有 jar/脚本，确认仍可用。
-      final refreshed = await _download(_rawOf(site), site.kind);
+      final refreshed = await _download(
+        _rawOf(site),
+        site.kind,
+        forceJar: parseSpiderJarField(site.jarField).md5.isEmpty,
+      );
       await _validate(refreshed);
       return _replace(site, refreshed);
     }
@@ -1432,7 +1516,15 @@ class AndroidSpiderService {
       throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
     }
     _resolveRelative(matched, site.configUrl);
-    final refreshed = await _download(matched, kind);
+    final refreshed = await _download(
+      matched,
+      kind,
+      forceJar: parseSpiderJarField(
+        _text(matched['jar']).trim().isNotEmpty
+            ? _text(matched['jar'])
+            : _text(matched['spider']),
+      ).md5.isEmpty,
+    );
     await _validate(refreshed);
     return _replace(site, refreshed);
   }

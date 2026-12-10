@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../aggregate_search.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../drama_feed.dart';
@@ -13,11 +14,13 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
+import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/search_field.dart';
+import '../widgets/source_switch_sheet.dart';
 import '../widgets/status_view.dart';
 
 class SearchPage extends StatefulWidget {
@@ -48,6 +51,15 @@ class _SearchPageState extends State<SearchPage> {
   final _shownSuggestions = <Object>{};
   bool _ready = false;
 
+  /// 聚合搜索（全部站源）/ 本站搜索。多站源时默认聚合（FongMi
+  /// 聚搜），单站源退化为本站。
+  bool _aggregate = false;
+  AggregateProgress? _aggProgress;
+  StreamSubscription<AggregateProgress>? _aggSub;
+
+  bool get _canAggregate =>
+      widget.store.sources.where((site) => site.pagedSearch).length > 1;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -55,6 +67,7 @@ class _SearchPageState extends State<SearchPage> {
     _ready = true;
     _repository = AppScope.of(context).repository;
     _catalog = SourceCatalog(_repository, widget.source);
+    _aggregate = _canAggregate;
     if (widget.query.trim().isNotEmpty) _submit(widget.query);
   }
 
@@ -64,6 +77,7 @@ class _SearchPageState extends State<SearchPage> {
     _suggestion++;
     unawaited(_repository.cancelSuggestions());
     _results?.dispose();
+    unawaited(_aggSub?.cancel());
     _controller.dispose();
     _focus.dispose();
     super.dispose();
@@ -87,6 +101,22 @@ class _SearchPageState extends State<SearchPage> {
           .catchError((Object _) {}),
     );
     _results?.dispose();
+    _results = null;
+    unawaited(_aggSub?.cancel());
+    _aggSub = null;
+    _aggProgress = null;
+    if (_aggregate && _canAggregate) {
+      _aggSub = AggregateSearch(_repository, widget.store).search(query).listen(
+        (progress) {
+          if (mounted) setState(() => _aggProgress = progress);
+        },
+      );
+      setState(() {
+        _submitted = query;
+        _suggestions = const [];
+      });
+      return;
+    }
     final results = _results = DramaFeed(
       load: (page, _) => _catalog.search(query, page: page),
     )..addListener(() => setState(() {}));
@@ -165,7 +195,123 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _modeChips(BuildContext context) {
+    if (!_canAggregate) return const SizedBox.shrink();
+    final television = AppScope.of(context).television;
+    return Padding(
+      padding: EdgeInsets.fromLTRB(television ? televisionInset : 16, 8, 16, 0),
+      child: Row(
+        children: [
+          for (final (aggregate, label) in [
+            (true, tr('聚合搜索')),
+            (false, tr('本站搜索')),
+          ])
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: FocusRing(
+                radius: 999,
+                child: ChoiceChip(
+                  label: Text(label),
+                  selected: _aggregate == aggregate,
+                  onSelected: (_) {
+                    if (_aggregate == aggregate) return;
+                    setState(() => _aggregate = aggregate);
+                    if (_submitted.isNotEmpty) _submit(_submitted);
+                  },
+                ),
+              ),
+            ),
+          if (_aggregate && _aggProgress != null)
+            Expanded(
+              child: Text(
+                _aggProgress!.finished
+                    ? tr('已搜 {0} 个站源，找到 {1} 部', [
+                        _aggProgress!.total,
+                        _aggProgress!.variantCount,
+                      ])
+                    : tr('搜索中 {0}/{1} 个站源', [
+                        _aggProgress!.done,
+                        _aggProgress!.total,
+                      ]),
+                style: Theme.of(context).textTheme.bodySmall,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _aggregateBody(BuildContext context) {
+    final progress = _aggProgress;
+    final television = AppScope.of(context).television;
+    if (progress == null || (progress.groups.isEmpty && !progress.finished)) {
+      return StatusView.loading(
+        key: ValueKey('agg-loading'),
+        title: tr('正在搜索'),
+      );
+    }
+    if (progress.groups.isEmpty) {
+      return StatusView(
+        key: ValueKey('agg-empty'),
+        title: tr('没有找到「{0}」', [_submitted]),
+        message: progress.failed > 0
+            ? tr('{0} 个站源搜索失败，换个关键词试试', [progress.failed])
+            : tr('换个关键词试试'),
+        icon: Icons.search_off_rounded,
+      );
+    }
+    return ListView.builder(
+      key: ValueKey(('agg', _submitted)),
+      padding: EdgeInsets.fromLTRB(
+        television ? televisionInset : 8,
+        8,
+        television ? televisionInset : 8,
+        24,
+      ),
+      itemCount: progress.groups.length,
+      itemBuilder: (context, index) {
+        final group = progress.groups[index];
+        if (group.variants.length == 1) {
+          return AggregateDramaTile(
+            drama: group.first,
+            autofocus: television && index == 0,
+            onTap: () => _open(group.first),
+          );
+        }
+        return ExpansionTile(
+          initiallyExpanded: index == 0,
+          leading: SizedBox(
+            width: 44,
+            height: 60,
+            child: DramaCover(drama: group.first, radius: 8, details: false),
+          ),
+          title: Text(
+            group.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
+          children: [
+            for (final drama in group.variants)
+              AggregateDramaTile(drama: drama, onTap: () => _open(drama)),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _body(BuildContext context) {
+    if (_aggregate &&
+        _submitted.isNotEmpty &&
+        _controller.text.trim() == _submitted) {
+      return Column(
+        children: [
+          _modeChips(context),
+          Expanded(child: _aggregateBody(context)),
+        ],
+      );
+    }
     final television = AppScope.of(context).television;
     if (_suggestions.isNotEmpty && _controller.text.trim() != _submitted) {
       return ListView(
@@ -275,11 +421,20 @@ class _SearchPageState extends State<SearchPage> {
 
   Widget _recentContent(BuildContext context, List<String> recent) {
     if (recent.isEmpty) {
-      return StatusView(
-        key: const ValueKey('empty'),
-        title: tr('在 {0} 中搜索', [widget.source.name]),
-        message: tr('输入剧名或关键词'),
-        icon: Icons.search_rounded,
+      return Column(
+        children: [
+          _modeChips(context),
+          Expanded(
+            child: StatusView(
+              key: const ValueKey('empty'),
+              title: _aggregate
+                  ? tr('聚合搜索全部站源')
+                  : tr('在 {0} 中搜索', [widget.source.name]),
+              message: tr('输入剧名或关键词'),
+              icon: Icons.search_rounded,
+            ),
+          ),
+        ],
       );
     }
     final theme = Theme.of(context);
@@ -289,6 +444,7 @@ class _SearchPageState extends State<SearchPage> {
           ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
           : const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
+        _modeChips(context),
         Row(
           children: [
             Expanded(

@@ -29,6 +29,7 @@ import '../widgets/follow_button.dart';
 import '../theme/motion.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/pull_refresh.dart';
+import '../widgets/source_switch_sheet.dart';
 import '../widgets/status_view.dart';
 import '../v3/squircle.dart';
 import '../v3/v3_tokens.dart';
@@ -505,6 +506,32 @@ class _DetailPageState extends State<DetailPage> {
     (_) => DownloadPickerPage(store: widget.store, detail: _detail),
   );
 
+  /// 换源播放：其他站源聚搜同名剧，选中后同集自动续播；
+  /// 新详情页压栈，返回可回原站源。
+  Future<void> _switchSource(Drama drama) async {
+    final details = _details;
+    final episode =
+        widget.store.watched(drama.id)?.episode ??
+        (details != null && details.episodes.isNotEmpty
+            ? details.episodes[details.resumeIndex].number
+            : null);
+    final picked = await showSourceSwitchSheet(
+      context,
+      store: widget.store,
+      current: drama,
+    );
+    if (picked == null || !mounted) return;
+    await openPage<void>(
+      context,
+      (_) => DetailPage(
+        store: widget.store,
+        drama: picked,
+        autoplay: true,
+        initialEpisode: episode,
+      ),
+    );
+  }
+
   void _manageOtherFollows(Drama drama) => showDialog<void>(
     context: context,
     builder: (_) => _OtherFollowsDialog(store: widget.store, drama: drama),
@@ -631,6 +658,7 @@ class _DetailPageState extends State<DetailPage> {
               if (value == 'refresh') unawaited(_refresh());
               if (value == 'other') _manageOtherFollows(details.drama);
               if (value == 'download') _download();
+              if (value == 'switch') unawaited(_switchSource(details.drama));
             },
             itemBuilder: (_) => [
               PopupMenuItem(
@@ -641,6 +669,16 @@ class _DetailPageState extends State<DetailPage> {
                   children: [
                     const Icon(Icons.refresh_rounded, size: 19),
                     Text(tr('更新剧集信息')),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'switch',
+                child: Row(
+                  spacing: 10,
+                  children: [
+                    const Icon(Icons.swap_horiz_rounded, size: 19),
+                    Text(tr('换源播放')),
                   ],
                 ),
               ),
@@ -685,12 +723,18 @@ class _DetailPageState extends State<DetailPage> {
               ),
             ),
           )
-        else
+        else ...[
+          IconButton(
+            tooltip: tr('换源播放'),
+            onPressed: () => unawaited(_switchSource(details.drama)),
+            icon: const Icon(Icons.swap_horiz_rounded),
+          ),
           IconButton(
             tooltip: tr('更新剧集信息'),
             onPressed: details.loading ? null : _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
+        ],
         SizedBox(
           width: (_v3 ? 12 : 4) + MediaQuery.viewPaddingOf(context).right,
         ),

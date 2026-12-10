@@ -54,3 +54,24 @@ class PlaybackHealth {
     return now.difference(_lastProgress!) >= stallTimeout;
   }
 }
+
+/// 自动换线：当前线路播放失败且恢复耗尽时，挑下一条未试过的
+/// 线路（按线路顺序轮转）；全部试过返回 null，停下来报错，
+/// 避免死循环。手动换线/换集时调用方清空 tried。
+String? nextUntriedLineId(
+  List<PlayLine> lines,
+  String currentLineId,
+  Set<String> tried,
+) {
+  if (lines.length < 2) return null;
+  final start = lines.indexWhere((line) => line.id == currentLineId);
+  for (var step = 1; step <= lines.length; step++) {
+    final line = lines[(start + step) % lines.length];
+    if (line.id != currentLineId &&
+        line.episodes.isNotEmpty &&
+        !tried.contains(line.id)) {
+      return line.id;
+    }
+  }
+  return null;
+}
