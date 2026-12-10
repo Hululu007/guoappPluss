@@ -128,6 +128,8 @@ chaquopy {
             install("beautifulsoup4")
             install("pycryptodome")
             install("pyquery")
+            install("jsonpath")
+            install("json5")
         }
     }
     sourceSets {

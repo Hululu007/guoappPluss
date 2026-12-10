@@ -231,10 +231,10 @@ export default class Type4Spider extends Spider {
       /m3u8/i.test(url);
     if (direct) return {parse: 0, url, header};
     if (this.playUrl) {
-      // 配置了解析前缀：拼解析地址，需网页嗅探，兼容层会明确报错不假装能播。
+      // 配置了解析前缀：拼解析地址，标 parse=1 交宿主网页嗅探出直链。
       return {parse: 1, url: this.playUrl + encodeURIComponent(url), header};
     }
-    // 非直链且无解析配置：原样返回并标 parse=1，上层明确提示不支持嗅探。
+    // 非直链且无解析配置：原样返回并标 parse=1，宿主网页嗅探出直链。
     return {parse: 1, url, header};
   }
 }

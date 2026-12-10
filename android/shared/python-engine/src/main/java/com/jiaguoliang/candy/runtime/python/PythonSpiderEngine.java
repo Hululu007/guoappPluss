@@ -2,15 +2,23 @@ package com.jiaguoliang.candy.runtime.python;
 
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.util.Base64;
 
 import com.chaquo.python.PyException;
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
+import com.jiaguoliang.candy.runtime.api.LocalProxy;
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime;
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException;
 
+import org.json.JSONObject;
+
 import java.io.File;
+import java.util.HashMap;
+import java.util.Iterator;
+import java.util.Map;
+import java.util.function.Function;
 
 /**
  * Python 爬虫（.py）引擎实现：宿主内置兜底与模块 APK 共用同一份
@@ -20,6 +28,10 @@ import java.io.File;
  * 新旧兼容在 Python 侧：新版 FongMi .py 五入口与旧版 TVBox .py
  * 老面（init/fetch/regStr 等）由 spider_runner + base.spider 同一
  * 引擎运行，本类只负责起解释器、转发调用、异常收敛。
+ * 另把 Python proxy 接进宿主 9978 本地代理：init/call 时启动
+ * 服务并注册处理器，getProxyUrl 拼出的 do=py 请求经
+ * runner.proxy_dispatch 分发回对应站点的 proxy/localProxy，
+ * 与 jar 爬虫共用同一服务（runtime-api 父优先单例）。
  *
  * 安全提示：.py 是任意代码，与 App 同进程同权限运行，无沙箱隔离；
  * 这里只做异常收敛，来源可信与否由上层把关。超时由宿主桥控制。
@@ -38,10 +50,29 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
      */
     private Context context;
 
+    /** 9978 处理器（同一实例只注册一份，dispose 时注销）。 */
+    private final Function<Map<String, String>, Object[]> proxyHandler =
+            this::handleProxy;
+    private volatile boolean proxyRegistered;
+
     @Override
     public synchronized void init(Context hostContext) {
         if (context == null && hostContext != null) {
             context = hostContext;
+        }
+        ensureProxy();
+    }
+
+    /** 启动 9978 并注册 Python proxy 处理器（幂等）。 */
+    private void ensureProxy() {
+        Context ctx;
+        synchronized (this) {
+            ctx = context;
+        }
+        if (ctx != null) LocalProxy.start(ctx);
+        if (!proxyRegistered) {
+            LocalProxy.registerProxyHandler(proxyHandler);
+            proxyRegistered = true;
         }
     }
 
@@ -67,18 +98,20 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
                     "spider_method", "Python 爬虫方法为空");
         }
         ensurePython();
+        ensureProxy();
         PyObject result;
         try {
             // argsJson 原样传给 runner 解析，避免 Chaquopy 容器类型
-            // 转换的边角问题；siteId 仅宿主侧标识，runner 按
-            // scriptPath+ext 缓存实例，不需要它。
+            // 转换的边角问题；siteId 即站点 key（宿主桥传配置 key），
+            // runner 注入实例 siteKey 做缓存隔离与 9978 路由。
             result = runner().callAttr(
                     "call",
                     scriptPath,
                     ext == null ? "" : ext,
                     method,
                     argsJson == null || argsJson.trim().isEmpty()
-                            ? "[]" : argsJson);
+                            ? "[]" : argsJson,
+                    siteId == null ? "" : siteId);
         } catch (Throwable failure) {
             throw wrap(failure);
         }
@@ -88,12 +121,59 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
 
     @Override
     public void dispose() {
+        if (proxyRegistered) {
+            LocalProxy.unregisterProxyHandler(proxyHandler);
+            proxyRegistered = false;
+        }
         // 只释放已 init 的爬虫实例缓存；解释器进程级单例，不关。
         if (!Python.isStarted()) return;
         try {
             runner().callAttr("dispose");
         } catch (Throwable ignored) {
             // dispose 失败不影响宿主退出/重建引擎。
+        }
+    }
+
+    // ---------------------------------------------------------------- 9978
+
+    /**
+     * 9978 /proxy 分发到 Python：参数转 JSON 交 runner 按 siteKey/
+     * 最近播放顺序试各实例 proxy/localProxy，结果 JSON
+     * {code,type,body_b64,headers} 还原成爬虫约定 Object[]。
+     * 解释器未起（没用过 Python 站）或无人处理返回 null，
+     * 由 LocalProxy 继续试 jar 爬虫/最终 404。
+     */
+    private Object[] handleProxy(Map<String, String> params) {
+        if (!Python.isStarted()) return null;
+        try {
+            JSONObject request = new JSONObject();
+            for (Map.Entry<String, String> entry : params.entrySet()) {
+                request.put(entry.getKey(), entry.getValue());
+            }
+            PyObject result = runner().callAttr(
+                    "proxy_dispatch", request.toString());
+            String raw = result == null ? null : result.toString();
+            if (raw == null || raw.trim().isEmpty()) return null;
+            JSONObject response = new JSONObject(raw);
+            byte[] body = Base64.decode(
+                    response.optString("body_b64", ""), Base64.DEFAULT);
+            Map<String, String> headers = new HashMap<>();
+            JSONObject rawHeaders = response.optJSONObject("headers");
+            if (rawHeaders != null) {
+                Iterator<String> names = rawHeaders.keys();
+                while (names.hasNext()) {
+                    String name = names.next();
+                    headers.put(name, rawHeaders.optString(name, ""));
+                }
+            }
+            return new Object[]{
+                    response.optInt("code", 200),
+                    response.optString("type", "application/octet-stream"),
+                    body,
+                    headers,
+            };
+        } catch (Throwable failure) {
+            return null;
         }
     }
 

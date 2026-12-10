@@ -74,4 +74,15 @@ public class Prefers {
         SharedPreferences prefs = prefs();
         return prefs != null && prefs.contains(key);
     }
+
+    /** 按前缀批量删（站点 Local.clear 用），不动其它 key。 */
+    public static void removePrefix(String prefix) {
+        SharedPreferences prefs = prefs();
+        if (prefs == null || prefix == null) return;
+        SharedPreferences.Editor editor = prefs.edit();
+        for (String key : prefs.getAll().keySet()) {
+            if (key.startsWith(prefix)) editor.remove(key);
+        }
+        editor.apply();
+    }
 }

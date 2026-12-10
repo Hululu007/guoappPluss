@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:duanju_app/android_spiders.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/web_sniff.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -228,7 +229,7 @@ void main() {
       );
     });
 
-    test('playerContent：parse=1 非直链报错、header 透传、values 形态', () {
+    test('playerContent：parse=1 非直链标嗅探、header 透传、values 形态', () {
       expect(
         () => spiderPlayback({'parse': 1, 'url': 'https://x.com/watch/1'}),
         throwsA(isA<AndroidSpiderFailure>()),
@@ -261,6 +262,42 @@ void main() {
             '无源',
           ),
         ),
+      );
+    });
+
+    test('网页嗅探提取：直链判定、HTML 提取、iframe 递归', () async {
+      expect(isSniffMediaUrl('https://x.com/v.m3u8?t=1'), isTrue);
+      expect(isSniffMediaUrl('https://x.com/watch/1'), isFalse);
+      expect(isSniffMediaUrl('https://x.com/seg1.ts'), isFalse);
+      expect(
+        extractSniffMediaUrls(
+          r'var u="https:\/\/cdn.x.com\/v.m3u8?k=1";'
+              '<img src="https://x.com/a.jpg">',
+          'https://x.com/watch/1',
+        ),
+        ['https://cdn.x.com/v.m3u8?k=1'],
+      );
+      final pages = {
+        'https://x.com/watch/1': '<iframe src="/player?id=1"></iframe>',
+        'https://x.com/player?id=1': 'source:"https://cdn.x.com/movie.mp4"',
+      };
+      expect(
+        await sniffMediaUrl(
+          'https://x.com/watch/1',
+          const {},
+          android: false,
+          pageFetcher: (url, headers) async => pages[url],
+        ),
+        'https://cdn.x.com/movie.mp4',
+      );
+      expect(
+        await sniffMediaUrl(
+          'https://x.com/watch/2',
+          const {},
+          android: false,
+          pageFetcher: (url, headers) async => '<html>无播放器</html>',
+        ),
+        isNull,
       );
     });
   });
@@ -471,6 +508,52 @@ void main() {
       expect(service.sites.single.pagedSearch, isTrue);
     });
 
+    test('Python 脚本文件缺失自动重下载', () async {
+      final module = await service.prepare({
+        'key': 'py',
+        'name': 'Py站',
+        'type': 3,
+        'api': 'https://x.com/spider.py',
+      });
+      final id = await service.install(module.token);
+      final script = File(service.installed.single.scriptPath);
+      expect(script.existsSync(), isTrue);
+      await script.delete();
+      final page = await service.catalog(id, category: 'movie');
+      expect(page.items.single.title, '分类剧');
+      expect(File(service.installed.single.scriptPath).existsSync(), isTrue);
+    });
+
+    test('resolve parse=1 走网页嗅探出直链', () async {
+      final module = await service.prepare({
+        'key': 'py',
+        'name': 'Py站',
+        'type': 3,
+        'api': 'https://x.com/spider.py',
+      });
+      final id = await service.install(module.token);
+      responses['playerContent'] = jsonEncode({
+        'parse': 1,
+        'url': 'https://x.com/watch/1',
+        'header': {'Cookie': 'a=b'},
+      });
+      final sniffing = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        sniffer: (url, headers) async => 'https://cdn.x.com/v.m3u8',
+      );
+      await sniffing.load(support);
+      final plan = await sniffing.resolve(
+        Drama(id: '$id:c1', source: id, sourceId: 'c1', title: '分类剧'),
+        Episode({
+          'videoUrl': jsonEncode({'flag': '线1', 'id': 'play/1'}),
+        }, 1),
+      );
+      expect(plan.url, 'https://cdn.x.com/v.m3u8');
+      expect(plan.headers['Referer'], 'https://x.com/watch/1');
+      expect(plan.headers['Cookie'], 'a=b');
+    });
+
     test('md5 不一致与缺 dex 拒绝安装', () async {
       final bad = javaRaw()
         ..['spider'] = 'https://x.com/spider.jar;${'0' * 32}';
@@ -558,6 +641,33 @@ void main() {
       expect(await service.install(modules[0].token), 'catvod-demo');
       expect(await service.install(modules[1].token), 'catvod-demo');
       expect(service.installed.length, 1);
+    });
+
+    test('Java validate 失败不丢站：保留站名标注，调用成功清标', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel(androidSpiderChannelName),
+            (call) async {
+              if (call.method == 'validate') {
+                throw PlatformException(
+                  code: 'spider_guard',
+                  message: 'Guard 保护 jar 初始化失败',
+                );
+              }
+              return jsonEncode({'list': []});
+            },
+          );
+      final module = await service.prepare(javaRaw());
+      expect(module.name, '演示站');
+      expect(module.error, contains('Guard'));
+      expect(module.description, contains('校验失败'));
+      final id = await service.install(module.token);
+      expect(service.isAndroidSource(id), isTrue);
+      expect(service.installed.single.failure, contains('Guard'));
+      expect(service.sites.single.description, contains('校验失败'));
+      // 运行时真调用成功后自动清除失败标记。
+      await service.recommendations(id);
+      expect(service.installed.single.failure, isEmpty);
     });
 
     test('持久化重载', () async {

@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'app_language.dart';
 import 'models.dart';
 import 'source_modules.dart';
+import 'web_sniff.dart';
 
 /// 安卓全套爬虫（FongMi Java jar / Python）：仅安卓支持。
 ///
@@ -684,10 +685,12 @@ DramaDetail spiderDetail(
   );
 }
 
-/// playerContent 结果 → PlaybackPlan，仿 shim resolveMedia：
-/// parse=1 且非直链报错（需网页嗅探）；url 可能是 {values,position}
-/// 形态；header 透传（Referer/Cookie/User-Agent/Origin 及其余键）。
-PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
+/// playerContent 结果拆解：播放地址 + header + 是否需网页嗅探。
+/// parse=1 且非直链时 address 是播放网页，需嗅探出直链（见 web_sniff）；
+/// url 可能是 {values,position} 形态；header 透传
+/// （Referer/Cookie/User-Agent/Origin 及其余键）。
+({String address, Map<String, String> headers, bool needsSniff})
+spiderPlaybackTarget(Map<String, dynamic> result) {
   var url = result['url'];
   if (url is Map) {
     final values = url['values'] is List ? url['values'] as List : const [];
@@ -698,13 +701,6 @@ PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
     url = chosen is Map ? (chosen['v'] ?? chosen['url'] ?? '') : '';
   }
   final address = _text(url);
-  if (intValue(result['parse']) == 1 &&
-      !RegExp(
-        r'\.(m3u8|mp4|mkv|flv|ts)(\?|$)',
-        caseSensitive: false,
-      ).hasMatch(address)) {
-    throw AndroidSpiderFailure(tr('该站源需要网页嗅探解析，糖果暂不支持'));
-  }
   if (address.isEmpty) {
     final message = _text(result['msg']);
     throw AndroidSpiderFailure(message.isEmpty ? tr('站源未返回播放地址') : message);
@@ -716,7 +712,25 @@ PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
       if (value.isNotEmpty) headers['${entry.key}'] = value;
     }
   }
-  return PlaybackPlan(url: address, headers: headers);
+  return (
+    address: address,
+    headers: headers,
+    // .ts 直链不嗅探（嗅探命中判定排除分片，但站源明确给的 ts 是直链）。
+    needsSniff:
+        intValue(result['parse']) == 1 &&
+        !isSniffMediaUrl(address) &&
+        !RegExp(r'\.ts(\?|$)', caseSensitive: false).hasMatch(address),
+  );
+}
+
+/// playerContent 结果 → PlaybackPlan（直链形态；需嗅探时报错，
+/// 嗅探在 AndroidSpiderService.resolve 里异步完成）。
+PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
+  final target = spiderPlaybackTarget(result);
+  if (target.needsSniff) {
+    throw AndroidSpiderFailure(tr('网页嗅探未找到播放地址，请重试或换线路'));
+  }
+  return PlaybackPlan(url: target.address, headers: target.headers);
 }
 
 /// 一个已装（或暂存待确认）的安卓爬虫站点记录，持久化到
@@ -740,6 +754,7 @@ class AndroidSpiderSite {
     this.scriptPath = '',
     this.configUrl = '',
     this.updatedAt = '',
+    this.failure = '',
   });
 
   /// 站源 id（catvod-<key>），与 Go 模块 id 同规则。
@@ -773,6 +788,10 @@ class AndroidSpiderSite {
   final String configUrl;
   final String updatedAt;
 
+  /// Java 站 validate 失败原因（空=正常）。失败不丢站：站点照常
+  /// 安装保留站名并标注原因，调用成功后自动清除标记。
+  final String failure;
+
   bool get isJava => kind == 'java';
   String get runtime =>
       isJava ? androidSpiderJavaRuntime : androidSpiderPythonRuntime;
@@ -783,9 +802,12 @@ class AndroidSpiderSite {
   SourceSite get site => SourceSite(
     id,
     name,
-    isJava
-        ? tr('FongMi Java 爬虫 · {0}', [api])
-        : tr('FongMi Python 爬虫 · {0}', [api]),
+    [
+      isJava
+          ? tr('FongMi Java 爬虫 · {0}', [api])
+          : tr('FongMi Python 爬虫 · {0}', [api]),
+      if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
+    ].join(' · '),
     group: 'catvod-android',
     groupLabel: tr('爬虫站源'),
     pagedSearch: searchable != 0,
@@ -799,9 +821,13 @@ class AndroidSpiderSite {
         id: id,
         name: name,
         version: '1.0.0',
-        description: isJava
-            ? tr('FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。')
-            : tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
+        description: [
+          isJava
+              ? tr('FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。')
+              : tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
+          if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
+        ].join(' '),
+        error: failure,
         capabilities: [if (searchable != 0) 'search', 'recommendations'],
         installed: installed,
         previous: installed ? '1.0.0' : '',
@@ -825,6 +851,7 @@ class AndroidSpiderSite {
     String? configUrl,
     String? api,
     String? updatedAt,
+    String? failure,
   }) => AndroidSpiderSite(
     id: id,
     siteKey: siteKey,
@@ -843,6 +870,7 @@ class AndroidSpiderSite {
     scriptPath: scriptPath ?? this.scriptPath,
     configUrl: configUrl ?? this.configUrl,
     updatedAt: updatedAt ?? this.updatedAt,
+    failure: failure ?? this.failure,
   );
 
   Map<String, dynamic> toJson() => {
@@ -863,6 +891,7 @@ class AndroidSpiderSite {
     'scriptPath': scriptPath,
     'configUrl': configUrl,
     'updatedAt': updatedAt,
+    'failure': failure,
   };
 
   factory AndroidSpiderSite.fromJson(Map<String, dynamic> json) =>
@@ -886,6 +915,7 @@ class AndroidSpiderSite {
         scriptPath: _text(json['scriptPath']),
         configUrl: _text(json['configUrl']),
         updatedAt: _text(json['updatedAt']),
+        failure: _text(json['failure']),
       );
 }
 
@@ -894,13 +924,17 @@ class AndroidSpiderService {
     MethodChannel? channel,
     bool? android,
     Future<List<int>> Function(String url, int maxBytes)? downloader,
+    Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
        _android = android ?? Platform.isAndroid,
-       _downloader = downloader;
+       _downloader = downloader,
+       _sniffer = sniffer;
 
   final MethodChannel _channel;
   final bool _android;
   final Future<List<int>> Function(String url, int maxBytes)? _downloader;
+  final Future<String?> Function(String url, Map<String, String> headers)?
+  _sniffer;
 
   File? _file;
   Directory? _directory;
@@ -993,8 +1027,16 @@ class AndroidSpiderService {
         kind == 'java' ? tr('Java 爬虫仅安卓支持，本机跳过') : tr('Python 爬虫仅安卓支持，本机跳过'),
       );
     }
-    final site = await _download(raw, kind);
-    await _validate(site);
+    var site = await _download(raw, kind);
+    try {
+      await _validate(site);
+    } on AndroidSpiderFailure catch (failure) {
+      // Java 站 validate 失败不丢站：Guard/so 加密等 jar 可能只是
+      // 校验时序/宿主 API 缺口，站点保留站名标注原因照常安装，
+      // 运行时真调用成功后自动清除标记。Python 仍按失败跳过。
+      if (!site.isJava) rethrow;
+      site = site.copyWith(failure: failure.message);
+    }
     final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
     _pending[token] = site;
     final existing = _sites.any((item) => item.id == site.id);
@@ -1105,7 +1147,7 @@ class AndroidSpiderService {
       final bytes = await _fetch(url, androidSpiderScriptMaxBytes);
       final digest = sha256.convert(bytes).toString().substring(0, 32);
       final file = File('${directory.path}/$id-$digest.py');
-      if (!await file.exists()) {
+      if (!await file.exists() || await file.length() == 0) {
         await file.writeAsBytes(bytes, flush: true);
       }
       scriptPath = file.path;
@@ -1320,6 +1362,8 @@ class AndroidSpiderService {
   }) => {
     'kind': site.kind,
     'siteId': site.id,
+    // 配置里的站点 key：Python 侧注入 siteKey（缓存隔离/9978 路由）。
+    'siteKey': site.siteKey,
     'className': site.isJava ? site.api : '',
     'jarPath': site.jarPath,
     'scriptPath': site.scriptPath,
@@ -1348,8 +1392,70 @@ class AndroidSpiderService {
     }
   }
 
+  /// 脚本/jar 文件缺失自愈：文件被清缓存、刷新竞态删掉或记录路径
+  /// 失效时，按站点记录的 api/spider 地址自动重下载并更新记录，
+  /// 不让用户看到「Python 脚本不存在」后手动重导入。force 时不查
+  /// 现有文件直接重下（调用已报文件不存在时）。
+  Future<AndroidSpiderSite> _healSiteFile(
+    AndroidSpiderSite site, {
+    bool force = false,
+  }) async {
+    final path = site.isJava ? site.jarPath : site.scriptPath;
+    if (!force && path.isNotEmpty) {
+      final file = File(path);
+      if (await file.exists() && await file.length() > 0) return site;
+    }
+    final refreshed = await _download(
+      _rawOf(site),
+      site.kind,
+      forceJar: site.isJava,
+    );
+    if (_sites.any((item) => item.id == site.id)) {
+      _sites = [
+        for (final item in _sites)
+          if (item.id == site.id) refreshed else item,
+      ];
+      await _save();
+      await _pruneFiles();
+    }
+    return refreshed;
+  }
+
+  bool _isMissingFileFailure(AndroidSpiderFailure failure) {
+    final message = failure.message;
+    return message.contains('脚本不存在') ||
+        message.contains('jar 文件不存在') ||
+        message.contains('No such file');
+  }
+
   /// 经通道调用爬虫五入口，返回解析后的 JSON 对象。
+  /// 调用前自检脚本/jar 文件，缺失自动重下载；调用中报文件不存在
+  /// （检查后被删等竞态）强制重下载后重试一次。
   Future<Map<String, dynamic>> _call(
+    AndroidSpiderSite site,
+    String method,
+    List<Object?> args,
+  ) async {
+    final current = await _healSiteFile(site);
+    try {
+      final result = await _callOnce(current, method, args);
+      if (current.failure.isNotEmpty &&
+          _sites.any((item) => item.id == current.id)) {
+        _sites = [
+          for (final item in _sites)
+            if (item.id == current.id) item.copyWith(failure: '') else item,
+        ];
+        await _save();
+      }
+      return result;
+    } on AndroidSpiderFailure catch (failure) {
+      if (!_isMissingFileFailure(failure)) rethrow;
+      final healed = await _healSiteFile(current, force: true);
+      return _callOnce(healed, method, args);
+    }
+  }
+
+  Future<Map<String, dynamic>> _callOnce(
     AndroidSpiderSite site,
     String method,
     List<Object?> args,
@@ -1463,7 +1569,25 @@ class AndroidSpiderService {
       playId,
       const <String>[],
     ]);
-    return spiderPlayback(result);
+    final target = spiderPlaybackTarget(result);
+    if (!target.needsSniff) {
+      return PlaybackPlan(url: target.address, headers: target.headers);
+    }
+    // parse=1 网页嗅探：静态提取 + 安卓 WebView 真加载找直链。
+    final sniffed =
+        await (_sniffer?.call(target.address, target.headers) ??
+            sniffMediaUrl(
+              target.address,
+              target.headers,
+              channel: _channel,
+              android: _android,
+            ));
+    if (sniffed == null || sniffed.isEmpty) {
+      throw AndroidSpiderFailure(tr('网页嗅探未找到播放地址，请重试或换线路'));
+    }
+    final headers = {...target.headers};
+    headers.putIfAbsent('Referer', () => target.address);
+    return PlaybackPlan(url: sniffed, headers: headers);
   }
 
   /// 封面直链下载（限大小）；非 http(s) 封面直接报错。

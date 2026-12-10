@@ -258,6 +258,8 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
       _error = '';
     });
     final failures = <String>[];
+    // Java 站 validate 失败不丢站：已安装但标注原因，单独计数提示。
+    final marked = <String>[];
     var next = 0;
     // 并发池：125 站串行逐站下载/校验要等很久且看不出进度。
     // 6 路并发（原生校验线程池 4 条，下载可多路），共用 jar 在
@@ -275,6 +277,9 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
               .timeout(const Duration(seconds: 90));
           await applyModuleInstall(widget.repository, widget.store, module);
           _installSucceeded++;
+          if (module.error.isNotEmpty) {
+            marked.add('${site.name}：${module.error}');
+          }
         } on TimeoutException {
           _installFailed++;
           failures.add('${site.name}：${tr('安装超时，已跳过')}');
@@ -316,6 +321,8 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
           staleFailures.take(3).join(tr('；')),
         ]),
       if (cancelled) tr('已取消，剩余 {0} 个未安装', [sites.length - _installDone]),
+      if (marked.isNotEmpty)
+        tr('{0} 个校验失败已保留标注：{1}', [marked.length, marked.take(5).join(tr('；'))]),
       if (failures.isNotEmpty)
         tr('{0} 个失败：{1}', [
           failures.length,

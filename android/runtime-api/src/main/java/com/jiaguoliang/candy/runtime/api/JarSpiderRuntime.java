@@ -17,7 +17,7 @@ public interface JarSpiderRuntime {
     /** 绑定宿主 Context（引擎内部做包名/标签兼容呈现）。 */
     void init(Context hostContext);
 
-    /** 只加载类 + 查入口方法，不实例化、不 init。失败抛 JarSpiderException。 */
+    /** 真跑 jar Init.init 后加载类、查入口并实例化。失败抛 JarSpiderException。 */
     void validate(String className, String jarPath) throws JarSpiderException;
 
     /**

@@ -1,6 +1,7 @@
 package com.github.catvod.crawler;
 
 import com.github.catvod.net.LocalProxy;
+import com.github.catvod.net.WebSniff;
 import com.github.catvod.net.OkHttp;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
@@ -12,8 +13,8 @@ import java.util.Map;
 /**
  * 爬虫宿主 API（自写兼容面）：部分 csp_* jar 通过 Spider.initApi 拿到本对象，
  * 用它打日志、拼本地代理地址、批量请求与网页解析。本地代理是宿主
- * 9978 服务（见 net.LocalProxy，引擎 init 时启动），webParse 暂无
- * WebView 嗅探返回空串，multiReq 走宿主 OkHttp 串行执行。
+ * 9978 服务（见 net.LocalProxy，引擎 init 时启动），webParse 走
+ * 静态网页嗅探（见 net.WebSniff），multiReq 走宿主 OkHttp 串行执行。
  */
 public class SpiderApi {
 
@@ -60,8 +61,32 @@ public class SpiderApi {
         return result.toString();
     }
 
-    /** 网页嗅探解析；糖果暂无 WebView 嗅探，返回空串表示未解析出直链。 */
+    /**
+     * 网页嗅探解析：拉播放网页提取媒体直链（iframe 递归），
+     * header 为 JSON 对象字符串（Referer/Cookie/User-Agent 等），
+     * 也兼容空串。未解析出返回空串。
+     */
     public String webParse(String url, String header) {
-        return "";
+        Map<String, String> headers = new HashMap<>();
+        if (header != null && !header.trim().isEmpty()) {
+            try {
+                JsonObject object = com.google.gson.JsonParser
+                        .parseString(header).getAsJsonObject();
+                for (Map.Entry<String, JsonElement> entry : object.entrySet()) {
+                    if (entry.getValue().isJsonPrimitive()) {
+                        headers.put(entry.getKey(),
+                                entry.getValue().getAsString());
+                    }
+                }
+            } catch (Exception ignored) {
+                // header 不是 JSON 时按无头嗅探。
+            }
+        }
+        try {
+            return WebSniff.sniff(url, headers);
+        } catch (Throwable e) {
+            SpiderDebug.log(e);
+            return "";
+        }
     }
 }

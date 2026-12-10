@@ -95,6 +95,22 @@ public class OkHttp {
         return client().newCall(request).execute();
     }
 
+    /** 带超时（秒）的 GET；timeout<=0 用默认 client。 */
+    public static String string(String url, int timeoutSeconds) {
+        if (timeoutSeconds <= 0) return string(url, null);
+        OkHttpClient timed = client().newBuilder()
+                .connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .readTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .writeTimeout(timeoutSeconds, TimeUnit.SECONDS)
+                .build();
+        try (Response response = timed.newCall(
+                request(url, null).build()).execute()) {
+            return response.body() == null ? "" : response.body().string();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
     private static String execute(Request request) {
         try (Response response = client().newCall(request).execute()) {
             return response.body() == null ? "" : response.body().string();

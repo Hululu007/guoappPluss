@@ -165,6 +165,8 @@ chaquopy {
             // pyquery（连带 lxml/cssselect）。缺了整站加载失败（真机已实测）。
             install("pycryptodome")
             install("pyquery")
+            install("jsonpath")
+            install("json5")
         }
     }
     sourceSets {

@@ -411,6 +411,8 @@ const englishTexts = <String, String>{
   '正在切换备用线路': 'Switching to a backup route',
   '正在重新获取播放地址': 'Fetching the playback URL again',
   '站源未返回播放地址，请重试': 'The source returned no playback URL. Please try again',
+  '网页嗅探未找到播放地址，请重试或换线路':
+      'Web sniffing found no playback URL. Please retry or switch lines',
   '无法播放这一集，请重试或换一集。': 'Can\'t play this episode. Retry or pick another one.',
   '当前用户已变更': 'The current user has changed',
   '观看进度尚未保存，请检查存储空间后重试。':
@@ -1492,6 +1494,8 @@ const englishTexts = <String, String>{
   '有新版模块 {0}，点一键安装全部更新': 'Module {0} available; tap Install all to update',
   'type4 JSON 接口': 'type4 JSON API',
   '已安装 {0} 个站源': 'Installed {0} sources',
+  '{0} 个校验失败已保留标注：{1}': '{0} kept with validation errors marked: {1}',
+  '校验失败：{0}': 'Validation failed: {0}',
   '粘贴 FongMi / TVBox 配置，安装其中的 JS 爬虫与 type4 接口站': 'Paste a FongMi / TVBox config to install its JS spiders and type4 API sites',
   '按订阅配置刷新已装 JS 爬虫与 type4 接口站，有新版自动更新': 'Refresh installed JS spiders and type4 API sites from their subscription config',
   '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点，Java / Python / XML 等其他类型会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。': 'Paste a FongMi / TVBox config URL or JSON. Only JS spiders and type4 JSON API sites are installed; Java, Python, XML and other types are skipped. Sites can access any public website, so only import configs you trust. Sources are imported by you; the app bundles no third-party sites.',

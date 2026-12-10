@@ -337,6 +337,9 @@ class MainActivity : FlutterActivity() {
             savedInstanceState.getBoolean("duanju.televisionMode")
         } else isTelevisionDevice()
         super.onCreate(savedInstanceState)
+        // 爬虫宿主 Activity：jar 网盘登录/二维码/剪贴板靠
+        // Spider.getActivity()，此前恒 null 这类站点必挂。
+        com.github.catvod.Runtime.setActivity { this }
         FollowNotificationBridge.captureIntent(intent)
         if (televisionMode) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else preferHighRefreshRate()

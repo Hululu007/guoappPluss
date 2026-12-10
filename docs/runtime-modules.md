@@ -45,7 +45,12 @@ FongMi 仓库的模块是独立签名 APK（Python/Node/QuickJS/MPV 等），
   按 ABI splits 出包；JS 模块为纯 Java 解释器 + catvod 宿主面注入。
 - Python 新旧兼容在共享源码内：新版 FongMi .py 五入口与旧版
   TVBox .py 老面（init/fetch/regStr/getDependence/localProxy 等）
-  同一引擎运行。
+  同一引擎运行。基类另有 siteKey（宿主注入配置 key）、
+  getCache/setCache/delCache 与 local.get/set/delete（按站点隔离
+  持久缓存）、getProxyUrl/proxyUrl、dialog（降级返回 None）；
+  Python proxy/localProxy 经宿主 9978 本地代理分发（do=py +
+  siteKey 路由，与 jar 爬虫同一服务，服务在 runtime-api
+  父优先单例，catvod 侧 LocalProxy 为委托壳）。
 - 宿主 `RuntimeModuleManager`：三模块统一拉清单→选包（本机 ABI
   优先序，universal 兜底）→下载校验→PackageInstaller 安装→
   子优先 DexClassLoader 加载（引擎/依赖取模块副本，接口库父优先；

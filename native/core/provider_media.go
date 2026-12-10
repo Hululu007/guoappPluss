@@ -22,6 +22,9 @@ type ProviderMedia struct {
 	CENCKey     []byte
 	Quality     int
 	Variants    []ProviderMedia
+	// Parse 为 true 表示 URL 是播放网页需网页嗅探（FongMi parse=1），
+	// 嗅探成功后换成直链并清标记，见 provider_sniff.go。
+	Parse bool
 }
 
 func (d *Downloader) providerBaseURL(source string) string {
@@ -96,10 +99,21 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (Provi
 	if !ok {
 		return ProviderMedia{}, fmt.Errorf("unsupported provider source: %s", chapter.Source)
 	}
-	return p.ResolveMedia(ctx, task)
+	media, err := p.ResolveMedia(ctx, task)
+	if err != nil {
+		return ProviderMedia{}, err
+	}
+	return d.sniffWebMedia(ctx, media)
 }
 
 func (d *Downloader) finishProviderMedia(ctx context.Context, media ProviderMedia, source string) (ProviderMedia, error) {
+	if media.Parse {
+		sniffed, err := d.sniffWebMedia(ctx, media)
+		if err != nil {
+			return ProviderMedia{}, err
+		}
+		media = sniffed
+	}
 	if !IsProviderHTTPMediaURL(media.URL) {
 		return ProviderMedia{}, fmt.Errorf("%s 未返回有效播放地址，请刷新章节或确认站点访问权限", source)
 	}

@@ -8,8 +8,12 @@
 
 - ``validate(script_path)``：只编译/加载脚本类并查入口，不实例化、不 init
   （避免触发网络）。注意脚本顶层代码仍会执行，这是加载 .py 的固有行为。
-- ``call(script_path, ext, method, args_json)``：按 scriptPath+ext（+文件
-  mtime/大小）缓存已 init 的实例，调用入口，dict/str 结果统一转 JSON 字符串。
+- ``call(script_path, ext, method, args_json, site_key)``：按
+  scriptPath+ext+siteKey（+文件 mtime/大小）缓存已 init 的实例，
+  init 前注入 siteKey/缓存目录，调用入口，dict/str 结果统一转 JSON。
+- ``proxy_dispatch(params_json)``：宿主 9978 服务把
+  getProxyUrl 拼出的请求分发回来，按 siteKey/最近播放顺序试
+  各实例的 proxy/localProxy，结果转 JSON（正文 base64）给宿主。
 
 args 形态（与 Dart 契约一致）：
 homeContent[true]、homeVideoContent[]、categoryContent[tid,pg,true,extendMap]、
@@ -18,6 +22,7 @@ detailContent[[id]]、searchContent[key,false,pg]、playerContent[flag,id,[]]。
 安全提示：.py 是任意代码，与 App 同进程同权限运行，无沙箱隔离。
 """
 
+import base64
 import hashlib
 import importlib.util
 import inspect
@@ -36,10 +41,11 @@ _ENTRY_METHODS = (
     "detailContent",
     "searchContent",
     "playerContent",
-    # 新版 FongMi 扩展入口与旧版 localProxy：宿主暂未调用，
-    # 先放行，宿主接上时引擎不用再改。
+    # 新版 FongMi 扩展入口与旧版 localProxy（9978 分发走
+    # proxy_dispatch，不经 call，这里放行供宿主直调）。
     "action",
     "liveContent",
+    "danmaku",
     "proxy",
     "localProxy",
 )
@@ -47,6 +53,8 @@ _ENTRY_METHODS = (
 _instances = {}
 _locks = {}
 _guard = threading.Lock()
+# 9978 proxy 路由表：已 init 实例，队首为最近 playerContent 的。
+_proxy_instances = []
 
 
 class SpiderError(Exception):
@@ -124,13 +132,13 @@ def validate(script_path):
     return True
 
 
-def _instance(script_path, ext):
+def _instance(script_path, ext, site_key=""):
     try:
         stat = os.stat(script_path)
         stamp = "%d|%d" % (int(stat.st_mtime), stat.st_size)
     except OSError:
         stamp = "0|0"
-    key = "%s|%s|%s" % (script_path, stamp, ext or "")
+    key = "%s|%s|%s|%s" % (script_path, stamp, site_key or "", ext or "")
     with _guard:
         if key in _instances:
             return key, _instances[key]
@@ -138,6 +146,7 @@ def _instance(script_path, ext):
     try:
         instance = _construct(clazz, ext or "")
         _ensure_base_attrs(instance)
+        _inject_host_attrs(instance, script_path, site_key)
         _call_init(instance, ext or "")
     except SpiderError:
         raise
@@ -151,7 +160,33 @@ def _instance(script_path, ext):
             return key, existing
         _instances[key] = instance
         _locks[key] = threading.Lock()
+        if all(item is not instance for item in _proxy_instances):
+            _proxy_instances.append(instance)
         return key, instance
+
+
+def _inject_host_attrs(instance, script_path, site_key):
+    """init 前注入宿主面：siteKey（缓存隔离/9978 路由）与缓存目录
+    （脚本目录旁 .spider-cache/，与脚本同在 App files 下可写）。"""
+    try:
+        if site_key:
+            instance.siteKey = site_key
+    except Exception:
+        pass
+    try:
+        script_dir = os.path.dirname(os.path.abspath(script_path))
+        instance._cache_dir = os.path.join(script_dir, ".spider-cache")
+    except Exception:
+        pass
+
+
+def _touch_proxy(instance):
+    """playerContent 后把实例提到 9978 路由队首（与 jar 侧同序）。"""
+    with _guard:
+        _proxy_instances[:] = [
+            item for item in _proxy_instances if item is not instance
+        ]
+        _proxy_instances.insert(0, instance)
 
 
 def _construct(clazz, ext):
@@ -172,7 +207,14 @@ def _ensure_base_attrs(instance):
                                  "AppleWebKit/537.36 (KHTML, like Gecko) "
                                  "Chrome/120.0 Mobile Safari/537.36"},
         "_headers": None,
-        "proxy_url": "",
+        "proxy_url": "http://127.0.0.1:9978/proxy",
+        "siteKey": "",
+        "_cache_dir": None,
+        "_local_store": None,
+        "_dialog": None,
+        "_net": None,
+        "_js": None,
+        "_ttl": {},
     }
     for name, value in defaults.items():
         if not hasattr(instance, name):
@@ -258,21 +300,29 @@ def _adapt_args(method, args):
         return [str(at(0, ""))]
     if method == "liveContent":
         return [str(at(0, ""))]
+    if method == "danmaku":
+        # 宿主暂无即时弹幕通道：emit 收集后随结果返回 list。
+        collected = []
+        return [str(at(0, "")), collected.append]
     if method in ("proxy", "localProxy"):
         param = at(0, {})
         return [param if isinstance(param, dict) else {"param": param}]
     raise SpiderError("不支持的爬虫方法：%s" % method)
 
 
-def call(script_path, ext, method, args_json):
-    """调用爬虫入口，返回 JSON 字符串。"""
+def call(script_path, ext, method, args_json, site_key=""):
+    """调用爬虫入口，返回 JSON 字符串。site_key 为配置里的站点 key，
+    注入实例 siteKey（缓存隔离/9978 路由）；旧宿主不传时为空。"""
     if method not in _ENTRY_METHODS:
         raise SpiderError("不支持的爬虫方法：%s" % method)
     try:
         args = json.loads(args_json) if args_json else []
     except (TypeError, ValueError):
         args = []
-    key, instance = _instance(script_path, ext)
+    key, instance = _instance(script_path, ext, site_key or "")
+    if method == "playerContent":
+        # 播放地址多半是它用 getProxyUrl 拼的，分片请求优先回它。
+        _touch_proxy(instance)
     with _guard:
         lock = _locks.setdefault(key, threading.Lock())
     # 同一实例串行执行：多数 .py 爬虫有内部状态，不是线程安全的。
@@ -312,12 +362,148 @@ def _result_json(result):
     return "{}"
 
 
+def proxy_dispatch(params_json):
+    """宿主 9978 /proxy 分发：params 为 query 参数 dict 的 JSON。
+
+    按 siteKey 命中优先、其余最近播放顺序，逐个试覆写了
+    proxy/localProxy 的实例（基类默认 404 不参与，免得遮挡
+    真正处理者）；首个非空结果胜出。返回 JSON 字符串
+    {code, type, body_b64, headers}，无人处理返回空串。
+    不加实例锁：爬虫入口内部可能同步请求自己的代理地址，
+    加锁会自死锁（与 jar 侧分发同口径）。
+    """
+    try:
+        params = json.loads(params_json) if params_json else {}
+    except (TypeError, ValueError):
+        params = {}
+    if not isinstance(params, dict):
+        params = {"param": params}
+    params = {str(k): str(v) for k, v in params.items()}
+    with _guard:
+        instances = list(_proxy_instances)
+    site_key = params.get("siteKey") or ""
+    if site_key:
+        instances.sort(
+            key=lambda item: 0
+            if getattr(item, "siteKey", "") == site_key
+            else 1
+        )
+    for instance in instances:
+        handler = _proxy_handler(instance)
+        if handler is None:
+            continue
+        try:
+            params_count = _positional_params(handler)
+            result = handler() if params_count == 0 else handler(dict(params))
+        except Exception:
+            traceback.print_exc()
+            continue
+        normalized = _proxy_result(result)
+        if normalized is not None:
+            return json.dumps(normalized, ensure_ascii=False)
+    return ""
+
+
+def _proxy_handler(instance):
+    """实例覆写的 proxy/localProxy；只继承基类默认时返回 None。"""
+    clazz = type(instance)
+    if getattr(clazz, "proxy", None) is not getattr(_BaseSpider, "proxy", None):
+        return getattr(instance, "proxy", None)
+    if getattr(clazz, "localProxy", None) is not getattr(
+        _BaseSpider, "localProxy", None
+    ):
+        return getattr(instance, "localProxy", None)
+    # 没继承基类的脚本：有 proxy/localProxy 就用。
+    if not issubclass(clazz, _BaseSpider):
+        return getattr(instance, "proxy", None) or getattr(
+            instance, "localProxy", None
+        )
+    return None
+
+
+def _proxy_result(result):
+    """proxy 返回规整：[code, type, body, headers?] / dict / str / bytes。
+
+    None 与 404 空正文视为未处理（继续试下一个实例）。
+    """
+    if result is None:
+        return None
+    code, content_type, body, headers = 200, None, result, {}
+    if isinstance(result, (list, tuple)):
+        if not result:
+            return None
+        code = result[0] if len(result) > 0 else 200
+        content_type = result[1] if len(result) > 1 else None
+        body = result[2] if len(result) > 2 else ""
+        headers = result[3] if len(result) > 3 else {}
+    elif isinstance(result, dict):
+        code = result.get("code", result.get("status", 200))
+        content_type = result.get("type", result.get("contentType"))
+        body = result.get("body", result.get("content", result.get("data", "")))
+        headers = result.get("headers") or {}
+    payload = _proxy_body_bytes(body)
+    try:
+        code = int(code)
+    except (TypeError, ValueError):
+        code = 200
+    if code == 404 and not payload:
+        return None
+    if not content_type:
+        content_type = (
+            "text/plain; charset=utf-8"
+            if isinstance(body, str)
+            else "application/octet-stream"
+        )
+    clean_headers = {}
+    if isinstance(headers, dict):
+        for name, value in headers.items():
+            if name is not None and value is not None:
+                if isinstance(value, (list, tuple)):
+                    value = ", ".join(str(item) for item in value)
+                clean_headers[str(name)] = str(value)
+    return {
+        "code": code,
+        "type": str(content_type),
+        "body_b64": base64.b64encode(payload).decode("ascii"),
+        "headers": clean_headers,
+    }
+
+
+def _proxy_body_bytes(body):
+    if body is None:
+        return b""
+    if isinstance(body, bytes):
+        return body
+    if isinstance(body, bytearray):
+        return bytes(body)
+    if isinstance(body, str):
+        return body.encode("utf-8")
+    # requests 响应对象 / 文件对象 / 分片迭代器。
+    content = getattr(body, "content", None)
+    if isinstance(content, (bytes, bytearray)):
+        return bytes(content)
+    if isinstance(content, str):
+        return content.encode("utf-8")
+    read = getattr(body, "read", None)
+    if callable(read):
+        data = read()
+        return _proxy_body_bytes(data)
+    try:
+        chunks = []
+        for chunk in body:
+            chunks.append(_proxy_body_bytes(chunk))
+        return b"".join(chunks)
+    except TypeError:
+        return str(body).encode("utf-8")
+
+
 def dispose():
     """释放已 init 实例缓存并逐个 destroy()（解释器本身不关）。"""
     with _guard:
         instances = list(_instances.values())
         _instances.clear()
         _locks.clear()
+        _proxy_instances.clear()
     for instance in instances:
         destroy = getattr(instance, "destroy", None)
         if destroy is None:

@@ -3,6 +3,10 @@ package com.guoapp
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import com.google.gson.Gson
 import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
@@ -81,6 +85,7 @@ class SpiderBridge(
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "call", "validate" -> dispatch(call, result)
+                "sniff" -> sniff(call, result)
                 else -> result.notImplemented()
             }
         }
@@ -142,6 +147,115 @@ class SpiderBridge(
                 }
             }
         }, TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    }
+
+    // ------------------------------------------------------------ 网页嗅探
+
+    /**
+     * 网页嗅探（parse=1）：离屏 WebView 真加载播放网页，拦截请求找
+     * 媒体直链（m3u8/mp4 等），页面加载完再查 video 元素与资源列表，
+     * 并尝试静音播放触发出流。20 秒超时返回 null，Dart 层统一提示。
+     * arguments: {url, headers: Map}，返回直链字符串或 null。
+     */
+    private fun sniff(call: MethodCall, result: MethodChannel.Result) {
+        val map = call.arguments as? Map<*, *>
+        val url = map?.get("url")?.toString().orEmpty()
+        if (url.isEmpty()) {
+            result.success(null)
+            return
+        }
+        if (isSniffMediaUrl(url)) {
+            result.success(url)
+            return
+        }
+        val headers = (map?.get("headers") as? Map<*, *>)
+            ?.entries
+            ?.associate { it.key.toString() to it.value.toString() }
+            ?: emptyMap()
+        mainHandler.post {
+            val completed = AtomicBoolean(false)
+            var webView: WebView? = null
+            fun complete(found: String?) {
+                if (!completed.compareAndSet(false, true)) return
+                mainHandler.post {
+                    runCatching {
+                        webView?.stopLoading()
+                        webView?.loadUrl("about:blank")
+                        webView?.destroy()
+                    }
+                    result.success(found)
+                }
+            }
+            try {
+                val view = WebView(appContext)
+                webView = view
+                view.settings.javaScriptEnabled = true
+                view.settings.domStorageEnabled = true
+                view.settings.mediaPlaybackRequiresUserGesture = false
+                headers.entries.firstOrNull {
+                    it.key.equals("User-Agent", ignoreCase = true)
+                }?.value?.let { view.settings.userAgentString = it }
+                view.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                    ): WebResourceResponse? {
+                        val address = request?.url?.toString().orEmpty()
+                        if (isSniffMediaUrl(address)) complete(address)
+                        return null
+                    }
+
+                    override fun onPageFinished(view: WebView?, pageUrl: String?) {
+                        if (completed.get()) return
+                        // 触发播放并收集 video/resource 里的媒体地址。
+                        view?.evaluateJavascript(
+                            "(function(){try{" +
+                                "document.querySelectorAll('video').forEach(" +
+                                "function(v){v.muted=true;v.play&&v.play();});" +
+                                "var out=[];" +
+                                "document.querySelectorAll('video,source')" +
+                                ".forEach(function(v){out.push(v.currentSrc||v.src||'');});" +
+                                "performance.getEntriesByType('resource')" +
+                                ".forEach(function(e){out.push(e.name);});" +
+                                "return JSON.stringify(out);}catch(e){return '[]';}})()",
+                        ) { raw ->
+                            if (completed.get() || raw.isNullOrEmpty()) {
+                                return@evaluateJavascript
+                            }
+                            // evaluateJavascript 回的是 JSON 字符串，
+                            // 内层才是地址数组的 JSON 文本。
+                            val candidates = runCatching {
+                                val inner = gson.fromJson(raw, String::class.java)
+                                gson.fromJson(inner, Array<String>::class.java)
+                            }.getOrNull() ?: return@evaluateJavascript
+                            candidates.firstOrNull { isSniffMediaUrl(it) }
+                                ?.let { complete(it) }
+                        }
+                    }
+                }
+                val loadHeaders = headers.filterKeys {
+                    !it.equals("User-Agent", ignoreCase = true) &&
+                        !it.equals("Host", ignoreCase = true)
+                }
+                view.loadUrl(url, loadHeaders)
+                mainHandler.postDelayed({ complete(null) }, SNIFF_TIMEOUT_MS)
+            } catch (e: Throwable) {
+                complete(null)
+            }
+        }
+    }
+
+    private fun isSniffMediaUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
+            return false
+        }
+        val path = lower.substringBefore('?').substringBefore('#')
+        if (NON_MEDIA_EXT.containsMatchIn(path)) return false
+        if (MEDIA_EXT.containsMatchIn(path)) return true
+        return lower.contains("video/tos/") ||
+            lower.contains("videoplayback") ||
+            lower.contains("mime=video")
     }
 
     private fun validate(request: Request) {
@@ -211,7 +325,8 @@ class SpiderBridge(
     private fun callPython(request: Request): String {
         return try {
             pythonEngine().call(
-                request.siteId,
+                // Python 引擎的 siteId 即站点 key（注入 siteKey）。
+                request.siteKey.ifBlank { request.siteId },
                 request.scriptPath,
                 request.ext,
                 request.method,
@@ -262,6 +377,7 @@ class SpiderBridge(
     private data class Request(
         val kind: String,
         val siteId: String,
+        val siteKey: String,
         val className: String,
         val jarPath: String,
         val scriptPath: String,
@@ -278,6 +394,7 @@ class SpiderBridge(
                 return Request(
                     kind = text("kind").lowercase(),
                     siteId = text("siteId"),
+                    siteKey = text("siteKey"),
                     className = text("className"),
                     jarPath = text("jarPath"),
                     scriptPath = text("scriptPath"),
@@ -322,5 +439,8 @@ class SpiderBridge(
     private companion object {
         const val CHANNEL_NAME = "com.guoapp/spider"
         const val TIMEOUT_SECONDS = 60L
+        const val SNIFF_TIMEOUT_MS = 20_000L
+        val MEDIA_EXT = Regex("""\.(m3u8|mp4|mkv|flv|mov|webm|m4v|avi)$""")
+        val NON_MEDIA_EXT = Regex("""\.(ts|jpg|jpeg|png|gif|webp|svg|ico|css|js|json|woff2?|ttf)$""")
     }
 }

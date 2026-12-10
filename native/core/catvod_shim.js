@@ -993,10 +993,10 @@ function __catvodAdapt(SpiderClass, extend) {
       }
       const result = await spider.playerContent(flag, playId, []);
       const data = __cvObj(result) ? result : {};
-      if (Number(data.parse) === 1 &&
-          !/\.(m3u8|mp4|mkv|flv|ts)(\?|$)/i.test(__cvStr(data.url))) {
-        throw new Error("该站源需要网页嗅探解析，糖果暂不支持");
-      }
+      // parse=1 且非直链：url 是播放网页，标 parse 交宿主网页嗅探
+      // （Go 核心静态提取，见 provider_sniff.go），不再直接报错。
+      const needsSniff = Number(data.parse) === 1 &&
+        !/\.(m3u8|mp4|mkv|flv|ts|mov|webm)(\?|$)/i.test(__cvStr(data.url));
       let url = data.url;
       if (__cvObj(url) && Array.isArray(url.values)) {
         const chosen = url.values[Number(url.position) || 0] || url.values[0] || {};
@@ -1015,6 +1015,7 @@ function __catvodAdapt(SpiderClass, extend) {
         else if (lower === "origin") credentials.origin = __cvStr(headers[key]);
       }
       const media = {url, referer};
+      if (needsSniff) media.parse = true;
       if (Object.keys(credentials).length > 0) media.credentials = credentials;
       return media;
     },

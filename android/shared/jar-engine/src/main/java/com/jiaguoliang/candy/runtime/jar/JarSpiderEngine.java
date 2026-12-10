@@ -33,6 +33,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Function;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 
 import dalvik.system.DexClassLoader;
 
@@ -61,9 +64,18 @@ public class JarSpiderEngine implements JarSpiderRuntime {
     private final ConcurrentHashMap<String, Object> instances =
             new ConcurrentHashMap<>();
 
-    /** 已调用过 jar 内 Init.init 的 classloader（Go 代理只启一次）。 */
-    private final java.util.Set<ClassLoader> jarInits =
-            ConcurrentHashMap.newKeySet();
+    /** jar 内 Init.init 结果（Go 代理/Guard 只启一次，失败也记住）。 */
+    private final ConcurrentHashMap<ClassLoader, Boolean> jarInitOk =
+            new ConcurrentHashMap<>();
+
+    /** 含 killProcess 保护的 jar loader（Guard/so 加密类接口）。 */
+    private final ConcurrentHashMap<ClassLoader, Boolean> guardedJars =
+            new ConcurrentHashMap<>();
+
+    /** jar 静态 Proxy.proxy 处理器（按 loader 注册一次）。 */
+    private final ConcurrentHashMap<ClassLoader,
+            Function<Map<String, String>, Object[]>> staticProxies =
+            new ConcurrentHashMap<>();
 
     private Context appContext;
     private Context spiderContext;
@@ -89,9 +101,16 @@ public class JarSpiderEngine implements JarSpiderRuntime {
 
     @Override
     public void dispose() {
+        // 先 destroy/close 爬虫实例（参考宿主 clear/destroy 生命周期），
+        // 网盘/Go 代理类爬虫靠 destroy 释放连接与子进程。
+        for (Object instance : instances.values()) {
+            destroyInstance(instance);
+        }
         instances.clear();
         loaders.clear();
-        jarInits.clear();
+        jarInitOk.clear();
+        guardedJars.clear();
+        staticProxies.clear();
         GoProxyCompatServer.stop();
         LocalProxy.stop();
     }
@@ -99,8 +118,20 @@ public class JarSpiderEngine implements JarSpiderRuntime {
     @Override
     public void validate(String className, String jarPath)
             throws JarSpiderException {
-        // 只加载类 + 查入口方法，不实例化、不 init，避免触发网络请求。
-        Class<?> clazz = loadJavaClass(className, jarPath);
+        // Guard/so 加密 jar 的真实爬虫类要靠 Init.init 解密/启动
+        // Go 代理后才存在，只 loadClass 查入口会误判整站不可用。
+        // 顺序：先建 loader、先真跑 Init.init（身份呈现已就绪），
+        // 再加载爬虫类、查入口并实例化（构造器里的 Guard 校验
+        // 在校验期暴露，失败由上层保留站名标注，不拖到播放时）。
+        DexClassLoader loader = loaderFor(jarPath);
+        boolean guarded = isGuarded(loader, jarPath);
+        if (!ensureJarInit(loader) && guarded) {
+            throw new JarSpiderException(
+                    "spider_guard",
+                    "Guard 保护 jar 初始化失败（宿主身份校验未通过），"
+                            + "已阻止加载以免进程被杀：" + className);
+        }
+        Class<?> clazz = loadJavaClass(loader, className);
         boolean found = false;
         for (String name : ENTRY_METHODS) {
             for (Method method : clazz.getMethods()) {
@@ -117,6 +148,27 @@ public class JarSpiderEngine implements JarSpiderRuntime {
                     "spider_invalid",
                     "jar 中未找到爬虫入口方法（homeContent 等）：" + clazz.getName());
         }
+        instantiate(clazz);
+    }
+
+    /** 实例化爬虫（无参构造），失败收敛为可读原因。 */
+    private Object instantiate(Class<?> clazz) throws JarSpiderException {
+        try {
+            java.lang.reflect.Constructor<?> constructor =
+                    clazz.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            Object instance = constructor.newInstance();
+            injectContextField(instance);
+            return instance;
+        } catch (InvocationTargetException e) {
+            throw wrap(e.getTargetException() != null
+                    ? e.getTargetException() : e);
+        } catch (NoSuchMethodException e) {
+            throw new JarSpiderException(
+                    "spider_invalid", "爬虫类缺少无参构造：" + clazz.getName());
+        } catch (ReflectiveOperationException e) {
+            throw wrap(e);
+        }
     }
 
     @Override
@@ -127,7 +179,21 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         Object instance = javaInstance(siteId, className, jarPath, ext);
         // 9978 /proxy 路由优先分发给最近一次 playerContent 的实例：
         // 播放地址是它生成的，后续分片请求也该回它。
-        if ("playerContent".equals(method)) LocalProxy.touchSpider(instance);
+        if ("playerContent".equals(method)) {
+            LocalProxy.touchSpider(instance);
+            Function<Map<String, String>, Object[]> handler =
+                    staticProxies.get(
+                            instance.getClass().getClassLoader());
+            if (handler != null) {
+                LocalProxy.touchStaticProxyHandler(handler);
+            }
+        }
+        // 每次调用前补注入 Context：实例缓存复用期间爬虫可能把
+        // context 字段清掉/换掉，或 init 时 helper 还没建好，
+        // detail/playerContent 再用就是 getPackageName() on null。
+        Runtime.init(spiderContext);
+        injectJarStaticContext(instance.getClass().getClassLoader());
+        injectContextField(instance);
         Object value;
         // 同一实例串行执行：多数 csp 爬虫有内部状态，不是线程安全的。
         synchronized (instance) {
@@ -201,25 +267,23 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         synchronized (instances) {
             existing = instances.get(key);
             if (existing != null) return existing;
-            Class<?> clazz = loadJavaClass(className, jarPath);
-            Object instance;
-            try {
-                java.lang.reflect.Constructor<?> constructor =
-                        clazz.getDeclaredConstructor();
-                constructor.setAccessible(true);
-                instance = constructor.newInstance();
-            } catch (InvocationTargetException e) {
-                throw wrap(e.getTargetException() != null
-                        ? e.getTargetException() : e);
-            } catch (NoSuchMethodException e) {
+            // 先建 loader 并真跑 jar 自带 Init.init（Go 代理 5266、
+            // Guard 解密等），再加载/实例化爬虫：Guard 类 jar 在
+            // 静态初始化/构造器里验宿主身份，Init 没先跑可能直接
+            // killProcess；Init 失败且 jar 带 killProcess 保护时
+            // 明确报错阻止实例化，不拿进程去试。
+            DexClassLoader loader = loaderFor(jarPath);
+            boolean guarded = isGuarded(loader, jarPath);
+            if (!ensureJarInit(loader) && guarded) {
                 throw new JarSpiderException(
-                        "spider_invalid", "爬虫类缺少无参构造：" + clazz.getName());
-            } catch (ReflectiveOperationException e) {
-                throw wrap(e);
+                        "spider_guard",
+                        "Guard 保护 jar 初始化失败（宿主身份校验未通过），"
+                                + "已阻止加载以免进程被杀：" + className);
             }
-            // 先启 jar 自带 Init（Go 代理 5266 等），再 init 爬虫：
-            // 部分爬虫 init/homeContent 就要连 Go 代理。
-            ensureJarInit(clazz.getClassLoader());
+            Class<?> clazz = loadJavaClass(loader, className);
+            Object instance = instantiate(clazz);
+            injectSiteKey(instance, siteId);
+            injectLocal(instance, siteId);
             initJava(instance, ext);
             instances.put(key, instance);
             LocalProxy.registerSpider(instance);
@@ -227,7 +291,8 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         }
     }
 
-    private Class<?> loadJavaClass(String className, String jarPath)
+    /** jar 文件 -> DexClassLoader（staging + 缓存），不加载任何类。 */
+    private DexClassLoader loaderFor(String jarPath)
             throws JarSpiderException {
         File jar = new File(jarPath);
         if (!jar.isFile()) {
@@ -257,14 +322,25 @@ public class JarSpiderEngine implements JarSpiderRuntime {
             optimized.mkdirs();
             // 父加载器是引擎自己的 classloader：模块形态下爬虫 jar 链接的
             // com.github.catvod.* 取模块那一份；内置形态下取宿主那一份。
+            // librarySearchPath 给 optimized 与 jar 目录：Guard/so
+            // 类 jar 把 .so 释放到 cache 后靠 System.loadLibrary
+            // 找，传 null 时 so 加密接口必挂（参考宿主传 cachePath）。
+            String libraryPath = optimized.getAbsolutePath()
+                    + File.pathSeparator
+                    + jar.getParentFile().getAbsolutePath();
             loader = new DexClassLoader(
                     jar.getAbsolutePath(),
                     optimized.getAbsolutePath(),
-                    null,
+                    libraryPath,
                     getClass().getClassLoader());
             DexClassLoader raced = loaders.putIfAbsent(loaderKey, loader);
             if (raced != null) loader = raced;
         }
+        return loader;
+    }
+
+    private Class<?> loadJavaClass(DexClassLoader loader, String className)
+            throws JarSpiderException {
         List<String> candidates = classCandidates(className);
         Throwable lastError = null;
         for (String name : candidates) {
@@ -286,6 +362,85 @@ public class JarSpiderEngine implements JarSpiderRuntime {
                 "jar 中未找到爬虫类：" + joinCandidates(candidates)
                         + (lastError != null && lastError.getMessage() != null
                         ? "（" + lastError.getMessage() + "）" : ""));
+    }
+
+    /**
+     * killProcess 保护识别：扫 jar 内 classes*.dex 是否引用
+     * Process.killProcess（Guard/so 加密接口验宿主身份失败时
+     * 杀进程的典型手段）。识别后 Init.init 必须先成功才允许
+     * 加载/实例化爬虫类。结果按 loader 缓存，扫描失败按无保护。
+     */
+    private boolean isGuarded(ClassLoader loader, String jarPath) {
+        Boolean cached = guardedJars.get(loader);
+        if (cached != null) return cached;
+        boolean guarded = false;
+        try (ZipFile zip = new ZipFile(stageJar(new File(jarPath)))) {
+            java.util.Enumeration<? extends ZipEntry> entries = zip.entries();
+            while (entries.hasMoreElements() && !guarded) {
+                ZipEntry entry = entries.nextElement();
+                String name = entry.getName();
+                if (!name.startsWith("classes") || !name.endsWith(".dex")) {
+                    continue;
+                }
+                try (InputStream in = zip.getInputStream(entry)) {
+                    guarded = containsAscii(in, "killProcess");
+                }
+            }
+        } catch (Throwable failure) {
+            guarded = false;
+        }
+        guardedJars.put(loader, guarded);
+        if (guarded) {
+            SpiderDebug.log("guard jar detected (killProcess): " + jarPath);
+        }
+        return guarded;
+    }
+
+    private static boolean containsAscii(InputStream in, String needle)
+            throws IOException {
+        byte[] target = needle.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] buffer = new byte[64 * 1024];
+        int matched = 0;
+        int read;
+        while ((read = in.read(buffer)) >= 0) {
+            for (int i = 0; i < read; i++) {
+                matched = buffer[i] == target[matched] ? matched + 1
+                        : (buffer[i] == target[0] ? 1 : 0);
+                if (matched == target.length) return true;
+            }
+        }
+        return false;
+    }
+
+    /** 注入 siteKey：基类字段为空时填站点 id，setSiteKey 优先。 */
+    private void injectSiteKey(Object instance, String siteId) {
+        if (siteId == null || siteId.isEmpty()) return;
+        Method setter = findMethod(instance.getClass(), "setSiteKey",
+                String.class);
+        if (setter != null) {
+            try {
+                setter.invoke(instance, siteId);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        for (Class<?> current = instance.getClass();
+             current != null && current != Object.class;
+             current = current.getSuperclass()) {
+            try {
+                Field field = current.getDeclaredField("siteKey");
+                if (field.getType() != String.class) continue;
+                field.setAccessible(true);
+                Object current = field.get(instance);
+                if (!Modifier.isStatic(field.getModifiers())
+                        && (current == null
+                        || current.toString().isEmpty())) {
+                    field.set(instance, siteId);
+                }
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /**
@@ -395,13 +550,17 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         // 没有 init 也允许：部分爬虫把 ext 写死在类里。
     }
 
-    /** 给爬虫实例（含基类）名为 context 的 Context 字段补注入，静态字段同理。 */
+    /**
+     * 给爬虫实例（含 jar 内中间基类）所有 Context 类型字段补注入
+     * （字段名不限 context，mContext/ctx/appContext 都算），静态
+     * 字段同理。只填空值，不覆写爬虫自己设的 Context。
+     */
     private void injectContextField(Object instance) {
         for (Class<?> current = instance.getClass();
-             current != null; current = current.getSuperclass()) {
+             current != null && current != Object.class;
+             current = current.getSuperclass()) {
             for (Field field : current.getDeclaredFields()) {
-                if (!field.getName().equals("context")
-                        || !Context.class.isAssignableFrom(field.getType())) {
+                if (!Context.class.isAssignableFrom(field.getType())) {
                     continue;
                 }
                 try {
@@ -422,43 +581,125 @@ public class JarSpiderEngine implements JarSpiderRuntime {
     private static final String[] INIT_CLASSES = {
             "com.github.catvod.spider.Init",
             "com.github.catvod.crawler.Init",
+            "com.github.catvod.spider.Guard",
+            "spider.Guard",
     };
 
     /**
-     * 调用 jar 自带 Init.init 启动其本地服务（典型是 Go 代理，
-     * 监听 127.0.0.1:5266，网盘类站点 playerContent 靠它转发）。
-     * 每个 jar classloader 只调一次；传兼容 Context，让 Go 侧的
-     * 包名/签名/App 名校验与 Java 层同一呈现。Init 不存在或
-     * 启动失败只记日志，不阻断普通爬虫加载。
+     * 真跑 jar 自带 Init.init / Guard.init（启动 Go 代理、解密
+     * Guard payload 等），每个 jar classloader 只跑一次、结果
+     * 缓存。传兼容 Context，让 Go/Guard 侧的包名/签名/App 名
+     * 校验与 Java 层同一呈现。无 Init 类视为成功（普通 jar）；
+     * 有 Init 但启动抛错返回 false，Guard jar 由调用方阻止
+     * 继续加载，普通 jar 只记日志不阻断。
      */
-    private void ensureJarInit(ClassLoader loader) {
-        if (loader == null || !jarInits.add(loader)) return;
-        for (String name : INIT_CLASSES) {
-            Class<?> clazz;
+    private boolean ensureJarInit(ClassLoader loader) {
+        if (loader == null) return true;
+        Boolean cached = jarInitOk.get(loader);
+        if (cached != null) return cached;
+        synchronized (jarInitOk) {
+            cached = jarInitOk.get(loader);
+            if (cached != null) return cached;
+            boolean ok = true;
+            Runtime.init(spiderContext);
+            for (String name : INIT_CLASSES) {
+                Class<?> clazz;
+                try {
+                    clazz = Class.forName(name, false, loader);
+                } catch (Throwable failure) {
+                    continue;
+                }
+                injectStaticContext(clazz);
+                Method init = findStaticMethod(clazz, "init", Context.class);
+                Object[] values = new Object[]{spiderContext};
+                if (init == null) {
+                    init = findStaticMethod(clazz, "init");
+                    values = new Object[0];
+                }
+                if (init == null) continue;
+                try {
+                    init.invoke(null, values);
+                    SpiderDebug.log("jar Init.init ok: " + name);
+                } catch (Throwable failure) {
+                    ok = false;
+                    SpiderDebug.log(failure instanceof InvocationTargetException
+                            && ((InvocationTargetException) failure)
+                            .getTargetException() != null
+                            ? ((InvocationTargetException) failure)
+                            .getTargetException() : failure);
+                }
+            }
+            if (ok) registerStaticProxy(loader);
+            jarInitOk.put(loader, ok);
+            return ok;
+        }
+    }
+
+    /** 注入 Spider.local（新版 jar 基类字段，按 siteId 隔离）。 */
+    private void injectLocal(Object instance, String siteId) {
+        for (Class<?> current = instance.getClass();
+             current != null && current != Object.class;
+             current = current.getSuperclass()) {
             try {
-                clazz = Class.forName(name, false, loader);
-            } catch (Throwable failure) {
-                continue;
+                Field field = current.getDeclaredField("local");
+                if (field.getType().getName().equals(
+                        "com.github.catvod.utils.Local")) {
+                    field.setAccessible(true);
+                    if (field.get(instance) == null) {
+                        field.set(instance,
+                                new com.github.catvod.utils.Local(siteId));
+                    }
+                    return;
+                }
+            } catch (Throwable ignored) {
             }
-            injectStaticContext(clazz);
-            Method init = findStaticMethod(clazz, "init", Context.class);
-            Object[] values = new Object[]{spiderContext};
-            if (init == null) {
-                init = findStaticMethod(clazz, "init");
-                values = new Object[0];
+        }
+    }
+
+    /**
+     * 注册 jar 静态入口 com.github.catvod.spider.Proxy.proxy(Map)
+     * 到 9978 分发（参考宿主 JarLoader.invokeProxy）：许多 jar 的
+     * 播放/弹幕代理只走静态入口，不注册就是 proxy 地址 404。
+     */
+    private void registerStaticProxy(ClassLoader loader) {
+        if (staticProxies.containsKey(loader)) return;
+        try {
+            Class<?> clazz = Class.forName(
+                    "com.github.catvod.spider.Proxy", false, loader);
+            Method method = clazz.getMethod("proxy", Map.class);
+            if (!Modifier.isStatic(method.getModifiers())) return;
+            method.setAccessible(true);
+            Function<Map<String, String>, Object[]> handler = params -> {
+                try {
+                    Object value = method.invoke(null, params);
+                    return value instanceof Object[]
+                            ? (Object[]) value : null;
+                } catch (Throwable failure) {
+                    SpiderDebug.log(failure instanceof
+                            InvocationTargetException
+                            && ((InvocationTargetException) failure)
+                            .getTargetException() != null
+                            ? ((InvocationTargetException) failure)
+                            .getTargetException() : failure);
+                    return null;
+                }
+            };
+            if (staticProxies.putIfAbsent(loader, handler) == null) {
+                LocalProxy.registerStaticProxyHandler(handler);
             }
-            if (init == null) continue;
+        } catch (Throwable ignored) {
+            // 无静态 Proxy 入口的普通 jar，实例 proxy 分发即可。
+        }
+    }
+
+    private static void destroyInstance(Object instance) {
+        for (String name : new String[]{"destroy", "close"}) {
             try {
-                init.invoke(null, values);
-                SpiderDebug.log("jar Init.init ok: " + name);
-            } catch (Throwable failure) {
-                SpiderDebug.log(failure instanceof InvocationTargetException
-                        && ((InvocationTargetException) failure)
-                        .getTargetException() != null
-                        ? ((InvocationTargetException) failure)
-                        .getTargetException() : failure);
+                Method method = instance.getClass().getMethod(name);
+                method.setAccessible(true);
+                method.invoke(instance);
+            } catch (Throwable ignored) {
             }
-            return;
         }
     }
 
