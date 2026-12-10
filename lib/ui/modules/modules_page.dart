@@ -14,6 +14,7 @@ import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../runtime_modules.dart';
 import '../../source_account.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
@@ -86,6 +87,8 @@ class _ModulesPageState extends State<ModulesPage>
   late final _tabs = TabController(length: _tabLabels.length, vsync: this)
     ..addListener(_tabChanged);
   List<SourceModule>? _modules;
+  final _runtimes = <String, RuntimeModuleStatus?>{};
+  final _runtimeBusy = <String>{};
   List<String>? _moving;
   String? _error;
   ModuleStore? _index;
@@ -120,8 +123,14 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   void initState() {
     super.initState();
+    RuntimeModules.onInstallResult = (success, message) {
+      if (!mounted) return;
+      _show(success ? tr('爬虫引擎模块已安装') : tr('模块安装未完成：{0}', [message]));
+      _loadRuntimes();
+    };
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
+      _loadRuntimes();
       _loadIndex();
       // 订阅配置定期刷新：Go 侧 24 小时节流，静默检查。
       if (_canInstall) _refreshCatvod(force: false, silent: true);
@@ -916,6 +925,45 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  Future<void> _loadRuntimes() async {
+    for (final id in runtimeModuleIds) {
+      final status = await RuntimeModules.status(id);
+      if (!mounted) return;
+      setState(() => _runtimes[id] = status);
+    }
+  }
+
+  Future<void> _runtimeAction(String id, String name, String action) async {
+    if (_runtimeBusy.contains(id)) return;
+    setState(() => _runtimeBusy.add(id));
+    try {
+      switch (action) {
+        case 'check':
+          final result = await RuntimeModules.checkUpdate(id);
+          if (!mounted) return;
+          _show(
+            result['available'] == true
+                ? tr('有新版 {0} 模块 {1}，点安装更新', [
+                    name,
+                    result['versionName'] ?? '',
+                  ])
+                : tr('{0} 模块已是最新', [name]),
+          );
+        case 'install':
+          _show(tr('正在下载 {0} 模块…', [name]));
+          await RuntimeModules.install(id);
+          if (mounted) _show(tr('已提交系统安装，请在系统确认框完成'));
+        case 'uninstall':
+          await RuntimeModules.uninstall(id);
+      }
+    } catch (failure) {
+      if (mounted) _show('$failure');
+    } finally {
+      if (mounted) setState(() => _runtimeBusy.remove(id));
+      await _loadRuntimes();
+    }
+  }
+
   /// 运行时模块：引擎本身，不是站点。已内置的随应用版本更新，
   /// 不能单独下载/卸载；本平台没有的如实标明，不做假按钮。
   /// 每行附带当前有多少已装站点在用这个引擎。
@@ -946,22 +994,25 @@ class _ModulesPageState extends State<ModulesPage>
         purpose: tr('运行配置里的 csp_ Java 爬虫（jar）'),
         status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
         sites: count((m) => m.runtime == 'catvod-java'),
+        moduleId: android ? jarRuntimeModuleId : null,
       ),
       _RuntimeInfo(
         name: 'Python',
         icon: Icons.terminal_rounded,
         color: const Color(0xFF0A84FF),
-        purpose: tr('运行配置里的 .py 爬虫'),
+        purpose: tr('运行配置里的 .py 爬虫，新旧版脚本同一引擎'),
         status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
         sites: count((m) => m.runtime == 'catvod-python'),
+        moduleId: android ? pythonRuntimeModuleId : null,
       ),
       _RuntimeInfo(
         name: tr('JS 爬虫引擎'),
         icon: Icons.javascript_rounded,
         color: const Color(0xFFFFD60A),
-        purpose: tr('运行 JS 爬虫与 type4 接口站，全平台可用'),
+        purpose: tr('运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块'),
         status: _RuntimeStatus.bundled,
         sites: count((m) => m.runtime == 'catvod-js'),
+        moduleId: android ? jsRuntimeModuleId : null,
       ),
       _RuntimeInfo(
         name: 'Node.js',
@@ -1002,17 +1053,48 @@ class _ModulesPageState extends State<ModulesPage>
               title: runtime.name,
               subtitle: [
                 runtime.purpose,
+                if (runtime.moduleId != null)
+                  _runtimeSummary(runtime.moduleId!),
                 if (modules != null && runtime.sites != null)
                   tr('已装 {0} 个站点在用', [runtime.sites]),
               ].join(tr('；')),
               icon: runtime.icon,
               iconColor: runtime.color,
-              trailing: _runtimeStatusBadge(runtime.status),
+              trailing: runtime.moduleId != null
+                  ? _runtimeBadge(runtime.moduleId!)
+                  : _runtimeStatusBadge(runtime.status),
               onTap: () => _runtimeDetails(runtime),
             ),
         ],
       ),
     ]);
+  }
+
+  String _runtimeSummary(String id) {
+    final status = _runtimes[id];
+    if (status == null) return tr('模块状态读取中');
+    if (status.usable) {
+      return status.restartRequired
+          ? tr('模块 {0} 已更新，重启应用后生效', [status.versionName])
+          : tr('独立模块 {0} 运行中', [status.versionName]);
+    }
+    if (status.installed) return tr('模块已装但不兼容，内置引擎兜底中');
+    return tr('未装独立模块，内置引擎兜底中，可单独安装更新');
+  }
+
+  Widget _runtimeBadge(String id) {
+    final status = _runtimes[id];
+    if (status != null && status.usable) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.check_rounded, size: 20),
+          const SizedBox(width: 4),
+          Text(tr('模块 {0}', [status.versionName])),
+        ],
+      );
+    }
+    return Text(tr('内置兜底'));
   }
 
   Widget _runtimeStatusBadge(_RuntimeStatus status) => switch (status) {
@@ -1030,27 +1112,67 @@ class _ModulesPageState extends State<ModulesPage>
 
   Future<void> _runtimeDetails(_RuntimeInfo runtime) => showDialog<void>(
     context: context,
-    builder: (_) => AlertDialog(
+    builder: (dialogContext) => AlertDialog(
       title: Text(runtime.name),
       content: Text(
         [
           runtime.purpose,
-          switch (runtime.status) {
-            _RuntimeStatus.bundled => tr(
-              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「站点」页签卸载，或在「配置」页签按配置删除。',
-            ),
-            _RuntimeStatus.notOnPlatform => tr(
-              '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。',
-            ),
-            _RuntimeStatus.notIntegrated => tr('暂未集成，没有可下载的版本。'),
-          },
+          if (runtime.moduleId != null)
+            [
+              _runtimeSummary(runtime.moduleId!),
+              tr(
+                '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。',
+              ),
+            ].join('\n\n')
+          else
+            switch (runtime.status) {
+              _RuntimeStatus.bundled => tr(
+                '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「站点」页签卸载，或在「配置」页签按配置删除。',
+              ),
+              _RuntimeStatus.notOnPlatform => tr(
+                '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。',
+              ),
+              _RuntimeStatus.notIntegrated => tr('暂未集成，没有可下载的版本。'),
+            },
         ].join('\n\n'),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(tr('知道了')),
-        ),
+        if (runtime.moduleId case final moduleId?) ...[
+          TextButton(
+            onPressed: _runtimeBusy.contains(moduleId)
+                ? null
+                : () {
+                    Navigator.of(dialogContext).pop();
+                    _runtimeAction(moduleId, runtime.name, 'check');
+                  },
+            child: Text(tr('检查更新')),
+          ),
+          if (_runtimes[moduleId]?.installed == true)
+            TextButton(
+              onPressed: _runtimeBusy.contains(moduleId)
+                  ? null
+                  : () {
+                      Navigator.of(dialogContext).pop();
+                      _runtimeAction(moduleId, runtime.name, 'uninstall');
+                    },
+              child: Text(tr('卸载模块')),
+            ),
+          FilledButton(
+            onPressed: _runtimeBusy.contains(moduleId)
+                ? null
+                : () {
+                    Navigator.of(dialogContext).pop();
+                    _runtimeAction(moduleId, runtime.name, 'install');
+                  },
+            child: Text(
+              _runtimes[moduleId]?.installed == true ? tr('更新模块') : tr('安装模块'),
+            ),
+          ),
+        ] else
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: Text(tr('知道了')),
+          ),
       ],
     ),
   );
@@ -1978,6 +2100,7 @@ class _RuntimeInfo {
     required this.purpose,
     required this.status,
     this.sites,
+    this.moduleId,
   });
   final String name;
   final IconData icon;
@@ -1987,6 +2110,10 @@ class _RuntimeInfo {
 
   /// 当前有多少已装站点在用这个引擎；与站点无关的引擎为 null。
   final int? sites;
+
+  /// 独立运行时模块 id（jar/python/js）：可单独安装/更新/卸载，
+  /// 未装时宿主内置引擎兜底；null 为纯内置引擎。
+  final String? moduleId;
 }
 
 class _ModuleCard extends StatelessWidget {

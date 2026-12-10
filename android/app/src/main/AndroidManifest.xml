@@ -65,8 +65,22 @@
         <service android:name=".PlaybackService"
             android:foregroundServiceType="mediaPlayback" android:exported="false"/>
         <meta-data android:name="flutterEmbedding" android:value="2"/>
+        <!-- 运行时模块 catalog 清单地址（照 FongMi 形态，Gradle/渠道可覆盖）。 -->
+        <meta-data
+            android:name="com.jiaguoliang.candy.runtime.catalog"
+            android:value="https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json"/>
+        <receiver
+            android:name=".RuntimeInstallReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.jiaguoliang.candy.runtime.INSTALL_RESULT"/>
+            </intent-filter>
+        </receiver>
     </application>
     <queries>
+        <package android:name="com.jiaguoliang.candy.runtime.jar"/>
+        <package android:name="com.jiaguoliang.candy.runtime.python"/>
+        <package android:name="com.jiaguoliang.candy.runtime.js"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

@@ -83,6 +83,7 @@ class MainActivity : FlutterActivity() {
     private var updater: UpdaterBridge? = null
     private var followNotifications: FollowNotificationBridge? = null
     private var spiderBridge: SpiderBridge? = null
+    private var runtimeChannel: RuntimeChannel? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -423,8 +424,18 @@ class MainActivity : FlutterActivity() {
             this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
+        val runtimeManager = RuntimeModuleManager(this)
+        runtimeChannel?.dispose()
+        runtimeChannel = RuntimeChannel(
+            runtimeManager,
+            flutterEngine.dartExecutor.binaryMessenger,
+        )
         spiderBridge?.dispose()
-        spiderBridge = SpiderBridge(this, flutterEngine.dartExecutor.binaryMessenger)
+        spiderBridge = SpiderBridge(
+            this,
+            flutterEngine.dartExecutor.binaryMessenger,
+            runtimeManager,
+        )
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)
         flutterEngine.platformViewsController.registry.registerViewFactory(

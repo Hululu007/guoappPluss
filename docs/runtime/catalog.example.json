@@ -1,0 +1,67 @@
+{
+  "schema": 1,
+  "modules": [
+    {
+      "id": "jar",
+      "packageName": "com.jiaguoliang.candy.runtime.jar",
+      "compatibilityId": "candy-jar-spider-v1",
+      "versionCode": 100,
+      "versionName": "1.0.0",
+      "artifacts": [
+        {
+          "abi": "universal",
+          "minSdk": 24,
+          "size": 0,
+          "sha256": "由 scripts/runtime_catalog.py 按实际 APK 生成，勿手填",
+          "url": "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-jar-1.0.0.apk"
+        }
+      ]
+    },
+    {
+      "id": "python",
+      "packageName": "com.jiaguoliang.candy.runtime.python",
+      "compatibilityId": "candy-python-spider-v1",
+      "versionCode": 100,
+      "versionName": "1.0.0",
+      "artifacts": [
+        {
+          "abi": "arm64-v8a",
+          "minSdk": 24,
+          "size": 0,
+          "sha256": "由 scripts/runtime_catalog.py 按实际 APK 生成，勿手填",
+          "url": "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-python-1.0.0-arm64-v8a.apk"
+        },
+        {
+          "abi": "armeabi-v7a",
+          "minSdk": 24,
+          "size": 0,
+          "sha256": "由 scripts/runtime_catalog.py 按实际 APK 生成，勿手填",
+          "url": "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-python-1.0.0-armeabi-v7a.apk"
+        },
+        {
+          "abi": "x86_64",
+          "minSdk": 24,
+          "size": 0,
+          "sha256": "由 scripts/runtime_catalog.py 按实际 APK 生成，勿手填",
+          "url": "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-python-1.0.0-x86_64.apk"
+        }
+      ]
+    },
+    {
+      "id": "js",
+      "packageName": "com.jiaguoliang.candy.runtime.js",
+      "compatibilityId": "candy-js-spider-v1",
+      "versionCode": 100,
+      "versionName": "1.0.0",
+      "artifacts": [
+        {
+          "abi": "universal",
+          "minSdk": 24,
+          "size": 0,
+          "sha256": "由 scripts/runtime_catalog.py 按实际 APK 生成，勿手填",
+          "url": "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-js-1.0.0.apk"
+        }
+      ]
+    }
+  ]
+}

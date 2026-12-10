@@ -1,0 +1,208 @@
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+
+/// 运行时模块（引擎，不是站点）：照 FongMi catalog 形态自建，
+/// 通用接口/catalog，任意宿主（含上游小果）实现同一接口即可复用。
+/// 三个引擎模块：jar（Java 爬虫，FongMi 仓库没有、自己制造）、
+/// python（.py 爬虫，新旧版脚本同一引擎）、js（catvod .js 爬虫）。
+/// 装上即可兼容任意 FongMi/TVBox 接口，换接口只换脚本与 ext。
+/// 宿主按清单下载校验后走系统安装，DexClassLoader 加载入口类；
+/// 模块未装时内置引擎兜底（JS 为 Go 核心），站点照常可用。
+const jarRuntimeModuleId = 'jar';
+const jarRuntimeCompatibilityId = 'candy-jar-spider-v1';
+const jarRuntimePackageName = 'com.jiaguoliang.candy.runtime.jar';
+const pythonRuntimeModuleId = 'python';
+const pythonRuntimeCompatibilityId = 'candy-python-spider-v1';
+const pythonRuntimePackageName = 'com.jiaguoliang.candy.runtime.python';
+const jsRuntimeModuleId = 'js';
+const jsRuntimeCompatibilityId = 'candy-js-spider-v1';
+const jsRuntimePackageName = 'com.jiaguoliang.candy.runtime.js';
+
+/// 三个引擎模块 id（运行时页签/导入补装共用）。
+const runtimeModuleIds = [
+  jarRuntimeModuleId,
+  pythonRuntimeModuleId,
+  jsRuntimeModuleId,
+];
+const runtimeCatalogUrl =
+    'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json';
+
+/// catalog 清单里的一个模块包（已按本机 ABI/minSdk 选好 artifact）。
+class RuntimeCatalogModule {
+  const RuntimeCatalogModule({
+    required this.id,
+    required this.packageName,
+    required this.versionCode,
+    required this.versionName,
+    required this.abi,
+    required this.size,
+    required this.sha256,
+    required this.url,
+  });
+
+  final String id;
+  final String packageName;
+  final int versionCode;
+  final String versionName;
+  final String abi;
+  final int size;
+  final String sha256;
+  final String url;
+}
+
+/// 解析 catalog JSON 并选出本机可装的模块包；没有/不兼容返回 null。
+/// compatibilityId 对不上当没发布（旧宿主不装用不了的新模块）。
+/// 纯函数，宿主原生侧有同一套规则（RuntimeModuleManager），这里供
+/// 界面预检与单测；实际下载/校验/安装在原生侧。
+RuntimeCatalogModule? selectRuntimeCatalogModule(
+  Map<String, dynamic> catalog, {
+  required String moduleId,
+  required String compatibilityId,
+  required String packageName,
+  required List<String> supportedAbis,
+  required int sdkInt,
+}) {
+  final modules = catalog['modules'];
+  if (modules is! List) return null;
+  for (final entry in modules) {
+    if (entry is! Map) continue;
+    final module = entry.cast<String, dynamic>();
+    if (module['id'] != moduleId) continue;
+    if (module['packageName'] != packageName) continue;
+    if (module['compatibilityId'] != compatibilityId) continue;
+    final artifacts = module['artifacts'];
+    if (artifacts is! List) continue;
+    for (final raw in artifacts) {
+      if (raw is! Map) continue;
+      final artifact = raw.cast<String, dynamic>();
+      final abi = artifact['abi'] as String? ?? '';
+      final minSdk = (artifact['minSdk'] as num?)?.toInt() ?? 0;
+      final url = artifact['url'] as String? ?? '';
+      final sha256 = artifact['sha256'] as String? ?? '';
+      if (minSdk > sdkInt || url.isEmpty || sha256.isEmpty) continue;
+      if (abi != 'universal' && !supportedAbis.contains(abi)) continue;
+      return RuntimeCatalogModule(
+        id: moduleId,
+        packageName: packageName,
+        versionCode: (module['versionCode'] as num?)?.toInt() ?? 0,
+        versionName: module['versionName'] as String? ?? '',
+        abi: abi,
+        size: (artifact['size'] as num?)?.toInt() ?? 0,
+        sha256: sha256,
+        url: url,
+      );
+    }
+  }
+  return null;
+}
+
+/// 已安装运行时模块状态（原生侧查询，不联网）。
+class RuntimeModuleStatus {
+  const RuntimeModuleStatus({
+    required this.installed,
+    required this.versionCode,
+    required this.versionName,
+    required this.compatibilityOk,
+    required this.signatureOk,
+    required this.restartRequired,
+    required this.bundledFallback,
+  });
+
+  factory RuntimeModuleStatus.fromMap(Map<dynamic, dynamic> map) =>
+      RuntimeModuleStatus(
+        installed: map['installed'] == true,
+        versionCode: (map['versionCode'] as num?)?.toInt() ?? 0,
+        versionName: map['versionName'] as String? ?? '',
+        compatibilityOk: map['compatibilityOk'] == true,
+        signatureOk: map['signatureOk'] == true,
+        restartRequired: map['restartRequired'] == true,
+        bundledFallback: map['bundledFallback'] == true,
+      );
+
+  final bool installed;
+  final int versionCode;
+  final String versionName;
+  final bool compatibilityOk;
+  final bool signatureOk;
+
+  /// 模块已更新但旧版已加载，重启应用才生效。
+  final bool restartRequired;
+
+  /// 宿主内置引擎兜底还在，模块没装站点也能跑。
+  final bool bundledFallback;
+
+  bool get usable => installed && compatibilityOk && signatureOk;
+}
+
+/// 运行时模块原生通道封装（仅安卓；非安卓返回 null/false）。
+class RuntimeModules {
+  RuntimeModules._();
+
+  static const _channel = MethodChannel('com.guoapp/runtime');
+
+  /// 安装最终结果回调（系统确认后），界面注册刷新状态。
+  static void Function(bool success, String message)? onInstallResult;
+
+  static bool _handlerReady = false;
+
+  static void _ensureHandler() {
+    if (_handlerReady) return;
+    _handlerReady = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'installResult') {
+        final args = (call.arguments as Map?) ?? const {};
+        onInstallResult?.call(
+          args['success'] == true,
+          args['message'] as String? ?? '',
+        );
+      }
+      return null;
+    });
+  }
+
+  static Future<RuntimeModuleStatus?> status([
+    String id = jarRuntimeModuleId,
+  ]) async {
+    if (!Platform.isAndroid) return null;
+    _ensureHandler();
+    try {
+      final result = await _channel.invokeMapMethod<dynamic, dynamic>(
+        'status',
+        {'id': id},
+      );
+      return result == null ? null : RuntimeModuleStatus.fromMap(result);
+    } on PlatformException {
+      return null;
+    } on MissingPluginException {
+      return null;
+    }
+  }
+
+  /// 检查更新（联网拉清单）：返回原生侧结果 Map，失败抛 PlatformException。
+  static Future<Map<dynamic, dynamic>> checkUpdate([
+    String id = jarRuntimeModuleId,
+  ]) async {
+    _ensureHandler();
+    return await _channel.invokeMapMethod<dynamic, dynamic>('checkUpdate', {
+          'id': id,
+        }) ??
+        const {};
+  }
+
+  /// 下载校验并提交系统安装；最终结果经 [onInstallResult] 通知。
+  static Future<Map<dynamic, dynamic>> install([
+    String id = jarRuntimeModuleId,
+  ]) async {
+    _ensureHandler();
+    return await _channel.invokeMapMethod<dynamic, dynamic>('install', {
+          'id': id,
+        }) ??
+        const {};
+  }
+
+  static Future<void> uninstall([String id = jarRuntimeModuleId]) async {
+    _ensureHandler();
+    await _channel.invokeMethod<void>('uninstall', {'id': id});
+  }
+}

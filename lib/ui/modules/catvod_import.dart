@@ -8,6 +8,7 @@ import '../../app_language.dart';
 import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
+import '../../runtime_modules.dart';
 import '../../source_modules.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -183,6 +184,198 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
         if (site.supported && _selected.contains(site.key)) site,
     ];
     if (sites.isEmpty || _busy) return;
+    // 导入含 jar/Python 站点时自动补装对应引擎模块：没装独立模块
+    // 先问一句，装走系统确认；不装也行，内置引擎兜底，站点照常安装。
+    // JS 站由 Go 核心引擎运行，不需要补装。
+    if (Platform.isAndroid) {
+      final needed = <String, String>{
+        if (sites.any((site) => site.isJava))
+          jarRuntimeModuleId: tr('Java 爬虫引擎'),
+        if (sites.any((site) => site.isPython))
+          pythonRuntimeModuleId: tr('Python 爬虫引擎'),
+      };
+      final missing = <String, String>{};
+      for (final entry in needed.entries) {
+        final status = await RuntimeModules.status(entry.key);
+        if (!mounted) return;
+        if (status != null && !status.usable) missing[entry.key] = entry.value;
+      }
+      if (missing.isNotEmpty) {
+        final names = missing.values.join(tr('、'));
+        final installModule = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(tr('补装爬虫引擎模块？')),
+            content: Text(
+              tr(
+                '这个配置含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常安装。',
+                [names],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(tr('用内置引擎继续')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(tr('安装模块')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (installModule == true) {
+          for (final id in missing.keys) {
+            try {
+              await RuntimeModules.install(id);
+            } catch (failure) {
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(tr('模块补装失败，用内置引擎继续：{0}', [failure]))),
+                );
+              }
+            }
+            if (!mounted) return;
+          }
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(tr('已提交系统安装，请在系统确认框完成；站点继续安装'))),
+            );
+          }
+        }
+      }
+    }
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    await widget.store.addCatvodImportHistory(input);
+    if (mounted) {
+      setState(() => _history = widget.store.catvodImportHistory);
+    }
+    try {
+      final isUrl = input.startsWith('http://') || input.startsWith('https://');
+      final sites = await widget.repository.catvodSites(
+        url: isUrl ? input : '',
+        text: isUrl ? '' : input,
+      );
+      // 同配置增删同步：先算出该地址旧站里新配置已没有的，
+      // 界面先标记提示，安装完成后再移除；不同配置并存不误删。
+      var stale = const <SourceModule>[];
+      if (isUrl) {
+        try {
+          stale = staleCatvodSites(
+            installed: await widget.repository.modules(),
+            configUrl: input,
+            currentSiteIds: {
+              for (final site in sites) androidSpiderSiteId(site.key),
+            },
+          );
+        } catch (_) {
+          stale = const [];
+        }
+      }
+      if (!mounted) return;
+      setState(() {
+        _stale = stale;
+        _loadedInput = input;
+        _sites = sites;
+        _selected
+          ..clear()
+          ..addAll([
+            for (final site in sites)
+              if (site.supported) site.key,
+          ]);
+      });
+    } catch (failure) {
+      if (mounted) setState(() => _error = '$failure');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 点选历史地址填入输入框（地址变化会清掉旧站点列表，可重读）。
+  void _pickHistory(String address) {
+    _controller.value = TextEditingValue(
+      text: address,
+      selection: TextSelection.collapsed(offset: address.length),
+    );
+  }
+
+  Future<void> _deleteHistory(String address) async {
+    await widget.store.removeCatvodImportHistory(address);
+    if (mounted) {
+      setState(() => _history = widget.store.catvodImportHistory);
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    for (final address in _history) {
+      await widget.store.removeCatvodImportHistory(address);
+    }
+    if (mounted) setState(() => _history = const []);
+  }
+
+  Future<void> _loadAndInstallAll() async {
+    await _load();
+    if (!mounted || _sites == null) return;
+    await _install();
+  }
+
+  Future<void> _install() async {
+    final sites = [
+      for (final site in _sites ?? const <CatvodSite>[])
+        if (site.supported && _selected.contains(site.key)) site,
+    ];
+    if (sites.isEmpty || _busy) return;
+    // 导入含 jar 站点时自动补装 Java 引擎模块：没装独立模块先问一句，
+    // 装走系统确认；不装也行，内置引擎兜底，站点照常安装。
+    if (Platform.isAndroid && sites.any((site) => site.isJava)) {
+      final status = await RuntimeModules.status();
+      if (!mounted) return;
+      if (status != null && !status.usable) {
+        final installModule = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: Text(tr('补装 Java 爬虫引擎模块？')),
+            content: Text(
+              tr(
+                '这个配置含 Java（csp_）爬虫站点。Java 引擎是独立运行时模块，可单独安装更新；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常安装。',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(false),
+                child: Text(tr('用内置引擎继续')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.of(dialogContext).pop(true),
+                child: Text(tr('安装模块')),
+              ),
+            ],
+          ),
+        );
+        if (!mounted) return;
+        if (installModule == true) {
+          try {
+            await RuntimeModules.install();
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(tr('已提交系统安装，请在系统确认框完成；站点继续安装'))),
+              );
+            }
+          } catch (failure) {
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(tr('模块补装失败，用内置引擎继续：{0}', [failure]))),
+              );
+            }
+          }
+          if (!mounted) return;
+        }
+      }
+    }
     setState(() {
       _busy = true;
       _installing = true;

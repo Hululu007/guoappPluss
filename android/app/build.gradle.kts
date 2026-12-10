@@ -128,6 +128,18 @@ android {
             useLegacyPackaging = true
         }
     }
+
+    sourceSets {
+        getByName("main") {
+            java {
+                // jar 引擎共享源码：宿主内置兜底与模块 APK 同一份，
+                // 模块真机验证后再移除宿主副本（含 catvod API 与依赖）瘦身。
+                srcDir("../shared/jar-engine/src/main/java")
+                // Python 引擎共享源码：宿主内置兜底与模块 APK 同一份。
+                srcDir("../shared/python-engine/src/main/java")
+            }
+        }
+    }
 }
 
 kotlin {
@@ -155,9 +167,23 @@ chaquopy {
             install("pyquery")
         }
     }
+    sourceSets {
+        getByName("main") {
+            // Python 源码已移到共享目录 android/shared/python-spider
+            // （spider_runner.py + base/），宿主内置兜底与 Python
+            // 运行时模块 APK 同一份，不漂移。Chaquopy 17 文档：
+            // srcDir(...) 是在默认 src/main/python 之外追加，
+            // setSrcDirs(...) 才是替换默认目录，故用后者。
+            // 改 pip 包/版本时 runtime-python/build.gradle.kts
+            // 的 chaquopy 块要同步改。
+            setSrcDirs(listOf("../shared/python-spider"))
+        }
+    }
 }
 
 dependencies {
+    // 运行时模块宿主接口（JarSpiderRuntime 等），模块 APK 同一份。
+    implementation(project(":runtime-api"))
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")

@@ -1,0 +1,11 @@
+{
+  "abi": "universal",
+  "compatibilityId": "candy-js-spider-v1",
+  "entryClass": "com.jiaguoliang.candy.runtime.js.RuntimeEntry",
+  "files": [],
+  "javaApi": 1,
+  "module": "js",
+  "packageName": "com.jiaguoliang.candy.runtime.js",
+  "versionCode": 100,
+  "versionName": "1.0.0"
+}

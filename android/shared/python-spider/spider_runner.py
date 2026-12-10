@@ -1,4 +1,10 @@
-"""糖果 Python 爬虫运行器：Kotlin SpiderBridge 的调用入口。
+"""糖果 Python 爬虫运行器：宿主桥 / Python 引擎的调用入口。
+
+源码在 android/shared/python-spider，宿主内置兜底与 Python 运行时
+模块 APK 同一份（chaquopy sourceSets 指到共享目录），不漂移。
+新版 FongMi .py（五入口）与旧版 TVBox .py（init/fetch/regStr 等
+老面，见 base/spider.py）同一运行器：入口参数个数按签名截断，
+返回 dict/list/str/bytes/None 都容忍，统一转 JSON 字符串。
 
 - ``validate(script_path)``：只编译/加载脚本类并查入口，不实例化、不 init
   （避免触发网络）。注意脚本顶层代码仍会执行，这是加载 .py 的固有行为。
@@ -30,6 +36,12 @@ _ENTRY_METHODS = (
     "detailContent",
     "searchContent",
     "playerContent",
+    # 新版 FongMi 扩展入口与旧版 localProxy：宿主暂未调用，
+    # 先放行，宿主接上时引擎不用再改。
+    "action",
+    "liveContent",
+    "proxy",
+    "localProxy",
 )
 
 _instances = {}
@@ -124,7 +136,8 @@ def _instance(script_path, ext):
             return key, _instances[key]
     clazz = _load_class(script_path)
     try:
-        instance = clazz()
+        instance = _construct(clazz, ext or "")
+        _ensure_base_attrs(instance)
         _call_init(instance, ext or "")
     except SpiderError:
         raise
@@ -141,15 +154,47 @@ def _instance(script_path, ext):
         return key, instance
 
 
+def _construct(clazz, ext):
+    """构造器容忍：无参为主，个别老脚本 __init__(extend) 也接。"""
+    params = _positional_params(clazz)
+    if params is not None and params >= 1:
+        return clazz(ext)
+    return clazz()
+
+
+def _ensure_base_attrs(instance):
+    """子类 __init__ 没调 super().__init__() 时补基类默认属性，
+    免得 fetch/session/header 因缺 _session 等属性直接崩。"""
+    defaults = {
+        "extend": "",
+        "_session": None,
+        "header": {"User-Agent": "Mozilla/5.0 (Linux; Android 13) "
+                                 "AppleWebKit/537.36 (KHTML, like Gecko) "
+                                 "Chrome/120.0 Mobile Safari/537.36"},
+        "_headers": None,
+        "proxy_url": "",
+    }
+    for name, value in defaults.items():
+        if not hasattr(instance, name):
+            try:
+                setattr(instance, name, value)
+            except Exception:
+                pass
+
+
 def _call_init(instance, ext):
+    """init 容忍：init(extend) / init() / init(context, extend)。"""
     init = getattr(instance, "init", None)
     if init is None:
         return
     params = _positional_params(init)
-    if params is None or params >= 1:
+    if params is None or params == 1:
         init(ext)
-    else:
+    elif params == 0:
         init()
+    else:
+        # Java 形态 init(context, extend)：Python 侧无 context，传 None。
+        init(None, ext)
 
 
 def _positional_params(func):
@@ -209,6 +254,13 @@ def _adapt_args(method, args):
         if not isinstance(vip_flags, list):
             vip_flags = []
         return [str(at(0, "")), str(at(1, "")), [str(item) for item in vip_flags]]
+    if method == "action":
+        return [str(at(0, ""))]
+    if method == "liveContent":
+        return [str(at(0, ""))]
+    if method in ("proxy", "localProxy"):
+        param = at(0, {})
+        return [param if isinstance(param, dict) else {"param": param}]
     raise SpiderError("不支持的爬虫方法：%s" % method)
 
 
@@ -232,11 +284,47 @@ def call(script_path, ext, method, args_json):
         except Exception as exc:
             traceback.print_exc()
             _fail("Python 爬虫执行", exc)
+    return _result_json(result)
+
+
+def _result_json(result):
+    """入口返回容忍：dict/list 转 JSON，str 原样（应为 JSON 文本），
+    bytes 按 utf-8 解，None/标量按空对象，免得宿主解析崩。"""
     if result is None:
         return "{}"
+    if isinstance(result, bytes):
+        result = result.decode("utf-8", "replace")
     if isinstance(result, str):
         return result if result.strip() else "{}"
-    try:
-        return json.dumps(result, ensure_ascii=False)
-    except (TypeError, ValueError) as exc:
-        _fail("Python 爬虫结果序列化", exc)
+    if isinstance(result, (dict, list)):
+        try:
+            return json.dumps(result, ensure_ascii=False)
+        except (TypeError, ValueError):
+            # 值里混了 bytes/自定义对象等：降级转字符串再序列化。
+            try:
+                return json.dumps(
+                    result, ensure_ascii=False,
+                    default=lambda obj: obj.decode("utf-8", "replace")
+                    if isinstance(obj, bytes) else str(obj),
+                )
+            except (TypeError, ValueError) as exc:
+                _fail("Python 爬虫结果序列化", exc)
+    return "{}"
+
+
+def dispose():
+    """释放已 init 实例缓存并逐个 destroy()（解释器本身不关）。"""
+    with _guard:
+        instances = list(_instances.values())
+        _instances.clear()
+        _locks.clear()
+    for instance in instances:
+        destroy = getattr(instance, "destroy", None)
+        if destroy is None:
+            continue
+        try:
+            params = _positional_params(destroy)
+            destroy() if params in (0, None) else destroy(None)
+        except Exception:
+            pass
+    return True

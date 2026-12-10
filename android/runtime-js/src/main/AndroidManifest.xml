@@ -1,0 +1,15 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 运行时模块：无 Activity、无启动图标，只被宿主 DexClassLoader 加载。
+         网络等权限由宿主进程持有，模块本身不需要声明。 -->
+    <application
+        android:label="糖果 JS 爬虫引擎"
+        android:hasCode="true"
+        android:allowBackup="false">
+        <meta-data
+            android:name="com.jiaguoliang.candy.runtime.module"
+            android:value="js" />
+        <meta-data
+            android:name="com.jiaguoliang.candy.runtime.compatibility"
+            android:value="candy-js-spider-v1" />
+    </application>
+</manifest>

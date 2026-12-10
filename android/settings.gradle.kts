@@ -27,4 +27,4 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-include(":app")
+include(":app", ":runtime-api", ":runtime-jar", ":runtime-python", ":runtime-js")

@@ -1,0 +1,598 @@
+package com.guoapp
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
+import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
+import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
+import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
+import com.jiaguoliang.candy.runtime.api.RuntimeModuleSpec
+import dalvik.system.DexClassLoader
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+/**
+ * 运行时模块宿主侧管理（照 FongMi catalog 形态自建，通用接口）：
+ * 三个引擎模块 jar / python / js，装上即可兼容任意 FongMi/TVBox
+ * 接口，换接口只换站点脚本与 ext，引擎不变。流程：
+ * 拉 catalog 清单 -> 按 id/packageName/compatibilityId/ABI/minSdk 选包 ->
+ * 下载校验 size/sha256 -> 校验包名、签名、runtime.json ->
+ * PackageInstaller 安装（系统确认框）-> DexClassLoader 加载入口类。
+ *
+ * 签名默认须与宿主一致；其他宿主（如上游小果）复用同一批模块包时，
+ * 把模块发布者签名写进自己 Manifest 的 trustedSigners meta-data
+ * （RuntimeModuleSpec.TRUSTED_SIGNERS_META_DATA），即可加载。
+ *
+ * 模块未装/不兼容/签名不对时返回 null：jar/Python 用宿主内置同一份
+ * 引擎源码兜底，JS 用 Go 核心引擎兜底，现有站点不断。
+ */
+class RuntimeModuleManager(context: Context) {
+
+    private val appContext: Context = context.applicationContext
+
+    /** 一个引擎模块的规格（与 RuntimeModuleSpec 常量一一对应）。 */
+    private data class Spec(
+        val id: String,
+        val packageName: String,
+        val compatibilityId: String,
+        val entryClass: String,
+        val childFirstPrefixes: List<String>,
+    )
+
+    private val specs = listOf(
+        Spec(
+            RuntimeModuleSpec.JAR_MODULE_ID,
+            RuntimeModuleSpec.JAR_PACKAGE_NAME,
+            RuntimeModuleSpec.JAR_COMPATIBILITY_ID,
+            RuntimeModuleSpec.JAR_ENTRY_CLASS,
+            listOf(
+                "com.github.catvod.",
+                "com.jiaguoliang.candy.runtime.jar.",
+                "okhttp3.", "okio.", "com.google.gson.", "org.jsoup.",
+            ),
+        ),
+        Spec(
+            RuntimeModuleSpec.PYTHON_MODULE_ID,
+            RuntimeModuleSpec.PYTHON_PACKAGE_NAME,
+            RuntimeModuleSpec.PYTHON_COMPATIBILITY_ID,
+            RuntimeModuleSpec.PYTHON_ENTRY_CLASS,
+            listOf(
+                "com.jiaguoliang.candy.runtime.python.",
+                "com.chaquo.python.",
+            ),
+        ),
+        Spec(
+            RuntimeModuleSpec.JS_MODULE_ID,
+            RuntimeModuleSpec.JS_PACKAGE_NAME,
+            RuntimeModuleSpec.JS_COMPATIBILITY_ID,
+            RuntimeModuleSpec.JS_ENTRY_CLASS,
+            listOf(
+                "com.jiaguoliang.candy.runtime.js.",
+                "org.mozilla.javascript.",
+                "okhttp3.", "okio.", "com.google.gson.",
+            ),
+        ),
+    ).associateBy { it.id }
+
+    private class Loaded(val engine: Any, val versionCode: Long)
+
+    private val loaded = mutableMapOf<String, Loaded>()
+    private val restartRequiredIds = mutableSetOf<String>()
+
+    /**
+     * 宿主内置 Python 已启动（解释器进程级单例、native 库已加载）：
+     * 此时再加载模块版 Chaquopy 会冲突，模块须重启 App 后优先接管。
+     */
+    @Volatile
+    private var bundledPythonStarted = false
+
+    fun markBundledPythonStarted() {
+        bundledPythonStarted = true
+        if (loaded[RuntimeModuleSpec.PYTHON_MODULE_ID] == null &&
+            installedInfo(specs.getValue(RuntimeModuleSpec.PYTHON_MODULE_ID)) != null
+        ) {
+            synchronized(this) {
+                restartRequiredIds += RuntimeModuleSpec.PYTHON_MODULE_ID
+            }
+        }
+    }
+
+    fun catalogUrl(): String {
+        val meta = runCatching {
+            appContext.packageManager.getApplicationInfo(
+                appContext.packageName,
+                PackageManager.GET_META_DATA,
+            ).metaData?.getString(RuntimeModuleSpec.CATALOG_META_DATA)
+        }.getOrNull()
+        return meta?.takeIf { it.isNotBlank() }
+            ?: RuntimeModuleSpec.DEFAULT_CATALOG_URL
+    }
+
+    private fun specFor(moduleId: String): Spec =
+        specs[moduleId] ?: throw IllegalArgumentException("未知运行时模块：$moduleId")
+
+    // ------------------------------------------------------------------ 状态
+
+    /** 已安装模块状态（不联网），给 Dart 运行时页签显示。 */
+    fun status(moduleId: String): Map<String, Any?> {
+        val spec = specFor(moduleId)
+        val info = installedInfo(spec)
+        val runtimeJson = info?.let { readRuntimeJson(File(it.applicationInfo.sourceDir)) }
+        val compatibilityOk = runtimeJson != null &&
+            runtimeJson.get("compatibilityId")?.asString == spec.compatibilityId &&
+            runtimeJson.get("entryClass")?.asString == spec.entryClass
+        return mapOf(
+            "id" to moduleId,
+            "installed" to (info != null),
+            "versionCode" to (info?.let { versionCodeOf(it) } ?: 0L),
+            "versionName" to (info?.versionName ?: ""),
+            "compatibilityOk" to compatibilityOk,
+            "signatureOk" to (info != null && signatureTrusted(info)),
+            "loadedVersionCode" to (synchronized(this) {
+                loaded[moduleId]?.versionCode ?: 0L
+            }),
+            "restartRequired" to synchronized(this) {
+                moduleId in restartRequiredIds
+            },
+            // 内置引擎兜底还在：模块没装站点也能跑（JS 为 Go 核心）。
+            "bundledFallback" to true,
+            "catalogUrl" to catalogUrl(),
+        )
+    }
+
+    private fun installedInfo(spec: Spec): PackageInfo? = runCatching {
+        @Suppress("DEPRECATION")
+        appContext.packageManager.getPackageInfo(
+            spec.packageName,
+            PackageManager.GET_SIGNING_CERTIFICATES,
+        )
+    }.getOrNull()
+
+    private fun versionCodeOf(info: PackageInfo): Long =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+
+    /**
+     * 模块签名须与宿主一致，或在宿主 Manifest trustedSigners 名单内
+     * （通用模块给其他宿主复用），防止第三方冒充模块包被加载执行。
+     */
+    private fun signatureTrusted(info: PackageInfo): Boolean {
+        val module = signingDigests(info)
+        if (module.isEmpty()) return false
+        val host = signingDigests(
+            runCatching {
+                @Suppress("DEPRECATION")
+                appContext.packageManager.getPackageInfo(
+                    appContext.packageName,
+                    PackageManager.GET_SIGNING_CERTIFICATES,
+                )
+            }.getOrNull(),
+        )
+        if (host.isNotEmpty() && host == module) return true
+        val trusted = runCatching {
+            appContext.packageManager.getApplicationInfo(
+                appContext.packageName,
+                PackageManager.GET_META_DATA,
+            ).metaData?.getString(RuntimeModuleSpec.TRUSTED_SIGNERS_META_DATA)
+        }.getOrNull()
+            ?.split(',', ';', ' ', '\n')
+            ?.map { it.trim().lowercase().replace(":", "") }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+        return trusted.isNotEmpty() && module.all { it in trusted }
+    }
+
+    private fun signingDigests(info: PackageInfo?): Set<String> {
+        if (info == null) return emptySet()
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners?.toList() ?: emptyList()
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures?.toList() ?: emptyList()
+        }
+        return signatures.map { signature ->
+            MessageDigest.getInstance("SHA-256")
+                .digest(signature.toByteArray())
+                .joinToString("") { "%02x".format(it) }
+        }.toSet()
+    }
+
+    /** 从 APK 的 assets/runtime.json 读模块自描述元数据。 */
+    private fun readRuntimeJson(apk: File): JsonObject? = runCatching {
+        ZipFile(apk).use { zip ->
+            val entry = zip.getEntry("assets/runtime.json") ?: return null
+            val text = zip.getInputStream(entry).bufferedReader().readText()
+            JsonParser.parseString(text).asJsonObject
+        }
+    }.getOrNull()
+
+    // ------------------------------------------------------------------ 清单
+
+    data class Artifact(
+        val abi: String,
+        val minSdk: Int,
+        val size: Long,
+        val sha256: String,
+        val url: String,
+    )
+
+    data class CatalogModule(
+        val id: String,
+        val packageName: String,
+        val compatibilityId: String,
+        val versionCode: Long,
+        val versionName: String,
+        val artifact: Artifact,
+    )
+
+    /** 拉 catalog 并选出本机可装的模块包；没有/不兼容返回 null。 */
+    fun fetchCatalogModule(moduleId: String): CatalogModule? {
+        val spec = specFor(moduleId)
+        val text = httpGetText(catalogUrl())
+        val root = JsonParser.parseString(text).asJsonObject
+        val modules = root.getAsJsonArray("modules") ?: return null
+        for (element in modules) {
+            val module = element.asJsonObject
+            if (module.get("id")?.asString != moduleId) continue
+            // compatibilityId 对不上当没发布：旧宿主不装用不了的新模块。
+            if (module.get("packageName")?.asString != spec.packageName) continue
+            if (module.get("compatibilityId")?.asString !=
+                spec.compatibilityId
+            ) {
+                continue
+            }
+            val artifacts = module.getAsJsonArray("artifacts") ?: continue
+            val artifact = artifacts.map { it.asJsonObject }
+                .map {
+                    Artifact(
+                        abi = it.get("abi")?.asString ?: "",
+                        minSdk = it.get("minSdk")?.asInt ?: 0,
+                        size = it.get("size")?.asLong ?: 0L,
+                        sha256 = it.get("sha256")?.asString ?: "",
+                        url = it.get("url")?.asString ?: "",
+                    )
+                }
+                .filter { candidate ->
+                    candidate.minSdk <= Build.VERSION.SDK_INT &&
+                        candidate.url.isNotBlank() &&
+                        candidate.sha256.isNotBlank()
+                }
+                // 本机 ABI 优先序选包（SUPPORTED_ABIS 已按偏好排序），
+                // universal 兜底；Python 多 ABI artifact 靠这里选对。
+                .minByOrNull { candidate ->
+                    when {
+                        candidate.abi == RuntimeModuleSpec.ABI_UNIVERSAL ->
+                            Build.SUPPORTED_ABIS.size
+                        candidate.abi in Build.SUPPORTED_ABIS ->
+                            Build.SUPPORTED_ABIS.indexOf(candidate.abi)
+                        else -> Int.MAX_VALUE
+                    }
+                }
+                ?.takeIf { it.abi == RuntimeModuleSpec.ABI_UNIVERSAL ||
+                    it.abi in Build.SUPPORTED_ABIS }
+                ?: continue
+            return CatalogModule(
+                id = moduleId,
+                packageName = spec.packageName,
+                compatibilityId = spec.compatibilityId,
+                versionCode = module.get("versionCode")?.asLong ?: 0L,
+                versionName = module.get("versionName")?.asString ?: "",
+                artifact = artifact,
+            )
+        }
+        return null
+    }
+
+    /** 检查更新（联网）：返回清单版本与是否比已装新。 */
+    fun checkUpdate(moduleId: String): Map<String, Any?> {
+        val spec = specFor(moduleId)
+        val catalog = fetchCatalogModule(moduleId)
+            ?: return mapOf(
+                "id" to moduleId,
+                "available" to false,
+                "message" to "清单里没有与本机兼容的模块包",
+            )
+        val installed = installedInfo(spec)?.let { versionCodeOf(it) } ?: 0L
+        return mapOf(
+            "id" to moduleId,
+            "available" to (catalog.versionCode > installed),
+            "versionCode" to catalog.versionCode,
+            "versionName" to catalog.versionName,
+            "size" to catalog.artifact.size,
+            "abi" to catalog.artifact.abi,
+            "installedVersionCode" to installed,
+        )
+    }
+
+    // ------------------------------------------------------------------ 安装
+
+    /**
+     * 下载 + 校验 + 提交 PackageInstaller；系统确认框由
+     * RuntimeInstallReceiver 拉起，最终结果经 onInstallResult 回调。
+     * 返回 "installing" 表示已提交、等系统确认。
+     */
+    fun install(moduleId: String): Map<String, Any?> {
+        val spec = specFor(moduleId)
+        val catalog = fetchCatalogModule(moduleId)
+            ?: throw IllegalStateException("清单里没有与本机兼容的模块包")
+        val dir = File(appContext.cacheDir, "runtime").apply { mkdirs() }
+        val apk = File(
+            dir,
+            "runtime-${catalog.id}-${catalog.versionName}" +
+                if (catalog.artifact.abi == RuntimeModuleSpec.ABI_UNIVERSAL) {
+                    ".apk"
+                } else {
+                    "-${catalog.artifact.abi}.apk"
+                },
+        )
+        download(catalog.artifact.url, apk)
+        verifyDownloaded(apk, spec, catalog)
+        commitInstall(spec, apk)
+        return mapOf(
+            "id" to moduleId,
+            "state" to "installing",
+            "versionCode" to catalog.versionCode,
+            "versionName" to catalog.versionName,
+        )
+    }
+
+    private fun verifyDownloaded(apk: File, spec: Spec, catalog: CatalogModule) {
+        val artifact = catalog.artifact
+        if (artifact.size > 0 && apk.length() != artifact.size) {
+            throw IllegalStateException(
+                "模块包大小不一致（${apk.length()} != ${artifact.size}）",
+            )
+        }
+        val digest = MessageDigest.getInstance("SHA-256")
+        apk.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        val sha256 = digest.digest()
+            .joinToString("") { "%02x".format(it) }
+        if (!sha256.equals(artifact.sha256, ignoreCase = true)) {
+            throw IllegalStateException("模块包 sha256 校验失败，已拒绝安装")
+        }
+        @Suppress("DEPRECATION")
+        val info = appContext.packageManager.getPackageArchiveInfo(
+            apk.absolutePath,
+            PackageManager.GET_SIGNING_CERTIFICATES,
+        ) ?: throw IllegalStateException("模块包无法解析")
+        if (info.packageName != spec.packageName) {
+            throw IllegalStateException("模块包名不一致：${info.packageName}")
+        }
+        if (versionCodeOf(info) != catalog.versionCode) {
+            throw IllegalStateException("模块包版本与清单不一致")
+        }
+        if (!signatureTrusted(info)) {
+            throw IllegalStateException("模块包签名不受信任，已拒绝安装")
+        }
+        val runtimeJson = readRuntimeJson(apk)
+            ?: throw IllegalStateException("模块包缺少 assets/runtime.json")
+        if (runtimeJson.get("compatibilityId")?.asString !=
+            spec.compatibilityId ||
+            runtimeJson.get("entryClass")?.asString != spec.entryClass ||
+            runtimeJson.get("packageName")?.asString != spec.packageName
+        ) {
+            throw IllegalStateException("模块 runtime.json 与清单不一致")
+        }
+    }
+
+    private fun commitInstall(spec: Spec, apk: File) {
+        val installer = appContext.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(
+            PackageInstaller.SessionParams.MODE_FULL_INSTALL,
+        ).apply {
+            setAppPackageName(spec.packageName)
+        }
+        val sessionId = installer.createSession(params)
+        installer.openSession(sessionId).use { session ->
+            apk.inputStream().use { input ->
+                session.openWrite("module.apk", 0, apk.length()).use { output ->
+                    input.copyTo(output)
+                    session.fsync(output)
+                }
+            }
+            val intent = Intent(appContext, RuntimeInstallReceiver::class.java)
+                .setAction(ACTION_INSTALL_RESULT)
+            val pending = PendingIntent.getBroadcast(
+                appContext,
+                sessionId,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or
+                    PendingIntent.FLAG_MUTABLE,
+            )
+            session.commit(pending.intentSender)
+        }
+    }
+
+    /** 卸载走系统界面确认。 */
+    fun uninstall(moduleId: String) {
+        val spec = specFor(moduleId)
+        val intent = Intent(
+            Intent.ACTION_DELETE,
+            Uri.parse("package:${spec.packageName}"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        appContext.startActivity(intent)
+    }
+
+    // ------------------------------------------------------------------ 加载
+
+    fun jarEngineOrNull(): JarSpiderRuntime? =
+        engineOrNull(RuntimeModuleSpec.JAR_MODULE_ID) as JarSpiderRuntime?
+
+    fun pythonEngineOrNull(): PythonSpiderRuntime? {
+        // 内置 Python 已启动时不能再载模块版 Chaquopy，重启后接管。
+        if (bundledPythonStarted &&
+            synchronized(this) {
+                loaded[RuntimeModuleSpec.PYTHON_MODULE_ID] == null
+            }
+        ) {
+            return null
+        }
+        return engineOrNull(RuntimeModuleSpec.PYTHON_MODULE_ID)
+            as PythonSpiderRuntime?
+    }
+
+    fun jsEngineOrNull(): JsSpiderRuntime? =
+        engineOrNull(RuntimeModuleSpec.JS_MODULE_ID) as JsSpiderRuntime?
+
+    /**
+     * 加载已安装的引擎模块；未装/不兼容/签名不受信任返回 null（走兜底）。
+     * 已加载旧版而模块已更新时继续用旧版并标 restartRequired。
+     * init 传模块包 Context：Python 从模块 assets 解压运行时，
+     * JS 读模块 assets；jar 引擎内部自行做包名兼容呈现。
+     */
+    @Synchronized
+    private fun engineOrNull(moduleId: String): Any? {
+        val spec = specFor(moduleId)
+        val info = installedInfo(spec) ?: return null
+        val installedVersion = versionCodeOf(info)
+        loaded[moduleId]?.let { current ->
+            if (current.versionCode != installedVersion) {
+                restartRequiredIds += moduleId
+            }
+            return current.engine
+        }
+        if (!signatureTrusted(info)) return null
+        val runtimeJson = readRuntimeJson(File(info.applicationInfo.sourceDir))
+            ?: return null
+        if (runtimeJson.get("compatibilityId")?.asString !=
+            spec.compatibilityId
+        ) {
+            return null
+        }
+        val optimized = File(
+            appContext.codeCacheDir,
+            "runtime-$moduleId/$installedVersion",
+        ).apply { mkdirs() }
+        val loader = RuntimeDexClassLoader(
+            info.applicationInfo.sourceDir,
+            optimized.absolutePath,
+            // Python 带 .so：native 库目录指向模块已安装的 lib 目录。
+            info.applicationInfo.nativeLibraryDir,
+            appContext.classLoader,
+            spec.childFirstPrefixes,
+        )
+        val entryClass = loader.loadClass(spec.entryClass)
+        val engine = entryClass.getDeclaredConstructor().newInstance()
+        val moduleContext = runCatching {
+            appContext.createPackageContext(
+                spec.packageName,
+                Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY,
+            )
+        }.getOrNull() ?: appContext
+        // 三个接口都有 init(Context)，反射调用避免逐类型分支；
+        // 接口类父优先加载，方法签名两侧一致。
+        entryClass.getMethod("init", Context::class.java)
+            .invoke(engine, moduleContext)
+        loaded[moduleId] = Loaded(engine, installedVersion)
+        restartRequiredIds -= moduleId
+        return engine
+    }
+
+    private fun httpGetText(url: String): String {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 15_000
+        connection.setRequestProperty("User-Agent", "Candy (Android)")
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException(
+                    "拉取模块清单失败：HTTP ${connection.responseCode}",
+                )
+            }
+            return connection.inputStream.bufferedReader().readText()
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun download(url: String, target: File) {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("User-Agent", "Candy (Android)")
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IllegalStateException(
+                    "下载模块包失败：HTTP ${connection.responseCode}",
+                )
+            }
+            val temp = File(target.parentFile, target.name + ".part")
+            connection.inputStream.use { input ->
+                temp.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (target.exists()) target.delete()
+            check(temp.renameTo(target)) { "模块包落盘失败" }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    companion object {
+        const val ACTION_INSTALL_RESULT =
+            "com.jiaguoliang.candy.runtime.INSTALL_RESULT"
+
+        /** 安装结果回调（RuntimeChannel 注册，通知 Dart 刷新）。 */
+        @Volatile
+        var installResultListener: ((Boolean, String) -> Unit)? = null
+
+        fun onInstallResult(success: Boolean, message: String) {
+            installResultListener?.invoke(success, message)
+        }
+    }
+}
+
+/**
+ * 模块 DexClassLoader：引擎与第三方依赖子优先（取模块那一份，
+ * 宿主以后移除内置副本也不断）；接口库
+ * com.jiaguoliang.candy.runtime.api. 与 Android 框架父优先，
+ * 保证接口类只有宿主一份、入口类能 cast。
+ */
+private class RuntimeDexClassLoader(
+    dexPath: String,
+    optimizedDirectory: String,
+    librarySearchPath: String?,
+    parent: ClassLoader,
+    private val childFirstPrefixes: List<String>,
+) : DexClassLoader(dexPath, optimizedDirectory, librarySearchPath, parent) {
+
+    override fun loadClass(name: String, resolve: Boolean): Class<*> {
+        if (childFirstPrefixes.none { name.startsWith(it) }) {
+            return super.loadClass(name, resolve)
+        }
+        synchronized(this) {
+            findLoadedClass(name)?.let { loadedClass ->
+                if (resolve) resolveClass(loadedClass)
+                return loadedClass
+            }
+            return try {
+                val loadedClass = findClass(name)
+                if (resolve) resolveClass(loadedClass)
+                loadedClass
+            } catch (failure: ClassNotFoundException) {
+                super.loadClass(name, resolve)
+            }
+        }
+    }
+}
