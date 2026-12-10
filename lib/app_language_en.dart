@@ -89,6 +89,7 @@ const englishTexts = <String, String>{
   '歌单': 'Playlists',
   '音源': 'Sources',
   '正在播放': 'Now playing',
+  '正在播放 · 第 {0} 集': 'Now playing · Episode {0}',
   '我的收藏': 'Favorites',
   '新建歌单': 'New playlist',
   '导入': 'Import',

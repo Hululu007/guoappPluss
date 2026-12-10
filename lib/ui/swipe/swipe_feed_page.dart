@@ -301,7 +301,13 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     } finally {
       _covered = false;
     }
-    if (mounted && wasPlaying && identical(_handle?.session, session)) {
+    // 详情里播了别的并停靠时不续播预览，避免双出声。
+    final dockedActive =
+        AppScope.of(context).backgroundPlayback?.active ?? false;
+    if (mounted &&
+        wasPlaying &&
+        !dockedActive &&
+        identical(_handle?.session, session)) {
       session?.setPlaying(true);
     }
   }

@@ -434,6 +434,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   }
 
   Future<void> _sheet(WidgetBuilder builder, {bool fitContent = false}) async {
+    // 连点选集/设置不能叠两个 modal sheet。
+    if (_sheets > 0) return;
     setState(() => _sheets++);
     try {
       await showPlayerSheet(
@@ -463,9 +465,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Future<void> _openEpisodes() => _sheet(
     (_) => EpisodeSheet(
       session: _session,
-      // 换季已改 EpisodeSheet 表头季胶囊内联切换，不再二次弹窗；
-      // onSeasons 仅为与横屏/音频调用方签名兼容而保留。
-      onSeasons: () {},
+      // 换季在 EpisodeSheet 表头季胶囊内联切换，不二次弹窗。
       canDownload:
           !_session.directPlayback &&
           AppScope.of(context).repository.supportsDownloads &&
@@ -1485,15 +1485,11 @@ class EpisodeSheet extends StatefulWidget {
   const EpisodeSheet({
     super.key,
     required this.session,
-    required this.onSeasons,
     required this.canDownload,
     required this.onDownload,
   });
   final PlaybackSession session;
 
-  /// 兼容保留：换季已改表头季胶囊内联切换，本回调不再被调用；
-  /// 横屏/音频页仍按旧签名传参，故不删参数。
-  final VoidCallback onSeasons;
   final bool canDownload;
   final ValueChanged<List<int>> onDownload;
 
@@ -1720,84 +1716,6 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
       _switchingSeason = false;
       _seasonFailure = ok ? null : tr('{0}切换失败，请稍后重试', [season.label]);
     });
-  }
-}
-
-class SeasonSheet extends StatelessWidget {
-  const SeasonSheet({super.key, required this.session, required this.onSeason});
-  final PlaybackSession session;
-  final ValueChanged<DramaSeason> onSeason;
-
-  @override
-  Widget build(BuildContext context) {
-    final seasons = session.detail.seasons;
-    final playing = session.detail.drama.id;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SheetHeader(
-          children: [
-            Expanded(child: Text(tr('选择季'), style: sheetTitle)),
-            IconButton(
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.close_rounded),
-              tooltip: tr('关闭'),
-            ),
-          ],
-        ),
-        Flexible(
-          child: SafeArea(
-            top: false,
-            child: GridView.builder(
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-              itemCount: seasons.length,
-              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                maxCrossAxisExtent: 120,
-                mainAxisExtent: 48,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-              ),
-              itemBuilder: (context, index) {
-                final season = seasons[index];
-                final current = season.drama.id == playing;
-                return Material(
-                  color: current ? V3.pillWhite : V3.glassCard,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: current
-                        ? BorderSide.none
-                        : const BorderSide(color: V3.glassCardBorder),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: current
-                        ? null
-                        : () {
-                            onSeason(season);
-                            Navigator.pop(context);
-                          },
-                    child: Center(
-                      child: Text(
-                        season.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                          color: current ? V3.onPillWhite : V3.textPrimary,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
-            ),
-          ),
-        ),
-      ],
-    );
   }
 }
 

@@ -168,7 +168,6 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     context,
     (_) => EpisodeSheet(
       session: _session,
-      onSeasons: () => unawaited(_openSeasons()),
       canDownload: _canDownload,
       onDownload: (indexes) => unawaited(
         downloadEpisodes(context, widget.store, _session.detail, [
@@ -177,22 +176,6 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       ),
     ),
   );
-
-  Future<void> _openSeasons({bool reopenEpisodes = true}) async {
-    DramaSeason? picked;
-    await showPlayerSheet(
-      context,
-      fitContent: true,
-      (_) =>
-          SeasonSheet(session: _session, onSeason: (season) => picked = season),
-    );
-    if (!mounted) return;
-    if (picked case final season?) {
-      await _switchSeason(season);
-    } else if (reopenEpisodes) {
-      await _openEpisodes();
-    }
-  }
 
   Future<void> _openSeasonsMenu(BuildContext anchor) async {
     final seasons = _session.detail.seasons;

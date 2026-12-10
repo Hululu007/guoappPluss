@@ -13,7 +13,6 @@ import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
-import '../detail/season_strip.dart';
 import '../downloads/download_actions.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -393,6 +392,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   Future<void> _sheet(WidgetBuilder builder, {bool fitContent = false}) async {
+    // 连点选集/设置不能叠两个 modal sheet。
+    if (_sheets > 0) return;
     _hideTimer?.cancel();
     setState(() => _sheets++);
     try {
@@ -422,7 +423,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   Future<void> _openEpisodes() => _sheet(
     (_) => EpisodeSheet(
       session: _session,
-      onSeasons: () => unawaited(_openSeasons()),
       canDownload:
           !_session.directPlayback &&
           AppScope.of(context).repository.supportsDownloads &&
@@ -434,21 +434,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       ),
     ),
   );
-
-  Future<void> _openSeasons() async {
-    DramaSeason? picked;
-    await _sheet(
-      fitContent: true,
-      (_) =>
-          SeasonSheet(session: _session, onSeason: (season) => picked = season),
-    );
-    if (!mounted) return;
-    if (picked case final season?) {
-      await _playSeason(season);
-    } else {
-      await _openEpisodes();
-    }
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -1417,6 +1402,34 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 ),
               ],
             ),
+            if (episodes && session.detail.seasons.length > 1)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      for (final season in session.detail.seasons)
+                        ChoiceChip(
+                          label: Text(
+                            season.upcoming
+                                ? tr('{0} · 待上线', [season.label])
+                                : season.label,
+                          ),
+                          selected: season.drama.id == session.detail.drama.id,
+                          showCheckmark: false,
+                          onSelected:
+                              season.upcoming ||
+                                  session.switchingSeason ||
+                                  season.drama.id == session.detail.drama.id
+                              ? null
+                              : (_) => unawaited(session.playSeason(season)),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             if (episodes && session.detail.playLines.length > 1)
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
@@ -1611,30 +1624,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 : colors.onSurface,
           ),
         ),
-        if (session.detail.seasons.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: SeasonStrip(
-              seasons: session.detail.seasons,
-              current: drama.id,
-              store: widget.store,
-              metaSize: 13,
-              tagSize: 12,
-              sectionSize: 15,
-              collapsed: false,
-              currentStatus: tr('正在播放'),
-              onSelected: (season) => unawaited(_playSeason(season)),
-            ),
-          ),
       ],
     );
-  }
-
-  Future<void> _playSeason(DramaSeason season) async {
-    if (_session.switchingSeason) return;
-    if (!await _session.playSeason(season) && mounted) {
-      _say(tr('{0}切换失败，请稍后重试', [season.label]));
-    }
   }
 }
 

@@ -18,6 +18,7 @@ import 'landscape_player_page.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'player_page.dart';
+import 'player_surface.dart' show PlaybackLoading;
 import 'portrait_player_page.dart';
 import 'television_player_page.dart';
 import 'window_fullscreen.dart';
@@ -45,11 +46,20 @@ class PlaybackPage extends StatefulWidget {
 }
 
 class _PlaybackPageState extends State<PlaybackPage> {
-  final _padFullscreen = ValueNotifier(false);
+  // 从悬浮窗进全屏时入页即全屏（Pad/桌面/窗口形态同样生效，
+  // 此前 startFullscreen 只被手机宽视频分支消费，其余落中间页
+  // 还要再点一次全屏）。
+  late final _padFullscreen = ValueNotifier(widget.startFullscreen);
+
+  /// 宽高比未测出时的等待上限：超时落竖屏页，避免无尺寸流卡死。
+  bool _aspectWaitExpired = false;
+  Timer? _aspectTimer;
+  bool _fullscreenApplied = false;
   bool _windowFullscreen = false;
   final _pageScope = FocusScopeNode(debugLabel: 'playbackPage');
   final _pip = PictureInPicture.instance;
   late bool _wideVideo = _measure();
+  late bool _aspectKnown = _session.aspectKnown;
   late bool _audio = _session.audio;
   MediaQueryData? _media;
   bool _shown = false;
@@ -71,6 +81,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
   @override
   void initState() {
     super.initState();
+    // 进播放页即看画面：清掉听剧模式，否则听剧会话停靠后
+    // 被取回永远是音频页、再也看不到画面。
+    if (_session.listenOnly) _session.setListenOnly(false);
     _session.setDocked(false);
     _session.setForeground(
       playerVisible(WidgetsBinding.instance.lifecycleState),
@@ -83,6 +96,11 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.onDiagnostic = _recordPiPDiagnostic;
     if (Platform.isIOS) _pip.onSeek = _seekInPictureInPicture;
     _bind();
+    if (!_session.aspectKnown && !_session.audio) {
+      _aspectTimer = Timer(const Duration(seconds: 4), () {
+        if (mounted) setState(() => _aspectWaitExpired = true);
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _sync());
   }
 
@@ -91,6 +109,15 @@ class _PlaybackPageState extends State<PlaybackPage> {
     super.didChangeDependencies();
     _backgroundPlayback = AppScope.of(context).backgroundPlayback;
     _televisionCached = _television;
+    if (widget.startFullscreen &&
+        !_fullscreenApplied &&
+        (desktopPlatform ||
+            AppScope.formFactorOf(context) != FormFactor.phone)) {
+      _fullscreenApplied = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _padFullscreen.value) _applyPadFullscreen(true);
+      });
+    }
   }
 
   @override
@@ -114,6 +141,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _pip.clear();
     if (_pip.window) unawaited(_restore());
     _unbind();
+    _aspectTimer?.cancel();
     _pageScope.dispose();
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
@@ -144,10 +172,12 @@ class _PlaybackPageState extends State<PlaybackPage> {
     _sync();
     final wide = _measure();
     final audio = _session.audio;
-    if (wide != _wideVideo || audio != _audio) {
+    final aspectKnown = _session.aspectKnown;
+    if (wide != _wideVideo || audio != _audio || aspectKnown != _aspectKnown) {
       setState(() {
         _wideVideo = wide;
         _audio = audio;
+        _aspectKnown = aspectKnown;
       });
     }
     if (_session.locked != _locked) {
@@ -435,6 +465,33 @@ class _PlaybackPageState extends State<PlaybackPage> {
 
   Widget _page(BuildContext context, {required bool videoVisible}) {
     final form = AppScope.formFactorOf(context);
+    // 宽高比未明不先落竖屏页再跳横屏页（入页闪中间画面）：
+    // 手机形态先黑屏加载，测出尺寸一次落对页；报错/音频/超时放行。
+    if (form == FormFactor.phone &&
+        !_audio &&
+        !_session.aspectKnown &&
+        _session.error == null &&
+        !_aspectWaitExpired) {
+      return Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            PlaybackLoading(session: _session),
+            Positioned(
+              left: 8,
+              top: MediaQuery.paddingOf(context).top + 8,
+              child: IconButton(
+                tooltip: tr('返回'),
+                color: Colors.white,
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => Navigator.maybePop(context),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     final mini = _pip.available && (!Platform.isIOS || !_audio)
         ? () => unawaited(_enterMini())
         : null;
@@ -460,6 +517,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             store: widget.store,
             handle: widget.handle,
             onFullscreen: () => _padFullscreen.value = true,
+            startFullscreen: widget.startFullscreen,
             onMiniWindow: mini,
             videoVisible: videoVisible,
           ),
@@ -478,6 +536,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
         FormFactor.window => PlayerPage(
           store: widget.store,
           handle: widget.handle,
+          backExitsPage: widget.returnHandleOnExit,
           onWindowFullscreen: (value) => _windowFullscreen = value,
           onMiniWindow: mini,
           videoVisible: videoVisible,
@@ -528,6 +587,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
       return PlayerPage(
         store: widget.store,
         handle: widget.handle,
+        backExitsPage: widget.returnHandleOnExit,
         padFullscreen: _padFullscreen,
         onMiniWindow: mini,
         videoVisible: videoVisible,

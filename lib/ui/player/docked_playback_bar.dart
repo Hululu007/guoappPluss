@@ -27,7 +27,13 @@ class DockedPlaybackBar extends StatelessWidget {
     unawaited(
       Navigator.of(context, rootNavigator: true).push(
         MaterialPageRoute<void>(
-          builder: (_) => PlaybackPage(store: store, handle: handle),
+          // 从停靠条进播放页，返回交还停靠（含暂停态），
+          // 不因暂停/报错把会话销毁。
+          builder: (_) => PlaybackPage(
+            store: store,
+            handle: handle,
+            returnHandleOnExit: true,
+          ),
         ),
       ),
     );

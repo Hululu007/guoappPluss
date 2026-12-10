@@ -217,6 +217,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   PlaybackHandle? _float;
   Offset? _floatOffset;
   Timer? _floatTapTimer;
+
+  /// 打开播放的同步闸：VIP 确认等 await 期间连点不能压两个播放页/
+  /// 开两个会话。_watching 只在压页后才置位，挡不住 await 窗口。
+  bool _opening = false;
   BackgroundPlaybackController? _backgroundPlayback;
   bool _television = false;
   bool _vipPromptOpen = false;
@@ -261,6 +265,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     _floatTapTimer?.cancel();
     final floating = _float;
     _float = null;
+    floating?.session.removeListener(_floatChanged);
     if (floating != null) {
       final session = floating.session;
       final canDock =
@@ -442,9 +447,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         !mounted ||
         !_ready ||
         !details.allowed ||
-        (AppScope.of(context).backgroundPlayback
-                ?.matchesDrama(details.drama.id) ??
-            false)) {
+        // 已有停靠会话在播时不再预开第二个会话：单会话原则，
+        // 点播放时由 _playFloating/_play 决定取停靠还是停掉它。
+        (AppScope.of(context).backgroundPlayback?.active ?? false)) {
       return;
     }
     final routeAnimation = ModalRoute.of(context)?.animation;
@@ -508,67 +513,150 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     }
   }
 
-  /// 点集数弹悬浮窗播放，不跳页；窗已开时直接在窗内换集。
+  /// 悬浮窗当前集在详情列表中的下标：详情高亮/播放按钮跟随
+  /// 正在播的会话，不等历史记录落盘（切集后 30 秒内旧集高亮、
+  /// 点「继续播放」把窗拽回旧集，就是这么乱的）。
+  int? get _floatIndex {
+    final session = _float?.session;
+    final details = _details;
+    if (session == null || details == null) return null;
+    if (session.detail.drama.id != details.drama.id) return null;
+    final index = session.index;
+    if (index < 0 || index >= details.episodes.length) return null;
+    if (index >= session.detail.episodes.length ||
+        session.detail.episodes[index].number !=
+            details.episodes[index].number) {
+      return null;
+    }
+    return index;
+  }
+
+  int? _currentIndex(DramaDetails details) =>
+      _floatIndex ?? details.currentIndex;
+
+  /// 悬浮窗句柄统一出入口：监听会话变化刷新详情（集号/高亮），
+  /// 会话内换季时详情跟随切季，窗不关、播不停。
+  void _setFloat(PlaybackHandle? handle) {
+    final previous = _float;
+    if (identical(previous, handle)) return;
+    previous?.session.removeListener(_floatChanged);
+    _float = handle;
+    handle?.session.addListener(_floatChanged);
+  }
+
+  int? _floatShownIndex;
+  bool? _floatShownPaused;
+
+  void _floatChanged() {
+    if (!mounted) return;
+    // 会话通知很频繁（缓冲/进度），只在集号/暂停态变化时刷详情。
+    final index = _floatIndex;
+    final paused = _float?.session.paused;
+    final seasonMismatch =
+        _float != null &&
+        _details != null &&
+        _float!.session.detail.drama.id != _details!.drama.id;
+    if (!seasonMismatch &&
+        index == _floatShownIndex &&
+        paused == _floatShownPaused) {
+      return;
+    }
+    _floatShownIndex = index;
+    _floatShownPaused = paused;
+    final session = _float?.session;
+    final details = _details;
+    if (session != null &&
+        details != null &&
+        session.detail.drama.id != details.drama.id) {
+      final season = details.seasons
+          .where((season) => season.drama.id == session.detail.drama.id)
+          .firstOrNull;
+      if (season != null) {
+        // 只切详情浏览内容，不走 _selectSeason（那会关窗）。
+        unawaited(details.selectSeason(season));
+      }
+    }
+    setState(() {});
+  }
+
+  /// 点集数弹悬浮窗播放，不跳页；窗已开时直接在窗内换集，
+  /// 点正在播的那一集只续播、不从头重播。
+  /// 这是手机/宽屏详情唯一的播放落点；全屏从窗进、返回回窗。
   Future<void> _playFloating(int index, {bool resume = false}) async {
     final details = _details!;
-    if (_watching || !details.allowed || !await _confirmVip(index)) return;
-    if (!mounted ||
-        !details.allowed ||
-        index < 0 ||
-        index >= details.episodes.length) {
-      return;
-    }
-    final episode = details.episodes[index];
-    final position = _startAt(index, resume: resume);
-    var existing = _float;
-    if (existing != null &&
-        (existing.session.detail.drama.id != details.drama.id ||
-            existing.session.detail.episodes.length !=
-                details.episodes.length ||
-            existing.session.detail.lineId != details.lineId)) {
-      // 刷新后集数/线路已变：旧会话的选集对不上新列表，
-      // start 越界会静默无-op，关掉按新列表重开。
-      _closeFloating();
-      existing = null;
-    }
-    if (existing != null) {
-      existing.session.syncSeasons(details.seasons);
-      existing.session.start(index, position: position);
-      return;
-    }
-    final background = AppScope.of(context).backgroundPlayback;
-    final docked = background?.takeMatching(
-      details.drama.id,
-      episodeCount: details.episodes.length,
-      index: index,
-      episodeNumber: episode.number,
-    );
-    final PlaybackHandle handle;
-    if (docked != null) {
-      _handle?.dispose();
-      _handle = null;
-      handle = docked;
-      handle.session.syncSeasons(details.seasons);
-      if (index != handle.session.index || !resume) {
-        handle.session.start(index, position: position);
-      } else if (handle.session.paused) {
-        handle.session.setPlaying(true);
+    if (_watching || _opening || !details.allowed) return;
+    _opening = true;
+    try {
+      if (!await _confirmVip(index)) return;
+      if (!mounted ||
+          _watching ||
+          !details.allowed ||
+          index < 0 ||
+          index >= details.episodes.length) {
+        return;
       }
-    } else {
-      background?.stop();
-      handle = _handle ?? _open(index, position: position);
-      _handle = null;
-      handle.session.syncSeasons(details.seasons);
-      handle.session.start(index, position: position);
+      final episode = details.episodes[index];
+      final position = _startAt(index, resume: resume);
+      var existing = _float;
+      if (existing != null &&
+          (existing.session.detail.drama.id != details.drama.id ||
+              existing.session.detail.episodes.length !=
+                  details.episodes.length ||
+              existing.session.detail.lineId != details.lineId)) {
+        // 刷新后集数/线路已变：旧会话的选集对不上新列表，
+        // start 越界会静默无-op，关掉按新列表重开。
+        _closeFloating();
+        existing = null;
+      }
+      if (existing != null) {
+        // 新播放意图优先：停靠会话与悬浮窗不能同时出声。
+        AppScope.of(context).backgroundPlayback?.stop();
+        existing.session.syncSeasons(details.seasons);
+        if (index == existing.session.index) {
+          if (existing.session.paused) existing.session.setPlaying(true);
+        } else {
+          existing.session.start(index, position: position);
+        }
+        details.selectGroup(index ~/ episodeGroupSize);
+        return;
+      }
+      final background = AppScope.of(context).backgroundPlayback;
+      final docked = background?.takeMatching(
+        details.drama.id,
+        episodeCount: details.episodes.length,
+        index: index,
+        episodeNumber: episode.number,
+      );
+      final PlaybackHandle handle;
+      if (docked != null) {
+        _handle?.dispose();
+        _handle = null;
+        handle = docked;
+        handle.session.syncSeasons(details.seasons);
+        if (index != handle.session.index || !resume) {
+          handle.session.start(index, position: position);
+        } else if (handle.session.paused) {
+          handle.session.setPlaying(true);
+        }
+      } else {
+        background?.stop();
+        handle = _handle ?? _open(index, position: position);
+        _handle = null;
+        handle.session.syncSeasons(details.seasons);
+        handle.session.start(index, position: position);
+      }
+      handle.session.setDocked(false);
+      handle.session.setForeground(
+        playerVisible(WidgetsBinding.instance.lifecycleState),
+      );
+      setState(() {
+        _setFloat(handle);
+        _floatOffset = null;
+      });
+      details.selectGroup(index ~/ episodeGroupSize);
+    } finally {
+      _opening = false;
     }
-    handle.session.setDocked(false);
-    handle.session.setForeground(
-      playerVisible(WidgetsBinding.instance.lifecycleState),
-    );
-    setState(() {
-      _float = handle;
-      _floatOffset = null;
-    });
   }
 
   void _closeFloating() {
@@ -577,7 +665,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final floating = _float;
     if (floating == null) return;
     setState(() {
-      _float = null;
+      _setFloat(null);
       _floatOffset = null;
     });
     floating.dispose();
@@ -620,7 +708,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (handle == null) return;
     final details = _details!;
     setState(() {
-      _float = null;
+      _setFloat(null);
       _floatOffset = null;
     });
     _watching = true;
@@ -639,14 +727,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     _watching = false;
     _watched = null;
     if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
-    final played = handle.session.detail.drama.id;
-    if (played != details.drama.id) {
-      final season = details.seasons
-          .where((season) => season.drama.id == played)
-          .firstOrNull;
-      if (season != null) await details.selectSeason(season);
-      if (!mounted) return;
-    }
+    await _syncDetailsToSession(handle);
+    if (!mounted) return;
     final background = AppScope.of(context).backgroundPlayback;
     var docked = background?.takeMatching(
       details.drama.id,
@@ -661,18 +743,18 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 )]
                 .number,
     );
-    // 全屏里换过线路时集数对不上 takeMatching，但停靠的还是
-    // 本剧句柄：取回悬浮窗，别让它停靠着再预开第二个会话。
-    if (docked == null &&
-        (background?.matchesDrama(details.drama.id) ?? false)) {
-      docked = background!.take();
-    }
+    // 全屏里换过线路/季时集数对不上 takeMatching，但停靠的就是
+    // 刚退出的同一句柄：无条件取回悬浮窗，别让它停靠着、
+    // 详情再预开第二个会话两边各播各的。
+    docked ??= background?.take();
     if (docked != null) {
       docked.session.setDocked(false);
       docked.session.setForeground(
         playerVisible(WidgetsBinding.instance.lifecycleState),
       );
-      setState(() => _float = docked);
+      setState(() => _setFloat(docked));
+      final index = _floatIndex;
+      if (index != null) details.selectGroup(index ~/ episodeGroupSize);
     } else {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _preopen();
@@ -681,9 +763,20 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   }
 
   Future<bool> _play(int index, {bool resume = false}) async {
+    if (_watching || _opening) return false;
+    _opening = true;
+    try {
+      return await _playGated(index, resume: resume);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<bool> _playGated(int index, {bool resume = false}) async {
     final details = _details!;
-    if (_watching || !await _confirmVip(index)) return false;
+    if (!await _confirmVip(index)) return false;
     if (!mounted ||
+        _watching ||
         !details.allowed ||
         index < 0 ||
         index >= details.episodes.length) {
@@ -731,20 +824,34 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (!mounted || _curtain || ModalRoute.of(context)?.isCurrent != true) {
       return true;
     }
-    final played = handle.session.detail.drama.id;
-    if (played != details.drama.id) {
-      final season = details.seasons
-          .where((season) => season.drama.id == played)
-          .firstOrNull;
-      if (season != null) await details.selectSeason(season);
-      if (!mounted) return true;
-    }
+    await _syncDetailsToSession(handle);
+    if (!mounted) return true;
     if (AppScope.of(context).television) _focusWatched(details);
     // 返回详情后重新预开下一集句柄，下一次点播放不用从零解析。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _preopen();
     });
     return true;
+  }
+
+  /// 播放页返回后详情跟随会话：季和线都同步（此前只同步季，
+  /// 播放页换线后详情仍是旧线路，下次点集数判过期关窗重播）。
+  Future<void> _syncDetailsToSession(PlaybackHandle handle) async {
+    final details = _details!;
+    final session = handle.session;
+    if (session.detail.drama.id != details.drama.id) {
+      final season = details.seasons
+          .where((season) => season.drama.id == session.detail.drama.id)
+          .firstOrNull;
+      if (season != null) await details.selectSeason(season);
+      if (!mounted) return;
+    }
+    if (session.detail.drama.id == details.drama.id &&
+        session.detail.lineId.isNotEmpty &&
+        session.detail.lineId != details.lineId &&
+        details.playLines.any((line) => line.id == session.detail.lineId)) {
+      details.selectLine(session.detail.lineId);
+    }
   }
 
   void _focusWatched(DramaDetails details) {
@@ -764,11 +871,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     try {
       return await push();
     } finally {
-      if (mounted &&
-          resume &&
-          identical(_float, floating) &&
-          floating.session.paused) {
-        floating.session.setPlaying(true);
+      if (mounted && identical(_float, floating)) {
+        if (AppScope.of(context).backgroundPlayback?.active ?? false) {
+          // 覆盖页里播了别的并停靠：新会话优先，旧悬浮窗关闭，
+          // 不能回来续播与停靠条双出声。
+          _closeFloating();
+        } else if (resume && floating.session.paused) {
+          floating.session.setPlaying(true);
+        }
       }
     }
   }
@@ -1012,6 +1122,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   }
 
   Widget _withBackdrop(Drama drama, double height, Widget child) {
+    // 悬浮窗播放时删掉后面的详情背景图：视频画面与整幅剧照叠在一起
+    // 是重复画面。只留页面底色，布局高度不变；关窗后剧照恢复。
+    if (_float != null) return child;
     final theme = Theme.of(context);
     final surface = _v3 ? V3.bgPrimary : theme.colorScheme.surface;
     return Stack(
@@ -2310,11 +2423,23 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   Widget _playButton(DramaDetails details, _Metrics m) {
     final loading = details.loading && details.episodes.isEmpty;
+    final floatIndex = _floatIndex;
     final label = loading
         ? tr('加载剧集…')
+        : floatIndex != null
+        ? tr('正在播放 · 第 {0} 集', [details.episodes[floatIndex].number])
         : details.watch != null && details.episodes.isNotEmpty
         ? tr('继续播放 · 第 {0} 集', [details.episodes[details.resumeIndex].number])
         : tr('立即播放');
+    // 窗已开时按钮是全屏入口，不再按旧历史集号把窗拽回去重播。
+    void onPlay() {
+      if (_float != null) {
+        unawaited(_floatToFullscreen());
+      } else {
+        unawaited(_playFloating(details.resumeIndex, resume: true));
+      }
+    }
+
     if (_v3) {
       return FocusRing(
         radius: V3.radiusButton,
@@ -2341,7 +2466,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 customBorder: const SquircleBorder(radius: V3.radiusButton),
                 // 加载中点击不丢意图：记下来，剧集就绪自动开播。
                 onTap: _ready
-                    ? () => _playFloating(details.resumeIndex, resume: true)
+                    ? onPlay
                     : loading
                     ? () => setState(() => _playWhenReady = true)
                     : null,
@@ -2390,7 +2515,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         icon: Icons.play_arrow_rounded,
         expand: true,
         onPressed: _ready
-            ? () => _playFloating(details.resumeIndex, resume: true)
+            ? onPlay
             : loading
             ? () => setState(() => _playWhenReady = true)
             : null,
@@ -2678,17 +2803,18 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   );
 
   /// 底部面板共用外壳：深色圆角 28 + 拖拽柄。
-  Future<T?> _sheet<T>(Widget Function(BuildContext) builder) =>
-      showModalBottomSheet<T>(
-        context: context,
-        backgroundColor: V3.bgCard,
-        showDragHandle: true,
-        isScrollControlled: true,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        builder: builder,
-      );
+  Future<T?> _sheet<T>(Widget Function(BuildContext) builder) => _coveredByPage(
+    () => showModalBottomSheet<T>(
+      context: context,
+      backgroundColor: V3.bgCard,
+      showDragHandle: true,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: builder,
+    ),
+  );
 
   /// 追剧一点切换：底层只有收藏与否（想看/在看/已看由观看历史
   /// 派生展示），不再弹三卡假选择；切换后用提示说明结果。
@@ -3338,7 +3464,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   }
 
   Widget _episodeTitle(DramaDetails details, _Metrics m) {
-    final current = details.currentIndex;
+    final current = _currentIndex(details);
     final summary = [
       tr('{0} 集', [details.episodes.length]),
       if (current != null) tr('当前第 {0} 集', [details.episodes[current].number]),
@@ -3378,7 +3504,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               child: _episodeTitle(details, m),
             ),
           ),
-          if (details.currentIndex case final current?)
+          if (_currentIndex(details) case final current?)
             TextButton(
               onPressed: () => _locate(current),
               child: Text(tr('定位当前')),
@@ -3388,7 +3514,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     }
     // 参考图：左「选集」大粗体，右「共 N 集」灰小字。
     // 点右侧计数定位当前集，保留原定位能力。
-    final current = details.currentIndex;
+    final current = _currentIndex(details);
     return Row(
       children: [
         Text(
@@ -3436,7 +3562,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   void _selectLine(String lineId) {
     final details = _details!;
     if (lineId == details.lineId) return;
-    _closeFloating();
+    // 与播放页内换线同语义：悬浮窗同集同进度换线继续播，不杀窗。
+    _float?.session.switchLine(lineId);
     // 预开的播放句柄绑的是旧线路选集，作废重开。
     _handle?.dispose();
     _handle = null;
@@ -3446,7 +3573,23 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Future<void> _selectSeason(DramaSeason season) async {
     final details = _details!;
     if (season.drama.id == details.drama.id) return;
-    _closeFloating();
+    final floating = _float;
+    if (floating != null) {
+      // 与播放页内换季同语义：窗内切到该季续播，成功后详情跟随；
+      // 失败留在原季，不出现详情新季、窗里旧季各播各的。
+      final ok = await floating.session.playSeason(season);
+      if (!mounted) return;
+      if (!ok) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(tr('{0}切换失败，请稍后重试', [season.label]))),
+        );
+        return;
+      }
+      _handle?.dispose();
+      _handle = null;
+      await details.selectSeason(season);
+      return;
+    }
     _handle?.dispose();
     _handle = null;
     await details.selectSeason(season);
@@ -3680,7 +3823,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     int columns,
     double extent,
   ) {
-    final current = details.currentIndex;
+    final current = _currentIndex(details);
     final start = group * episodeGroupSize;
     final episodes = details.episodesIn(group);
     final named = episodesNamed(details.episodes);

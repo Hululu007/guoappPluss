@@ -29,6 +29,7 @@ class PlayerPage extends StatefulWidget {
     required this.store,
     required this.handle,
     this.padFullscreen,
+    this.backExitsPage = false,
     this.onWindowFullscreen,
     this.onMiniWindow,
     this.videoVisible = true,
@@ -36,6 +37,9 @@ class PlayerPage extends StatefulWidget {
   final LocalStore store;
   final PlaybackHandle handle;
   final ValueNotifier<bool>? padFullscreen;
+
+  /// 从悬浮窗进全屏时返回直接退页回窗，不先退全屏落中间页。
+  final bool backExitsPage;
   final ValueChanged<bool>? onWindowFullscreen;
   final VoidCallback? onMiniWindow;
   final bool videoVisible;
@@ -137,6 +141,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   void _back() {
     if (_playback.locked) {
       _say(tr('已锁定，点屏幕显示锁图标'));
+    } else if (_fullscreen && widget.backExitsPage) {
+      unawaited(Navigator.maybePop(context));
     } else if (_fullscreen) {
       unawaited(_toggleFullscreen());
     } else if (_selecting) {
