@@ -19,6 +19,10 @@ class CoverBackdrop extends StatelessWidget {
     this.decodeWidth = 96,
     this.alignment = Alignment.center,
   });
+  // 模糊背景固定在低分辨率离屏渲染再放大，窗口缩放时复用 GPU 模糊纹理，
+  // 不随窗口尺寸逐像素重算模糊（上游 09683df）。
+  static const _blurSize = Size(160, 90);
+  static const _blurScale = 5.0;
   final Drama drama;
   final Gradient overlay;
   final double sigma;
@@ -36,50 +40,57 @@ class CoverBackdrop extends StatelessWidget {
           ? V3.ambientWarm
           : Theme.of(context).colorScheme.primaryContainer,
     );
-    return RepaintBoundary(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          ClipRect(
-            child: Opacity(
-              opacity: opacity,
-              child: _maybeBlurred(
-                FadeSwitcher(
-                  child: SizedBox.expand(
-                    key: ValueKey(drama.id),
-                    child: DramaCover.imagesDisabled || drama.id.isEmpty
-                        ? fallback
-                        : CoverImage(
-                            key: ValueKey('${drama.id}\u0000${drama.cover}'),
-                            drama: drama,
-                            repository: AppScope.of(context).repository,
-                            placeholder: fallback,
-                            retryable: false,
-                            decodeWidth: decodeWidth,
-                            alignment: alignment,
-                          ),
+    final cover = FadeSwitcher(
+      child: SizedBox.expand(
+        key: ValueKey(drama.id),
+        child: DramaCover.imagesDisabled || drama.id.isEmpty
+            ? fallback
+            : CoverImage(
+                key: ValueKey('${drama.id}\u0000${drama.cover}'),
+                drama: drama,
+                repository: AppScope.of(context).repository,
+                placeholder: fallback,
+                retryable: false,
+                decodeWidth: decodeWidth,
+                alignment: alignment,
+              ),
+      ),
+    );
+    // sigma 为 0 是全幅清晰展示（V3 剧照/手机 hero）：不挂模糊层、不用低分缓存，
+    // 按调用方给的 decodeWidth/alignment 全尺寸渲染。
+    final image = sigma <= 0
+        ? RepaintBoundary(
+            child: ClipRect(child: Opacity(opacity: opacity, child: cover)),
+          )
+        : ClipRect(
+            child: FittedBox(
+              fit: BoxFit.cover,
+              child: SizedBox.fromSize(
+                size: _blurSize,
+                child: RepaintBoundary(
+                  child: Opacity(
+                    opacity: opacity,
+                    child: ImageFiltered(
+                      imageFilter: ImageFilter.blur(
+                        sigmaX: sigma / _blurScale,
+                        sigmaY: sigma / _blurScale,
+                        tileMode: TileMode.clamp,
+                      ),
+                      child: cover,
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          IgnorePointer(
-            child: DecoratedBox(decoration: BoxDecoration(gradient: overlay)),
-          ),
-        ],
-      ),
+          );
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        image,
+        IgnorePointer(
+          child: DecoratedBox(decoration: BoxDecoration(gradient: overlay)),
+        ),
+      ],
     );
   }
-
-  /// sigma 为 0 时不挂模糊滤镜层，避免无谓的离屏渲染。
-  Widget _maybeBlurred(Widget child) => sigma <= 0
-      ? child
-      : ImageFiltered(
-          imageFilter: ImageFilter.blur(
-            sigmaX: sigma,
-            sigmaY: sigma,
-            tileMode: TileMode.clamp,
-          ),
-          child: child,
-        );
 }

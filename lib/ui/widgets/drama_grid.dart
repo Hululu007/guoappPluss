@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
@@ -15,8 +16,8 @@ import 'group_card.dart';
 import 'pill_button.dart';
 import 'motion/motion_widgets.dart';
 
-(int, double, double) _gridLayout(BuildContext context, double width) =>
-    switch (AppScope.formFactorOf(context)) {
+(int, double, double) _gridLayoutFor(FormFactor form, double width) =>
+    switch (form) {
       FormFactor.phone => (3, 10.0, 22.0),
       FormFactor.television => (
         ((width + 20) / 120).floor().clamp(3, 8),
@@ -30,6 +31,22 @@ import 'motion/motion_widgets.dart';
       ),
       FormFactor.pad => ((width / 180).floor().clamp(4, 9), 18.0, 22.0),
     };
+
+(int, double, double) _posterGridLayoutFor(FormFactor form, double width) =>
+    switch (form) {
+      FormFactor.phone => (3, 10.0, 20.0),
+      FormFactor.television => (6, 20.0, 24.0),
+      FormFactor.pad || FormFactor.window => (() {
+        final desktop = form == FormFactor.window;
+        final minimum = desktop ? 140.0 : 120.0;
+        final gap = desktop ? 18.0 : 16.0;
+        final columns = ((width + gap) / (minimum + gap)).floor().clamp(1, 99);
+        return (columns, gap, desktop ? 22.0 : 20.0);
+      })(),
+    };
+
+(int, double, double) _gridLayout(BuildContext context, double width) =>
+    _gridLayoutFor(AppScope.formFactorOf(context), width);
 
 double dramaTileWidth(BuildContext context, double width) {
   final (columns, spacing, _) = _gridLayout(context, width);
@@ -45,6 +62,85 @@ SliverGridDelegate dramaGridDelegate(BuildContext context, double width) {
     mainAxisSpacing: runSpacing,
     mainAxisExtent: DramaTile.extentFor(context, tile),
   );
+}
+
+class GridColumnsRef {
+  int value = 1;
+}
+
+class AdaptivePosterGridDelegate extends SliverGridDelegate {
+  AdaptivePosterGridDelegate({
+    required this.formFactor,
+    required this.textScaler,
+    required this.television,
+    this.dramaTile = false,
+    this.columnsRef,
+  });
+
+  factory AdaptivePosterGridDelegate.drama(
+    BuildContext context, {
+    GridColumnsRef? columnsRef,
+  }) => AdaptivePosterGridDelegate(
+    formFactor: AppScope.formFactorOf(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    television: AppScope.of(context).television,
+    dramaTile: true,
+    columnsRef: columnsRef,
+  );
+
+  factory AdaptivePosterGridDelegate.progress(
+    BuildContext context, {
+    GridColumnsRef? columnsRef,
+  }) => AdaptivePosterGridDelegate(
+    formFactor: AppScope.formFactorOf(context),
+    textScaler: MediaQuery.textScalerOf(context),
+    television: AppScope.of(context).television,
+    dramaTile: false,
+    columnsRef: columnsRef,
+  );
+
+  final FormFactor formFactor;
+  final TextScaler textScaler;
+  final bool television;
+  final bool dramaTile;
+  final GridColumnsRef? columnsRef;
+
+  @override
+  SliverGridLayout getLayout(SliverConstraints constraints) {
+    final width = constraints.crossAxisExtent;
+    final (columns, spacing, runSpacing) = dramaTile
+        ? _gridLayoutFor(formFactor, width)
+        : _posterGridLayoutFor(formFactor, width);
+    columnsRef?.value = columns;
+    final usableWidth = math.max(0.0, width - spacing * (columns - 1));
+    final tileWidth = usableWidth / columns;
+    final mainExtent = dramaTile
+        ? DramaTile.extentForMetrics(
+            tileWidth,
+            textScaler: textScaler,
+            television: television,
+          )
+        : ProgressPoster.extentForMetrics(
+            tileWidth,
+            textScaler: textScaler,
+            television: television,
+          );
+    return SliverGridRegularTileLayout(
+      crossAxisCount: columns,
+      mainAxisStride: mainExtent + runSpacing,
+      crossAxisStride: tileWidth + spacing,
+      childMainAxisExtent: mainExtent,
+      childCrossAxisExtent: tileWidth,
+      reverseCrossAxis: axisDirectionIsReversed(constraints.crossAxisDirection),
+    );
+  }
+
+  @override
+  bool shouldRelayout(covariant AdaptivePosterGridDelegate oldDelegate) =>
+      oldDelegate.formFactor != formFactor ||
+      oldDelegate.textScaler != textScaler ||
+      oldDelegate.television != television ||
+      oldDelegate.dramaTile != dramaTile;
 }
 
 KeyEventResult wrapGridRow(int index, int columns, int count, KeyEvent event) {
@@ -64,10 +160,9 @@ KeyEventResult wrapGridRow(int index, int columns, int count, KeyEvent event) {
   }
 }
 
-class DramaSliverGrid extends StatelessWidget {
+class DramaSliverGrid extends StatefulWidget {
   const DramaSliverGrid({
     super.key,
-    required this.width,
     required this.items,
     required this.onOpen,
     this.onMore,
@@ -79,7 +174,6 @@ class DramaSliverGrid extends StatelessWidget {
     this.exploreBlur = false,
   });
   final bool exploreBlur;
-  final double width;
   final List<Drama> items;
   final ValueChanged<Drama> onOpen;
   final ValueChanged<Drama>? onMore;
@@ -90,42 +184,49 @@ class DramaSliverGrid extends StatelessWidget {
   final bool showScore;
 
   @override
-  Widget build(BuildContext context) {
-    final (columns, _, _) = _gridLayout(context, width);
-    return SliverGrid.builder(
-      gridDelegate: dramaGridDelegate(context, width),
-      itemCount: items.length,
-      itemBuilder: (context, index) {
-        final drama = items[index];
-        final tile = Focus(
-          key: ValueKey(drama.id),
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: (_, event) =>
-              wrapGridRow(index, columns, items.length, event),
-          child: DramaTile(
-            drama: drama,
-            rank: rankOf?.call(drama),
-            watched: watchedOf?.call(drama) ?? false,
-            autofocus: autofocus && index == 0,
-            showScore: showScore,
-            exploreBlur: exploreBlur,
-            onTap: () => onOpen(drama),
-            onMore: onMore == null ? null : () => onMore!(drama),
-          ),
-        );
-        final played = entered;
-        if (played == null) return tile;
-        return EnterOnce(
-          key: ValueKey(drama.id),
-          id: drama.id,
-          played: played,
-          index: index,
-          child: tile,
-        );
-      },
-    );
-  }
+  State<DramaSliverGrid> createState() => _DramaSliverGridState();
+}
+
+class _DramaSliverGridState extends State<DramaSliverGrid> {
+  final _columns = GridColumnsRef();
+
+  @override
+  Widget build(BuildContext context) => SliverGrid.builder(
+    gridDelegate: AdaptivePosterGridDelegate.drama(
+      context,
+      columnsRef: _columns,
+    ),
+    itemCount: widget.items.length,
+    itemBuilder: (context, index) {
+      final drama = widget.items[index];
+      final tile = Focus(
+        key: ValueKey(drama.id),
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) =>
+            wrapGridRow(index, _columns.value, widget.items.length, event),
+        child: DramaTile(
+          drama: drama,
+          rank: widget.rankOf?.call(drama),
+          watched: widget.watchedOf?.call(drama) ?? false,
+          autofocus: widget.autofocus && index == 0,
+          showScore: widget.showScore,
+          exploreBlur: widget.exploreBlur,
+          onTap: () => widget.onOpen(drama),
+          onMore: widget.onMore == null ? null : () => widget.onMore!(drama),
+        ),
+      );
+      final played = widget.entered;
+      if (played == null) return tile;
+      return EnterOnce(
+        key: ValueKey(drama.id),
+        id: drama.id,
+        played: played,
+        index: index,
+        child: tile,
+      );
+    },
+  );
 }
 
 class AutoLoadMore extends StatefulWidget {

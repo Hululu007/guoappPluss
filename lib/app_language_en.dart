@@ -811,6 +811,10 @@ const englishTexts = <String, String>{
   '滚动': 'Scrolling',
   '合并重复': 'Merge duplicates',
   '关闭时每条弹幕单独滚动。': 'When off, every danmaku scrolls on its own.',
+  '每条弹幕单独滚动': 'Every danmaku scrolls on its own',
+  '相近时间的相同弹幕合为一条并计数':
+      'Identical danmaku close in time merge into one with a count',
+  '含屏蔽词的弹幕将不显示': 'Danmaku with blocked words are hidden',
   '时间相近、文字完全相同的弹幕并成一条，后面标上出现的次数。': 'Identical danmaku close in time are merged into one, followed by a count.',
   '显示区域': 'Display area',
   '屏蔽词': 'Blocked words',

@@ -770,12 +770,9 @@ class ExplorePageState extends State<ExplorePage> {
         SliverToBoxAdapter(
           child: television
               ? heroSection
-              : AnimatedSize(
+              : _HeroSlot(
                   key: ValueKey(tab.id),
-                  duration: Motion.of(context, Motion.long),
-                  curve: Motion.enter,
-                  alignment: Alignment.topCenter,
-                  clipBehavior: Clip.none,
+                  hasHero: hero != null,
                   child: FadeSwitcher(
                     alignment: Alignment.topCenter,
                     child: heroSection,
@@ -784,19 +781,16 @@ class ExplorePageState extends State<ExplorePage> {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
-          sliver: SliverLayoutBuilder(
-            builder: (context, constraints) => DramaSliverGrid(
-              width: constraints.crossAxisExtent,
-              items: items,
-              rankOf: (drama) => explore.rankIn(tab, drama),
-              watchedOf: (drama) => widget.store.watched(drama.id) != null,
-              autofocus:
-                  television && hero == null && ShellForeground.of(context),
-              showScore: tab.id != recommendTab.id,
-              exploreBlur: true,
-              onOpen: _open,
-              onMore: (drama) => quickFollow(context, widget.store, drama),
-            ),
+          sliver: DramaSliverGrid(
+            items: items,
+            rankOf: (drama) => explore.rankIn(tab, drama),
+            watchedOf: (drama) => widget.store.watched(drama.id) != null,
+            autofocus:
+                television && hero == null && ShellForeground.of(context),
+            showScore: tab.id != recommendTab.id,
+            exploreBlur: true,
+            onOpen: _open,
+            onMore: (drama) => quickFollow(context, widget.store, drama),
           ),
         ),
         SliverPadding(
@@ -972,6 +966,69 @@ class _HeroCarouselState extends State<_HeroCarousel> {
       onDetail: () => widget.onDetail(drama),
     );
   }
+}
+
+class _HeroSlot extends StatefulWidget {
+  const _HeroSlot({super.key, required this.hasHero, required this.child});
+  final bool hasHero;
+  final Widget child;
+
+  @override
+  State<_HeroSlot> createState() => _HeroSlotState();
+}
+
+class _HeroSlotState extends State<_HeroSlot>
+    with SingleTickerProviderStateMixin {
+  late final _controller = AnimationController(
+    vsync: this,
+    value: widget.hasHero ? 1 : 0,
+  );
+  late final _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Motion.enter,
+    reverseCurve: Motion.exit,
+  );
+
+  @override
+  void didUpdateWidget(covariant _HeroSlot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hasHero == widget.hasHero) return;
+    final duration = Motion.of(context, Motion.long);
+    if (duration == Duration.zero) {
+      _controller.value = widget.hasHero ? 1 : 0;
+      return;
+    }
+    _controller.duration = duration;
+    if (widget.hasHero) {
+      unawaited(_controller.forward());
+    } else {
+      unawaited(_controller.reverse());
+    }
+  }
+
+  @override
+  void dispose() {
+    _curve.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _curve,
+    child: widget.child,
+    builder: (context, child) {
+      final factor = _curve.value.clamp(0.0, 1.0);
+      return ClipRect(
+        clipBehavior: factor >= 1 ? Clip.none : Clip.hardEdge,
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: factor >= 1 ? null : factor,
+          child: child,
+        ),
+      );
+    },
+  );
 }
 
 /// 骨架屏与内容网格交叉淡入，避免切换瞬间空白闪烁（上游 da987c0）。

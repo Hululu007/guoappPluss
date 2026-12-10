@@ -11,7 +11,7 @@ bool settingsSplit(BuildContext context) =>
       FormFactor.phone => false,
       FormFactor.television => true,
       FormFactor.pad ||
-      FormFactor.window => MediaQuery.sizeOf(context).width >= 840,
+      FormFactor.window => AppScope.roomyOf(context),
     };
 
 Future<void> saveSetting(
