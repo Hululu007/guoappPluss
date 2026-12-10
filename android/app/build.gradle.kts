@@ -141,7 +141,7 @@ flutter { source = "../.." }
 // Python 爬虫（.py 站点脚本）：3.11 是最后一个支持 armeabi-v7a 的版本，
 // 32 位电视盒子靠它。构建机需要同小版本的 Python 3.11（buildPython），
 // CI 已在 android job 单独装 3.11。
-// 包体积：每个 ABI 的 split 包约 +12~18MB（解释器+标准库+requests/bs4），
+// 包体积：每个 ABI 的 split 包约 +12~18MB（解释器+标准库+requests/bs4/pycryptodome/pyquery），
 // 未实测，见交付汇报。
 chaquopy {
     defaultConfig {
@@ -149,6 +149,10 @@ chaquopy {
         pip {
             install("requests")
             install("beautifulsoup4")
+            // 社区 .py 爬虫高频依赖：Crypto（pycryptodome 提供 Crypto 包）、
+            // pyquery（连带 lxml/cssselect）。缺了整站加载失败（真机已实测）。
+            install("pycryptodome")
+            install("pyquery")
         }
     }
 }

@@ -215,6 +215,181 @@ function link(name, extra) {
   return Object.assign({vod_id: __cvStr(name), vod_name: __cvStr(name)}, extra || {});
 }
 
+
+// ---- CryptoJS 兼容面（assets://js/lib/crypto-js.js 的等价全局）----
+// 旧式爬虫 import 该库后用全局 CryptoJS；只实现社区高频面：
+// enc.Utf8/Hex/Base64/Latin1、MD5/SHA256/SHA512、Hmac*、AES(CBC/ECB)。
+function __cvWordArray(bytes) {
+  const data = bytes instanceof Uint8Array ? bytes : __cvBytes(bytes);
+  return {
+    _bytes: data,
+    sigBytes: data.length,
+    toString(encoder) {
+      if (encoder && encoder.stringify) return encoder.stringify(this);
+      return __cvHex(data);
+    },
+  };
+}
+function __cvWordBytes(value) {
+  if (value && value._bytes instanceof Uint8Array) return value._bytes;
+  return host.utf8Encode(__cvStr(value));
+}
+const __cvEnc = {
+  Utf8: {
+    parse(text) { return __cvWordArray(host.utf8Encode(__cvStr(text))); },
+    stringify(word) { return host.utf8Decode(__cvWordBytes(word)); },
+  },
+  Hex: {
+    parse(text) { return __cvWordArray(host.hexDecode(__cvStr(text))); },
+    stringify(word) { return __cvHex(__cvWordBytes(word)); },
+  },
+  Base64: {
+    parse(text) { return __cvWordArray(host.base64Decode(__cvStr(text))); },
+    stringify(word) { return host.base64Encode(__cvWordBytes(word)); },
+  },
+  Latin1: {
+    parse(text) {
+      const out = new Uint8Array(__cvStr(text).length);
+      for (let i = 0; i < out.length; i++) out[i] = __cvStr(text).charCodeAt(i) & 0xff;
+      return __cvWordArray(out);
+    },
+    stringify(word) {
+      return Array.from(__cvWordBytes(word), (b) => String.fromCharCode(b)).join("");
+    },
+  },
+};
+function __cvHmac(hash, message, key) {
+  const block = 64;
+  let keyBytes = __cvWordBytes(key);
+  if (keyBytes.length > block) keyBytes = hash(keyBytes);
+  const inner = new Uint8Array(block);
+  const outer = new Uint8Array(block);
+  for (let i = 0; i < block; i++) {
+    const b = i < keyBytes.length ? keyBytes[i] : 0;
+    inner[i] = b ^ 0x36;
+    outer[i] = b ^ 0x5c;
+  }
+  const msg = __cvWordBytes(message);
+  const innerAll = new Uint8Array(block + msg.length);
+  innerAll.set(inner); innerAll.set(msg, block);
+  const digest = hash(innerAll);
+  const outerAll = new Uint8Array(block + digest.length);
+  outerAll.set(outer); outerAll.set(digest, block);
+  return __cvWordArray(hash(outerAll));
+}
+function __cvAesBlock(encrypt, keyBytes, blockBytes) {
+  const zero = new Uint8Array(16);
+  return encrypt
+    ? host.aesCbcEncrypt(keyBytes, zero, blockBytes)
+    : host.aesCbcDecrypt(keyBytes, zero, blockBytes);
+}
+function __cvAesCrypt(encrypt, message, key, cfg) {
+  const options = __cvObj(cfg) ? cfg : {};
+  const modeName = __cvStr(options.mode && options.mode._name || "CBC").toUpperCase();
+  const padName = __cvStr(options.padding && options.padding._name || "Pkcs7");
+  let keyBytes;
+  let ivBytes = options.iv ? __cvWordBytes(options.iv) : null;
+  let data = __cvWordBytes(message);
+  if (typeof key === "string" && !ivBytes) {
+    // 口令模式：OpenSSL EVP_BytesToKey(MD5) + Salted__ 格式。
+    let salt;
+    if (encrypt) {
+      salt = host.randomBytes(8);
+    } else {
+      if (__cvStr(host.utf8Decode(data.slice(0, 8))) !== "Salted__") {
+        throw new Error("CryptoJS AES 口令解密缺少 Salted__ 头");
+      }
+      salt = data.slice(8, 16);
+      data = data.slice(16);
+    }
+    const pass = host.utf8Encode(key);
+    let derived = new Uint8Array(0);
+    let prev = new Uint8Array(0);
+    while (derived.length < 48) {
+      const chunk = new Uint8Array(prev.length + pass.length + salt.length);
+      chunk.set(prev); chunk.set(pass, prev.length);
+      chunk.set(salt, prev.length + pass.length);
+      prev = host.md5(chunk);
+      const grown = new Uint8Array(derived.length + prev.length);
+      grown.set(derived); grown.set(prev, derived.length);
+      derived = grown;
+    }
+    keyBytes = derived.slice(0, 32);
+    ivBytes = derived.slice(32, 48);
+    const result = __cvAesRaw(encrypt, data, keyBytes, ivBytes, modeName, padName);
+    if (!encrypt) return __cvWordArray(result);
+    const out = new Uint8Array(16 + result.length);
+    out.set(host.utf8Encode("Salted__")); out.set(salt, 8); out.set(result, 16);
+    return {ciphertext: __cvWordArray(result),
+      toString() { return host.base64Encode(out); }};
+  }
+  keyBytes = __cvWordBytes(key);
+  const result = __cvAesRaw(encrypt, data, keyBytes,
+    ivBytes || new Uint8Array(16), modeName, padName);
+  if (!encrypt) return __cvWordArray(result);
+  return {ciphertext: __cvWordArray(result),
+    toString(encoder) {
+      return encoder && encoder.stringify
+        ? encoder.stringify(__cvWordArray(result)) : host.base64Encode(result);
+    }};
+}
+function __cvAesRaw(encrypt, data, keyBytes, ivBytes, modeName, padName) {
+  let input = data;
+  if (encrypt && padName !== "NoPadding") {
+    const pad = 16 - (input.length % 16);
+    const padded = new Uint8Array(input.length + (padName === "ZeroPadding" && pad === 16 ? 0 : pad));
+    padded.set(input);
+    if (padName !== "ZeroPadding") padded.fill(pad, input.length);
+    input = padded;
+  }
+  let result;
+  if (modeName === "ECB") {
+    result = new Uint8Array(input.length);
+    for (let at = 0; at + 16 <= input.length; at += 16) {
+      result.set(__cvAesBlock(encrypt, keyBytes, input.slice(at, at + 16)), at);
+    }
+    if (input.length % 16) result.set(input.slice(input.length - input.length % 16),
+      input.length - input.length % 16);
+  } else if (encrypt) {
+    result = host.aesCbcEncrypt(keyBytes, ivBytes, input);
+  } else {
+    result = host.aesCbcDecrypt(keyBytes, ivBytes, input);
+  }
+  if (!encrypt && padName === "Pkcs7" && result.length) {
+    const pad = result[result.length - 1];
+    if (pad > 0 && pad <= 16 && pad <= result.length) {
+      result = result.slice(0, result.length - pad);
+    }
+  } else if (!encrypt && padName === "ZeroPadding") {
+    let end = result.length;
+    while (end > 0 && result[end - 1] === 0) end--;
+    result = result.slice(0, end);
+  }
+  return result;
+}
+if (typeof globalThis.CryptoJS === "undefined") {
+  globalThis.CryptoJS = {
+    enc: __cvEnc,
+    lib: {WordArray: {create(bytes) { return __cvWordArray(bytes); }}},
+    mode: {CBC: {_name: "CBC"}, ECB: {_name: "ECB"}},
+    pad: {Pkcs7: {_name: "Pkcs7"}, ZeroPadding: {_name: "ZeroPadding"},
+      NoPadding: {_name: "NoPadding"}},
+    MD5(value) { return __cvWordArray(host.md5(__cvWordBytes(value))); },
+    SHA256(value) { return __cvWordArray(host.sha256(__cvWordBytes(value))); },
+    SHA512(value) { return __cvWordArray(host.sha512(__cvWordBytes(value))); },
+    HmacMD5(message, key) { return __cvHmac(host.md5, message, key); },
+    HmacSHA256(message, key) { return __cvHmac(host.sha256, message, key); },
+    AES: {
+      encrypt(message, key, cfg) { return __cvAesCrypt(true, message, key, cfg); },
+      decrypt(message, key, cfg) {
+        const data = typeof message === "string"
+          ? __cvWordArray(host.base64Decode(message)) : message;
+        return __cvAesCrypt(false, data, key, cfg);
+      },
+    },
+  };
+}
+
 // ---- htmlQuery（host.parseHtml 树上的选择器子集）----
 function __cvParseSelector(selector) {
   return __cvStr(selector).split(",").map(function (group) {
@@ -638,6 +813,10 @@ const __catvod = {
   },
 };
 
+// 旧式爬虫用全局 req/local（FongMi QuickJS 宿主注入），与 net/local 同面。
+if (typeof globalThis.req === "undefined") globalThis.req = __catvod.net.req;
+if (typeof globalThis.local === "undefined") globalThis.local = __catvod.local;
+
 // ---- 五入口适配器：Spider -> 糖果标准模块函数 ----
 function __cvStripHtml(text) {
   return __cvStr(text).replace(/<[^>]*>/g, "").trim();
@@ -669,11 +848,41 @@ function __cvPageResult(result, pg) {
     hasMore: pageCount > 0 ? current < pageCount : list.length >= limit,
   };
 }
-function __catvodAdapt(SpiderClass, extend) {
-  if (typeof SpiderClass !== "function") {
-    throw new Error("catvod 爬虫未默认导出 Spider 子类");
+function __cvParseEntry(value) {
+  if (typeof value === "string") {
+    try { return JSON.parse(value); } catch (_) { return {}; }
   }
-  const spider = new SpiderClass();
+  return value;
+}
+function __catvodAdapt(SpiderClass, extend) {
+  // 三种形态：Spider 子类（新）、__jsEvalReturn 工厂（旧）、五入口对象。
+  let spider = null;
+  const isClass = typeof SpiderClass === "function" && SpiderClass.prototype &&
+    (typeof SpiderClass.prototype.homeContent === "function" ||
+     typeof SpiderClass.prototype.categoryContent === "function");
+  if (isClass) {
+    spider = new SpiderClass();
+  } else {
+    const entries = typeof SpiderClass === "function" ? SpiderClass() : SpiderClass;
+    if (!__cvObj(entries) ||
+        (typeof entries.home !== "function" && typeof entries.category !== "function")) {
+      throw new Error("catvod 爬虫未默认导出 Spider 子类");
+    }
+    spider = {
+      init: (cfg) => entries.init ? entries.init(cfg) : undefined,
+      homeContent: async (filter) => __cvParseEntry(await entries.home(filter)),
+      homeVideoContent: async () => entries.homeVod
+        ? __cvParseEntry(await entries.homeVod()) : {list: []},
+      categoryContent: async (tid, pg, filter, ext) =>
+        __cvParseEntry(await entries.category(tid, pg, filter, ext)),
+      detailContent: async (ids) =>
+        __cvParseEntry(await entries.detail(ids[0])),
+      searchContent: async (key, quick, pg) =>
+        __cvParseEntry(await entries.search(key, quick, pg)),
+      playerContent: async (flag, id) =>
+        __cvParseEntry(await entries.play(flag, id)),
+    };
+  }
   let categoryIds = null;
   let initialized = null;
   function ensureInit() {

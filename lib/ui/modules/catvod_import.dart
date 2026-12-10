@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -41,11 +42,22 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
   var _busy = false;
   var _error = '';
   var _loadedInput = '';
+  var _history = const <String>[];
+
+  // 批量安装进度：done/total 含成功与失败，current 为正在处理的站名。
+  var _installing = false;
+  var _installDone = 0;
+  var _installTotal = 0;
+  var _installSucceeded = 0;
+  var _installFailed = 0;
+  var _installCurrent = '';
+  var _cancelRequested = false;
 
   @override
   void initState() {
     super.initState();
-    _controller.text = widget.store.lastCatvodImport;
+    _history = widget.store.catvodImportHistory;
+    if (_history.isNotEmpty) _controller.text = _history.first;
     _controller.addListener(_onInputChanged);
   }
 
@@ -74,7 +86,10 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
       _busy = true;
       _error = '';
     });
-    await widget.store.setLastCatvodImport(input);
+    await widget.store.addCatvodImportHistory(input);
+    if (mounted) {
+      setState(() => _history = widget.store.catvodImportHistory);
+    }
     try {
       final isUrl = input.startsWith('http://') || input.startsWith('https://');
       final sites = await widget.repository.catvodSites(
@@ -99,6 +114,28 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     }
   }
 
+  /// 点选历史地址填入输入框（地址变化会清掉旧站点列表，可重读）。
+  void _pickHistory(String address) {
+    _controller.value = TextEditingValue(
+      text: address,
+      selection: TextSelection.collapsed(offset: address.length),
+    );
+  }
+
+  Future<void> _deleteHistory(String address) async {
+    await widget.store.removeCatvodImportHistory(address);
+    if (mounted) {
+      setState(() => _history = widget.store.catvodImportHistory);
+    }
+  }
+
+  Future<void> _clearHistory() async {
+    for (final address in _history) {
+      await widget.store.removeCatvodImportHistory(address);
+    }
+    if (mounted) setState(() => _history = const []);
+  }
+
   Future<void> _loadAndInstallAll() async {
     await _load();
     if (!mounted || _sites == null) return;
@@ -113,25 +150,61 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
     if (sites.isEmpty || _busy) return;
     setState(() {
       _busy = true;
+      _installing = true;
+      _cancelRequested = false;
+      _installDone = 0;
+      _installTotal = sites.length;
+      _installSucceeded = 0;
+      _installFailed = 0;
+      _installCurrent = '';
       _error = '';
     });
-    var succeeded = 0;
     final failures = <String>[];
-    for (final site in sites) {
-      try {
-        final module = await widget.repository.prepareCatvod(site);
-        await applyModuleInstall(widget.repository, widget.store, module);
-        succeeded++;
-      } catch (failure) {
-        failures.add('${site.name}：$failure');
+    var next = 0;
+    // 并发池：125 站串行逐站下载/校验要等很久且看不出进度。
+    // 6 路并发（原生校验线程池 4 条，下载可多路），共用 jar 在
+    // AndroidSpiderService 内去重只下一份；单站 prepare 90 秒
+    // 超时按失败跳过，不拖住整批。失败不中断其余站点。
+    Future<void> worker() async {
+      while (!_cancelRequested) {
+        final index = next++;
+        if (index >= sites.length) return;
+        final site = sites[index];
+        if (mounted) setState(() => _installCurrent = site.name);
+        try {
+          final module = await widget.repository
+              .prepareCatvod(site)
+              .timeout(const Duration(seconds: 90));
+          await applyModuleInstall(widget.repository, widget.store, module);
+          _installSucceeded++;
+        } on TimeoutException {
+          _installFailed++;
+          failures.add('${site.name}：${tr('安装超时，已跳过')}');
+        } catch (failure) {
+          _installFailed++;
+          failures.add('${site.name}：$failure');
+        }
+        if (mounted) setState(() => _installDone++);
       }
     }
+
+    await Future.wait([
+      for (var i = 0; i < 6 && i < sites.length; i++) worker(),
+    ]);
     if (!mounted) return;
+    final cancelled = _cancelRequested && _installDone < sites.length;
+    final shownFailures = failures.take(5).join(tr('；'));
     final message = [
-      tr('已安装 {0} 个站源', [succeeded]),
-      if (succeeded > 0) tr('回首页点站源名即可切换'),
+      tr('已安装 {0} 个站源', [_installSucceeded]),
+      if (_installSucceeded > 0) tr('回首页点站源名即可切换'),
+      if (cancelled) tr('已取消，剩余 {0} 个未安装', [sites.length - _installDone]),
       if (failures.isNotEmpty)
-        tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
+        tr('{0} 个失败：{1}', [
+          failures.length,
+          failures.length > 5
+              ? '$shownFailures${tr('；等 {0} 个', [failures.length])}'
+              : shownFailures,
+        ]),
     ].join(tr('，'));
     Navigator.pop(context, message);
   }
@@ -167,8 +240,97 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
                   hintText: tr('https://…/config.json 或粘贴 JSON'),
                 ),
               ),
+              if (_history.isNotEmpty && sites == null) ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        tr('历史配置'),
+                        style: theme.textTheme.labelLarge,
+                      ),
+                    ),
+                    if (_history.length > 1)
+                      FocusRing(
+                        radius: 16,
+                        child: TextButton(
+                          onPressed: _busy ? null : _clearHistory,
+                          child: Text(tr('清空')),
+                        ),
+                      ),
+                  ],
+                ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: _history.length,
+                    itemBuilder: (context, index) {
+                      final address = _history[index];
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: FocusRing(
+                                radius: 24,
+                                child: OutlinedButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => _pickHistory(address),
+                                  style: OutlinedButton.styleFrom(
+                                    alignment: Alignment.centerLeft,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                      vertical: 12,
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(24),
+                                    ),
+                                  ),
+                                  child: Text(
+                                    address,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            FocusRing(
+                              radius: 20,
+                              child: IconButton(
+                                tooltip: tr('删除'),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _deleteHistory(address),
+                                icon: const Icon(Icons.delete_outline),
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
               if (_error.isNotEmpty)
                 Text(_error, style: TextStyle(color: theme.colorScheme.error)),
+              if (_installing) ...[
+                LinearProgressIndicator(
+                  value: _installTotal == 0
+                      ? null
+                      : _installDone / _installTotal,
+                ),
+                Text(
+                  tr('正在安装 {0}/{1}（成功 {2}，失败 {3}）{4}', [
+                    _installDone,
+                    _installTotal,
+                    _installSucceeded,
+                    _installFailed,
+                    _installCurrent.isEmpty ? '' : ' · $_installCurrent',
+                  ]),
+                  style: theme.textTheme.labelLarge,
+                ),
+              ],
               if (sites != null) ...[
                 Text(
                   tr('共 {0} 个站点，可安装 {1} 个', [
@@ -215,8 +377,12 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
         FocusRing(
           radius: 20,
           child: TextButton(
-            onPressed: _busy ? null : () => Navigator.pop(context),
-            child: Text(tr('取消')),
+            onPressed: _installing
+                ? () => setState(() => _cancelRequested = true)
+                : _busy
+                ? null
+                : () => Navigator.pop(context),
+            child: Text(_installing ? tr('停止安装') : tr('取消')),
           ),
         ),
         if (sites == null) ...[
@@ -239,7 +405,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             radius: 20,
             child: TextButton(
               onPressed: _busy ? null : _load,
-              child: Text(_busy ? tr('读取中…') : tr('重新读取')),
+              child: Text(_busy && !_installing ? tr('读取中…') : tr('重新读取')),
             ),
           ),
           FocusRing(
@@ -247,7 +413,9 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
             child: FilledButton(
               onPressed: _busy || _selected.isEmpty ? null : _install,
               child: Text(
-                _busy ? tr('安装中…') : tr('安装所选 {0} 个', [_selected.length]),
+                _installing
+                    ? tr('安装中 {0}/{1}', [_installDone, _installTotal])
+                    : tr('安装所选 {0} 个', [_selected.length]),
               ),
             ),
           ),

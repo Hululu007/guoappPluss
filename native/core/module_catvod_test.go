@@ -499,3 +499,40 @@ func TestCatvod2423AndChineseURL(t *testing.T) {
 		t.Fatalf("double encode = %s", got)
 	}
 }
+
+// 旧式爬虫：assets 副作用 import + CryptoJS/req 全局 + __jsEvalReturn，
+// 真机聚合短剧站即此形态，曾报 SyntaxError: Unexpected reserved word。
+func TestCatvodLegacyJsEvalReturn(t *testing.T) {
+	spider := "import 'assets://js/lib/crypto-js.js';\n" +
+		"async function init(cfg) {}\n" +
+		"async function home(filter) {\n" +
+		"  return JSON.stringify({class: [{type_id: 'a', type_name: '聚合'}]});\n}\n" +
+		"async function category(tid, pg, filter, extend) {\n" +
+		"  const sign = CryptoJS.MD5('abc').toString(CryptoJS.enc.Hex);\n" +
+		"  if (sign !== '900150983cd24fb0d6963f7d28e17f72') throw new Error('md5 ' + sign);\n" +
+		"  const enc = CryptoJS.enc.Base64.stringify(CryptoJS.enc.Utf8.parse('hi'));\n" +
+		"  if (CryptoJS.enc.Utf8.stringify(CryptoJS.enc.Base64.parse(enc)) !== 'hi') throw new Error('b64');\n" +
+		"  if (typeof req !== 'function') throw new Error('req 缺失');\n" +
+		"  return JSON.stringify({list: [{vod_id: '1', vod_name: '旧式剧'}], page: 1, pagecount: 1, limit: 20, total: 1});\n}\n" +
+		"async function detail(id) { return JSON.stringify({list: [{vod_id: id, vod_name: '旧式剧', vod_play_from: '线', vod_play_url: '第1集$p1'}]}); }\n" +
+		"async function play(flag, id) { return JSON.stringify({parse: 0, url: 'https://example.invalid/v.m3u8'}); }\n" +
+		"async function search(wd, quick, pg) { return JSON.stringify({list: [], page: 1, pagecount: 1}); }\n" +
+		"export function __jsEvalReturn() { return {init, home, category, detail, play, search}; }\n"
+	directory := writeTestModule(t, catvodTestManifest, spider)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodTestHost{}
+	host.state = map[string][]byte{}
+	p := module.provider(host)
+	ctx := context.Background()
+	categories, err := p.Categories(ctx, false)
+	if err != nil || len(categories) != 1 || categories[0].ID != "a" {
+		t.Fatalf("categories = %v, %v", categories, err)
+	}
+	dramas, _, err := p.CatalogPage(ctx, 1, "a")
+	if err != nil || len(dramas) != 1 || dramas[0].Title != "旧式剧" {
+		t.Fatalf("catalog = %+v, %v", dramas, err)
+	}
+}

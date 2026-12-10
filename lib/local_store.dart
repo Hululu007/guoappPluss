@@ -733,12 +733,45 @@ class LocalStore extends ChangeNotifier {
   Future<void> setPlayLine(String dramaId, String lineId) =>
       preferences.setString('playLine.$dramaId', lineId);
 
-  /// 上次导入爬虫配置的地址/文本，方便二次编辑重读。
-  String get lastCatvodImport =>
-      preferences.getString('lastCatvodImport') ?? '';
+  /// 导入爬虫配置的地址历史（参考 FongMi：多条记录、点选填入、
+  /// 可逐条删除），最新在前，最多保留 20 条。只记地址
+  /// （http/https/file），粘贴的整段 JSON 不入历史，避免撑爆偏好。
+  /// 旧版只记一条的 lastCatvodImport 自动迁移为第一条。
+  List<String> get catvodImportHistory {
+    final history = preferences.getStringList('catvodImportHistory');
+    if (history != null) return history;
+    final legacy = preferences.getString('lastCatvodImport')?.trim() ?? '';
+    return _isCatvodImportAddress(legacy) ? [legacy] : const [];
+  }
 
-  Future<void> setLastCatvodImport(String value) =>
-      preferences.setString('lastCatvodImport', value);
+  static bool _isCatvodImportAddress(String value) =>
+      value.length <= 2048 &&
+      (value.startsWith('http://') ||
+          value.startsWith('https://') ||
+          value.startsWith('file://'));
+
+  /// 记录一条配置地址：已有的移到最前，超上限丢最旧。
+  Future<void> addCatvodImportHistory(String value) async {
+    final address = value.trim();
+    if (!_isCatvodImportAddress(address)) return;
+    final history = [
+      address,
+      for (final item in catvodImportHistory)
+        if (item != address) item,
+    ].take(20).toList();
+    await preferences.setStringList('catvodImportHistory', history);
+    await preferences.remove('lastCatvodImport');
+  }
+
+  Future<void> removeCatvodImportHistory(String value) async {
+    final history = [
+      for (final item in catvodImportHistory)
+        if (item != value) item,
+    ];
+    await preferences.setStringList('catvodImportHistory', history);
+    await preferences.remove('lastCatvodImport');
+  }
+
   bool get playerWide => preferences.getBool('playerWide') ?? false;
   double get playerVolume => preferences.getDouble('playerVolume') ?? 100;
   ({double left, double top, double extent})? get miniWindow {

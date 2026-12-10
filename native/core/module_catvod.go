@@ -67,7 +67,8 @@ type ModuleCatvod struct {
 
 var (
 	catvodImportPattern  = regexp.MustCompile(`(?m)^[ \t]*import\s+(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*))\s+from\s+["']catvod["'];?[ \t]*$`)
-	catvodSideImport     = regexp.MustCompile(`(?m)^[ \t]*import\s+["']catvod["'];?[ \t]*$`)
+	catvodSideImport     = regexp.MustCompile(`(?m)^[ \t]*import\s+["'][^"']+["'];?[ \t]*$`)
+	catvodAssetsImport   = regexp.MustCompile(`(?m)^[ \t]*import\s+(?:\{([^}]*)\}|\*\s+as\s+([A-Za-z_$][\w$]*)|([A-Za-z_$][\w$]*))\s+from\s+["']assets://[^"']*["'];?[ \t]*$`)
 	catvodAnyImport      = regexp.MustCompile(`(?m)^[ \t]*import\s+.*\sfrom\s+["'][^"']+["']`)
 	catvodExportDefault  = regexp.MustCompile(`(?m)^([ \t]*)export\s+default\s+`)
 	catvodExportNamed    = regexp.MustCompile(`(?m)^([ \t]*)export\s+((?:async\s+)?(?:class|function|const|let|var)\s)`)
@@ -80,6 +81,19 @@ var (
 // import {...} from "catvod" 改为从 shim 取值，export default 改为赋值。
 // 变换后仍有外部 import 说明是多文件爬虫，安装阶段直接报错。
 func transformCatvodSpider(code string) (string, error) {
+	// FongMi 内置库以 assets:// 引入（如 crypto-js），shim 已提供等价全局
+	// （CryptoJS/req），副作用 import 直接去掉，具名/默认 import 绑到全局。
+	code = catvodAssetsImport.ReplaceAllStringFunc(code, func(line string) string {
+		parts := catvodAssetsImport.FindStringSubmatch(line)
+		name := parts[2]
+		if name == "" {
+			name = parts[3]
+		}
+		if name != "" {
+			return "const " + name + " = globalThis.CryptoJS;"
+		}
+		return ""
+	})
 	code = catvodSideImport.ReplaceAllString(code, "")
 	code = catvodImportPattern.ReplaceAllStringFunc(code, func(line string) string {
 		parts := catvodImportPattern.FindStringSubmatch(line)
@@ -120,7 +134,12 @@ func transformCatvodSpider(code string) (string, error) {
 		}
 		return strings.Join(statements, "\n")
 	})
+	hasDefault := catvodExportDefault.MatchString(code)
 	code = catvodExportDefault.ReplaceAllString(code, "${1}__catvodExports.default = ")
+	// 旧式爬虫无默认导出，靠 export function __jsEvalReturn() 返回五入口对象。
+	if !hasDefault && strings.Contains(code, "__jsEvalReturn") {
+		code += "\n__catvodExports.default = __jsEvalReturn;\n"
+	}
 	code = catvodExportNamed.ReplaceAllString(code, "${1}${2}")
 	// goja 不支持 async generator：降级为普通 async 函数，yield 改 await。
 	// 流式读取本就不在 MVP 范围，降级只保证其余入口能加载运行。

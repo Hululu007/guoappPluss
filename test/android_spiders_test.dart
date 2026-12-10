@@ -479,6 +479,38 @@ void main() {
       );
     });
 
+    test('批量并发：共用 jar 只下载一次，install 串行落盘', () async {
+      var downloads = 0;
+      final batch = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        downloader: (url, maxBytes) async {
+          downloads++;
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          return jar;
+        },
+      );
+      await batch.load(support);
+      Map<String, dynamic> raw(int i) => {
+        ...javaRaw(),
+        'key': 'demo$i',
+        'name': '演示站$i',
+        'api': 'csp_Demo$i',
+      };
+      final modules = await Future.wait([
+        for (var i = 0; i < 10; i++) batch.prepare(raw(i)),
+      ]);
+      expect(downloads, 1);
+      final ids = await Future.wait([
+        for (final module in modules) batch.install(module.token),
+      ]);
+      expect(ids.toSet().length, 10);
+      expect(batch.installed.length, 10);
+      // 再 prepare 一站走已校验缓存，不再下载。
+      await batch.prepare(raw(99));
+      expect(downloads, 1);
+    });
+
     test('持久化重载', () async {
       final module = await service.prepare(javaRaw());
       await service.install(module.token);

@@ -1100,6 +1100,7 @@ const englishTexts = <String, String>{
   '迁移回应用默认目录': 'Move back to the app default folder',
   '刷新用量': 'Refresh usage',
   '历史': 'History',
+  '历史配置': 'Config history',
   '「{0}」{1}': '"{0}" {1}',
   '「{0}」合并失败：{1}': 'Merging "{0}" failed: {1}',
   '再按一次返回退出应用': 'Press back again to quit',
@@ -1391,4 +1392,12 @@ const englishTexts = <String, String>{
   '包含 VIP 集': 'Include VIP episodes',
   '下载弹幕': 'Download danmaku',
   '清空选择': 'Clear selection',
+  '安装超时，已跳过': 'Install timed out, skipped',
+  '已取消，剩余 {0} 个未安装': 'Cancelled, {0} remaining not installed',
+  '；等 {0} 个': '; and {0} in total',
+  '正在安装 {0}/{1}（成功 {2}，失败 {3}）{4}':
+      'Installing {0}/{1} ({2} succeeded, {3} failed){4}',
+  '停止安装': 'Stop installing',
+  '安装中 {0}/{1}': 'Installing {0}/{1}',
+  '爬虫校验超时，已跳过该站点': 'Spider validation timed out, site skipped',
 };

@@ -862,6 +862,18 @@ class AndroidSpiderService {
   /// prepare 暂存待确认安装的站点，install(token) 后落盘。
   final _pending = <String, AndroidSpiderSite>{};
 
+  /// 同一 jar 并发下载去重：125 站批量导入时 100 个 Java 站共用一份
+  /// spider jar，只下载一次，其余等同一 Future，避免同名 .tmp 互相覆盖。
+  final _jarInFlight = <String, Future<String>>{};
+
+  /// 本进程已校验通过的 jar（路径|期望md5）：批量导入免每站重读整包
+  /// 重算 md5/扫 dex。文件被删时 exists 检查会让它重新下载校验。
+  final _verifiedJars = <String>{};
+
+  /// install 串行锁：并发批量安装时 _sites/_save(.tmp 同名)/_pruneFiles
+  /// 不能交错，否则落盘互相覆盖。
+  Future<void> _installChain = Future.value();
+
   bool get isAndroid => _android;
   List<AndroidSpiderSite> get installed => List.unmodifiable(_sites);
   List<SourceSite> get sites => [for (final site in _sites) site.site];
@@ -935,7 +947,14 @@ class AndroidSpiderService {
   }
 
   /// 确认安装暂存站点：落盘注册（同 id 覆盖），返回站源 id。
-  Future<String> install(String token) async {
+  /// 批量并发调用时内部串行落盘，prepare/下载仍可并发。
+  Future<String> install(String token) {
+    final result = _installChain.then((_) => _installNow(token));
+    _installChain = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<String> _installNow(String token) async {
     final site = _pending.remove(token);
     if (site == null) {
       throw AndroidSpiderFailure(tr('安装已过期，请重新导入该站点'));
@@ -963,6 +982,7 @@ class AndroidSpiderService {
   Future<void> clear() async {
     _sites = const [];
     _pending.clear();
+    _verifiedJars.clear();
     final file = _file;
     if (file != null && await file.exists()) await file.delete();
     final directory = _directory;
@@ -1054,7 +1074,23 @@ class AndroidSpiderService {
     );
   }
 
-  Future<String> _downloadJar(String url, String expectedMd5) async {
+  Future<String> _downloadJar(String url, String expectedMd5) {
+    final key = '${spiderJarFileName(url, expectedMd5)}|$expectedMd5';
+    final inFlight = _jarInFlight[key];
+    if (inFlight != null) return inFlight;
+    final future = _downloadJarNow(url, expectedMd5, key);
+    _jarInFlight[key] = future;
+    future.then((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_jarInFlight[key], future)) _jarInFlight.remove(key);
+    });
+    return future;
+  }
+
+  Future<String> _downloadJarNow(
+    String url,
+    String expectedMd5,
+    String verifyKey,
+  ) async {
     final uri = Uri.tryParse(url);
     if (uri == null ||
         (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -1066,15 +1102,19 @@ class AndroidSpiderService {
       '${directory.path}/${spiderJarFileName(url, expectedMd5)}',
     );
     if (await file.exists()) {
-      // 缓存命中仍验 md5/dex，防文件损坏或被篡改后继续执行。
+      if (_verifiedJars.contains(verifyKey)) return file.path;
+      // 缓存命中仍验 md5/dex，防文件损坏或被篡改后继续执行；
+      // 同进程验过一次后走上面的免验路径，批量导入不重复读包。
       final cached = await file.readAsBytes();
       try {
         verifySpiderMd5(cached, expectedMd5);
         if (!jarContainsClassesDex(cached)) {
           throw AndroidSpiderFailure(tr('spider jar 内缺少 classes.dex，已拒绝安装'));
         }
+        _verifiedJars.add(verifyKey);
         return file.path;
       } on AndroidSpiderFailure {
+        _verifiedJars.remove(verifyKey);
         await file.delete();
       }
     }
@@ -1086,6 +1126,7 @@ class AndroidSpiderService {
     final temporary = File('${file.path}.tmp');
     await temporary.writeAsBytes(bytes, flush: true);
     await temporary.rename(file.path);
+    _verifiedJars.add(verifyKey);
     return file.path;
   }
 
@@ -1101,17 +1142,22 @@ class AndroidSpiderService {
     // 多 UA 轮换：接口站常按影视类 UA 下发配置/jar/脚本，
     // 某个 UA 被拒（非 2xx/连接失败）就换下一个，全失败才报错。
     AndroidSpiderFailure? lastFailure;
+    // 总时限 90 秒：UA 轮换不能每换一个就重新等满，
+    // 否则死站单站能拖数分钟，批量导入看起来像一直安装中。
+    final deadline = DateTime.now().add(const Duration(seconds: 90));
     for (final userAgent in androidSpiderUserAgents) {
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 15);
+      final remaining = deadline.difference(DateTime.now());
+      if (remaining <= const Duration(seconds: 5)) break;
+      final attempt = remaining < const Duration(seconds: 30)
+          ? remaining
+          : const Duration(seconds: 30);
+      final client = HttpClient()..connectionTimeout = attempt;
       try {
-        final request = await client.getUrl(
-          Uri.parse(normalizeAndroidSpiderUrl(url)),
-        );
+        final request = await client
+            .getUrl(Uri.parse(normalizeAndroidSpiderUrl(url)))
+            .timeout(attempt);
         request.headers.set(HttpHeaders.userAgentHeader, userAgent);
-        final response = await request.close().timeout(
-          const Duration(seconds: 60),
-        );
+        final response = await request.close().timeout(attempt);
         if (response.statusCode < 200 || response.statusCode >= 300) {
           await response.drain<void>().catchError((_) {});
           lastFailure = AndroidSpiderFailure(
@@ -1120,9 +1166,7 @@ class AndroidSpiderService {
           continue;
         }
         final builder = BytesBuilder(copy: false);
-        await for (final chunk in response.timeout(
-          const Duration(seconds: 60),
-        )) {
+        await for (final chunk in response.timeout(attempt)) {
           builder.add(chunk);
           if (builder.length > maxBytes) {
             throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
@@ -1159,7 +1203,13 @@ class AndroidSpiderService {
 
   Future<void> _validate(AndroidSpiderSite site) async {
     try {
-      await _channel.invokeMethod<Object?>('validate', _channelArgs(site));
+      // 原生侧单次 60 秒超时；Dart 侧再兜一层，通道无响应时
+      // 该站按失败跳过，不拖住整批安装。
+      await _channel
+          .invokeMethod<Object?>('validate', _channelArgs(site))
+          .timeout(const Duration(seconds: 75));
+    } on TimeoutException {
+      throw AndroidSpiderFailure(tr('爬虫校验超时，已跳过该站点'));
     } on PlatformException catch (failure) {
       throw AndroidSpiderFailure(
         failure.message?.isNotEmpty == true
