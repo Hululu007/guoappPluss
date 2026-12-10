@@ -200,6 +200,31 @@ func TestCatvodConfigClassify(t *testing.T) {
 	}
 }
 
+func TestResolveCatvodExt(t *testing.T) {
+	base, _ := url.Parse("https://example.com/dir/config.json")
+	cases := []struct{ ext, want string }{
+		{`"./ext.json"`, `"https://example.com/dir/ext.json"`},
+		{`"../ext.json"`, `"https://example.com/ext.json"`},
+		{`"/ext.json"`, `"https://example.com/ext.json"`},
+		{`"json/ext.json"`, `"https://example.com/dir/json/ext.json"`},
+		// 加密串/token/域名/JSON 文本/纯数字原样透传，不拼配置域名。
+		{`"Acf4n+FgSJlps29/o2jh4T6D4bOxYn8j=="`, `"Acf4n+FgSJlps29/o2jh4T6D4bOxYn8j=="`},
+		{`"7lj763gg0939791h1l3888jig44gi291li"`, `"7lj763gg0939791h1l3888jig44gi291li"`},
+		{`"1"`, `"1"`},
+		{`"www.example.com"`, `"www.example.com"`},
+		{`" {\"a\":1}"`, `" {\"a\":1}"`},
+		{`{"a":1}`, `{"a":1}`},
+		{`"https://x.com/ext.json"`, `"https://x.com/ext.json"`},
+	}
+	for _, item := range cases {
+		site := catvodSite{Ext: json.RawMessage(item.ext)}
+		resolveCatvodExt(&site, base)
+		if string(site.Ext) != item.want {
+			t.Fatalf("ext %s -> %s, want %s", item.ext, site.Ext, item.want)
+		}
+	}
+}
+
 func TestCatvodConfigClassifyAndroid(t *testing.T) {
 	base, _ := url.Parse("https://example.com/dir/config.json")
 	sites := []catvodSite{

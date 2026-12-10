@@ -763,6 +763,36 @@ class LocalStore extends ChangeNotifier {
     await preferences.remove('lastCatvodImport');
   }
 
+  /// 已导入配置的自定义名称（地址 -> 名称），配置管理里重命名用。
+  Map<String, String> get catvodConfigNames {
+    final raw = preferences.getString('catvodConfigNames');
+    if (raw == null || raw.isEmpty) return const {};
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return {
+          for (final entry in decoded.entries)
+            if (entry.key is String && entry.value is String)
+              entry.key as String: entry.value as String,
+        };
+      }
+    } catch (_) {}
+    return const {};
+  }
+
+  String catvodConfigName(String address) =>
+      catvodConfigNames[address]?.trim() ?? '';
+
+  Future<void> setCatvodConfigName(String address, String name) async {
+    final names = {...catvodConfigNames};
+    if (name.trim().isEmpty) {
+      names.remove(address);
+    } else {
+      names[address] = name.trim();
+    }
+    await preferences.setString('catvodConfigNames', jsonEncode(names));
+  }
+
   Future<void> removeCatvodImportHistory(String value) async {
     final history = [
       for (final item in catvodImportHistory)

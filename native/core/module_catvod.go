@@ -552,20 +552,55 @@ func catvodJarAddress(value string) string {
 	return strings.TrimSpace(strings.Split(value, ";")[0])
 }
 
-// resolveCatvodExt 把相对地址形态的 ext 字符串补全为绝对地址，
-// 爬虫 init 后自行拉取；对象/数组 ext 原样透传。
+// resolveCatvodExt 把相对路径形态的 ext 字符串补全为绝对地址，
+// 爬虫 init 后自行拉取；其余 ext 原样透传。
+//
+// ext 多数不是地址：加密串（摸鱼等接口大量站点）、token、域名、
+// JSON 文本、纯数字都直接喂给爬虫 init 解密/解析。旧实现把一切
+// 非 URL 字符串都当相对路径拼上配置域名，加密串被改坏、站点全挂。
+// 与 FongMi 一致：只有明确的相对路径才补全——./ ../ / 开头，
+// 或无特殊字符的 .json/.txt/.xml/.php 文件路径。
 func resolveCatvodExt(site *catvodSite, base *url.URL) {
 	if base == nil {
 		return
 	}
 	var extText string
-	if json.Unmarshal(site.Ext, &extText) == nil && extText != "" &&
-		!strings.Contains(extText, "://") && !strings.HasPrefix(extText, "{") &&
-		!strings.HasPrefix(extText, "[") {
-		if resolved, err := base.Parse(extText); err == nil {
-			site.Ext, _ = json.Marshal(resolved.String())
+	if json.Unmarshal(site.Ext, &extText) != nil {
+		return
+	}
+	if !isRelativeCatvodExtPath(extText) {
+		return
+	}
+	if resolved, err := base.Parse(strings.TrimSpace(extText)); err == nil {
+		site.Ext, _ = json.Marshal(resolved.String())
+	}
+}
+
+func isRelativeCatvodExtPath(ext string) bool {
+	text := strings.TrimSpace(ext)
+	if text == "" || strings.Contains(text, "://") {
+		return false
+	}
+	if strings.HasPrefix(text, "./") || strings.HasPrefix(text, "../") ||
+		strings.HasPrefix(text, "/") {
+		return true
+	}
+	// 裸文件路径（如 json/ext.json）：不含加密串/参数串的特殊字符，
+	// 且以配置文件后缀结尾（可带查询串）。
+	if strings.ContainsAny(text, " \t\r\n+=&;:@#\" '<>\\{}[](),|^`") {
+		return false
+	}
+	path := text
+	if index := strings.IndexByte(path, '?'); index >= 0 {
+		path = path[:index]
+	}
+	lower := strings.ToLower(path)
+	for _, suffix := range []string{".json", ".txt", ".xml", ".php"} {
+		if strings.HasSuffix(lower, suffix) && len(path) > len(suffix) {
+			return true
 		}
 	}
+	return false
 }
 
 func classifyCatvodSite(site *catvodSite, base *url.URL) {

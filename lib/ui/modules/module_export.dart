@@ -35,8 +35,13 @@ Future<Directory> moduleArchiveDirectory() async {
 /// 其它平台写入应用文档目录。
 Future<String> saveModuleArchive(Uint8List bytes, String name) async {
   if (AppUpdater.supported) {
-    final path = await AppUpdater.saveArchive(bytes, name);
-    if (path.isNotEmpty) return path;
+    try {
+      final path = await AppUpdater.saveArchive(bytes, name);
+      if (path.isNotEmpty) return path;
+    } catch (_) {
+      // 公共下载目录写不进去时退回兜底目录；热加载两个目录都扫，
+      // 导出的包不会落在扫不到的地方。
+    }
   }
   final directory = await moduleArchiveDirectory();
   final file = File('${directory.path}/$name');

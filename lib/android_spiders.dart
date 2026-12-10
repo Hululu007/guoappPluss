@@ -446,6 +446,26 @@ String spiderExtText(Object? ext) {
   return jsonEncode(ext);
 }
 
+/// ext 是否明确的相对路径（./ ../ / 开头，或无特殊字符的
+/// .json/.txt/.xml/.php 文件路径）。ext 多数是加密串/token/域名/
+/// JSON 文本，必须原样透传给爬虫 init；只有相对路径才按配置
+/// 地址补全，与 Go resolveCatvodExt 对齐。
+bool isRelativeSpiderExtPath(String ext) {
+  final text = ext.trim();
+  if (text.isEmpty || text.contains('://')) return false;
+  if (text.startsWith('./') || text.startsWith('../') || text.startsWith('/')) {
+    return true;
+  }
+  if (RegExp(r'''[\s+=&;:@#" '<>\\{}\[\](),|^`]''').hasMatch(text)) {
+    return false;
+  }
+  final path = text.split('?').first.toLowerCase();
+  for (final suffix in const ['.json', '.txt', '.xml', '.php']) {
+    if (path.endsWith(suffix) && path.length > suffix.length) return true;
+  }
+  return false;
+}
+
 /// 分类 id 里的筛选编码解码：基础分类~f~base64url(JSON)。
 /// 与 explore_feed 编码、catvod_shim catalogPage 解码对齐。
 ({String tid, Map<String, String> extend}) decodeSpiderCategory(
@@ -770,6 +790,7 @@ class AndroidSpiderSite {
         previous: installed ? '1.0.0' : '',
         token: token,
         runtime: runtime,
+        configUrl: configUrl,
       );
 
   AndroidSpiderSite copyWith({
@@ -1563,12 +1584,8 @@ class AndroidSpiderService {
       raw[key] = '${resolve(parsed.url)}$suffix';
     }
     final ext = raw['ext'];
-    if (ext is String &&
-        ext.isNotEmpty &&
-        !ext.contains('://') &&
-        !ext.startsWith('{') &&
-        !ext.startsWith('[')) {
-      raw['ext'] = base.resolve(ext).toString();
+    if (ext is String && isRelativeSpiderExtPath(ext)) {
+      raw['ext'] = base.resolve(ext.trim()).toString();
     }
   }
 

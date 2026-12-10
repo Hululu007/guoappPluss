@@ -36,6 +36,11 @@ class AppUpdater {
         'data': base64Encode(bytes),
       }) ??
       '';
+
+  /// 打开公共下载目录里的模块包目录（Download/Candy/modules）。
+  /// 设备没有文件管理器时抛错，调用方退回复制路径提示。
+  static Future<void> openArchiveDirectory() =>
+      _channel.invokeMethod<void>('openArchiveDirectory');
 }
 
 class UpdateDownload {

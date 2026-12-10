@@ -17,19 +17,29 @@ import 'module_install.dart';
 Future<String?> showCatvodImportDialog(
   BuildContext context,
   AppRepository repository,
-  LocalStore store,
-) {
+  LocalStore store, {
+  String initialAddress = '',
+}) {
   return showDialog<String>(
     context: context,
-    builder: (_) => _CatvodImportDialog(repository: repository, store: store),
+    builder: (_) => _CatvodImportDialog(
+      repository: repository,
+      store: store,
+      initialAddress: initialAddress,
+    ),
   );
 }
 
 class _CatvodImportDialog extends StatefulWidget {
-  const _CatvodImportDialog({required this.repository, required this.store});
+  const _CatvodImportDialog({
+    required this.repository,
+    required this.store,
+    this.initialAddress = '',
+  });
 
   final AppRepository repository;
   final LocalStore store;
+  final String initialAddress;
 
   @override
   State<_CatvodImportDialog> createState() => _CatvodImportDialogState();
@@ -57,7 +67,9 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
   void initState() {
     super.initState();
     _history = widget.store.catvodImportHistory;
-    if (_history.isNotEmpty) _controller.text = _history.first;
+    _controller.text = widget.initialAddress.isNotEmpty
+        ? widget.initialAddress
+        : (_history.isEmpty ? '' : _history.first);
     _controller.addListener(_onInputChanged);
   }
 

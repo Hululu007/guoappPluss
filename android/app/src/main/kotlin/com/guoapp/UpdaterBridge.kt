@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -40,6 +41,7 @@ class UpdaterBridge(
                     call.argument<String>("data"),
                     result,
                 )
+                "openArchiveDirectory" -> openArchiveDirectory(result)
                 "listModuleArchives" -> listModuleArchives(result)
                 "readModuleArchive" -> readModuleArchive(
                     call.argument<String>("location"),
@@ -100,6 +102,32 @@ class UpdaterBridge(
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 val resolver = activity.contentResolver
+                // 重复导出同一模块要覆盖旧包：MediaStore 同名 insert 会自动
+                // 改名成「xxx (1).zip」，热加载里就会多出一份旧包。
+                // 先删掉本应用之前写在同一目录的同名条目。
+                try {
+                    resolver.query(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Downloads._ID),
+                        "${MediaStore.Downloads.DISPLAY_NAME} = ? AND " +
+                            "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
+                            "${MediaStore.Downloads.RELATIVE_PATH} = ?)",
+                        arrayOf(name, "Download/Candy/modules", "Download/Candy/modules/"),
+                        null,
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            resolver.delete(
+                                ContentUris.withAppendedId(
+                                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                                    cursor.getLong(0),
+                                ),
+                                null,
+                                null,
+                            )
+                        }
+                    }
+                } catch (_: Exception) {
+                }
                 val values = ContentValues().apply {
                     put(MediaStore.Downloads.DISPLAY_NAME, name)
                     put(MediaStore.Downloads.MIME_TYPE, "application/zip")
@@ -108,12 +136,39 @@ class UpdaterBridge(
                 }
                 val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                     ?: throw IllegalStateException("系统没有返回下载条目")
-                resolver.openOutputStream(uri)?.use { it.write(bytes) }
-                    ?: throw IllegalStateException("无法写入下载目录")
+                try {
+                    resolver.openOutputStream(uri)?.use { it.write(bytes) }
+                        ?: throw IllegalStateException("无法写入下载目录")
+                } catch (error: Exception) {
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                    throw error
+                }
                 values.clear()
                 values.put(MediaStore.Downloads.IS_PENDING, 0)
                 resolver.update(uri, values, null, null)
-                result.success("/storage/emulated/0/Download/Candy/modules/$name")
+                // 同名文件若是别的应用放的删不掉，系统会改名落盘，
+                // 返回实际文件名，界面显示的路径才和热加载扫到的对得上。
+                var actualName = name
+                try {
+                    resolver.query(
+                        uri,
+                        arrayOf(MediaStore.Downloads.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) {
+                            cursor.getString(0)?.takeIf { it.isNotBlank() }?.let {
+                                actualName = it
+                            }
+                        }
+                    }
+                } catch (_: Exception) {
+                }
+                result.success("/storage/emulated/0/Download/Candy/modules/$actualName")
             } else {
                 val directory = File(
                     Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
@@ -129,6 +184,32 @@ class UpdaterBridge(
         } catch (error: Exception) {
             result.error("save_failed", error.message ?: "无法保存到公共下载目录", null)
         }
+    }
+
+    private fun openArchiveDirectory(result: MethodChannel.Result) {
+        // 先直达 Download/Candy/modules，文件管理器不支持目录直达时
+        // 退回系统「下载」列表，都不行就报错让上层复制路径。
+        val directory = DocumentsContract.buildDocumentUri(
+            "com.android.externalstorage.documents",
+            "primary:Download/Candy/modules",
+        )
+        val intents = listOf(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(directory, "vnd.android.document/directory")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            Intent(android.app.DownloadManager.ACTION_VIEW_DOWNLOADS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+        for (intent in intents) {
+            try {
+                activity.startActivity(intent)
+                result.success(true)
+                return
+            } catch (_: Exception) {
+            }
+        }
+        result.error("open_failed", "无法打开下载目录", null)
     }
 
     private fun openPermission(result: MethodChannel.Result?) {
@@ -170,10 +251,14 @@ class UpdaterBridge(
     private fun listModuleArchives(result: MethodChannel.Result) {
         try {
             val rows = mutableListOf<Map<String, Any>>()
+            // 同一文件会被路径扫描和 MediaStore 各看到一次，按「文件名+大小」
+            // 去重；同名但大小不同是两个包，都要列出来。
             val seen = mutableSetOf<String>()
             if (moduleArchiveAccess() == "path") {
-                moduleDirectory().listFiles()?.forEach { file ->
+                // 含子目录：用户拷包时常连文件夹一起拷，只扫一层会漏。
+                moduleDirectory().walkTopDown().maxDepth(3).forEach { file ->
                     if (!file.isFile || !file.name.endsWith(".zip", true)) return@forEach
+                    if (!seen.add("${file.name}\u0000${file.length()}")) return@forEach
                     rows.add(
                         mapOf(
                             "name" to file.name,
@@ -182,7 +267,6 @@ class UpdaterBridge(
                             "modified" to file.lastModified(),
                         ),
                     )
-                    seen.add(file.name)
                 }
             }
             if (Build.VERSION.SDK_INT >= 29) {
@@ -195,13 +279,23 @@ class UpdaterBridge(
                 activity.contentResolver.query(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection,
-                    "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?",
-                    arrayOf("Download/Candy/modules%"),
+                    "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
+                        "${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
+                        "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?)",
+                    arrayOf(
+                        "Download/Candy/modules",
+                        "Download/Candy/modules/",
+                        "Download/Candy/modules/%",
+                    ),
                     "${MediaStore.Downloads.DATE_MODIFIED} DESC",
                 )?.use { cursor ->
                     while (cursor.moveToNext()) {
                         val name = cursor.getString(1) ?: continue
-                        if (!name.endsWith(".zip", true) || !seen.add(name)) continue
+                        if (!name.endsWith(".zip", true) ||
+                            !seen.add("$name\u0000${cursor.getLong(2)}")
+                        ) {
+                            continue
+                        }
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                             cursor.getLong(0),

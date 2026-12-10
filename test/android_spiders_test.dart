@@ -93,6 +93,25 @@ void main() {
       expect(spiderExtText({'a': 1}), '{"a":1}');
     });
 
+    test('ext 相对路径判定：加密串/token 不补全', () {
+      expect(isRelativeSpiderExtPath('./ext.json'), isTrue);
+      expect(isRelativeSpiderExtPath('../ext.json'), isTrue);
+      expect(isRelativeSpiderExtPath('/ext.json'), isTrue);
+      expect(isRelativeSpiderExtPath('json/ext.json'), isTrue);
+      expect(
+        isRelativeSpiderExtPath('Acf4n+FgSJlps29/o2jh4T6D4bOxYn8j=='),
+        isFalse,
+      );
+      expect(
+        isRelativeSpiderExtPath('7lj763gg0939791h1l3888jig44gi291li'),
+        isFalse,
+      );
+      expect(isRelativeSpiderExtPath('1'), isFalse);
+      expect(isRelativeSpiderExtPath('www.example.com'), isFalse);
+      expect(isRelativeSpiderExtPath(' {"a":1}'), isFalse);
+      expect(isRelativeSpiderExtPath('https://x.com/ext.json'), isFalse);
+    });
+
     test('筛选编码 ~f~ 解码', () {
       final encoded = base64Url
           .encode(utf8.encode(jsonEncode({'area': 'cn', 'year': '2024'})))

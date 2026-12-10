@@ -55,6 +55,7 @@ type nativeModuleInfo struct {
 	Token        string                    `json:"token,omitempty"`
 	Error        string                    `json:"error,omitempty"`
 	Runtime      string                    `json:"runtime,omitempty"`
+	ConfigURL    string                    `json:"configUrl,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -79,6 +80,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		Capabilities: manifest.Capabilities,
 		Adult:        *manifest.Adult,
 		Runtime:      manifest.Runtime,
+		ConfigURL:    catvodConfigURL(manifest),
 	}
 }
 
@@ -460,4 +462,12 @@ func (engine *nativeEngine) exportModulePackage(token string) (map[string]any, e
 		"name": base64.StdEncoding.EncodeToString(raw),
 		"size": len(raw),
 	}, nil
+}
+
+// catvodConfigURL 透传爬虫站点的订阅配置地址，供已导入配置管理分组。
+func catvodConfigURL(manifest ModuleManifest) string {
+	if manifest.Catvod == nil {
+		return ""
+	}
+	return manifest.Catvod.ConfigURL
 }

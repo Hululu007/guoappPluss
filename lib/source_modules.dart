@@ -50,6 +50,7 @@ class SourceModule {
     this.token = '',
     this.error = '',
     this.runtime = '',
+    this.configUrl = '',
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: json['id'] as String? ?? '',
@@ -73,6 +74,7 @@ class SourceModule {
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
     runtime: json['runtime'] as String? ?? '',
+    configUrl: json['configUrl'] as String? ?? '',
   );
   final String id;
   final String name;
@@ -94,6 +96,9 @@ class SourceModule {
   /// 模块运行时：空/js 为糖果模块，catvod-js 为 FongMi JS 爬虫，
   /// catvod-java/catvod-python 为安卓 Java/Python 爬虫。
   final String runtime;
+
+  /// 爬虫站点所属的订阅配置地址（导入时记录），普通模块为空。
+  final String configUrl;
 
   bool get isCatvod =>
       runtime == 'catvod-js' ||
