@@ -476,7 +476,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   void _selectGroup(int group) {
-    final next = group.clamp(0, math.max(0, _groupCount - 1));
+    final next = group.clamp(0, math.max(0, _groupCount - 1)).toInt();
     if (next == _groupIndex) return;
     _groupIndex = next;
     _panelTop = 0;
