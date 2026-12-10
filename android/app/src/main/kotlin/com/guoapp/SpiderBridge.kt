@@ -1,13 +1,18 @@
 package com.guoapp
 
+import android.content.ContentResolver
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
+import android.content.res.AssetManager
+import android.content.res.Resources
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Handler
 import android.os.Looper
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import com.github.catvod.Runtime
 import com.github.catvod.crawler.SpiderApi
 import com.github.catvod.utils.Path
 import com.github.catvod.utils.Prefers
@@ -19,6 +24,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
@@ -84,6 +90,8 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
         // 宿主 API 的静态入口先绑上 Context，jar 里的爬虫随时可能调用。
         Path.init(appContext)
         Prefers.init(appContext)
+        // 新版 jar 通过 Runtime.context() 取宿主 Context，未注入会 NPE。
+        Runtime.init(spiderContext)
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "call", "validate" -> dispatch(call, result)
@@ -272,6 +280,12 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
 
     private fun initJava(instance: Any, ext: String) {
         val clazz = instance.javaClass
+        // 静态/字段 Context 先注入：不少 jar 在 init/homeContent 里直接用
+        // Runtime.context()、Init 静态字段或基类 context 字段取缓存目录，
+        // 宿主没给就是 getCacheDir() on null 的 NPE。
+        Runtime.init(spiderContext)
+        injectJarStaticContext(clazz.classLoader)
+        injectContextField(instance)
         // 先注入 SpiderApi：部分 jar 的 init/homeContent 会直接用 api.log 等，
         // 宿主没给会 NPE 或 NoClassDefFoundError。
         findMethod(clazz, "initApi", arrayOf(SpiderApi::class.java))
@@ -286,9 +300,60 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
         for ((types, values) in attempts) {
             val method = findMethod(clazz, "init", types) ?: continue
             invoke(instance, method, values)
+            // 子类覆写 init 未调 super 时 context 字段仍可能为 null，再补一次。
+            injectContextField(instance)
             return
         }
         // 没有 init 也允许：部分爬虫把 ext 写死在类里。
+    }
+
+    /** 给爬虫实例（含基类）名为 context 的 Context 字段补注入，静态字段同理。 */
+    private fun injectContextField(instance: Any) {
+        var current: Class<*>? = instance.javaClass
+        while (current != null) {
+            for (field in current.declaredFields) {
+                if (field.name != "context" ||
+                    !Context::class.java.isAssignableFrom(field.type)
+                ) {
+                    continue
+                }
+                runCatching {
+                    field.isAccessible = true
+                    if (Modifier.isStatic(field.modifiers)) {
+                        if (field.get(null) == null) field.set(null, spiderContext)
+                    } else if (field.get(instance) == null) {
+                        field.set(instance, spiderContext)
+                    }
+                }
+            }
+            current = current.superclass
+        }
+    }
+
+    /**
+     * jar 自带 Init 静态 Context 持有者（如 com.github.catvod.spider.Init）
+     * 的静态 Context 字段为空时补注入；只填空值，不覆写 jar 自己设的。
+     */
+    private fun injectJarStaticContext(loader: ClassLoader?) {
+        loader ?: return
+        for (name in listOf(
+            "com.github.catvod.spider.Init",
+            "com.github.catvod.crawler.Init",
+        )) {
+            val clazz = runCatching { Class.forName(name, false, loader) }
+                .getOrNull() ?: continue
+            for (field in clazz.declaredFields) {
+                if (!Modifier.isStatic(field.modifiers) ||
+                    !Context::class.java.isAssignableFrom(field.type)
+                ) {
+                    continue
+                }
+                runCatching {
+                    field.isAccessible = true
+                    if (field.get(null) == null) field.set(null, spiderContext)
+                }
+            }
+        }
     }
 
     private fun invokeJava(instance: Any, request: Request): Any? {
@@ -519,7 +584,36 @@ class SpiderBridge(context: Context, messenger: BinaryMessenger) {
 
 /** 见 SpiderBridge.spiderContext 说明：仅兼容呈现包名与 App 标签。 */
 private class SpiderCompatContext(base: Context) : ContextWrapper(base) {
+
+    /** 真实 App Context：文件/偏好/资源/系统服务全部委托它。 */
+    private val real: Context = base
+
     override fun getPackageName(): String = COMPAT_PACKAGE
+
+    // 目录类方法显式委托真实 appContext，避免任何一层包装下取到空目录；
+    // 爬虫常用 context.getCacheDir()/getFilesDir() 存缓存与数据。
+    override fun getCacheDir(): File = real.cacheDir
+    override fun getFilesDir(): File = real.filesDir
+    override fun getExternalCacheDir(): File? = real.externalCacheDir
+    override fun getExternalCacheDirs(): Array<File> = real.externalCacheDirs
+    override fun getExternalFilesDir(type: String?): File? =
+        real.getExternalFilesDir(type)
+
+    override fun getExternalFilesDirs(type: String?): Array<File> =
+        real.getExternalFilesDirs(type)
+
+    override fun getDir(name: String, mode: Int): File = real.getDir(name, mode)
+    override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
+        real.getSharedPreferences(name, mode)
+
+    override fun getApplicationContext(): Context = real.applicationContext
+    override fun getClassLoader(): ClassLoader = real.classLoader
+    override fun getAssets(): AssetManager = real.assets
+    override fun getResources(): Resources = real.resources
+    override fun getContentResolver(): ContentResolver = real.contentResolver
+    override fun getSystemService(name: String): Any? = real.getSystemService(name)
+    override fun getPackageCodePath(): String = real.packageCodePath
+    override fun getPackageResourcePath(): String = real.packageResourcePath
 
     override fun getPackageManager(): PackageManager =
         SpiderCompatPackageManager(super.getPackageManager(), super.getPackageName())

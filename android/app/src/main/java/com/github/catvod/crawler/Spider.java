@@ -23,6 +23,13 @@ public class Spider {
     /** 站点配置里的 ext 原文（init 时传入）。 */
     protected String extend = "";
 
+    /**
+     * 宿主 Context（init 时注入）。不少 jar 编译时按基类带 context 字段
+     * 引用（如 {@code context.getCacheDir()}），基类不存就会 NPE；
+     * 子类覆写 init 又不调 super 时，SpiderBridge 还会反射补注入本字段。
+     */
+    protected Context context;
+
     /** 宿主网络句柄（部分 jar 直接读 Spider.net）。 */
     public Net net = new Net();
 
@@ -44,6 +51,7 @@ public class Spider {
     }
 
     public void init(Context context, String extend) throws Exception {
+        if (context != null) this.context = context;
         this.extend = extend == null ? "" : extend;
     }
 
@@ -52,6 +60,12 @@ public class Spider {
     }
 
     public void init(Context context) throws Exception {
+        if (context != null) this.context = context;
+    }
+
+    /** 宿主注入的 Context；未 init 时为 null，调用方需判空。 */
+    public Context getContext() {
+        return context;
     }
 
     public String homeContent(boolean filter) throws Exception {

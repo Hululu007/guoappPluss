@@ -732,6 +732,13 @@ class LocalStore extends ChangeNotifier {
 
   Future<void> setPlayLine(String dramaId, String lineId) =>
       preferences.setString('playLine.$dramaId', lineId);
+
+  /// 上次导入爬虫配置的地址/文本，方便二次编辑重读。
+  String get lastCatvodImport =>
+      preferences.getString('lastCatvodImport') ?? '';
+
+  Future<void> setLastCatvodImport(String value) =>
+      preferences.setString('lastCatvodImport', value);
   bool get playerWide => preferences.getBool('playerWide') ?? false;
   double get playerVolume => preferences.getDouble('playerVolume') ?? 100;
   ({double left, double top, double extent})? get miniWindow {

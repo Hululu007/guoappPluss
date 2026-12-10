@@ -40,9 +40,29 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
   final _selected = <String>{};
   var _busy = false;
   var _error = '';
+  var _loadedInput = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.text = widget.store.lastCatvodImport;
+    _controller.addListener(_onInputChanged);
+  }
+
+  void _onInputChanged() {
+    // 地址改动后旧站点列表失效，允许二次编辑后重新读取。
+    if (_sites != null && _controller.text.trim() != _loadedInput) {
+      setState(() {
+        _sites = null;
+        _selected.clear();
+        _error = '';
+      });
+    }
+  }
 
   @override
   void dispose() {
+    _controller.removeListener(_onInputChanged);
     _controller.dispose();
     super.dispose();
   }
@@ -54,6 +74,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
       _busy = true;
       _error = '';
     });
+    await widget.store.setLastCatvodImport(input);
     try {
       final isUrl = input.startsWith('http://') || input.startsWith('https://');
       final sites = await widget.repository.catvodSites(
@@ -62,6 +83,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
       );
       if (!mounted) return;
       setState(() {
+        _loadedInput = input;
         _sites = sites;
         _selected
           ..clear()
@@ -212,7 +234,14 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
               child: Text(tr('一键安装全部')),
             ),
           ),
-        ] else
+        ] else ...[
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              onPressed: _busy ? null : _load,
+              child: Text(_busy ? tr('读取中…') : tr('重新读取')),
+            ),
+          ),
           FocusRing(
             radius: 20,
             child: FilledButton(
@@ -222,6 +251,7 @@ class _CatvodImportDialogState extends State<_CatvodImportDialog> {
               ),
             ),
           ),
+        ],
       ],
     );
   }
