@@ -90,9 +90,23 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 	if _, err := rand.Read(tokenBytes); err != nil {
 		return nativePlan{}, errors.New("无法初始化播放会话")
 	}
+	planHeaders := map[string]string{"User-Agent": UserAgent, "Referer": media.Referer}
+	if media.Credentials != nil {
+		// 播放头全量进计划（Authorization/自定义 token 等），
+		// 站源给的 UA/Referer 覆盖默认值；流代理侧另经 credentials 注入。
+		for name, value := range media.Credentials.Headers {
+			planHeaders[name] = value
+		}
+		if media.Credentials.UserAgent != "" {
+			planHeaders["User-Agent"] = media.Credentials.UserAgent
+		}
+		if media.Credentials.Referer != "" {
+			planHeaders["Referer"] = media.Credentials.Referer
+		}
+	}
 	plan := nativePlan{
 		DanmakuID: choice.danmakuVideo,
-		URL:       media.URL, Headers: map[string]string{"User-Agent": UserAgent, "Referer": media.Referer},
+		URL:       media.URL, Headers: planHeaders,
 		Key: hex.EncodeToString(media.CENCKey), Quality: media.Quality, Qualities: choice.qualities,
 		RouteIndex: choice.index, RouteCount: len(choice.media), Session: hex.EncodeToString(tokenBytes),
 	}

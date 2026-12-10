@@ -132,9 +132,6 @@ android {
     sourceSets {
         getByName("main") {
             java {
-                // jar 引擎共享源码：宿主内置兜底与模块 APK 同一份，
-                // 模块真机验证后再移除宿主副本（含 catvod API 与依赖）瘦身。
-                srcDir("../shared/jar-engine/src/main/java")
                 // Python 引擎共享源码：宿主内置兜底与模块 APK 同一份。
                 srcDir("../shared/python-engine/src/main/java")
             }
@@ -185,16 +182,13 @@ chaquopy {
 }
 
 dependencies {
-    // 运行时模块宿主接口（JarSpiderRuntime 等），模块 APK 同一份。
+    // 运行时模块宿主接口（Python/JsSpiderRuntime），模块 APK 同一份。
     implementation(project(":runtime-api"))
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
-    // Java 爬虫（csp_* jar）宿主 API 的底座：jar 运行时反射调用这些类，
-    // 版本取成熟稳定线，避免与 jar 编译期 API 面脱节。
-    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // SpiderBridge/RuntimeModuleManager 的 JSON 序列化与清单解析。
     implementation("com.google.code.gson:gson:2.11.0")
-    implementation("org.jsoup:jsoup:1.18.1")
 }
 
 tasks.withType<JavaCompile>().configureEach {

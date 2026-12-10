@@ -119,6 +119,9 @@ func (d *Downloader) finishProviderMedia(ctx context.Context, media ProviderMedi
 	}
 	parsed, _ := url.Parse(media.URL)
 	if strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8") {
+		if media.Credentials != nil {
+			ctx = providerMediaContext(ctx, media.Credentials)
+		}
 		playlist, finalURL, err := d.fetchMediaPlaylist(ctx, media.URL, media.Referer)
 		if err != nil {
 			return ProviderMedia{}, fmt.Errorf("获取播放列表失败: %w", err)
@@ -191,6 +194,13 @@ func (d *Downloader) fetchProviderRequest(ctx context.Context, rawURL, referer s
 			req.Header.Set("Accept-Language", "zh-CN,zh;q=0.9")
 			if cookie, ok := ctx.Value(providerTextCookieKey{}).(string); ok && cookie != "" {
 				req.Header.Set("Cookie", cookie)
+			}
+			// 嗅探播放网页时带上站源播放头（Authorization/自定义 token），
+			// 与直链播放同一口径；普通目录请求不设此上下文，不受影响。
+			if credentials, _ := ctx.Value(MediaCredentialsKey{}).(*MediaCredentials); credentials != nil {
+				for name, value := range credentials.Headers {
+					req.Header.Set(name, value)
+				}
 			}
 			if noCache, _ := ctx.Value(providerTextNoCacheKey{}).(bool); noCache {
 				req.Header.Set("Cache-Control", "no-cache")

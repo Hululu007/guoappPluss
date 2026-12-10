@@ -5,6 +5,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../theme/motion.dart';
 import '../theme/app_skin.dart';
+import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 import 'group_card.dart';
@@ -91,14 +92,22 @@ class FollowPill extends StatelessWidget {
           style: FilledButton.styleFrom(
             // 已追剧 = 白胶囊黑字；未追 = 玻璃胶囊。点击真实切换追剧状态。
             backgroundColor: followed
-                ? (dark ? V3.pillWhite : skin.primaryText)
-                : (dark ? V3.glassCard : skin.chipFill),
+                ? GlassButtonTokens.primaryFill(
+                    dark ? Brightness.dark : Brightness.light,
+                  )
+                : (dark ? V3.glassCard : skin.chipFill.withValues(alpha: 0.62)),
             foregroundColor: followed
-                ? (dark ? V3.onPillWhite : skin.background)
+                ? GlassButtonTokens.primaryForeground(
+                    dark ? Brightness.dark : Brightness.light,
+                  )
                 : (dark ? V3.textPrimary : skin.primaryText),
-            side: followed
-                ? BorderSide.none
-                : BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+            side: BorderSide(
+              color: followed
+                  ? GlassButtonTokens.primaryBorder(
+                      dark ? Brightness.dark : Brightness.light,
+                    )
+                  : (dark ? V3.glassCardBorder : skin.border),
+            ),
             minimumSize: Size(0, height),
             padding: EdgeInsets.fromLTRB(height / 4, 0, height * 0.35, 0),
             shape: RoundedRectangleBorder(

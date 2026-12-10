@@ -5,7 +5,7 @@ package com.jiaguoliang.candy.runtime.api;
  * （spider_not_found / spider_invalid / spider_dependency /
  * spider_method / spider_timeout / spider_error）。
  * 定义在接口库里，宿主与模块共用同一份类，跨 DexClassLoader 不分裂。
- * jar/Python/JS 三个引擎共用，宿主统一 catch 本类。
+ * Python/JS 两个引擎共用，宿主统一 catch 本类。
  */
 public class SpiderRuntimeException extends Exception {
 

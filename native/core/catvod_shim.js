@@ -1983,6 +1983,14 @@ function __catvodAdapt(SpiderClass, extend) {
         data = Object.assign({}, __cvPendingPlayer, data, {
           url: __cvPendingPlayer.url,
         });
+        const hasHeader = (value) => __cvObj(value) &&
+          Object.keys(value).length > 0;
+        if (!hasHeader(data.header) && !hasHeader(data.headers) &&
+            (__cvObj(__cvPendingPlayer.header) ||
+             __cvObj(__cvPendingPlayer.headers))) {
+          data.header = __cvPendingPlayer.header ||
+            __cvPendingPlayer.headers;
+        }
       }
       __cvPendingPlayer = null;
       // parse=1 / type=wvplayer 且非直链：url 是播放网页，标 parse 交
@@ -2001,12 +2009,26 @@ function __catvodAdapt(SpiderClass, extend) {
         : (__cvObj(data.headers) ? data.headers : {});
       let referer = "";
       const credentials = {};
+      // 播放头全量透传：Authorization/自定义 token 等一律保留，
+      // referer/cookie/UA/origin 另映射到专用字段供宿主既有逻辑使用。
+      const playHeaders = {};
       for (const key of Object.keys(headers)) {
-        const lower = key.toLowerCase();
-        if (lower === "referer") referer = __cvStr(headers[key]);
-        else if (lower === "cookie") credentials.cookie = __cvStr(headers[key]);
-        else if (lower === "user-agent") credentials.userAgent = __cvStr(headers[key]);
-        else if (lower === "origin") credentials.origin = __cvStr(headers[key]);
+        const value = __cvStr(headers[key]).trim();
+        if (!key.trim() || !value) continue;
+        playHeaders[key.trim()] = value;
+        const lower = key.trim().toLowerCase();
+        if (lower === "referer") referer = value;
+        else if (lower === "cookie") credentials.cookie = value;
+        else if (lower === "user-agent") credentials.userAgent = value;
+        else if (lower === "origin") credentials.origin = value;
+      }
+      if (Object.keys(playHeaders).length > 0) {
+        credentials.headers = playHeaders;
+      }
+      // cookie 未给 origin 时按播放地址补源，宿主才会在同源媒体
+      // 请求上带 cookie（跨源分片仍不带，防泄漏）。
+      if (credentials.cookie && !credentials.origin) {
+        try { credentials.origin = new URL(url).origin; } catch (_) {}
       }
       const media = {url, referer};
       if (needsSniff) media.parse = true;

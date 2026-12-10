@@ -29,7 +29,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * JS 爬虫（catvod .js）引擎实现：Rhino 纯 Java 解释器
  * （optimizationLevel=-1 解释模式，安卓无字节码生成）。
  *
- * 形态与 jar/Python 引擎一致：接口在宿主、实现 在模块 APK
+ * 形态与 Python 引擎一致：接口在宿主、实现 在模块 APK
  * （android/runtime-js 的 RuntimeEntry 继承本类）；同一份源码
  * 也可被宿主内置兜底引用（需同时把 shared/js-engine 的 assets
  * 加进宿主 sourceSets，shim 从 Context assets 读）。
@@ -41,7 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * 同步模型：req 同步阻塞、async/await 已在变换层降级；入口若
  * 返回真 Promise，pump 微任务与 setTimeout 队列等它落定
- * （上限 30s）。无限循环脚本无法被宿主超时打断（同 jar/Python
+ * （上限 30s）。无限循环脚本无法被宿主超时打断（同 Python
  * 引擎，靠上层线程超时兜底呈现）。
  *
  * 安全提示：.js 是任意代码，与 App 同进程同权限运行，无沙箱

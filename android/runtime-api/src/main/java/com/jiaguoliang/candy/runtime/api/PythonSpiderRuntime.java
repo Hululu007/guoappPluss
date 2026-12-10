@@ -3,7 +3,7 @@ package com.jiaguoliang.candy.runtime.api;
 import android.content.Context;
 
 /**
- * Python 爬虫（.py）引擎的宿主接口，与 JarSpiderRuntime 同形态：
+ * Python 爬虫（.py）引擎的宿主接口，与 JsSpiderRuntime 同形态：
  * 接口在宿主、实现 在模块 APK（或宿主内置兜底，同一份共享源码）。
  * 任意实现本接口的宿主（糖果、上游小果等）装上模块即可跑
  * FongMi/TVBox 接口里的 .py 站点，换接口只换站点脚本与 ext。

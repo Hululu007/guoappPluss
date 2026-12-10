@@ -28,7 +28,6 @@ import 'shell/app_shell.dart';
 import 'terms_page.dart';
 import 'theme/app_theme.dart';
 import 'theme/motion.dart';
-import 'theme/surface_effect.dart';
 import 'theme/system_color.dart';
 import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
@@ -66,7 +65,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
-  (Color, bool, bool, bool, SurfaceEffect)? _themeKey;
+  (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
@@ -442,24 +441,17 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         ? V3.accentSolid
         : systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);
     final pureBlack = store?.pureBlack ?? false;
-    final effect = SurfaceEffect.byId(store?.surfaceEffect);
-    if ((seed, television, pureBlack, v3, effect) != _themeKey) {
-      _themeKey = (seed, television, pureBlack, v3, effect);
+    if ((seed, television, pureBlack, v3) != _themeKey) {
+      _themeKey = (seed, television, pureBlack, v3);
       _themes = (
-        AppTheme.build(
-          seed,
-          Brightness.light,
-          television: television,
-          effect: effect,
-        ),
+        AppTheme.build(seed, Brightness.light, television: television),
         v3
-            ? AppTheme.buildV3(television, effect: effect)
+            ? AppTheme.buildV3(television)
             : AppTheme.build(
                 seed,
                 Brightness.dark,
                 television: television,
                 pureBlack: pureBlack,
-                effect: effect,
               ),
       );
     }

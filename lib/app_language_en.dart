@@ -7,15 +7,16 @@ const englishTexts = <String, String>{
   '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。': 'This is a standalone runtime module (separate package) that can be installed, updated and removed without waiting for an app release. Once installed it works with any FongMi config; switching configs only changes the sites. Without it the built-in engine runs sites as usual. Installation uses the system confirmation dialog, and only trusted-signed modules are loaded.',
   '补装爬虫引擎模块？': 'Install the spider engine module?',
   'Python 爬虫引擎': 'Python spider engine',
+  'Java 爬虫（csp_）已不支持，已跳过该站点':
+      'Java (csp_) spiders are no longer supported; site skipped',
+  '不是 Python 爬虫站点': 'Not a Python spider site',
+  '该站点播放地址依赖本地代理（已移除），暂不支持':
+      'This site\'s playback URL relies on the removed local proxy and is not supported',
+  '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。': 'This is a FongMi Python spider (Android only): third-party code with network and file access. Only install trusted sources.',
   '运行配置里的 .py 爬虫，新旧版脚本同一引擎':
       'Runs .py spiders from configs; old and new scripts share one engine',
   '运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块': 'Runs JS spiders and type4 API sites; built-in on all platforms, standalone module available on Android',
-  'Java 爬虫引擎模块已安装': 'Java spider engine module installed',
   '模块安装未完成：{0}': 'Module install not finished: {0}',
-  '有新版 Java 爬虫引擎模块 {0}，点安装更新':
-      'New Java spider engine module {0} available; tap Install to update',
-  'Java 爬虫引擎模块已是最新': 'Java spider engine module is up to date',
-  '正在下载 Java 爬虫引擎模块…': 'Downloading the Java spider engine module…',
   '已提交系统安装，请在系统确认框完成':
       'Submitted to the system installer; please confirm there',
   '模块状态读取中': 'Reading module status',
@@ -26,17 +27,27 @@ const englishTexts = <String, String>{
   '未装独立模块，内置引擎兜底中，可单独安装更新': 'No standalone module; using the built-in engine. Install it to update separately',
   '模块 {0}': 'Module {0}',
   '内置兜底': 'Built-in',
-  'Java 爬虫引擎是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；没装模块时用内置引擎，jar 站照常可用。安装走系统确认框，模块与应用同签名才会被加载。': 'The Java spider engine is a standalone runtime module (separate package) that can be installed, updated and removed without waiting for an app release. Without it the built-in engine runs jar sites as usual. Installation uses the system confirmation dialog, and only modules signed like the app are loaded.',
   '卸载模块': 'Uninstall module',
   '更新模块': 'Update module',
   '安装模块': 'Install module',
-  '补装 Java 爬虫引擎模块？': 'Install the Java spider engine module?',
-  '这个配置含 Java（csp_）爬虫站点。Java 引擎是独立运行时模块，可单独安装更新；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常安装。': 'This config contains Java (csp_) spider sites. The Java engine is a standalone runtime module that updates separately; installing now opens the system confirmation dialog. Skipping is fine too: the built-in engine will run the sites.',
   '用内置引擎继续': 'Continue with built-in engine',
   '模块补装失败，用内置引擎继续：{0}':
       'Module install failed; continuing with the built-in engine: {0}',
   '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。': 'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '运行时': 'Runtimes',
+  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。':
+      'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
+  '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
+      'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
+  '内置站源': 'Bundled source',
+  '当前站源': 'Current source',
+  '已禁用': 'Disabled',
+  '卸载 {0}？': 'Uninstall {0}?',
+  '卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。':
+      'This source will stop working after uninstalling. Follows, watch history and downloads are kept and reappear after reinstalling.',
+  '这是内置站源，卸载后会恢复随包内置的版本。':
+      'This is a bundled source; uninstalling restores the version shipped with the app.',
+  '{0} 已卸载': '{0} uninstalled',
   '站点': 'Sites',
   '配置': 'Configs',
   '热加载': 'Hot-load',
@@ -47,14 +58,11 @@ const englishTexts = <String, String>{
   '安装 .zip 站源包': 'Install a .zip source package',
   '从地址下载 .zip 站源包安装':
       'Download and install a .zip source package from an address',
-  'Java 爬虫引擎': 'Java spider engine',
-  '运行配置里的 csp_ Java 爬虫（jar）': 'Runs csp_ Java spiders (jar) from configs',
   '运行配置里的 .py 爬虫': 'Runs .py spiders from configs',
   'JS 爬虫引擎': 'JS spider engine',
   '运行 JS 爬虫与 type4 接口站，全平台可用':
       'Runs JS spiders and type4 API sites on all platforms',
   '已装 {0} 个站点在用': '{0} installed sites use it',
-  '模块是爬虫运行时引擎，只有 Java、Python、JS 三个，全部装上即可兼容任意 FongMi 接口。站点在「站点」页签管理，导入的配置在「配置」页签管理。': 'Modules are spider runtime engines: just Java, Python and JS. Install all three to run any FongMi config. Sites are managed in the Sites tab and imported configs in the Configs tab.',
   '已内置': 'Built in',
   '本平台未包含': 'Not on this platform',
   '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。': 'This engine is only included in the Android build; use JS spiders and type4 API sites on this platform.',
@@ -473,13 +481,6 @@ const englishTexts = <String, String>{
   '短剧之家风 · 固定深色，不受主题模式与色板影响':
       'Short-drama style · Fixed dark, ignores theme mode and palette',
   '原版 · 跟随主题模式与色板': 'Original · Follows theme mode and palette',
-  '表面特效': 'Surface effect',
-  '卡片与浮层的质感，原版与短剧之家风共用': 'Texture of cards and overlays, shared by both styles',
-  '毛玻璃': 'Frosted glass',
-  '新拟态': 'Neumorphism',
-  '黏土': 'Clay',
-  '扁平': 'Flat',
-  '极光': 'Aurora',
   '短剧之家风（深色）': 'Short-drama style (dark)',
   '原版（跟随主题模式）': 'Original (follows theme mode)',
   '填入 TMDB API key 后，首页显示每周趋势与评分徽章':
@@ -1430,7 +1431,7 @@ const englishTexts = <String, String>{
       'Refresh installed JS spiders from their subscription config',
   '一键安装全部': 'Install all',
   '刷新模块更新': 'Refresh module updates',
-  '三个引擎模块都已是最新': 'All three engine modules are up to date',
+  '两个引擎模块都已是最新': 'Both engine modules are up to date',
   '有 {0} 个引擎模块可更新：{1}': '{0} engine module updates available: {1}',
   '有 {0} 个引擎模块可更新': '{0} engine module updates available',
   '模块更新检查失败，请检查网络后重试':
@@ -1442,7 +1443,6 @@ const englishTexts = <String, String>{
   '有新版模块 {0}，点一键安装全部更新': 'Module {0} available; tap Install all to update',
   '{0} 个校验失败已保留标注：{1}': '{0} kept with validation errors marked: {1}',
   '校验失败：{0}': 'Validation failed: {0}',
-  '粘贴 FongMi / TVBox 配置地址或配置 JSON，只安装其中的 JS 爬虫与 type4 JSON 接口站点，Java / Python / XML 等其他类型会跳过。站点可访问任意公网网站，请只导入你信任的配置；内容源由你自行导入，应用不内置第三方站点。': 'Paste a FongMi / TVBox config URL or JSON. Only JS spiders and type4 JSON API sites are installed; Java, Python, XML and other types are skipped. Sites can access any public website, so only import configs you trust. Sources are imported by you; the app bundles no third-party sites.',
   '查全季': 'All seasons',
   '剧评': 'Reviews',
   '相关': 'Related',
@@ -1525,7 +1525,7 @@ const englishTexts = <String, String>{
   '已删除 {0} 个模块包': 'Deleted {0} module packages',
   '影视配置': 'Video config',
   '输入接口 · 站点启禁': 'Enter interface · enable/disable sites',
-  'Java / Python / JS 运行时引擎': 'Java / Python / JS runtime engines',
+  'Python / JS 运行时引擎': 'Python / JS runtime engines',
   '这个接口没有站点，已保留当前接口': 'This interface has no sites; current interface kept',
   '这个接口没有本机可运行的站点，已保留当前接口': 'No sites in this interface can run on this device; current interface kept',
   '接口载入失败，已保留当前接口：{0}': 'Failed to load interface; current interface kept: {0}',
@@ -1536,12 +1536,11 @@ const englishTexts = <String, String>{
   '清除影视配置？': 'Clear video config?',
   '当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。': 'The current interface and its {0} sites will disappear. Follows, history and downloads are kept.',
   '影视配置已清除': 'Video config cleared',
-  'Java 爬虫': 'Java spider',
   'Python 爬虫': 'Python spider',
   'JS 爬虫 / 接口站': 'JS spider / API site',
   '刷新接口': 'Refresh interface',
-  '输入 FongMi 影视接口，站点由内置 Java / Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。': 'Enter a FongMi video interface; sites run on the built-in Java / Python / JS engines. Switching interfaces removes the old sites. Below you can only enable or disable sites. Java / Python spiders are third-party code with network and file access; only load interfaces you trust.',
-  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Java / Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。': 'Enter a FongMi video interface; sites run on the built-in JS engine (Java / Python spiders are Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
+  '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。Java（csp_）爬虫已不支持，会跳过并标注原因。': 'Enter a FongMi video interface; sites run on the built-in Python / JS engines. Switching interfaces removes the old sites. Below you can only enable or disable sites. Python spiders are third-party code with network and file access; only load interfaces you trust. Java (csp_) spiders are no longer supported and are skipped with a reason.',
+  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。': 'Enter a FongMi video interface; sites run on the built-in JS engine (Python spiders are Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
   '点播接口': 'VOD interface',
   'https://…/config.json 或粘贴 JSON': 'https://…/config.json or paste JSON',
   '停止载入': 'Stop loading',
@@ -1553,7 +1552,7 @@ const englishTexts = <String, String>{
   '站点（{0} 个）': 'Sites ({0})',
   '还没有站点，输入接口后点「载入接口」。':
       'No sites yet. Enter an interface and tap Load interface.',
-  '模块是爬虫运行时引擎，只有 Java、Python、JS 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。': 'Modules are spider runtime engines: Java, Python and JS only. Install all three to run any FongMi interface. Interfaces and sites are managed in Me › Video config.',
+  '模块是爬虫运行时引擎，只有 Python、JS 两个，全部装上即可兼容任意 FongMi 接口（Java csp_ 爬虫已不支持）。接口与站点在「我的 › 影视配置」里管。': 'Modules are spider runtime engines: Python and JS only. Install both to run any FongMi interface (Java csp_ spiders are no longer supported). Interfaces and sites are managed in Me › Video config.',
   '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。': 'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Me › Video config.',
   '站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。': 'Sources come as modules. Load an interface in Me › Video config, or install from Modules.',
   '请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。':
@@ -1606,5 +1605,4 @@ const englishTexts = <String, String>{
   '周六': 'Sat',
   '周日': 'Sun',
   '需先打开小窗贴边隐藏': 'Turn on mini-window edge hide first',
-  '备份表面特效设置无效': 'Invalid surface effect setting in backup',
 };

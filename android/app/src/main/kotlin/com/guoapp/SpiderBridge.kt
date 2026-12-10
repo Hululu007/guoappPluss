@@ -8,16 +8,13 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
-import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException
-import com.jiaguoliang.candy.runtime.jar.JarSpiderEngine
 import com.jiaguoliang.candy.runtime.python.PythonSpiderEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
-import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
@@ -25,23 +22,23 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 安卓爬虫桥：Java jar（csp_*）、Python（.py）、JS（.js）三套运行时，
+ * 安卓爬虫桥：Python（.py）、JS（.js）两套运行时，
  * 统一走 MethodChannel `com.guoapp/spider`。
  *
- * 三个引擎都已拆成运行时模块（独立 APK，见 RuntimeModuleManager），
+ * 两个引擎都已拆成运行时模块（独立 APK，见 RuntimeModuleManager），
  * 装上即可兼容任意 FongMi/TVBox 接口，换接口只换脚本与 ext：
- * jar/Python 模块优先，未装/不兼容时宿主内置同一份引擎源码兜底；
+ * Python 模块优先，未装/不兼容时宿主内置同一份引擎源码兜底；
  * JS 全平台由 Go 核心引擎运行，本桥的 js 路径供模块引擎单独使用
  * （未装模块时明确报错，不假装可用）。
  *
  * 契约（Dart 侧）：
  *  - method `call` / `validate`，arguments 为 Map：
- *    {kind:'java'|'python'|'js', siteId, className, jarPath, scriptPath,
+ *    {kind:'python'|'js', siteId, scriptPath,
  *     ext（字符串）, method, args（List）}
  *  - `call` 返回 JSON 字符串；`validate` 返回 true，失败抛 PlatformException
  *    （中文原因）。
  *
- * 安全提示：jar/.py 都是任意代码，与 App 同进程同权限运行。
+ * 安全提示：.py 是任意代码，与 App 同进程同权限运行。
  * 这里不做沙箱隔离，只做超时与异常收敛；来源可信与否由上层把关。
  */
 class SpiderBridge(
@@ -64,12 +61,6 @@ class SpiderBridge(
     private val scheduler = Executors.newSingleThreadScheduledExecutor(ThreadFactory { runnable ->
         Thread(runnable, "guoapp-spider-timeout").apply { isDaemon = true }
     })
-
-    /** 内置 jar 引擎兜底：与模块 APK 同一份源码（android/shared/jar-engine）。 */
-    private val bundledJarEngineDelegate = lazy<JarSpiderRuntime> {
-        JarSpiderEngine().apply { init(appContext) }
-    }
-    private val bundledJarEngine: JarSpiderRuntime by bundledJarEngineDelegate
 
     /** 内置 Python 引擎兜底：与模块 APK 同一份源码（shared/python-engine）。 */
     private val bundledPythonEngineDelegate = lazy<PythonSpiderRuntime> {
@@ -95,9 +86,6 @@ class SpiderBridge(
         channel.setMethodCallHandler(null)
         executor.shutdownNow()
         scheduler.shutdownNow()
-        if (bundledJarEngineDelegate.isInitialized()) {
-            runCatching { bundledJarEngine.dispose() }
-        }
         if (bundledPythonEngineDelegate.isInitialized()) {
             runCatching { bundledPythonEngine.dispose() }
         }
@@ -260,7 +248,6 @@ class SpiderBridge(
 
     private fun validate(request: Request) {
         when (request.kind) {
-            "java" -> validateJava(request)
             "python" -> validatePython(request)
             "js" -> validateJs(request)
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
@@ -269,42 +256,11 @@ class SpiderBridge(
 
     private fun callSpider(request: Request): String {
         val raw = when (request.kind) {
-            "java" -> callJava(request)
             "python" -> callPython(request)
             "js" -> callJs(request)
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
         }
         return raw.ifBlank { "{}" }
-    }
-
-    // ------------------------------------------------------------------ Java
-
-    /** 模块引擎优先，未装/不兼容/加载失败时内置兜底。 */
-    private fun jarEngine(): JarSpiderRuntime =
-        runCatching { runtimeManager.jarEngineOrNull() }.getOrNull()
-            ?: bundledJarEngine
-
-    private fun validateJava(request: Request) {
-        try {
-            jarEngine().validate(request.className, request.jarPath)
-        } catch (e: SpiderRuntimeException) {
-            throw SpiderException(e.code, e.message ?: "jar 爬虫校验失败")
-        }
-    }
-
-    private fun callJava(request: Request): String {
-        return try {
-            jarEngine().call(
-                request.siteId,
-                request.className,
-                request.jarPath,
-                request.ext,
-                request.method,
-                gson.toJson(request.args),
-            )
-        } catch (e: SpiderRuntimeException) {
-            throw SpiderException(e.code, e.message ?: "jar 爬虫调用失败")
-        }
     }
 
     // ---------------------------------------------------------------- Python
@@ -378,8 +334,6 @@ class SpiderBridge(
         val kind: String,
         val siteId: String,
         val siteKey: String,
-        val className: String,
-        val jarPath: String,
         val scriptPath: String,
         val ext: String,
         val method: String,
@@ -395,8 +349,6 @@ class SpiderBridge(
                     kind = text("kind").lowercase(),
                     siteId = text("siteId"),
                     siteKey = text("siteKey"),
-                    className = text("className"),
-                    jarPath = text("jarPath"),
                     scriptPath = text("scriptPath"),
                     // ext 约定为字符串；若上层传了 Map/List，转 JSON 字符串兼容。
                     ext = when (extValue) {

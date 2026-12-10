@@ -293,15 +293,13 @@ class _ChoiceCell<T> extends StatelessWidget {
       radius: radius,
       child: Material(
         color: selected
-            ? (dark ? V3.pillWhite : skin.primaryText)
+            ? (dark ? V3.pillWhite : skin.primaryText.withValues(alpha: 0.84))
             : (dark ? V3.glassCard : Colors.transparent),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(radius),
-          side: selected
-              ? BorderSide.none
-              : BorderSide(
-                  color: dark ? V3.glassCardBorder : colors.outlineVariant,
-                ),
+          side: BorderSide(
+            color: dark ? V3.glassCardBorder : colors.outlineVariant,
+          ),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(

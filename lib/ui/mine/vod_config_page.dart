@@ -20,7 +20,7 @@ import '../widgets/group_card.dart';
 
 /// 影视配置（参考 FongMi 设置里的点播接口）：只有一个当前接口。
 /// 输入 FongMi 影视接口地址（或粘贴配置 JSON）载入，接口里的站点
-/// 由内置 Java / Python / JS 引擎运行；下面是这个接口对应的站点，
+/// 由内置 Python / JS 引擎运行；下面是这个接口对应的站点，
 /// 只能启用/禁止。换接口后旧接口的站点消失、不保留。
 class VodConfigPage extends StatefulWidget {
   const VodConfigPage({super.key, required this.store});
@@ -279,12 +279,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
   }
 
-  /// 含 jar/Python 站点时提示补装引擎模块；不装用内置引擎兜底。
+  /// 含 Python 站点时提示补装引擎模块；不装用内置引擎兜底。
   /// 返回 false 表示用户取消载入。
   Future<bool> _promptRuntimeModules(List<CatvodSite> sites) async {
     if (!Platform.isAndroid) return true;
     final needed = <String, String>{
-      if (sites.any((site) => site.isJava)) jarRuntimeModuleId: tr('Java 爬虫引擎'),
       if (sites.any((site) => site.isPython))
         pythonRuntimeModuleId: tr('Python 爬虫引擎'),
     };
@@ -390,13 +389,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   (IconData, Color) _siteIcon(SourceModule site) => switch (site.runtime) {
-    'catvod-java' => (Icons.coffee_rounded, const Color(0xFFFF9500)),
     'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
     _ => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
   };
 
   String _siteKind(SourceModule site) => switch (site.runtime) {
-    'catvod-java' => tr('Java 爬虫'),
     'catvod-python' => tr('Python 爬虫'),
     _ => tr('JS 爬虫 / 接口站'),
   };
@@ -470,10 +467,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   Text(
                     Platform.isAndroid
                         ? tr(
-                            '输入 FongMi 影视接口，站点由内置 Java / Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Java / Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
+                            '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。Java（csp_）爬虫已不支持，会跳过并标注原因。',
                           )
                         : tr(
-                            '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Java / Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
+                            '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
                           ),
                     style: theme.textTheme.bodyMedium,
                   ),

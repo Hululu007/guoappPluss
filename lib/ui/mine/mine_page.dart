@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,11 +6,9 @@ import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../listen/listen_page.dart';
-import '../../hongguo_sync.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../remote/remote_page.dart';
-import '../../reserve/reservation_book.dart';
 import '../../reserve/reserve_page.dart';
 import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
@@ -24,7 +20,6 @@ import '../modules/modules_page.dart';
 import 'vod_config_page.dart';
 import '../music/music_page.dart';
 import '../shell/app_shell.dart';
-import '../settings/hongguo_sync_view.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
 import '../widgets/drama_tile.dart';
@@ -121,7 +116,7 @@ class MinePage extends StatelessWidget {
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计/本机用户）→
     // 播放（播放偏好/弹幕）→ 娱乐 → 设置。模块/预约等糖果
-    // 独有入口保留在组内（手机预约走星座卡统计条，宽屏保留行入口）。
+    // 独有入口保留在组内，手机与宽屏都有行入口。
     final groups = <(String, List<_Entry>)>[
       (
         tr('我的'),
@@ -170,14 +165,13 @@ class MinePage extends StatelessWidget {
               v3: _v3,
               onTap: () => _openModules(context),
             ),
-          if (!_v3 || !phone)
-            _Entry(
-              icon: Icons.notifications_active_outlined,
-              title: tr('预约'),
-              color: const Color(0xFFF59E0B),
-              v3: _v3,
-              onTap: () => _openReserve(context),
-            ),
+          _Entry(
+            icon: Icons.notifications_active_outlined,
+            title: tr('预约'),
+            color: const Color(0xFFF59E0B),
+            v3: _v3,
+            onTap: () => _openReserve(context),
+          ),
         ],
       ),
       if (_v3)
@@ -325,30 +319,11 @@ class MinePage extends StatelessWidget {
 
   Widget _phone(BuildContext context) {
     if (_v3) {
-      // 参考图「设置」页：星座登录卡 + 分组玻璃卡，无页标题/最近观看排
-      // （最近观看是独立底栏 tab，历史入口在星座卡统计条）。
+      // 参考图「设置」页：分组玻璃卡，无页标题/最近观看排
+      // （最近观看与追剧是独立底栏 tab，预约在「我的」组内）。
       return ListView(
         padding: const EdgeInsets.only(top: 14, bottom: 112),
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: _ConstellationCard(
-              store: store,
-              onLogin: () => _openSettings(context, SettingsGroup.backup),
-              onFollow: () =>
-                  AppShellState.of(context)?.selectTab(AppTab.follow),
-              // 历史 tab 不可见（关了开关/TV）时压历史页，
-              // 不能 selectTab 一个不在底栏的 tab 被重置跳发现。
-              onHistory: () {
-                if (store.historyTab && !AppScope.of(context).television) {
-                  AppShellState.of(context)?.selectTab(AppTab.history);
-                } else {
-                  _openHistory(context);
-                }
-              },
-              onReserve: () => _openReserve(context),
-            ),
-          ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: _entries(context),
@@ -523,7 +498,7 @@ class MinePage extends StatelessWidget {
                           v3: _v3,
                           color: const Color(0xFF8B5CF6),
                           title: tr('模块'),
-                          subtitle: tr('Java / Python / JS 运行时引擎'),
+                          subtitle: tr('Python / JS 运行时引擎'),
                           onTap: () => _openModules(context),
                         ),
                       ),
@@ -656,349 +631,6 @@ class MinePage extends StatelessWidget {
       ],
     );
   }
-}
-
-/// 星座登录卡（参考图）：深蓝紫星图卡 +「登录红果」+ 白色登录胶囊 +
-/// 底部追剧/历史/预约统计条。登录态读红果同步服务真实状态，
-/// 点登录进设置 › 备份的红果账号同步卡（扫码/短信登录在那里）。
-class _ConstellationCard extends StatefulWidget {
-  const _ConstellationCard({
-    required this.store,
-    required this.onLogin,
-    required this.onFollow,
-    required this.onHistory,
-    required this.onReserve,
-  });
-  final LocalStore store;
-  final Future<void> Function() onLogin;
-  final VoidCallback onFollow;
-  final VoidCallback onHistory;
-  final VoidCallback onReserve;
-
-  @override
-  State<_ConstellationCard> createState() => _ConstellationCardState();
-}
-
-class _ConstellationCardState extends State<_ConstellationCard> {
-  var _loggedIn = false;
-  var _accountName = '';
-  var _busy = false;
-  HongguoSyncService? _service;
-
-  HongguoSyncService get _syncService => _service ??= HongguoSyncService.of(
-    widget.store,
-    AppScope.of(context).repository,
-  );
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
-  }
-
-  Future<void> _refresh() async {
-    await _syncService.state.load();
-    if (!mounted) return;
-    setState(() {
-      _loggedIn = _syncService.state.loggedIn;
-      _accountName = _syncService.state.accountName;
-    });
-  }
-
-  /// 未登录直接弹扫码/短信登录框；已登录进同步设置，回来刷新状态
-  /// （此前只跳备份页还要再点一次，且返回后卡片不刷新登录态）。
-  Future<void> _handleLogin() async {
-    if (_busy) return;
-    if (_loggedIn) {
-      await widget.onLogin();
-      await _refresh();
-      return;
-    }
-    if (!widget.store.profile.admin) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('仅管理员用户可登录红果账号同步'))));
-      return;
-    }
-    setState(() => _busy = true);
-    try {
-      await showHongguoLogin(context, _syncService);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-      await _refresh();
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final store = widget.store;
-    final reserveCount = ReservationBook(
-      store.preferences,
-      profileId: store.profile.id,
-    ).active.length;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
-      child: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF141B3D), Color(0xFF1B1440), Color(0xFF3D1440)],
-            stops: [0, 0.55, 1],
-          ),
-        ),
-        child: Stack(
-          children: [
-            const Positioned.fill(child: CustomPaint(painter: _StarPainter())),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // 左侧文案限宽 64%，窄屏不压右侧星座图（约占右 30%）。
-                  FractionallySizedBox(
-                    alignment: Alignment.centerLeft,
-                    widthFactor: 0.64,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          '✦ CONSTELLATION',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 2.2,
-                            color: Color(0xFFB9C4F2),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: _loggedIn
-                                    ? const Color(0xFF34C759)
-                                    : const Color(0xFFFF8FA3),
-                              ),
-                            ),
-                            const SizedBox(width: 7),
-                            Text(
-                              _loggedIn ? tr('红果 · 已连接') : tr('红果 · 尚未连接'),
-                              style: const TextStyle(
-                                fontSize: 13,
-                                color: Color(0xFFC9CFE8),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          _loggedIn
-                              ? (_accountName.isEmpty
-                                    ? tr('红果已登录')
-                                    : _accountName)
-                              : tr('登录红果'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 26,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _loggedIn
-                              ? tr('追剧与观看记录与官方双向同步')
-                              : tr('把散落在红果的每一颗星，\n连成你的片单'),
-                          style: const TextStyle(
-                            fontSize: 14,
-                            height: 1.45,
-                            color: Color(0xFFD6DAF2),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        FocusRing(
-                          radius: 999,
-                          child: Material(
-                            color: V3.pillWhite,
-                            shape: const StadiumBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              onTap: _busy ? null : _handleLogin,
-                              splashColor: Colors.transparent,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                ),
-                                child: ConstrainedBox(
-                                  // 胶囊触控目标至少 48dp 高。
-                                  constraints: const BoxConstraints(
-                                    minHeight: 48,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        _loggedIn ? tr('同步设置') : tr('立即登录'),
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: V3.onPillWhite,
-                                        ),
-                                      ),
-                                      const SizedBox(width: 6),
-                                      const Icon(
-                                        Icons.arrow_forward_rounded,
-                                        size: 17,
-                                        color: V3.onPillWhite,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Container(
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.07),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: 0.14),
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        _stat(
-                          store.favorites.length,
-                          tr('追剧'),
-                          widget.onFollow,
-                        ),
-                        _divider(),
-                        _stat(store.history.length, tr('历史'), widget.onHistory),
-                        _divider(),
-                        _stat(reserveCount, tr('预约'), widget.onReserve),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _divider() => Container(
-    width: 1,
-    height: 34,
-    color: Colors.white.withValues(alpha: 0.14),
-  );
-
-  Widget _stat(int count, String label, VoidCallback onTap) => Expanded(
-    child: Material(
-      color: Colors.transparent,
-      child: InkWell(
-        onTap: onTap,
-        splashColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 11),
-          child: Column(
-            children: [
-              Text(
-                '$count',
-                style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  color: Colors.white,
-                ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                '✦ $label',
-                style: const TextStyle(fontSize: 12, color: Color(0xFFAEB6D8)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-}
-
-/// 星图：右侧房子形星座连线 + 播放三角 + 散星（自绘，不用参考图素材）。
-class _StarPainter extends CustomPainter {
-  const _StarPainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final star = Paint()..color = Colors.white.withValues(alpha: 0.55);
-    final random = math.Random(42);
-    for (var i = 0; i < 46; i++) {
-      final x = random.nextDouble() * size.width;
-      final y = random.nextDouble() * size.height;
-      canvas.drawCircle(
-        Offset(x, y),
-        random.nextDouble() * 1.1 + 0.4,
-        Paint()
-          ..color = Colors.white.withValues(
-            alpha: 0.18 + random.nextDouble() * 0.4,
-          ),
-      );
-    }
-    // 星座连线（右上区域）：屋顶 + 屋身 + 粉色播放三角。
-    // 等比绘制：宽高都由同一个边长推导，不再分别按卡片宽/高百分比
-    // 缩放（卡片变高或变宽时房子和播放三角会被拉变形）。
-    final boxW = math.min(size.width * 0.30, 150.0);
-    final boxH = boxW * 1.28;
-    final origin = Offset(
-      size.width - boxW - 18,
-      math.min(size.height * 0.14, 56.0),
-    );
-    Offset at(double x, double y) =>
-        Offset(origin.dx + boxW * x, origin.dy + boxH * y);
-    final roof = at(0.5, 0);
-    final left = at(0, 0.38);
-    final right = at(1, 0.38);
-    final leftBottom = at(0, 1);
-    final rightBottom = at(1, 1);
-    final line = Paint()
-      ..color = Colors.white.withValues(alpha: 0.5)
-      ..strokeWidth = 1;
-    for (final (a, b) in [
-      (roof, left),
-      (roof, right),
-      (left, leftBottom),
-      (right, rightBottom),
-      (leftBottom, rightBottom),
-    ]) {
-      canvas.drawLine(a, b, line);
-    }
-    for (final point in [roof, left, right, leftBottom, rightBottom]) {
-      canvas.drawCircle(point, 2.2, star);
-    }
-    final play = Paint()
-      ..color = const Color(0xFFFF8FA3).withValues(alpha: 0.85)
-      ..strokeWidth = 1.2;
-    final p1 = at(0.30, 0.55);
-    final p2 = at(0.30, 0.85);
-    final p3 = at(0.72, 0.70);
-    canvas.drawLine(p1, p2, play);
-    canvas.drawLine(p2, p3, play);
-    canvas.drawLine(p3, p1, play);
-    canvas.drawCircle(p3, 2.6, Paint()..color = const Color(0xFFFFB3C2));
-  }
-
-  @override
-  bool shouldRepaint(_StarPainter oldDelegate) => false;
 }
 
 class _MineLayoutScope extends InheritedWidget {

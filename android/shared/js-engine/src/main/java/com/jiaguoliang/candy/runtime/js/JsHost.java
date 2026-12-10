@@ -40,7 +40,7 @@ import okhttp3.Response;
  * 只放行本类，脚本拿不到其它 Java 类。
  *
  * 安全提示：JS 爬虫是任意代码，与 App 同进程同权限运行，
- * 这里不做沙箱隔离（与 jar/Python 引擎一致），来源可信与否
+ * 这里不做沙箱隔离（与 Python 引擎一致），来源可信与否
  * 由上层把关。ClassShutter 只防脚本顺手摸 Java 类库，
  * 不构成安全边界。
  */

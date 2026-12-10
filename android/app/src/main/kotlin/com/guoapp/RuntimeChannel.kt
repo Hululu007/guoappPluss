@@ -8,7 +8,7 @@ import java.util.concurrent.Executors
 
 /**
  * 运行时模块 MethodChannel `com.guoapp/runtime`：
- * status / checkUpdate / install / uninstall，参数 {id:'jar'}。
+ * status / checkUpdate / install / uninstall，参数 {id:'python'|'js'}。
  * install 只提交系统安装，最终结果经 installResult 回调通知 Dart。
  */
 class RuntimeChannel(
@@ -32,7 +32,7 @@ class RuntimeChannel(
             }
         }
         channel.setMethodCallHandler { call, result ->
-            val id = call.argument<String>("id") ?: "jar"
+            val id = call.argument<String>("id") ?: "python"
             when (call.method) {
                 "status", "checkUpdate", "install", "uninstall" ->
                     executor.execute {

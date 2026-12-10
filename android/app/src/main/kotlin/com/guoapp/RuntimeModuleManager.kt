@@ -10,7 +10,6 @@ import android.net.Uri
 import android.os.Build
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.RuntimeModuleSpec
@@ -23,7 +22,7 @@ import java.util.zip.ZipFile
 
 /**
  * 运行时模块宿主侧管理（照 FongMi catalog 形态自建，通用接口）：
- * 三个引擎模块 jar / python / js，装上即可兼容任意 FongMi/TVBox
+ * 两个引擎模块 python / js，装上即可兼容任意 FongMi/TVBox
  * 接口，换接口只换站点脚本与 ext，引擎不变。流程：
  * 拉 catalog 清单 -> 按 id/packageName/compatibilityId/ABI/minSdk 选包 ->
  * 多加速源下载（国内/电视盒子 GitHub 直连常超时，失败自动换源、
@@ -34,7 +33,7 @@ import java.util.zip.ZipFile
  * 把模块发布者签名写进自己 Manifest 的 trustedSigners meta-data
  * （RuntimeModuleSpec.TRUSTED_SIGNERS_META_DATA），即可加载。
  *
- * 模块未装/不兼容/签名不对时返回 null：jar/Python 用宿主内置同一份
+ * 模块未装/不兼容/签名不对时返回 null：Python 用宿主内置同一份
  * 引擎源码兜底，JS 用 Go 核心引擎兜底，现有站点不断。
  */
 class RuntimeModuleManager(context: Context) {
@@ -51,17 +50,6 @@ class RuntimeModuleManager(context: Context) {
     )
 
     private val specs = listOf(
-        Spec(
-            RuntimeModuleSpec.JAR_MODULE_ID,
-            RuntimeModuleSpec.JAR_PACKAGE_NAME,
-            RuntimeModuleSpec.JAR_COMPATIBILITY_ID,
-            RuntimeModuleSpec.JAR_ENTRY_CLASS,
-            listOf(
-                "com.github.catvod.",
-                "com.jiaguoliang.candy.runtime.jar.",
-                "okhttp3.", "okio.", "com.google.gson.", "org.jsoup.",
-            ),
-        ),
         Spec(
             RuntimeModuleSpec.PYTHON_MODULE_ID,
             RuntimeModuleSpec.PYTHON_PACKAGE_NAME,
@@ -455,9 +443,6 @@ class RuntimeModuleManager(context: Context) {
 
     // ------------------------------------------------------------------ 加载
 
-    fun jarEngineOrNull(): JarSpiderRuntime? =
-        engineOrNull(RuntimeModuleSpec.JAR_MODULE_ID) as JarSpiderRuntime?
-
     fun pythonEngineOrNull(): PythonSpiderRuntime? {
         // 内置 Python 已启动时不能再载模块版 Chaquopy，重启后接管。
         if (bundledPythonStarted &&
@@ -478,7 +463,7 @@ class RuntimeModuleManager(context: Context) {
      * 加载已安装的引擎模块；未装/不兼容/签名不受信任返回 null（走兜底）。
      * 已加载旧版而模块已更新时继续用旧版并标 restartRequired。
      * init 传模块包 Context：Python 从模块 assets 解压运行时，
-     * JS 读模块 assets；jar 引擎内部自行做包名兼容呈现。
+     * JS 读模块 assets。
      */
     @Synchronized
     private fun engineOrNull(moduleId: String): Any? {
@@ -521,7 +506,7 @@ class RuntimeModuleManager(context: Context) {
                 Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY,
             )
         }.getOrNull() ?: appContext
-        // 三个接口都有 init(Context)，反射调用避免逐类型分支；
+        // 两个接口都有 init(Context)，反射调用避免逐类型分支；
         // 接口类父优先加载，方法签名两侧一致。
         entryClass.getMethod("init", Context::class.java)
             .invoke(engine, moduleContext)

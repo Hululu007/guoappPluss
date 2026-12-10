@@ -18,6 +18,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
+import '../theme/glass_surface.dart';
 import '../v3/squircle.dart';
 import '../v3/v3_home.dart';
 import '../v3/v3_tokens.dart';
@@ -1547,14 +1548,15 @@ class _FloatingTabBarState extends State<FloatingTabBar>
         16 + viewPadding.right,
         12 + viewPadding.bottom,
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: skin.card,
-          borderRadius: BorderRadius.circular(32),
-          border: Border.all(color: skin.border),
+      // 经典底栏毛玻璃：半透明面 + 细描边 + 真背景模糊（单处）。
+      child: GlassSurface(
+        radius: 32,
+        color: skin.card.withValues(
+          alpha: Theme.of(context).brightness == Brightness.dark ? 0.72 : 0.62,
         ),
+        borderColor: skin.border,
         child: _track(
-          capsuleColor: colors.primaryContainer,
+          capsuleColor: colors.primaryContainer.withValues(alpha: 0.65),
           capsuleShape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(26),
           ),
@@ -1662,26 +1664,29 @@ class _FloatingTabBarState extends State<FloatingTabBar>
           ),
           if (widget.onSearch != null) ...[
             const SizedBox(width: 10),
-            Material(
-              color: const Color(0xE61E1713),
-              shape: const CircleBorder(
-                side: BorderSide(color: V3.glassCardBorder),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                key: const ValueKey('nav-search'),
-                onTap: widget.onSearch,
-                splashColor: Colors.transparent,
-                highlightColor: Colors.white.withValues(alpha: 0.06),
-                child: SizedBox(
-                  width: 64,
-                  height: 64,
-                  child: Tooltip(
-                    message: tr('搜索'),
-                    child: const Icon(
-                      Icons.search_rounded,
-                      size: 27,
-                      color: Colors.white,
+            GlassBackdrop(
+              radius: 32,
+              child: Material(
+                color: const Color(0xD11E1713),
+                shape: const CircleBorder(
+                  side: BorderSide(color: V3.glassCardBorder),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  key: const ValueKey('nav-search'),
+                  onTap: widget.onSearch,
+                  splashColor: Colors.transparent,
+                  highlightColor: Colors.white.withValues(alpha: 0.06),
+                  child: SizedBox(
+                    width: 64,
+                    height: 64,
+                    child: Tooltip(
+                      message: tr('搜索'),
+                      child: const Icon(
+                        Icons.search_rounded,
+                        size: 27,
+                        color: Colors.white,
+                      ),
                     ),
                   ),
                 ),

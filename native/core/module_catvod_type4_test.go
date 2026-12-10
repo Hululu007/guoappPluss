@@ -543,7 +543,8 @@ func TestCatvodType4PlayerPlayAPIAndPlayURL(t *testing.T) {
 				return 200, `{"code":1,"data":{"parse":0,` +
 					`"url":"https://media.example.invalid/1.m3u8",` +
 					`"header":"Referer: https://ref.example.invalid/\r\n` +
-					`User-Agent: PlayUA"}}`
+					`Authorization: Bearer t4-token\r\n` +
+					`X-Play-Token: xyz\r\nUser-Agent: PlayUA"}}`
 			}
 			return 200, detail
 		})
@@ -556,6 +557,10 @@ func TestCatvodType4PlayerPlayAPIAndPlayURL(t *testing.T) {
 		media.Parse || media.Referer != "https://ref.example.invalid/" ||
 		media.Credentials == nil || media.Credentials.UserAgent != "PlayUA" {
 		t.Fatalf("play 接口媒体 = %+v, %v", media, err)
+	}
+	if media.Credentials.Headers["Authorization"] != "Bearer t4-token" ||
+		media.Credentials.Headers["X-Play-Token"] != "xyz" {
+		t.Fatalf("type4 自定义播放头丢失：%+v", media.Credentials.Headers)
 	}
 	// jx=1 响应：标 Parse 交宿主嗅探。
 	p, _ = catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {

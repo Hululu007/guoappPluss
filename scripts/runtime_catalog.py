@@ -2,15 +2,14 @@
 """生成运行时模块 catalog.json（照 FongMi schema 1 形态）。
 
 用法（单个模块）：
-  python3 scripts/runtime_catalog.py --module jar \
-      --apk build/runtime-jar/outputs/apk/release/runtime-jar-release.apk \
+  python3 scripts/runtime_catalog.py --module js \
+      --apk build/runtime-js/outputs/apk/release/runtime-js-release.apk \
       --version-code 100 --version-name 1.0.0 \
       --base-url https://github.com/jiaguoliang2022/guoapp/releases/download/runtime \
       --out catalog.json
 
-用法（三个模块合并一份 catalog，python 多 ABI 多 --apk）：
+用法（两个模块合并一份 catalog，python 多 ABI 多 --apk）：
   python3 scripts/runtime_catalog.py \
-      --entry jar:100:1.0.0:path/to/runtime-jar.apk \
       --entry python:100:1.0.0:path/to/python-arm64.apk \
       --entry python:100:1.0.0:path/to/python-v7a.apk \
       --entry js:100:1.0.0:path/to/runtime-js.apk \
@@ -31,12 +30,6 @@ import shutil
 import sys
 
 MODULES = {
-    "jar": {
-        "packageName": "com.jiaguoliang.candy.runtime.jar",
-        "compatibilityId": "candy-jar-spider-v1",
-        "abi": "universal",
-        "minSdk": 24,
-    },
     "python": {
         "packageName": "com.jiaguoliang.candy.runtime.python",
         "compatibilityId": "candy-python-spider-v1",
@@ -109,7 +102,7 @@ def artifact_for(module_id, version_name, apk_path, base_url):
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--module", default="jar", choices=sorted(MODULES))
+    parser.add_argument("--module", default="python", choices=sorted(MODULES))
     parser.add_argument("--apk")
     parser.add_argument("--version-code", type=int)
     parser.add_argument("--version-name")
@@ -168,8 +161,8 @@ def main() -> int:
         copies.append((apk, file_name))
         print(f"{file_name} size={artifact['size']} sha256={artifact['sha256']}")
 
-    # 模块顺序固定 jar/python/js，清单 diff 稳定。
-    order = [m for m in ("jar", "python", "js") if m in modules]
+    # 模块顺序固定 python/js，清单 diff 稳定。
+    order = [m for m in ("python", "js") if m in modules]
     catalog = {"schema": 1, "modules": [modules[m] for m in order]}
     pathlib.Path(args.out).write_text(
         json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",

@@ -14,6 +14,7 @@ import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
 import '../../local_store.dart';
+import '../../models.dart';
 import '../../runtime_modules.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
@@ -54,11 +55,18 @@ Map<String, String> _missingSources(
   return {for (final source in sources) source: describe(source)};
 }
 
-/// 模块 = 爬虫运行时引擎（Java/Python/JS 三个），不是站点。
-/// 播放引擎（MPV/ExoPlayer）随应用内置、不单独列；Node/QuickJS
-/// 与 JS 引擎重复，BD-J/Thunder 未集成，都不列占位行。
-/// 接口与站点不在这里管：「我的 › 影视配置」输入接口、启禁站点。
-List<String> get _tabLabels => [tr('运行时'), tr('在线仓库'), tr('内置'), tr('热加载')];
+/// 运行时页签 = 爬虫引擎（Python/JS 两个）；已安装页签集中管已装的
+/// 站源模块（禁用/卸载）。播放引擎（MPV/ExoPlayer）随应用内置、
+/// 不单独列；Node/QuickJS 与 JS 引擎重复，BD-J/Thunder 未集成，
+/// 都不列占位行。FongMi 接口站点不在这里管：「我的 › 影视配置」
+/// 输入接口、启禁站点，与这里的站源模块互不冲突。
+List<String> get _tabLabels => [
+  tr('运行时'),
+  tr('已安装'),
+  tr('在线仓库'),
+  tr('内置'),
+  tr('热加载'),
+];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
@@ -643,8 +651,8 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  /// 三个引擎模块状态全部加载（并行查、一次刷新），
-  /// 单个查不到不挡其余两个显示。
+  /// 两个引擎模块状态全部加载（并行查、一次刷新），
+  /// 单个查不到不挡另一个显示。
   Future<void> _loadRuntimes() async {
     final statuses = await Future.wait([
       for (final id in runtimeModuleIds) RuntimeModules.status(id),
@@ -689,7 +697,6 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   String _runtimeName(String id) => switch (id) {
-    jarRuntimeModuleId => tr('Java 爬虫引擎'),
     pythonRuntimeModuleId => tr('Python 爬虫引擎'),
     _ => tr('JS 爬虫引擎'),
   };
@@ -727,7 +734,7 @@ class _ModulesPageState extends State<ModulesPage>
       if (!mounted) return;
       _show(
         updates.isEmpty
-            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('三个引擎模块都已是最新'))
+            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('两个引擎模块都已是最新'))
             : tr('有 {0} 个引擎模块可更新：{1}', [
                 updates.length,
                 updates.entries
@@ -805,7 +812,7 @@ class _ModulesPageState extends State<ModulesPage>
       _show(
         failures.isEmpty
             ? (installed == 0
-                  ? tr('三个引擎模块都已是最新')
+                  ? tr('两个引擎模块都已是最新')
                   : tr('已安装 {0} 个引擎模块，{1} 个已是最新', [installed, skipped]))
             : tr('已安装 {0} 个，失败 {1} 个：{2}', [
                 installed,
@@ -819,7 +826,7 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
-  /// 运行时模块：只有 Java/Python/JS 三个爬虫引擎，全部列出；
+  /// 运行时模块：只有 Python/JS 两个爬虫引擎，全部列出；
   /// 本平台没有的如实标明，不做假按钮、不列重复/占位引擎。
   /// 每行附带当前有多少已装站点在用这个引擎。
   Widget _runtimeTab() {
@@ -827,18 +834,9 @@ class _ModulesPageState extends State<ModulesPage>
     int count(bool Function(SourceModule) test) =>
         modules?.where(test).length ?? 0;
     final android = Platform.isAndroid;
-    // 只列三个真模块：播放引擎随应用内置不单独列，Node/QuickJS
+    // 只列两个真模块：播放引擎随应用内置不单独列，Node/QuickJS
     // 与 JS 引擎重复、BD-J/Thunder 未集成，都不占行。
     final runtimes = <_RuntimeInfo>[
-      _RuntimeInfo(
-        name: tr('Java 爬虫引擎'),
-        icon: Icons.coffee_rounded,
-        color: const Color(0xFFFF9500),
-        purpose: tr('运行配置里的 csp_ Java 爬虫（jar）'),
-        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
-        sites: count((m) => m.runtime == 'catvod-java'),
-        moduleId: android ? jarRuntimeModuleId : null,
-      ),
       _RuntimeInfo(
         name: tr('Python 爬虫引擎'),
         icon: Icons.terminal_rounded,
@@ -861,7 +859,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '模块是爬虫运行时引擎，只有 Java、Python、JS 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。',
+          '模块是爬虫运行时引擎，只有 Python、JS 两个，全部装上即可兼容任意 FongMi 接口（Java csp_ 爬虫已不支持）。接口与站点在「我的 › 影视配置」里管。',
         ),
       ),
       if (android)
@@ -1042,6 +1040,119 @@ class _ModulesPageState extends State<ModulesPage>
       ],
     ),
   );
+
+  /// 已安装：集中列已装站源模块，可禁用/卸载。
+  /// FongMi 接口站点（catvod 爬虫）不在这里列，仍在影视配置里管，
+  /// 避免单接口模型下两处改同一批站点。
+  Widget _installedTab() {
+    final modules = _modules;
+    final installed = [
+      for (final module in modules ?? const <SourceModule>[])
+        if (!module.isCatvod) module,
+    ];
+    final canManage = _store.profile.admin && !_store.locked && !_busy;
+    return _list([
+      _Note(
+        tr(
+          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。',
+        ),
+      ),
+      if (_error case final error?)
+        _Note(error)
+      else if (modules == null)
+        const _Loading()
+      else if (installed.isEmpty)
+        _Note(tr('还没有已安装的站源模块，去在线仓库、内置或热加载里装。'))
+      else
+        for (final module in installed)
+          _installedCard(module, canManage: canManage),
+    ]);
+  }
+
+  Widget _installedCard(SourceModule module, {required bool canManage}) {
+    final (icon, iconColor) = _moduleIcon(module.runtime, module.name);
+    final enabled = _store.sourceEnabled(module.id);
+    return _ModuleCard(
+      name: module.name,
+      adult: module.adult,
+      icon: icon,
+      iconColor: iconColor,
+      subtitle: module.error.isNotEmpty
+          ? tr('校验失败：{0}', [module.error])
+          : [
+              if (module.version.isNotEmpty) module.version,
+              if (module.bundled) tr('内置站源'),
+              if (_store.source == module.id) tr('当前站源'),
+              if (!enabled) tr('已禁用'),
+              if (module.description.isNotEmpty) module.description,
+            ].join(' · '),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: IconButton.outlined(
+            visualDensity: VisualDensity.compact,
+            tooltip: tr('卸载'),
+            onPressed: canManage ? () => _uninstallInstalled(module) : null,
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+          ),
+        ),
+      ],
+      trailing: Switch(
+        value: enabled,
+        onChanged: canManage && SourceSite.isAvailable(module.id)
+            ? (value) => _toggleInstalled(module, value)
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _toggleInstalled(SourceModule module, bool value) {
+    final repository = _repository;
+    return saveSetting(context, () async {
+      await _store.setSourceEnabled(module.id, value);
+      if (!value && repository.supportsDownloads) {
+        await repository.controlDownloads('pauseSource', id: module.id);
+      }
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _uninstallInstalled(SourceModule module) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('卸载 {0}？', [module.name])),
+        content: Text(
+          [
+            tr('卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。'),
+            if (module.bundled) tr('这是内置站源，卸载后会恢复随包内置的版本。'),
+          ].join('\n'),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('卸载')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    await _run(() async {
+      await _repository.uninstallModule(module.id);
+      _show(tr('{0} 已卸载', [module.name]));
+    });
+  }
 
   Widget _catalogTab({required bool bundled}) {
     final enabled = _canInstall;
@@ -1449,7 +1560,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   // 热加载页签内已有「扫描目录」行（同为重新扫描），顶部只给在线仓库刷新。
   Widget? _refreshButton() => switch (_tabs.index) {
-    1 => BarButton(
+    2 => BarButton(
       icon: Icons.refresh_rounded,
       tooltip: tr('刷新'),
       onPressed: _index == null && _indexError == null ? null : _loadIndex,
@@ -1480,6 +1591,7 @@ class _ModulesPageState extends State<ModulesPage>
           controller: _tabs,
           children: [
             _runtimeTab(),
+            _installedTab(),
             _catalogTab(bundled: false),
             _catalogTab(bundled: true),
             _hotLoadTab(),
@@ -1491,8 +1603,9 @@ class _ModulesPageState extends State<ModulesPage>
 
   Widget _content() => switch (_tabs.index) {
     0 => _runtimeTab(),
-    1 => _catalogTab(bundled: false),
-    2 => _catalogTab(bundled: true),
+    1 => _installedTab(),
+    2 => _catalogTab(bundled: false),
+    3 => _catalogTab(bundled: true),
     _ => _hotLoadTab(),
   };
 
@@ -1688,7 +1801,7 @@ class _RuntimeInfo {
   /// 当前有多少已装站点在用这个引擎；与站点无关的引擎为 null。
   final int? sites;
 
-  /// 独立运行时模块 id（jar/python/js）：可单独安装/更新/卸载，
+  /// 独立运行时模块 id（python/js）：可单独安装/更新/卸载，
   /// 未装时宿主内置引擎兜底；null 为纯内置引擎。
   final String? moduleId;
 }
@@ -1789,7 +1902,6 @@ class _ModuleCard extends StatelessWidget {
 
 /// 按运行时给模块行配图标/色，与运行时页签同一口径。
 (IconData, Color) _moduleIcon(String runtime, String name) => switch (runtime) {
-  'catvod-java' => (Icons.coffee_rounded, const Color(0xFFFF9500)),
   'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
   'catvod-js' => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
   _ => (settingsIconFor(name), settingsIconColor(name)),
@@ -2010,7 +2122,7 @@ class _ModuleDetails extends StatelessWidget {
               child: Text(
                 module.isAndroidSpider
                     ? tr(
-                        '这是 FongMi Java/Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。',
+                        '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。',
                       )
                     : tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
                 style: TextStyle(color: theme.colorScheme.error),

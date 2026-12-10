@@ -22,14 +22,6 @@ const _usersFile = LocalFiles.marker;
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
-const _surfaceEffects = {
-  'glass',
-  'neumorphic',
-  'clay',
-  'flat',
-  'outline',
-  'aurora',
-};
 const _languages = {'system', 'zh', 'en'};
 Map<String, String> get coverBlurLaunchModes => {
   'off': tr('关闭'),
@@ -68,7 +60,6 @@ const _backupFlagDefaults = {
   'crashReports': true,
   'followNotifications': true,
   'hongguoAutoUpdate': true,
-  'hongguoSync': true,
   'v3Ui': true,
 };
 String get _blocked => tr('本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。');
@@ -211,10 +202,9 @@ class LocalStore extends ChangeNotifier {
     followSystemColor,
     themeColor,
     pureBlack,
-    // 根 MaterialApp 只听 appConfig 重建：界面风格与表面特效
-    // 不进签名时，设置里切换要等下次启动/其他配置变化才生效。
+    // 根 MaterialApp 只听 appConfig 重建：界面风格不进签名时，
+    // 设置里切换要等下次启动/其他配置变化才生效。
     v3Ui,
-    surfaceEffect,
     translateContent,
     blurCoversButton,
     blurCoversLaunch,
@@ -276,6 +266,13 @@ class LocalStore extends ChangeNotifier {
     _locked =
         (forceLogin && profile.protected) ||
         (_forceLogin == true && _profiles.length > 1);
+    // 旧版红果账号的登录凭据文件启动时清掉（含备份副本），
+    // 删不掉也不挡启动；settings 里的旧开关值不再读取，安全忽略。
+    for (final profile in _profiles) {
+      await files
+          .removeFile('users/${profile.id}/hongguoSync.json')
+          .catchError((Object _) {});
+    }
     await _loadUser();
   }
 
@@ -819,13 +816,6 @@ class LocalStore extends ChangeNotifier {
   bool get exploreBanner => _backupFlag('exploreBanner');
   bool get v3Ui => _backupFlag('v3Ui');
 
-  /// 表面特效：毛玻璃（默认）/新拟态/黏土/扁平/描边/极光，
-  /// 与界面风格正交，坏值回退毛玻璃。
-  String get surfaceEffect {
-    final value = _settings['surfaceEffect'];
-    return _surfaceEffects.contains(value) ? value as String : 'glass';
-  }
-
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
@@ -846,7 +836,6 @@ class LocalStore extends ChangeNotifier {
   bool get crashReports => _backupFlag('crashReports');
   bool get followNotifications => _backupFlag('followNotifications');
   bool get hongguoAutoUpdate => _backupFlag('hongguoAutoUpdate');
-  bool get hongguoSync => _backupFlag('hongguoSync');
 
   /// 全端免注册同步码配置（当前用户；不进备份/WebDAV）。
   SyncCodeConfig get syncCodeConfig => locked
@@ -1151,9 +1140,6 @@ class LocalStore extends ChangeNotifier {
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
   Future<void> setV3Ui(bool value) => _setting('v3Ui', value);
-  Future<void> setSurfaceEffect(String value) => _surfaceEffects.contains(value)
-      ? _setting('surfaceEffect', value)
-      : Future.value();
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
@@ -1177,7 +1163,6 @@ class LocalStore extends ChangeNotifier {
       _setting('followNotifications', value);
   Future<void> setHongguoAutoUpdate(bool value) =>
       _setting('hongguoAutoUpdate', value);
-  Future<void> setHongguoSync(bool value) => _setting('hongguoSync', value);
   Future<void> setSyncCodeConfig(SyncCodeConfig value) =>
       _userSetting('syncCode', value.toJson());
   Future<void> setTmdbApiKey(String value) =>
@@ -1664,48 +1649,6 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
-  /// 删除墓碑等同步元数据（WebDAV 与红果账号同步共用同一套墓碑，
-  /// 本地删过的记录不会被任一通道同步回来）。
-  SyncMeta get syncMeta => _syncMeta;
-
-  /// 红果账号同步合并结果落盘：只替换红果来源的历史/追剧，
-  /// 其他站源原样保留；追剧状态对保留项沿用、新项初始化。
-  /// [meta] 为合并后的墓碑（调用方已按时间新者为准算好）。
-  Future<bool> applyHongguoLibrary({
-    required List<WatchEntry> history,
-    required List<Drama> favorites,
-    required SyncMeta meta,
-    required int epoch,
-  }) async {
-    var applied = false;
-    await _queue(() async {
-      if (locked || epoch != _epoch) return;
-      bool isHongguo(String source) => source == hongguoSourceId;
-      final mergedHistory = [
-        for (final entry in _history.values)
-          if (!isHongguo(entry.drama.source)) entry,
-        ...history,
-      ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      final mergedFavorites = <String, Drama>{
-        for (final entry in _favorites.entries)
-          if (!isHongguo(entry.value.source)) entry.key: entry.value,
-        for (final drama in favorites) drama.id: drama,
-      };
-      final states = <String, FollowState>{
-        for (final entry in _followStates.entries)
-          if (mergedFavorites.containsKey(entry.key)) entry.key: entry.value,
-        for (final drama in favorites)
-          drama.id: _followStates[drama.id] ?? FollowState.initial(drama),
-      };
-      await _saveHistory(mergedHistory.take(300));
-      await _saveFavorites(mergedFavorites, states);
-      await _saveSyncMeta(meta);
-      applied = true;
-      _notify();
-    });
-    return applied;
-  }
-
   Future<SyncSnapshot> exportSyncSnapshot() async {
     await _writes.catchError((Object _) {});
     if (locked) throw StateError(tr('当前用户已锁定，无法同步'));
@@ -1946,7 +1889,6 @@ class LocalStore extends ChangeNotifier {
       'language': language,
       'themeColor': themeColor.name,
       'blurCoversLaunch': blurCoversLaunch,
-      'surfaceEffect': surfaceEffect,
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
@@ -1986,10 +1928,6 @@ class LocalStore extends ChangeNotifier {
     if (data.containsKey('blurCoversLaunch') &&
         !coverBlurLaunchModes.containsKey(data['blurCoversLaunch'])) {
       throw FormatException(tr('备份封面模糊设置无效'));
-    }
-    if (data.containsKey('surfaceEffect') &&
-        !_surfaceEffects.contains(data['surfaceEffect'])) {
-      throw FormatException(tr('备份表面特效设置无效'));
     }
     if (data.containsKey('forceLogin') && data['forceLogin'] is! bool) {
       throw FormatException(tr('备份登录设置无效'));
@@ -2098,9 +2036,6 @@ class LocalStore extends ChangeNotifier {
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)
           'blurCoversLaunch': launch ? 'all' : 'off',
-        if (data['surfaceEffect'] case final String effect
-            when _surfaceEffects.contains(effect))
-          'surfaceEffect': effect,
       },
       _usersFile: {
         'profiles': [for (final profile in profiles) profile.toJson()],

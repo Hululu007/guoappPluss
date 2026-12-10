@@ -8,7 +8,6 @@ import '../app_language.dart';
 import '../app_update.dart';
 import '../app_updater.dart';
 import '../core_bridge.dart';
-import '../hongguo_sync.dart';
 import '../local_store.dart';
 import 'app_scope.dart';
 import 'modules/module_update_prompt.dart';
@@ -23,7 +22,6 @@ AppUpdate? _lastManualUpdate;
 enum _UpdateChoice { mute, skip, dismiss, download, mirrorDownload, install }
 
 Timer? _hongguoUpdateTimer;
-Timer? _hongguoSyncTimer;
 
 void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
   if (_backgroundStarted) return;
@@ -37,16 +35,6 @@ void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
   }
 
   unawaited(checkHongguo());
-  // 红果账号自动同步：启动查一次，本地记录变化后防抖同步。
-  final hongguoSync = HongguoSyncService.of(store, repository);
-  hongguoSync.scheduleAutoSync();
-  store.addSyncListener((immediate) {
-    if (immediate) hongguoSync.onLocalChanged();
-  });
-  _hongguoSyncTimer ??= Timer.periodic(
-    const Duration(minutes: 30),
-    (_) => hongguoSync.scheduleAutoSync(),
-  );
   _hongguoUpdateTimer ??= Timer.periodic(
     const Duration(hours: 6),
     (_) => unawaited(checkHongguo()),

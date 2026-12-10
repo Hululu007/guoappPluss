@@ -15,9 +15,10 @@
 新旧兼容要点：
 
 - 入口：homeContent/homeVideoContent/categoryContent/detailContent/
-  searchContent/playerContent，另有新版 FongMi 的 action/liveContent/
-  proxy 与旧版 localProxy 默认实现；子类只覆写需要的，
-  参数个数差异由 spider_runner 截断容忍。
+  searchContent/playerContent，另有新版 FongMi 的 action/liveContent
+  默认实现；子类只覆写需要的，参数个数差异由 spider_runner 截断容忍。
+  本地代理服务已移除：proxy/localProxy 不再有宿主分发，
+  getProxyUrl 明确降级（见下）。
 - 生命周期：init(extend) 与 init() 都可（runner 按签名传参），
   getName/getDependence/loadModule/setExtendInfo/isVideoFormat/
   manualVideoCheck/destroy 都有默认实现，老脚本不覆写也不会缺方法。
@@ -33,10 +34,11 @@
 - 工具：regStr/reg、json_loads/json_dumps、getProxy、md5 等别名。
 - 宿主面（新版 FongMi）：siteKey（runner 注入站点 key）、
   getCache/setCache/delCache 与 local.get/set/delete（按站点隔离的
-  持久缓存，落脚本目录旁 .spider-cache/）、getProxyUrl/proxyUrl
-  （9978 本地代理地址，带 do=py 与 siteKey，宿主把请求分发回
-  本实例的 proxy/localProxy）、dialog（无交互界面时降级返回
-  None，让爬虫走默认分支，不中断流程）。
+  持久缓存，落脚本目录旁 .spider-cache/）、dialog（无交互界面时
+  降级返回 None，让爬虫走默认分支，不中断流程）。
+  getProxyUrl/proxyUrl/getProxy 已降级：参数里带原始地址
+  （url/src/link）时直接回该地址，其余明确抛错说明本地代理
+  已移除，不拼指向不存在服务的地址。
 
 入口返回值可以是 dict/list 或 JSON 字符串，spider_runner 会统一转
 JSON。requests 只在真正发请求时才 import，validate/加载类不依赖它。
@@ -54,18 +56,12 @@ import sys
 import tempfile
 import threading
 import time
-from urllib.parse import urlencode
 
 DEFAULT_UA = (
     "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36"
 )
 DEFAULT_TIMEOUT = 20
-
-# 宿主 9978 本地代理（与 jar 爬虫 Proxy.getUrl 同一服务）：
-# getProxyUrl/proxyUrl 在此基址上拼 do=py&siteKey=...，
-# 宿主按 siteKey 把请求分发回本实例的 proxy/localProxy。
-DEFAULT_PROXY_URL = "http://127.0.0.1:9978/proxy"
 
 # 缓存文件锁（按文件路径）与文件不可写时的进程内兜底。
 _CACHE_LOCKS = {}
@@ -160,18 +156,6 @@ class _Dialog:
     alert = show
 
 
-
-def _lan_ip():
-    try:
-        import socket
-        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        try:
-            sock.connect(("8.8.8.8", 80))
-            return sock.getsockname()[0]
-        finally:
-            sock.close()
-    except Exception:
-        return ""
 
 
 class SpiderResponse(str):
@@ -474,11 +458,8 @@ class Spider:
         self.header = {"User-Agent": DEFAULT_UA}
         self._headers = None
         # 站点 key（配置里的 key）：runner 在 init 前注入，
-        # 缓存隔离与 9978 proxy 路由都靠它；无注入时为空串。
+        # 缓存隔离靠它；无注入时为空串。
         self.siteKey = ""
-        # 本地代理基址：宿主 9978 服务，getProxyUrl 在此拼参数；
-        # 宿主/脚本可改写（如局域网地址），空串时回退默认基址。
-        self.proxy_url = DEFAULT_PROXY_URL
         # 缓存目录：runner 注入脚本目录旁 .spider-cache/；
         # 未注入时用环境变量/临时目录兜底（见 _cache_file）。
         self._cache_dir = None
@@ -711,13 +692,14 @@ class Spider:
         return False
 
     def localProxy(self, param=None):
-        """旧版本地代理入口默认：404 空正文。
+        """旧版本地代理入口默认：明确报错。
 
-        覆写时返回 [状态码, Content-Type, 正文(bytes/str), headers?]
-        是旧版约定；宿主 9978 服务收到 getProxyUrl 拼出的地址后，
-        把 query 参数 dict 分发到 proxy/localProxy（见 runner）。
+        本地代理服务已移除，宿主不再把任何请求分发到
+        proxy/localProxy；脚本若在入口里直调它，抛错说明原因，
+        不静默返回假成功。依赖本地代理分发的站点（播放/图片
+        地址靠 proxy 回调生成）暂不支持，其余入口不受影响。
         """
-        return [404, "text/plain; charset=utf-8", ""]
+        raise IOError("本地代理已移除，该站点依赖 proxy/localProxy 分发，暂不支持")
 
     # 新版 FongMi 面：proxy/action/liveContent，默认同上游基类语义。
     def proxy(self, params=None):
@@ -734,7 +716,9 @@ class Spider:
         return lambda: None
 
     def danmakuUrl(self, id):
-        return self.getProxyUrl({"do": "danmaku", "id": str(id)})
+        # 弹幕地址原走本地代理分发；服务已移除，降级为空串
+        # （无弹幕不挡播放，与 JS shim 的 danmakuUrl 同口径）。
+        return ""
 
     def getActivity(self):
         return None
@@ -900,42 +884,31 @@ class Spider:
         return BeautifulSoup(text, "html.parser")
 
     def getProxyUrl(self, params=None, **kwargs):
-        """9978 本地代理地址：默认带 do=py 与 siteKey 路由参数。
+        """本地代理已移除：明确降级，不拼指向不存在服务的地址。
 
-        常见拼法都成立：``getProxyUrl() + "&url=..."``、
-        ``getProxyUrl({"do": "img", "url": ...})``、
-        ``getProxyUrl("img")``（字符串当 do 值）。
-        宿主收到请求后按 siteKey 分发回本实例 proxy/localProxy，
-        参数以 dict 传入。
+        参数里带原始地址（url/src/link，常见于图片/播放直链
+        借代理拼法）时直接回该地址，站点照常可用；其余拼法
+        （靠宿主把请求分发回 proxy/localProxy 生成内容）明确
+        抛错，调用方能看到原因，不拿死地址去播。与 JS shim
+        的 proxyUrl 同口径。
         """
-        base = (getattr(self, "proxy_url", "") or DEFAULT_PROXY_URL).rstrip("?&")
-        query = {}
+        merged = {}
         if isinstance(params, dict):
-            query.update(params)
-        elif params:
-            query["do"] = str(params)
-        query.update(kwargs)
-        query.setdefault("do", "py")
-        site_key = getattr(self, "siteKey", "") or ""
-        if site_key:
-            query.setdefault("siteKey", site_key)
-        separator = "&" if "?" in base else "?"
-        return base + separator + urlencode(
-            {str(k): str(v) for k, v in query.items()}
-        )
+            merged.update(params)
+        merged.update(kwargs)
+        for key in ("url", "src", "link"):
+            raw = merged.get(key)
+            if raw:
+                return str(raw)
+        raise IOError("本地代理已移除，该站点依赖 proxy/localProxy 分发，暂不支持")
 
     # 新版 FongMi 面：proxyUrl(params, local) 与 getProxyUrl 同义；
-    # local=False 用局域网 IP（投屏/外部播放器），取不到回退本机。
+    # local 参数无本地服务可指，忽略（降级规则同 getProxyUrl）。
     def proxyUrl(self, params=None, local=True, **kwargs):
-        url = self.getProxyUrl(params, **kwargs)
-        if local is False:
-            ip = _lan_ip()
-            if ip:
-                url = url.replace("127.0.0.1", ip, 1)
-        return url
+        return self.getProxyUrl(params, **kwargs)
 
     def getProxy(self, params=None, **kwargs):
-        """旧版面：本地代理地址，与 getProxyUrl 同义。"""
+        """旧版面：本地代理地址，与 getProxyUrl 同义（同降级）。"""
         return self.getProxyUrl(params, **kwargs)
 
     # ------------------------------------------------------------ net 内部

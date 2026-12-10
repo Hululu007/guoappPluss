@@ -6,9 +6,9 @@ void main() {
     'schema': 1,
     'modules': [
       {
-        'id': 'jar',
-        'packageName': 'com.jiaguoliang.candy.runtime.jar',
-        'compatibilityId': 'candy-jar-spider-v1',
+        'id': 'js',
+        'packageName': 'com.jiaguoliang.candy.runtime.js',
+        'compatibilityId': 'candy-js-spider-v1',
         'versionCode': 100,
         'versionName': '1.0.0',
         'artifacts': [
@@ -17,9 +17,9 @@ void main() {
             'minSdk': 24,
             'size': 1234567,
             'sha256': 'abc',
-            'url': 'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-jar-1.0.0.apk',
+            'url': 'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-js-1.0.0.apk',
             'mirrors': [
-              'https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-jar-1.0.0.apk',
+              'https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-js-1.0.0.apk',
             ],
           },
         ],
@@ -27,7 +27,7 @@ void main() {
       {
         'id': 'python',
         'packageName': 'com.jiaguoliang.candy.runtime.python',
-        'compatibilityId': 'candy-python-v1',
+        'compatibilityId': 'candy-python-spider-v1',
         'versionCode': 100,
         'versionName': '1.0.0',
         'artifacts': [
@@ -44,14 +44,14 @@ void main() {
   };
 
   RuntimeCatalogModule? select({
-    String compatibilityId = jarRuntimeCompatibilityId,
+    String compatibilityId = jsRuntimeCompatibilityId,
     List<String> abis = const ['arm64-v8a'],
     int sdk = 34,
   }) => selectRuntimeCatalogModule(
     catalog,
-    moduleId: jarRuntimeModuleId,
+    moduleId: jsRuntimeModuleId,
     compatibilityId: compatibilityId,
-    packageName: jarRuntimePackageName,
+    packageName: jsRuntimePackageName,
     supportedAbis: abis,
     sdkInt: sdk,
   );
@@ -63,7 +63,7 @@ void main() {
   });
 
   test('compatibilityId 对不上当没发布', () {
-    expect(select(compatibilityId: 'candy-jar-spider-v2'), isNull);
+    expect(select(compatibilityId: 'candy-js-spider-v2'), isNull);
   });
 
   test('minSdk 高于本机不选', () {

@@ -64,8 +64,13 @@ class PlayerControlIcon extends StatelessWidget {
     style: IconButton.styleFrom(
       fixedSize: Size.square(size),
       padding: EdgeInsets.zero,
-      backgroundColor: circled ? V3.circleButton : null,
-      shape: circled ? const CircleBorder() : null,
+      // 胶囊内裸图标：表面是胶囊毛玻璃本身，不再逐个加底/描边；
+      // 顶栏圆钮走深色玻璃底+细描边（形状保持圆形）。
+      backgroundColor: circled ? V3.circleButton : Colors.transparent,
+      side: circled ? null : BorderSide.none,
+      shape: circled
+          ? const CircleBorder(side: BorderSide(color: V3.glassCardBorder))
+          : null,
     ),
   );
 }

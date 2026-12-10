@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
-import '../theme/surface_effect.dart';
+import '../theme/glass_surface.dart';
 
 /// V3 设计规范 Token 层（Jordan 定版 2026-12-10）：复刻短剧之家风格。
 /// 暖黑氛围底（封面模糊氛围色压暗）、白色大胶囊主按钮、玻璃分组卡片、
@@ -29,7 +29,9 @@ abstract final class V3 {
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
   // ---- 短剧之家标志件 ----
-  static const pillWhite = Color(0xFFFFFFFF); // 主按钮/选中胶囊：白底
+  // 主按钮/选中胶囊：白玻璃（88% 半透明，与 GlassButtonTokens.primaryFill
+  // 深色同值）；列表内选中小胶囊只用此填充模拟毛玻璃，不挂实时模糊。
+  static const pillWhite = Color(0xE0FFFFFF);
   static const onPillWhite = Color(0xFF111111); // 白胶囊上黑字
   static const glassCard = Color(0x17FFFFFF); // 分组卡片：白 9% 玻璃（参考图实测）
   static const glassCardBorder = Color(0x1AFFFFFF); // 卡片细描边 白 10%
@@ -232,16 +234,15 @@ class V3Glass extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 表面特效可切换（毛玻璃默认/新拟态/黏土/扁平/描边/极光），
-    // 两套主题共用；毛玻璃档沿用这里的暖灰写死值，样子不变。
+    // 毛玻璃写死：暖灰半透明 + 细描边 + 模糊，两套主题共用。
     // blur<=0 不挂 BackdropFilter：列表/卡片上的小件只用填充底，
     // 避免实时模糊拖累滚动与转场（性能克制）。
-    return EffectSurface(
+    return GlassSurface(
       radius: radius,
-      glassColor: color ?? V3.glass,
-      glassBorderColor:
+      color: color ?? V3.glass,
+      borderColor:
           borderColor ?? Colors.white.withValues(alpha: V3.opacityBorder),
-      glassBlur: blur,
+      blur: blur,
       child: child,
     );
   }

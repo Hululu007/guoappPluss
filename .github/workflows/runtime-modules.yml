@@ -1,4 +1,4 @@
-# 运行时模块发布：构建 jar/python/js 三个引擎模块 APK（正式签名），
+# 运行时模块发布：构建 python/js 两个引擎模块 APK（正式签名），
 # 生成合并 catalog.json，上传到 runtime tag 的 Release（宿主默认清单）。
 # 手动触发；模块版本改 android/runtime-<id>/build.gradle.kts 的
 # versionCode/versionName 与各自 assets/runtime.json，两处保持一致。
@@ -48,7 +48,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Build runtime modules (jar/python/js)
+      - name: Build runtime modules (python/js)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -59,12 +59,12 @@ jobs:
           FLUTTER_SDK="$(dirname "$(dirname "$(command -v flutter)")")"
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_SDK" > android/local.properties
           cd android
-          gradle :runtime-jar:assembleRelease :runtime-python:assembleRelease :runtime-js:assembleRelease --no-daemon
+          gradle :runtime-python:assembleRelease :runtime-js:assembleRelease --no-daemon
       - name: Generate catalog
         run: |
           set -euo pipefail
           ENTRIES=()
-          for ID in jar python js; do
+          for ID in python js; do
             VC=$(grep -oP 'versionCode = \K[0-9]+' "android/runtime-$ID/build.gradle.kts" | head -1)
             VN=$(grep -oP 'versionName = "\K[^"]+' "android/runtime-$ID/build.gradle.kts" | head -1)
             # python 按 ABI flavor 出多包（outputs/apk/<flavor>/release），其余 universal 单包。

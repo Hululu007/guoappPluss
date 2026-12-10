@@ -395,13 +395,6 @@ abstract class AppRepository {
   Future<SourceAccount> sourceAccountLogout(String source) async =>
       const SourceAccount();
 
-  /// 站源账号原始命令通道（红果账号同步等）：命令与载荷由模块定义，
-  /// 返回模块原始 JSON。凭据由调用方保管，不进模块落盘。
-  Future<Map<String, dynamic>> sourceAccountCommand(
-    String source,
-    String command,
-    Map<String, Object?> payload,
-  ) async => throw AppFailure(tr('当前版本不支持登录此站源'));
   Future<String> installId() async => '';
   Future<SourceAccount> ensureGuestSourceAccount(String source) async =>
       sourceAccount(source);
@@ -436,7 +429,7 @@ class NativeRepository extends AppRepository {
   final bool background;
   LocalStore? access;
 
-  /// 安卓 Java/Python 爬虫（仅安卓装得上，非安卓恒为空）。
+  /// 安卓 Python 爬虫（仅安卓装得上，非安卓恒为空）。
   final _androidSpiders = AndroidSpiderService();
   List<SourceSite> _nativeSources = const [];
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
@@ -929,21 +922,6 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<Map<String, dynamic>> sourceAccountCommand(
-    String source,
-    String command,
-    Map<String, Object?> payload,
-  ) async {
-    _sourceAccountPermission();
-    return _call({
-      'action': 'sourceAccount',
-      'source': source,
-      'command': command,
-      'account': payload,
-    });
-  }
-
-  @override
   Future<String> installId() async =>
       (await _call({'action': 'installId'}))['id'] as String? ?? '';
 
@@ -1266,7 +1244,7 @@ class NativeRepository extends AppRepository {
       ..._androidSpiders.modules,
     ];
     // 模块列表与站源同序：配置导入时已把站序写进 sourceOrder，
-    // JS（Go）与 Java/Python（安卓）两路合并后按它排，
+    // JS（Go）与 Python（安卓）两路合并后按它排，
     // 未在顺序表里的保持原相对顺序排在其后（带下标保证稳定）。
     final orderIndex = <String, int>{
       for (var i = 0; i < SourceSite.order.length; i++) SourceSite.order[i]: i,
@@ -1330,7 +1308,8 @@ class NativeRepository extends AppRepository {
   @override
   Future<SourceModule> prepareCatvod(CatvodSite site) async {
     _adminPermission();
-    // Java/Python 爬虫走安卓通道（非安卓在服务内报错说明跳过），
+    // Python 爬虫走安卓通道（非安卓在服务内报错说明跳过）；
+    // Java（csp_）站点也在此明确报错不支持，不静默丢站。
     // JS/type4 走 Go 核心，全端不变。
     if (isAndroidSpiderSite(site.raw)) {
       return _androidSpiders.prepare(site.raw);

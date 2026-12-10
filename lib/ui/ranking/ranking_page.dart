@@ -12,6 +12,7 @@ import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
@@ -1010,9 +1011,20 @@ class _PillButton extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  // 列表行内小胶囊：半透明填充+细描边模拟毛玻璃，不挂实时模糊。
   Widget build(BuildContext context) => Material(
-    color: filled ? V3.pillWhite : V3.glassCard,
-    borderRadius: BorderRadius.circular(999),
+    color: filled
+        ? GlassButtonTokens.primaryFill(Brightness.dark)
+        : V3.glassCard,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(999),
+      side: BorderSide(
+        color: filled
+            ? GlassButtonTokens.primaryBorder(Brightness.dark)
+            : V3.glassCardBorder,
+      ),
+    ),
+    clipBehavior: Clip.antiAlias,
     child: InkWell(
       borderRadius: BorderRadius.circular(999),
       onTap: onTap,
@@ -1024,13 +1036,17 @@ class _PillButton extends StatelessWidget {
             Icon(
               icon,
               size: 17,
-              color: filled ? V3.onPillWhite : V3.textSecondary,
+              color: filled
+                  ? GlassButtonTokens.primaryForeground(Brightness.dark)
+                  : V3.textSecondary,
             ),
             const SizedBox(width: 5),
             Text(
               label,
               style: TextStyle(
-                color: filled ? V3.onPillWhite : V3.textSecondary,
+                color: filled
+                    ? GlassButtonTokens.primaryForeground(Brightness.dark)
+                    : V3.textSecondary,
                 fontSize: 14,
                 fontWeight: FontWeight.w700,
               ),

@@ -1,5 +1,3 @@
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
 /// 两套视觉皮肤：黑曜（深色）与米黄白（浅色）。
@@ -155,49 +153,5 @@ class AppSkinTokens extends ThemeExtension<AppSkinTokens> {
 AppSkin appSkinOf(BuildContext context) =>
     Theme.of(context).extension<AppSkinTokens>()?.skin ?? AppSkin.cream();
 
-/// 半透明玻璃面：用于导航条、播放器控制层与 hero 之上的浮层。
-class GlassSurface extends StatelessWidget {
-  const GlassSurface({
-    super.key,
-    required this.child,
-    this.blur = true,
-    this.padding = EdgeInsets.zero,
-    this.borderRadius,
-    this.tint,
-  });
-
-  final Widget child;
-  final bool blur;
-  final EdgeInsets padding;
-  final BorderRadius? borderRadius;
-  final Color? tint;
-
-  @override
-  Widget build(BuildContext context) {
-    final skin = appSkinOf(context);
-    final theme = Theme.of(context);
-    final radius = borderRadius ?? BorderRadius.circular(AppSkin.radiusCard);
-    final fill = (tint ?? theme.colorScheme.surface).withValues(
-      alpha: skin.glassAlpha,
-    );
-    Widget surface = DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: radius,
-        border: Border.all(color: skin.border),
-      ),
-      child: Padding(padding: padding, child: child),
-    );
-    if (!blur) return surface;
-    return ClipRRect(
-      borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(
-          sigmaX: skin.glassSigma,
-          sigmaY: skin.glassSigma,
-        ),
-        child: surface,
-      ),
-    );
-  }
-}
+// 毛玻璃表面统一见 glass_surface.dart（GlassSurface/GlassButtonTokens），
+// 本文件只管皮肤中性色，不再各写一套玻璃。

@@ -10,7 +10,7 @@ import (
 
 // 网页嗅探解析（FongMi parse=1）：playerContent 返回播放网页而非
 // 直链时，拉页面 HTML/JS 静态提取媒体直链，iframe 递归两层。
-// 安卓 jar/Python 站在 Dart 层另有 WebView 真加载嗅探兜底；
+// 安卓 Python 站在 Dart 层另有 WebView 真加载嗅探兜底；
 // JS/type4 站全平台走这里。
 
 var (
@@ -90,6 +90,7 @@ func (d *Downloader) sniffWebMedia(ctx context.Context, media ProviderMedia) (Pr
 	}
 	pageURL := media.URL
 	if media.Credentials != nil {
+		ctx = providerMediaContext(ctx, media.Credentials)
 		if media.Credentials.Cookie != "" {
 			ctx = context.WithValue(ctx, providerTextCookieKey{}, media.Credentials.Cookie)
 		}

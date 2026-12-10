@@ -4,14 +4,11 @@ import 'package:flutter/services.dart';
 
 /// 运行时模块（引擎，不是站点）：照 FongMi catalog 形态自建，
 /// 通用接口/catalog，任意宿主（含上游小果）实现同一接口即可复用。
-/// 三个引擎模块：jar（Java 爬虫，FongMi 仓库没有、自己制造）、
-/// python（.py 爬虫，新旧版脚本同一引擎）、js（catvod .js 爬虫）。
+/// 两个引擎模块：python（.py 爬虫，新旧版脚本同一引擎）、
+/// js（catvod .js 爬虫）。
 /// 装上即可兼容任意 FongMi/TVBox 接口，换接口只换脚本与 ext。
 /// 宿主按清单下载校验后走系统安装，DexClassLoader 加载入口类；
 /// 模块未装时内置引擎兜底（JS 为 Go 核心），站点照常可用。
-const jarRuntimeModuleId = 'jar';
-const jarRuntimeCompatibilityId = 'candy-jar-spider-v1';
-const jarRuntimePackageName = 'com.jiaguoliang.candy.runtime.jar';
 const pythonRuntimeModuleId = 'python';
 const pythonRuntimeCompatibilityId = 'candy-python-spider-v1';
 const pythonRuntimePackageName = 'com.jiaguoliang.candy.runtime.python';
@@ -19,12 +16,8 @@ const jsRuntimeModuleId = 'js';
 const jsRuntimeCompatibilityId = 'candy-js-spider-v1';
 const jsRuntimePackageName = 'com.jiaguoliang.candy.runtime.js';
 
-/// 三个引擎模块 id（运行时页签/导入补装共用）。
-const runtimeModuleIds = [
-  jarRuntimeModuleId,
-  pythonRuntimeModuleId,
-  jsRuntimeModuleId,
-];
+/// 两个引擎模块 id（运行时页签/导入补装共用）。
+const runtimeModuleIds = [pythonRuntimeModuleId, jsRuntimeModuleId];
 const runtimeCatalogUrl =
     'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json';
 
@@ -206,7 +199,7 @@ class RuntimeModules {
   }
 
   static Future<RuntimeModuleStatus?> status([
-    String id = jarRuntimeModuleId,
+    String id = pythonRuntimeModuleId,
   ]) async {
     if (!Platform.isAndroid) return null;
     _ensureHandler();
@@ -225,7 +218,7 @@ class RuntimeModules {
 
   /// 检查更新（联网拉清单）：返回原生侧结果 Map，失败抛 PlatformException。
   static Future<Map<dynamic, dynamic>> checkUpdate([
-    String id = jarRuntimeModuleId,
+    String id = pythonRuntimeModuleId,
   ]) async {
     _ensureHandler();
     return await _channel.invokeMapMethod<dynamic, dynamic>('checkUpdate', {
@@ -236,7 +229,7 @@ class RuntimeModules {
 
   /// 下载校验并提交系统安装；最终结果经 [onInstallResult] 通知。
   static Future<Map<dynamic, dynamic>> install([
-    String id = jarRuntimeModuleId,
+    String id = pythonRuntimeModuleId,
   ]) async {
     _ensureHandler();
     return await _channel.invokeMapMethod<dynamic, dynamic>('install', {
@@ -245,7 +238,7 @@ class RuntimeModules {
         const {};
   }
 
-  static Future<void> uninstall([String id = jarRuntimeModuleId]) async {
+  static Future<void> uninstall([String id = pythonRuntimeModuleId]) async {
     _ensureHandler();
     await _channel.invokeMethod<void>('uninstall', {'id': id});
   }

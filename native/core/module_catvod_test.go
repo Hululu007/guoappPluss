@@ -72,7 +72,9 @@ export default class Demo extends Spider {
       return {parse: 0, msg: "参数异常"};
     }
     return {parse: 0, url: this.extend.media_url,
-      header: {Referer: "https://example.invalid/", "User-Agent": "DemoUA"}};
+      header: {Referer: "https://example.invalid/", "User-Agent": "DemoUA",
+        Authorization: "Bearer demo-token", "X-Play-Token": "abc123",
+        Host: "evil.example.invalid", Range: "bytes=0-1"}};
   }
 }
 `
@@ -143,6 +145,18 @@ func TestCatvodSpiderFiveEntries(t *testing.T) {
 		media.Credentials == nil || media.Credentials.UserAgent != "DemoUA" {
 		t.Fatalf("media = %+v, %v", media, err)
 	}
+	// 播放头全量透传：Authorization/自定义 token 保留，
+	// Host/Range 等逐跳/播放器管理头剔除。
+	if media.Credentials.Headers["Authorization"] != "Bearer demo-token" ||
+		media.Credentials.Headers["X-Play-Token"] != "abc123" {
+		t.Fatalf("自定义播放头丢失：%+v", media.Credentials.Headers)
+	}
+	if _, ok := media.Credentials.Headers["Host"]; ok {
+		t.Fatalf("Host 不应透传：%+v", media.Credentials.Headers)
+	}
+	if _, ok := media.Credentials.Headers["Range"]; ok {
+		t.Fatalf("Range 不应透传：%+v", media.Credentials.Headers)
+	}
 }
 
 func TestCatvodAddressPolicy(t *testing.T) {
@@ -170,16 +184,38 @@ func TestCatvodAddressPolicy(t *testing.T) {
 	}
 }
 
+func TestCatvodDeclaredOriginPort(t *testing.T) {
+	// 清单声明接口同源的非标准端口放行（自建 type4 接口常见形态），
+	// 其它主机/端口仍拒绝，内网同源也不放宽。
+	declared := "http://203.0.113.10:18080/vod/site"
+	if _, err := catvodAddressFor(
+		"http://203.0.113.10:18080/vod/site?ac=list&pg=1", declared); err != nil {
+		t.Fatalf("声明同源非标准端口应放行：%v", err)
+	}
+	for _, raw := range []string{
+		"http://203.0.113.10:9999/vod/site",
+		"http://other.example.com:18080/vod/site",
+		"https://203.0.113.10:18080/vod/site",
+	} {
+		if _, err := catvodAddressFor(raw, declared); err == nil {
+			t.Fatalf("%s 非声明同源应拒绝", raw)
+		}
+	}
+	if _, err := catvodAddressFor("http://192.168.1.1:18080/vod",
+		"http://192.168.1.1:18080/vod"); err == nil {
+		t.Fatal("内网地址即使声明同源也应拒绝")
+	}
+}
+
 func TestCatvodConfigClassify(t *testing.T) {
 	base, _ := url.Parse("https://example.com/config.json")
 	sites := []catvodSite{
 		{Key: "js", Name: "JS站", Type: 3, API: "./spider.js"},
-		{Key: "jar", Name: "Jar站", Type: 3, API: "csp_Demo",
-			Spider: "https://example.com/spider.jar;abc123"},
+		{Key: "java", Name: "Java站", Type: 3, API: "csp_Demo"},
 		{Key: "py", Name: "Py站", Type: 3, API: "https://example.com/spider.py"},
 		{Key: "cms", Name: "CMS站", Type: 1, API: "https://example.com/api.php"},
 	}
-	// 非安卓：JS 可装，Java/Python 说明仅安卓跳过。
+	// 非安卓：JS 可装，Java 已不支持、Python 说明仅安卓跳过。
 	for index := range sites {
 		classifyCatvodSiteFor(&sites[index], base, "linux")
 	}
@@ -191,9 +227,9 @@ func TestCatvodConfigClassify(t *testing.T) {
 			t.Fatalf("应置灰：%+v", site)
 		}
 	}
-	if !strings.Contains(sites[1].Reason, "仅安卓") ||
+	if !strings.Contains(sites[1].Reason, "已不支持") ||
 		!strings.Contains(sites[2].Reason, "仅安卓") {
-		t.Fatalf("Java/Python 应说明仅安卓：%+v %+v", sites[1], sites[2])
+		t.Fatalf("Java 应标注已不支持、Python 应说明仅安卓：%+v %+v", sites[1], sites[2])
 	}
 	if id := catvodModuleID("My Site!"); id != "catvod-my-site" {
 		t.Fatalf("module id = %s", id)
@@ -239,11 +275,10 @@ func TestResolveCatvodExt(t *testing.T) {
 func TestCatvodConfigClassifyAndroid(t *testing.T) {
 	base, _ := url.Parse("https://example.com/dir/config.json")
 	sites := []catvodSite{
-		{Key: "jar", Name: "Jar站", Type: 3, API: "csp_Demo",
-			Spider: "./spider.jar;abc123;deadbeef", Ext: json.RawMessage(`"./ext.json"`)},
-		{Key: "ownjar", Name: "自带Jar站", Type: 3, API: "csp_Own",
-			Jar: "https://cdn.example.com/own.jar;def456"},
-		{Key: "nojar", Name: "无Jar站", Type: 3, API: "csp_None"},
+		{Key: "java", Name: "Java站", Type: 3, API: "csp_Demo",
+			Ext: json.RawMessage(`"./ext.json"`)},
+		{Key: "java2", Name: "Java站2", Type: 3, API: "csp_Own"},
+		{Key: "java3", Name: "Java站3", Type: 3, API: "csp_None"},
 		{Key: "py", Name: "Py站", Type: 3, API: "./spider.py"},
 		{Key: "pylocal", Name: "本地Py站", Type: 3, API: "spider.py"},
 		{Key: "js", Name: "JS站", Type: 3, API: "./spider.js"},
@@ -252,17 +287,11 @@ func TestCatvodConfigClassifyAndroid(t *testing.T) {
 	for index := range sites {
 		classifyCatvodSiteFor(&sites[index], base, "android")
 	}
-	// 配置级 spider 相对地址补全且保留 ;md5;hash 后缀，ext 同样补全。
-	if !sites[0].Supported ||
-		sites[0].Spider != "https://example.com/dir/spider.jar;abc123;deadbeef" ||
-		string(sites[0].Ext) != `"https://example.com/dir/ext.json"` {
-		t.Fatalf("android jar site = %+v ext %s", sites[0], sites[0].Ext)
-	}
-	if !sites[1].Supported {
-		t.Fatalf("站点自带 jar 应可装：%+v", sites[1])
-	}
-	if sites[2].Supported || !strings.Contains(sites[2].Reason, "spider jar") {
-		t.Fatalf("无 jar 应置灰说明：%+v", sites[2])
+	// Java（csp_）安卓同样已不支持，明确标注跳过，不静默丢站。
+	for _, site := range sites[:3] {
+		if site.Supported || !strings.Contains(site.Reason, "已不支持") {
+			t.Fatalf("android java site 应置灰说明：%+v", site)
+		}
 	}
 	if !sites[3].Supported || sites[3].API != "https://example.com/dir/spider.py" {
 		t.Fatalf("android py site = %+v", sites[3])
@@ -281,14 +310,16 @@ func TestCatvodConfigClassifyAndroid(t *testing.T) {
 	}
 }
 
-func TestCatvodSitesSpiderDownfill(t *testing.T) {
+func TestCatvodSitesIgnoresLegacyTopLevelFields(t *testing.T) {
 	engine := &nativeEngine{}
+	// 顶层 spider/wallpaper/danmaku 指向旧本地代理：不读取、不崩；
+	// Java 站标注已不支持，JS 站照常可装。
 	result, err := engine.catvodSites(context.Background(), "", `{
-		"spider": "https://example.com/spider.jar;abc123;deadbeef",
+		"spider": "https://example.com/spider.bin;abc123",
+		"wallpaper": "http://127.0.0.1:1234/proxy?do=wallpaper",
+		"danmaku": "http://127.0.0.1:1234/proxy?do=danmaku",
 		"sites": [
 			{"key": "a", "name": "甲站", "type": 3, "api": "csp_A"},
-			{"key": "b", "name": "乙站", "type": 3, "api": "csp_B",
-			 "spider": "https://example.com/other.jar;def456"},
 			{"key": "c", "name": "丙站", "type": 3,
 			 "api": "https://example.com/spider.js"}
 		]}`)
@@ -296,31 +327,28 @@ func TestCatvodSitesSpiderDownfill(t *testing.T) {
 		t.Fatal(err)
 	}
 	sites, ok := result["sites"].([]catvodSite)
-	if !ok || len(sites) != 3 {
+	if !ok || len(sites) != 2 {
 		t.Fatalf("sites = %+v", result["sites"])
 	}
-	if sites[0].Spider != "https://example.com/spider.jar;abc123;deadbeef" {
-		t.Fatalf("顶层 spider 应下发：%+v", sites[0])
+	if sites[0].Supported || !strings.Contains(sites[0].Reason, "已不支持") {
+		t.Fatalf("Java 站应标注已不支持：%+v", sites[0])
 	}
-	if sites[1].Spider != "https://example.com/other.jar;def456" {
-		t.Fatalf("站点自带 spider 不应被覆盖：%+v", sites[1])
-	}
-	if sites[2].Spider == "" {
-		t.Fatalf("JS 站点 raw 也应带 spider：%+v", sites[2])
+	if !sites[1].Supported {
+		t.Fatalf("JS 站应可装：%+v", sites[1])
 	}
 }
 
 func TestPrepareCatvodSiteRejectsAndroidKinds(t *testing.T) {
 	engine := &nativeEngine{}
-	for _, raw := range []string{
-		`{"key":"a","name":"甲站","type":3,"api":"csp_A",` +
-			`"spider":"https://example.com/spider.jar;abc123"}`,
-		`{"key":"b","name":"乙站","type":3,"api":"https://example.com/spider.py"}`,
-	} {
+	cases := []struct{ raw, want string }{
+		{`{"key":"a","name":"甲站","type":3,"api":"csp_A"}`, "已不支持"},
+		{`{"key":"b","name":"乙站","type":3,"api":"https://example.com/spider.py"}`, "安卓通道"},
+	}
+	for _, item := range cases {
 		if _, err := engine.prepareCatvodSite(
-			context.Background(), json.RawMessage(raw)); err == nil ||
-			!strings.Contains(err.Error(), "安卓通道") {
-			t.Fatalf("Java/Python 误入 Go prepare 应报错走安卓通道：%v", err)
+			context.Background(), json.RawMessage(item.raw)); err == nil ||
+			!strings.Contains(err.Error(), item.want) {
+			t.Fatalf("Java/Python 误入 Go prepare 应明确报错：%v", err)
 		}
 	}
 }
@@ -454,7 +482,7 @@ func TestCatvodRefreshFromSubscription(t *testing.T) {
 // 接口 UA 伪装：服务端只对 okhttp UA 下发配置（摸鱼式），
 // 且配置藏在图片尾部 base64（饭太硬式），导入应轮换 UA 并还原。
 func TestCatvodConfigUserAgentRotation(t *testing.T) {
-	config := `{"spider":"https://example.invalid/spider.jar;md5;abc","sites":[` +
+	config := `{"spider":"https://example.invalid/spider.bin;md5;abc","sites":[` +
 		`{"key":"demo","name":"演示站","type":3,"api":"https://example.invalid/spider.js","searchable":1}]}`
 	disguised := append([]byte{0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00},
 		[]byte(base64.StdEncoding.EncodeToString([]byte(config)))...)
@@ -926,5 +954,58 @@ module.exports = {
 		if err != nil || len(dramas) != 1 {
 			t.Fatalf("%s catalog = %+v, %v", name, dramas, err)
 		}
+	}
+}
+
+// redirect:false 回归：catvod 清单 API 写死 1，noRedirect 不得被
+// API>=2 门控丢弃；爬虫应拿到 302 与 Location 自行提直链。
+type catvodRedirectHost struct {
+	catvodTestHost
+}
+
+func (host *catvodRedirectHost) Fetch(_ context.Context,
+	request HTTPRequest) (HTTPResponse, error) {
+	host.requests = append(host.requests, request)
+	if request.NoRedirect {
+		return HTTPResponse{Status: 302, URL: request.URL,
+			Header: map[string][]string{
+				"Location": {"https://media.example.invalid/direct.m3u8"},
+			}}, nil
+	}
+	return HTTPResponse{Status: 200, URL: "https://media.example.invalid/direct.m3u8",
+		Header: map[string][]string{}, Body: []byte("followed")}, nil
+}
+
+func TestCatvodRedirectFalseReturnsLocation(t *testing.T) {
+	spider := `
+import {Spider} from "catvod";
+export default class Demo extends Spider {
+  async homeContent() {
+    const res = await this.net.req("https://api.example.invalid/go", {
+      redirect: false,
+    });
+    return {class: [{
+      type_id: String(res.code),
+      type_name: res.headers.location || "",
+    }]};
+  }
+}`
+	directory := writeTestModule(t, catvodTestManifest, spider)
+	module, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodRedirectHost{}
+	host.state = map[string][]byte{}
+	p := module.provider(host)
+	categories, err := p.Categories(context.Background(), false)
+	if err != nil || len(categories) != 1 ||
+		categories[0].ID != "302" ||
+		categories[0].Name != "https://media.example.invalid/direct.m3u8" {
+		t.Fatalf("redirect:false 应返回 302 Location：%+v, %v", categories, err)
+	}
+	if len(host.requests) != 1 || !host.requests[0].NoRedirect ||
+		host.requests[0].FollowRedirects {
+		t.Fatalf("宿主请求应带 NoRedirect：%+v", host.requests)
 	}
 }

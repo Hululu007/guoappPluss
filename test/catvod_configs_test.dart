@@ -14,7 +14,7 @@ void main() {
       site('catvod-keep', configUrl: 'http://one.example.com/tv'),
       site(
         'catvod-gone',
-        runtime: 'catvod-java',
+        runtime: 'catvod-python',
         configUrl: 'http://one.example.com/tv',
       ),
       // 旧接口（不同地址）与粘贴 JSON 的站同样消失，不保留。

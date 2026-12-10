@@ -235,14 +235,12 @@ class _Key extends StatelessWidget {
     final style = FilledButton.styleFrom(
       // 确定键 = 白胶囊黑字；字母键 = 玻璃底。每个键都接真实输入动作。
       backgroundColor: filled
-          ? (dark ? V3.pillWhite : skin.primaryText)
-          : (dark ? V3.glassCard : skin.chipFill),
+          ? (dark ? V3.pillWhite : skin.primaryText.withValues(alpha: 0.84))
+          : (dark ? V3.glassCard : skin.chipFill.withValues(alpha: 0.62)),
       foregroundColor: filled
           ? (dark ? V3.onPillWhite : skin.background)
           : (dark ? V3.textPrimary : skin.primaryText),
-      side: filled
-          ? BorderSide.none
-          : BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+      side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
       padding: EdgeInsets.zero,
       minimumSize: Size.zero,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),

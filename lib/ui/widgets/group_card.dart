@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
-import '../theme/surface_effect.dart';
+import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 
@@ -103,12 +103,12 @@ class GroupCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
-    // 表面特效两套主题共用；毛玻璃档沿用原玻璃卡值，样子不变。
-    return EffectSurface(
+    // 毛玻璃写死，两套主题共用同一套玻璃卡值。
+    return GlassSurface(
       radius: V3.radiusCard,
-      glassColor: dark ? V3.glassCard : skin.card,
-      glassBorderColor: dark ? V3.glassCardBorder : skin.border,
-      glassBlur: 0,
+      color: dark ? V3.glassCard : skin.card,
+      borderColor: dark ? V3.glassCardBorder : skin.border,
+      blur: 0,
       child: Material(
         color: Colors.transparent,
         clipBehavior: Clip.antiAlias,
@@ -135,25 +135,14 @@ ThemeData glassOverlayTheme(BuildContext context) {
   final primaryText = dark ? V3.textPrimary : skin.primaryText;
   final secondaryText = dark ? V3.textSecondary : skin.secondaryText;
   final tertiaryText = dark ? V3.textTertiary : skin.tertiaryText;
-  // 主按钮/选中态：深色白底黑字，浅色黑底白字（同一反色逻辑）。
-  final pillBg = dark ? V3.pillWhite : skin.primaryText;
-  final pillFg = dark ? V3.onPillWhite : skin.background;
-  // 控件填充/描边跟随表面特效（两套主题共用）；渐变档（黏土/极光）
-  // 控件用同色系实心填充近似，毛玻璃档沿用原值。
-  final surface = resolveSurfaceStyle(
-    context,
-    glassColor: dark ? V3.glassCard : skin.chipFill,
-    glassBorderColor: dark ? V3.glassCardBorder : skin.border,
-    glassBlur: 0,
-  );
-  final glassFill =
-      surface.color ??
-      (surfaceEffectOf(context) == SurfaceEffect.aurora
-          ? theme.colorScheme.primary.withValues(alpha: dark ? 0.45 : 0.35)
-          : theme.colorScheme.surfaceContainerHigh);
-  final glassBorder = surface.borderColor == Colors.transparent
-      ? (dark ? Colors.white.withValues(alpha: 0.08) : skin.divider)
-      : surface.borderColor;
+  // 主按钮/选中态毛玻璃：深色白玻璃黑字，浅色黑玻璃白字，
+  // 高不透明半透明保证可读（GlassButtonTokens 写死口径）。
+  final brightness = dark ? Brightness.dark : Brightness.light;
+  final pillBg = GlassButtonTokens.primaryFill(brightness);
+  final pillFg = GlassButtonTokens.primaryForeground(brightness);
+  // 控件填充/描边走写死毛玻璃值（两套主题共用）。
+  final glassFill = dark ? V3.glassCard : skin.chipFill.withValues(alpha: 0.62);
+  final glassBorder = dark ? V3.glassCardBorder : skin.border;
   final divider = dark ? Colors.white.withValues(alpha: 0.08) : skin.divider;
   const stadium = StadiumBorder();
   ButtonStyle pillStyle(Color bg, Color fg, {BorderSide? side}) => ButtonStyle(
@@ -164,7 +153,11 @@ ThemeData glassOverlayTheme(BuildContext context) {
     ),
     foregroundColor: WidgetStatePropertyAll(fg),
     overlayColor: WidgetStatePropertyAll(fg.withValues(alpha: 0.08)),
-    side: side == null ? null : WidgetStatePropertyAll(side),
+    side: WidgetStateProperty.resolveWith(
+      (states) => states.contains(WidgetState.focused)
+          ? GlassButtonTokens.focusedSide(brightness)
+          : side ?? GlassButtonTokens.side(brightness, primary: true),
+    ),
     shape: const WidgetStatePropertyAll(stadium),
     padding: const WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: 20, vertical: 12),

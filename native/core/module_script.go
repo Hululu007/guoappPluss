@@ -138,6 +138,9 @@ type jsCredentials struct {
 	Referer   string `json:"referer"`
 	UserAgent string `json:"userAgent"`
 	ExpiresMS int64  `json:"expiresMs"`
+	// Headers 播放自定义头全量透传（Authorization/自定义 token 等），
+	// catvod shim 把 playerContent 的 header 原样放这里，不再只留四项。
+	Headers map[string]string `json:"headers"`
 
 	OmitFetchMetadata bool `json:"omitFetchMetadata"`
 }
@@ -161,7 +164,23 @@ func (media jsMedia) providerMedia() ProviderMedia {
 		Parse: media.Parse}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
-			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
+			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata,
+			Headers: sanitizeMediaHeaders(credentials.Headers)}
+		// 只给了 headers 形态时回填专用字段，cookie 同源门控等
+		// 既有逻辑才不会把头误删。
+		headers := converted.Credentials.Headers
+		if converted.Credentials.Cookie == "" {
+			converted.Credentials.Cookie = headers["Cookie"]
+		}
+		if converted.Credentials.UserAgent == "" {
+			converted.Credentials.UserAgent = headers["User-Agent"]
+		}
+		if converted.Credentials.Referer == "" {
+			converted.Credentials.Referer = headers["Referer"]
+		}
+		if converted.Credentials.Origin == "" {
+			converted.Credentials.Origin = headers["Origin"]
+		}
 		if credentials.ExpiresMS > 0 {
 			converted.Credentials.Expires = time.UnixMilli(credentials.ExpiresMS)
 		}
@@ -178,7 +197,8 @@ func moduleMedia(media ProviderMedia) jsMedia {
 		Parse: media.Parse}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &jsCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
-			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
+			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata,
+			Headers: sanitizeMediaHeaders(credentials.Headers)}
 		if !credentials.Expires.IsZero() {
 			converted.Credentials.ExpiresMS = credentials.Expires.UnixMilli()
 		}
@@ -659,7 +679,11 @@ func parseModuleURL(raw string) (jsURL, error) {
 
 func (p *jsProvider) allowedAddress(raw string) (bool, error) {
 	if p.module.isCatvod() {
-		return catvodAddress(raw)
+		declared := ""
+		if p.module.manifest.Catvod != nil {
+			declared = p.module.manifest.Catvod.APIURL
+		}
+		return catvodAddressFor(raw, declared)
 	}
 	address, err := url.Parse(raw)
 	if err != nil || address.Scheme != "https" && address.Scheme != "http" || address.Hostname() == "" {
@@ -831,7 +855,10 @@ func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []b
 	if request.Background {
 		ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
 	}
-	noRedirect := request.NoRedirect && p.module.manifest.API >= 2
+	// redirect:false（noRedirect）对所有模块生效：catvod 清单写死 API 1，
+	// 若按 API>=2 门控，JS 爬虫取 302 Location 提直链永远拿不到。
+	// 不跟随重定向本身不放宽任何地址校验，Location 交爬虫自行处理。
+	noRedirect := request.NoRedirect
 	discoverySource := p.isDiscoverySource(request.URL)
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: request.Method, URL: request.URL, Header: request.Headers,

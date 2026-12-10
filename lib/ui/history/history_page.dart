@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
-import '../../hongguo_sync.dart';
 import '../../models.dart';
 import '../../reserve/reserve_page.dart';
 import '../../source_modules.dart';
@@ -10,8 +9,6 @@ import '../../watch_history.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../settings/settings_rows.dart';
-import '../settings/settings_page.dart';
-import '../settings/settings_sections.dart';
 import '../shell/app_shell.dart';
 import '../theme/motion.dart';
 import '../widgets/drama_grid.dart';
@@ -481,38 +478,7 @@ class _HistoryPageState extends State<HistoryPage> {
     );
   }
 
-  Future<void> _hongguoSync() async {
-    final service = HongguoSyncService.of(
-      widget.store,
-      AppScope.of(context).repository,
-    );
-    await service.state.load();
-    if (!mounted) return;
-    if (!service.state.loggedIn) {
-      openPage<void>(
-        context,
-        (_) => SettingsPage(
-          store: widget.store,
-          initialGroup: SettingsGroup.backup,
-        ),
-      );
-      return;
-    }
-    try {
-      final report = await service.syncNow();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text(report.summary)));
-    } catch (failure) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('$failure')));
-    }
-  }
-
-  /// 清空记录 / 红果同步 / 预约下一季玻璃胶囊行（参考图）。
+  /// 清空记录 / 预约下一季玻璃胶囊行（参考图）。
   Widget _chips(_View view) {
     Widget chip(IconData icon, String label, VoidCallback? onTap) => Material(
       color: V3.glassCard,
@@ -556,7 +522,6 @@ class _HistoryPageState extends State<HistoryPage> {
             tr('清空记录'),
             view.shown.isEmpty ? null : () => _remove(_ids(view), clear: true),
           ),
-          chip(Icons.sync_rounded, tr('红果同步'), _hongguoSync),
           chip(
             Icons.event_available_outlined,
             tr('预约下一季'),

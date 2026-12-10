@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../app_scope.dart';
 import '../theme/app_skin.dart';
+import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
 import 'group_card.dart';
@@ -27,19 +28,24 @@ class BarButton extends StatelessWidget {
     final size = television ? 40.0 : 38.0;
     return FocusRing(
       radius: 999,
-      child: IconButton(
-        tooltip: tooltip,
-        onPressed: onPressed,
-        icon: Icon(icon, size: 20),
-        style: IconButton.styleFrom(
-          fixedSize: Size.square(size),
-          minimumSize: Size.square(size),
-          backgroundColor: dark ? V3.circleButton : skin.chipFill,
-          foregroundColor: dark ? V3.textPrimary : skin.primaryText,
-          disabledForegroundColor: (dark ? V3.textPrimary : skin.primaryText)
-              .withValues(alpha: 0.4),
-          side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
-          shape: const CircleBorder(),
+      child: GlassBackdrop(
+        radius: size / 2,
+        child: IconButton(
+          tooltip: tooltip,
+          onPressed: onPressed,
+          icon: Icon(icon, size: 20),
+          style: IconButton.styleFrom(
+            fixedSize: Size.square(size),
+            minimumSize: Size.square(size),
+            backgroundColor: dark
+                ? V3.circleButton
+                : skin.chipFill.withValues(alpha: 0.62),
+            foregroundColor: dark ? V3.textPrimary : skin.primaryText,
+            disabledForegroundColor: (dark ? V3.textPrimary : skin.primaryText)
+                .withValues(alpha: 0.4),
+            side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+            shape: const CircleBorder(),
+          ),
         ),
       ),
     );

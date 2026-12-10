@@ -42,3 +42,35 @@ func TestMediaCredentialsOmitFetchMetadata(t *testing.T) {
 		t.Fatal("回传给模块时丢失 omitFetchMetadata")
 	}
 }
+
+func TestMediaCredentialsCustomHeadersApply(t *testing.T) {
+	var media jsMedia
+	raw := `{"url":"https://media.example.invalid/v.m3u8","credentials":{` +
+		`"headers":{"Authorization":"Bearer t","X-Play-Token":"abc",` +
+		`"Host":"evil.example.invalid","Content-Length":"9",` +
+		`"Cookie":"sid=1"},"origin":"https://media.example.invalid"}}`
+	if err := json.Unmarshal([]byte(raw), &media); err != nil {
+		t.Fatal(err)
+	}
+	credentials := media.providerMedia().Credentials
+	request := mediaTestRequest(t, credentials)
+	if request.Header.Get("Authorization") != "Bearer t" ||
+		request.Header.Get("X-Play-Token") != "abc" {
+		t.Fatalf("自定义播放头未注入：%v", request.Header)
+	}
+	if request.Header.Get("Host") != "" ||
+		request.Header.Get("Content-Length") != "" {
+		t.Fatalf("逐跳头不应透传：%v", request.Header)
+	}
+	// cookie 经专用字段同源注入（headers 里的 Cookie 不绕过同源门控）。
+	credentials.Cookie = "sid=1"
+	request = mediaTestRequest(t, credentials)
+	if request.Header.Get("Cookie") != "sid=1" {
+		t.Fatalf("同源 cookie 应注入：%v", request.Header)
+	}
+	// 回传模块不丢自定义头。
+	back := moduleMedia(media.providerMedia()).Credentials
+	if back.Headers["Authorization"] != "Bearer t" {
+		t.Fatalf("回传丢失自定义头：%+v", back.Headers)
+	}
+}

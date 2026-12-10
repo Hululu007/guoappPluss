@@ -129,6 +129,14 @@ class LocalFiles {
     if (await target.exists()) await target.delete(recursive: true);
   }
 
+  /// 删除单个记录文件（含 .bak 备份副本），不存在时静默跳过。
+  Future<void> removeFile(String name) async {
+    final file = _file(root, name);
+    for (final candidate in [file, File('${file.path}.bak')]) {
+      if (await candidate.exists()) await candidate.delete();
+    }
+  }
+
   Future<Map<String, String>> dump() async {
     final files = <String, String>{};
     if (!await root.exists()) return files;

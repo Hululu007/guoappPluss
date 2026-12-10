@@ -1,17 +1,18 @@
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
+import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
 import 'group_card.dart';
 
 enum PillStyle {
-  /// 白色大胶囊（深色）/ 黑色大胶囊（浅色）：全屏最主要的动作（播放 / 登录）。
+  /// 毛玻璃主胶囊：深色白玻璃黑字 / 浅色黑玻璃白字（播放 / 登录）。
   primary,
 
-  /// 玻璃描边胶囊：并列的次要动作（详情 / 取消）。
+  /// 毛玻璃描边胶囊：并列的次要动作（详情 / 取消）。
   secondary,
 
-  /// 玻璃实心小胶囊：分段控件、筛选胶囊的未选态。
+  /// 毛玻璃小胶囊：分段控件、筛选胶囊的未选态（只模拟不真模糊）。
   chip,
 }
 
@@ -44,15 +45,17 @@ class PillButton extends StatelessWidget {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
     final height = dense ? 36.0 : 52.0;
+    final brightness = dark ? Brightness.dark : Brightness.light;
     final (
       Color background,
       Color foreground,
       BorderSide? side,
     ) = switch (style) {
-      PillStyle.primary =>
-        dark
-            ? (V3.pillWhite, V3.onPillWhite, null)
-            : (skin.primaryText, skin.background, null),
+      PillStyle.primary => (
+        GlassButtonTokens.primaryFill(brightness),
+        GlassButtonTokens.primaryForeground(brightness),
+        GlassButtonTokens.side(brightness, primary: true),
+      ),
       PillStyle.secondary =>
         dark
             ? (
@@ -60,16 +63,28 @@ class PillButton extends StatelessWidget {
                 V3.textPrimary,
                 const BorderSide(color: V3.glassCardBorder),
               )
-            : (skin.chipFill, skin.primaryText, BorderSide(color: skin.border)),
+            : (
+                skin.chipFill.withValues(alpha: 0.62),
+                skin.primaryText,
+                BorderSide(color: skin.border),
+              ),
       PillStyle.chip =>
         dark
-            ? (V3.glassCard, V3.textSecondary, null)
-            : (skin.chipFill, skin.chipText, null),
+            ? (
+                V3.glassCard,
+                V3.textSecondary,
+                const BorderSide(color: V3.glassCardBorder),
+              )
+            : (
+                skin.chipFill.withValues(alpha: 0.62),
+                skin.chipText,
+                BorderSide(color: skin.border),
+              ),
     };
     final enabled = onPressed != null;
     final fg = enabled ? foreground : foreground.withValues(alpha: 0.4);
     final radius = BorderRadius.circular(999);
-    return Opacity(
+    final button = Opacity(
       opacity: enabled ? 1 : 0.7,
       child: Material(
         color: background,
@@ -81,6 +96,8 @@ class PillButton extends StatelessWidget {
         child: InkWell(
           onTap: onPressed,
           autofocus: autofocus,
+          focusColor: foreground.withValues(alpha: 0.14),
+          hoverColor: foreground.withValues(alpha: 0.08),
           borderRadius: radius,
           child: Container(
             height: height,
@@ -112,6 +129,8 @@ class PillButton extends StatelessWidget {
         ),
       ),
     );
+    // 大胶囊多在浮层/Hero 上，少量真模糊；dense 小胶囊在列表里只模拟。
+    return dense ? button : GlassBackdrop(child: button);
   }
 }
 
@@ -135,50 +154,53 @@ class CircleAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
-    return Material(
-      color: dark ? V3.circleButton : skin.chipFill,
-      shape: CircleBorder(
-        side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        customBorder: const CircleBorder(),
-        child: SizedBox(
-          width: size,
-          height: size,
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 20,
-                color: dark ? V3.textPrimary : skin.primaryText,
-              ),
-              if (badge != null)
-                Positioned(
-                  right: size * 0.16,
-                  top: size * 0.16,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 4,
-                      vertical: 1,
-                    ),
-                    decoration: BoxDecoration(
-                      color: dark ? V3.pillWhite : skin.primaryText,
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                    child: Text(
-                      badge!,
-                      style: TextStyle(
-                        fontSize: 9,
-                        fontWeight: FontWeight.w700,
-                        color: dark ? V3.onPillWhite : skin.background,
+    return GlassBackdrop(
+      radius: size / 2,
+      child: Material(
+        color: dark ? V3.circleButton : skin.chipFill.withValues(alpha: 0.62),
+        shape: CircleBorder(
+          side: BorderSide(color: dark ? V3.glassCardBorder : skin.border),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 20,
+                  color: dark ? V3.textPrimary : skin.primaryText,
+                ),
+                if (badge != null)
+                  Positioned(
+                    right: size * 0.16,
+                    top: size * 0.16,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: dark ? V3.pillWhite : skin.primaryText,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Text(
+                        badge!,
+                        style: TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                          color: dark ? V3.onPillWhite : skin.background,
+                        ),
                       ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -186,8 +208,9 @@ class CircleAction extends StatelessWidget {
   }
 }
 
-/// 单选胶囊（分类 / 筛选 / 线路）：选中白底黑字，未选玻璃底白字，
-/// 浅色反色。点击接真实 [onTap] 切换选中项；焦点环由外层 FocusRing 画。
+/// 单选胶囊（分类 / 筛选 / 线路）：选中毛玻璃主胶囊，未选玻璃底，
+/// 浅色反色。列表内大量出现，只用半透明填充+描边模拟不真模糊。
+/// 点击接真实 [onTap] 切换选中项；焦点环由外层 FocusRing 画。
 class GlassChip extends StatelessWidget {
   const GlassChip({
     super.key,
@@ -207,11 +230,12 @@ class GlassChip extends StatelessWidget {
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
+    final brightness = dark ? Brightness.dark : Brightness.light;
     final bg = selected
-        ? (dark ? V3.pillWhite : skin.primaryText)
-        : (dark ? V3.glassCard : skin.chipFill);
+        ? GlassButtonTokens.primaryFill(brightness)
+        : (dark ? V3.glassCard : skin.chipFill.withValues(alpha: 0.62));
     final fg = selected
-        ? (dark ? V3.onPillWhite : skin.background)
+        ? GlassButtonTokens.primaryForeground(brightness)
         : (dark ? V3.textSecondary : skin.chipText);
     final chip = AnimatedContainer(
       duration: V3.short,
@@ -223,9 +247,11 @@ class GlassChip extends StatelessWidget {
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(999),
-        border: selected
-            ? null
-            : Border.all(color: dark ? V3.glassCardBorder : skin.border),
+        border: Border.all(
+          color: selected
+              ? GlassButtonTokens.primaryBorder(brightness)
+              : (dark ? V3.glassCardBorder : skin.border),
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,

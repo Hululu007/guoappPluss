@@ -5,8 +5,8 @@ import 'package:flutter/services.dart';
 
 import '../v3/v3_tokens.dart';
 import 'app_skin.dart';
+import 'glass_surface.dart';
 import 'motion.dart';
-import 'surface_effect.dart';
 
 abstract final class AppTheme {
   static List<String> get cjkFontFallback {
@@ -53,7 +53,6 @@ abstract final class AppTheme {
     Brightness brightness, {
     required bool television,
     bool pureBlack = false,
-    SurfaceEffect effect = SurfaceEffect.glass,
   }) {
     final white = seed == Colors.white;
     var seeded = ColorScheme.fromSeed(
@@ -145,10 +144,7 @@ abstract final class AppTheme {
       canvasColor: skin.background,
       pageTransitionsTheme: pageTransitions(television: television),
       splashFactory: InkSparkle.splashFactory,
-      extensions: <ThemeExtension<dynamic>>[
-        AppSkinTokens(skin),
-        SurfaceEffectTokens(effect),
-      ],
+      extensions: <ThemeExtension<dynamic>>[AppSkinTokens(skin)],
       appBarTheme: AppBarTheme(
         backgroundColor: skin.background,
         foregroundColor: skin.primaryText,
@@ -232,6 +228,62 @@ abstract final class AppTheme {
         ),
         trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
       ),
+      // 按钮毛玻璃（写死）：主要/胶囊/图标按钮统一半透明填充+细描边，
+      // 形状与尺寸保留 Material 现有形态；列表小按钮不挂实时模糊，
+      // 真模糊只在浮层/顶栏/播放器少量按钮（GlassBackdrop）。
+      // 文字按钮保持透明底（行内动作），只统一前景与焦点反馈。
+      filledButtonTheme: FilledButtonThemeData(
+        style: glassButtonStyle(brightness: brightness, primary: true),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: glassButtonStyle(brightness: brightness),
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: glassButtonStyle(brightness: brightness),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: ButtonStyle(
+          foregroundColor: WidgetStatePropertyAll(skin.primaryText),
+          overlayColor: WidgetStateProperty.resolveWith(
+            (states) => skin.primaryText.withValues(
+              alpha: states.contains(WidgetState.focused) ? 0.14 : 0.08,
+            ),
+          ),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        backgroundColor: GlassButtonTokens.fill(brightness),
+        selectedColor: GlassButtonTokens.primaryFill(brightness),
+        labelStyle: TextStyle(
+          color: GlassButtonTokens.foreground(brightness),
+          fontWeight: FontWeight.w600,
+        ),
+        secondaryLabelStyle: TextStyle(
+          color: GlassButtonTokens.primaryForeground(brightness),
+          fontWeight: FontWeight.w700,
+        ),
+        side: GlassButtonTokens.side(brightness),
+        showCheckmark: false,
+      ),
+      segmentedButtonTheme: SegmentedButtonThemeData(
+        style: ButtonStyle(
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? GlassButtonTokens.primaryFill(brightness)
+                : GlassButtonTokens.fill(brightness),
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.selected)
+                ? GlassButtonTokens.primaryForeground(brightness)
+                : GlassButtonTokens.foreground(brightness),
+          ),
+          side: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.focused)
+                ? GlassButtonTokens.focusedSide(brightness)
+                : GlassButtonTokens.side(brightness),
+          ),
+        ),
+      ),
       iconTheme: IconThemeData(color: skin.primaryText, size: 22),
       listTileTheme: ListTileThemeData(
         iconColor: skin.secondaryText,
@@ -268,15 +320,11 @@ abstract final class AppTheme {
 
   /// V3（新版界面）固定深色主题：背景/表面/描边全部取设计 Token，
   /// 不参与浅色、色板、纯黑开关；浅色切 V3 时由 app.dart 强制 dark。
-  static ThemeData buildV3(
-    bool television, {
-    SurfaceEffect effect = SurfaceEffect.glass,
-  }) {
+  static ThemeData buildV3(bool television) {
     final base = build(
       const Color(0xFF8B5CF6),
       Brightness.dark,
       television: television,
-      effect: effect,
     );
     final radius = BorderRadius.circular(V3.radiusPoster);
     return base.copyWith(
@@ -370,13 +418,24 @@ abstract final class AppTheme {
       ),
       minimumSize: const WidgetStatePropertyAll(Size(52, 48)),
     );
+    // TV 只叠加焦点反馈与最小尺寸，合并而非覆盖按钮毛玻璃主题。
+    ButtonStyle merged(ButtonStyle? base) =>
+        base == null ? button : base.merge(button);
     return theme.copyWith(
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       focusColor: colors.primary.withValues(alpha: 0.16),
-      iconButtonTheme: IconButtonThemeData(style: button),
-      filledButtonTheme: FilledButtonThemeData(style: button),
-      outlinedButtonTheme: OutlinedButtonThemeData(style: button),
-      textButtonTheme: TextButtonThemeData(style: button),
+      iconButtonTheme: IconButtonThemeData(
+        style: merged(theme.iconButtonTheme.style),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: merged(theme.filledButtonTheme.style),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: merged(theme.outlinedButtonTheme.style),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: merged(theme.textButtonTheme.style),
+      ),
     );
   }
 }

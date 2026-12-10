@@ -21,16 +21,8 @@ public final class RuntimeModuleSpec {
     public static final String DEFAULT_CATALOG_URL =
             "https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json";
 
-    // ---- jar（Java 爬虫引擎）模块：FongMi 仓库没有，自己制造 ----
-    public static final String JAR_MODULE_ID = "jar";
-    public static final String JAR_PACKAGE_NAME =
-            "com.jiaguoliang.candy.runtime.jar";
-    public static final String JAR_COMPATIBILITY_ID = "candy-jar-spider-v1";
-    public static final String JAR_ENTRY_CLASS =
-            "com.jiaguoliang.candy.runtime.jar.RuntimeEntry";
-
     /**
-     * jar 引擎是纯 Java/dex、无 native 库，一个 universal 包通吃所有 ABI；
+     * JS 引擎是纯 Java/dex、无 native 库，一个 universal 包通吃所有 ABI；
      * catalog artifact 的 abi 写 "universal"，宿主选包时视为匹配本机。
      * Python 带 .so，按 ABI 出包（arm64-v8a / armeabi-v7a / x86_64）。
      */

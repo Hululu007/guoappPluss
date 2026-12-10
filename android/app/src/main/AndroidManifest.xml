@@ -78,7 +78,6 @@
         </receiver>
     </application>
     <queries>
-        <package android:name="com.jiaguoliang.candy.runtime.jar"/>
         <package android:name="com.jiaguoliang.candy.runtime.python"/>
         <package android:name="com.jiaguoliang.candy.runtime.js"/>
         <intent>

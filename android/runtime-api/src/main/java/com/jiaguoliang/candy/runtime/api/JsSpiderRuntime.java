@@ -3,7 +3,7 @@ package com.jiaguoliang.candy.runtime.api;
 import android.content.Context;
 
 /**
- * JS 爬虫（catvod .js）引擎的宿主接口，与 Jar/Python 同形态：
+ * JS 爬虫（catvod .js）引擎的宿主接口，与 Python 同形态：
  * 接口在宿主、实现 在模块 APK。任意实现本接口的宿主装上模块
  * 即可跑 FongMi/TVBox 接口里的 JS 站点，换接口只换脚本与 ext。
  *
