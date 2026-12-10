@@ -730,7 +730,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _wide(Widget pages) {
     final size = MediaQuery.sizeOf(context);
     // 横屏矮屏强制收窄左栏，不占内容宽度。
-    final roomy = size.width >= 840 && size.height >= 540;
+    // V3 窗口（PC）参考短剧之家 PC 版：默认左侧窄图标栏，
+    // 只有超宽屏（>=1560）才允许展开带文字的侧栏。
+    final v3Window =
+        _v3Ui && AppScope.formFactorOf(context) == FormFactor.window;
+    final roomy =
+        size.width >= 840 &&
+        size.height >= 540 &&
+        (!v3Window || size.width >= 1560);
     final expanded = roomy && widget.store.sideBarExpanded;
     return Scaffold(
       body: Row(
@@ -787,18 +794,19 @@ _SideMetrics _sideMetrics({
 }) => desktop
     ? (
         width: expanded
-            ? 240
+            ? 208
             : compact
             ? 64
-            : 80,
-        inset: compact ? 8 : 12,
+            : 68,
+        inset: compact ? 8 : 10,
         top: 12,
         menuGap: 8,
         spacing: 4,
         itemHeight: 48,
         iconSize: 22,
         labelSize: 14,
-        labelPadding: const EdgeInsets.fromLTRB(17, 0, 16, 0),
+        // 收起时图标在窄栏内居中：栏宽 68、内边距 10、图标 22。
+        labelPadding: EdgeInsets.fromLTRB(expanded ? 15 : 13, 0, 14, 0),
       )
     : (
         width: expanded

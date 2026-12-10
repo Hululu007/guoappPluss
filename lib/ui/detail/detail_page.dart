@@ -718,7 +718,9 @@ class _DetailPageState extends State<DetailPage> {
                 : theme.brightness == Brightness.dark
                 ? 0.55
                 : 0.45,
-            decodeWidth: _v3 ? 900 : 96,
+            decodeWidth: _v3
+                ? (MediaQuery.sizeOf(context).width >= 840 ? 1440 : 900)
+                : 96,
             alignment: const Alignment(0, -0.45),
             overlay: LinearGradient(
               begin: Alignment.topCenter,
@@ -974,11 +976,14 @@ class _DetailPageState extends State<DetailPage> {
     final bottom = padding.bottom;
     // 横屏矮屏（手机横放/模拟器）左栏收窄，给选集区让宽度。
     final short = MediaQuery.sizeOf(context).height < 540;
-    final inset = short
-        ? 20.0
-        : desktop
-        ? 32.0
-        : 24.0;
+    // 超宽屏内容限宽约 1680 居中，信息栏与选集区不被拉散。
+    final inset =
+        (short
+            ? 20.0
+            : desktop
+            ? 32.0
+            : 24.0) +
+        math.max(0.0, (MediaQuery.sizeOf(context).width - 1680) / 2);
     final gap = short
         ? 24.0
         : desktop

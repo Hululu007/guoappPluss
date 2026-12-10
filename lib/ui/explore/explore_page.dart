@@ -232,11 +232,16 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         );
       }
-      final inset = switch (form) {
-        FormFactor.phone => 16.0,
-        FormFactor.pad || FormFactor.window => 24.0,
-        FormFactor.television => televisionInset,
-      };
+      // 宽屏内容限宽约 1680 居中，超宽屏不把网格/筛选拉散。
+      final inset =
+          switch (form) {
+            FormFactor.phone => 16.0,
+            FormFactor.pad || FormFactor.window => 32.0,
+            FormFactor.television => televisionInset,
+          } +
+          (form == FormFactor.window || form == FormFactor.pad
+              ? math.max(0.0, (MediaQuery.sizeOf(context).width - 1680) / 2)
+              : 0.0);
       final tabs = ListenableBuilder(
         listenable: _translationListenable,
         builder: (context, _) => Padding(
@@ -277,6 +282,9 @@ class ExplorePageState extends State<ExplorePage> {
                             padding: const EdgeInsets.only(bottom: 8),
                             child: V3SourceHeader(
                               inset: inset,
+                              wideSearch:
+                                  form == FormFactor.window ||
+                                  form == FormFactor.pad,
                               sourceName: source.name,
                               onSwitchSource: (anchor) =>
                                   pickSource(anchor, widget.store),
@@ -379,11 +387,83 @@ class ExplorePageState extends State<ExplorePage> {
     },
   );
 
-  /// catvod 筛选器：当前分类有 filters 时在分类行下横滑 chips。
+  /// catvod 筛选器：当前分类有 filters 时在分类行下。
+  /// 窄屏横滑 chips；宽屏（PC/平板横屏）玻璃筛选面板：
+  /// 左组名、右胶囊自动换行（参考短剧之家 PC 筛选面板），
+  /// 点选切换该组筛选、再点已选取消，逻辑不变。
   Widget _filterBar(ExploreFeed explore, double inset, bool television) {
     final tab = explore.tab;
     if (tab.filters.isEmpty) return const SizedBox.shrink();
     final selection = explore.filterSelectionOf(tab);
+    Widget chip(CategoryFilter group, CategoryFilterValue value) => FocusRing(
+      radius: 999,
+      child: GlassChip(
+        label: value.name,
+        selected: (selection[group.key] ?? '') == value.value,
+        television: television,
+        onTap: () => explore.selectFilter(
+          tab,
+          group.key,
+          (selection[group.key] ?? '') == value.value ? '' : value.value,
+        ),
+      ),
+    );
+    Widget label(CategoryFilter group) => Text(
+      group.name,
+      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+        color: glassDarkOf(context) ? V3.textTertiary : null,
+        fontWeight: FontWeight.w600,
+      ),
+    );
+    final wide = !television && MediaQuery.sizeOf(context).width >= 840;
+    if (wide) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(inset, 8, inset, 8),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: glassDarkOf(context) ? V3.glassCard : null,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: glassDarkOf(context)
+                  ? V3.glassCardBorder
+                  : Theme.of(context).colorScheme.outlineVariant,
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 14, 20, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 10,
+              children: [
+                for (final group in tab.filters)
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(
+                        width: 64,
+                        child: Padding(
+                          padding: const EdgeInsets.only(top: 7),
+                          child: label(group),
+                        ),
+                      ),
+                      Expanded(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final value in group.values)
+                              chip(group, value),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return Padding(
       padding: EdgeInsets.only(left: inset, top: 4, bottom: 4),
       child: Column(
@@ -397,38 +477,12 @@ class ExplorePageState extends State<ExplorePage> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
-                    child: Center(
-                      child: Text(
-                        group.name,
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: glassDarkOf(context) ? V3.textTertiary : null,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
+                    child: Center(child: label(group)),
                   ),
                   for (final value in group.values)
                     Padding(
                       padding: const EdgeInsets.only(right: 8),
-                      child: Center(
-                        child: FocusRing(
-                          radius: 999,
-                          child: GlassChip(
-                            label: value.name,
-                            selected:
-                                (selection[group.key] ?? '') == value.value,
-                            television: television,
-                            // 筛选胶囊真实可用：点选切换该组筛选，再点已选取消。
-                            onTap: () => explore.selectFilter(
-                              tab,
-                              group.key,
-                              (selection[group.key] ?? '') == value.value
-                                  ? ''
-                                  : value.value,
-                            ),
-                          ),
-                        ),
-                      ),
+                      child: Center(child: chip(group, value)),
                     ),
                 ],
               ),

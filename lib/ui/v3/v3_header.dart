@@ -19,6 +19,7 @@ class V3SourceHeader extends StatelessWidget {
     this.onXiaozhi,
     this.actions = const [],
     this.showSearch = true,
+    this.wideSearch = false,
   });
   final double inset;
   final VoidCallback onSearch;
@@ -33,77 +34,128 @@ class V3SourceHeader extends StatelessWidget {
   /// 首页搜索在底栏独立圆钮，顶部不再重复放搜索圆钮。
   final bool showSearch;
 
+  /// 宽屏（PC/平板横屏）顶部居中搜索胶囊（短剧之家 PC 版版式）：
+  /// 宽度 >=840 时显示搜索框并隐藏搜索圆钮，窄屏保持原样。
+  final bool wideSearch;
+
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
-    child: Row(
-      children: [
-        Builder(
-          builder: (anchor) => V3Pressable(
-            focusRadius: 999,
-            onTap: () => onSwitchSource(anchor),
-            child: V3Glass(
-              radius: 999,
-              blur: 0,
-              color: V3.circleButton,
-              borderColor: V3.glassCardBorder,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 96),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.public_rounded,
-                        size: 16,
-                        color: Colors.white,
-                      ),
-                      const SizedBox(width: 6),
-                      Flexible(
-                        child: Text(
-                          sourceName,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w600,
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final wide = wideSearch && constraints.maxWidth >= 840;
+      return Padding(
+        padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
+        child: Row(
+          children: [
+            Builder(
+              builder: (anchor) => V3Pressable(
+                focusRadius: 999,
+                onTap: () => onSwitchSource(anchor),
+                child: V3Glass(
+                  radius: 999,
+                  blur: 0,
+                  color: V3.circleButton,
+                  borderColor: V3.glassCardBorder,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxWidth: wide ? 168 : 96),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.public_rounded,
+                            size: 16,
                             color: Colors.white,
                           ),
-                        ),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Text(
+                              sourceName,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            Icons.expand_more_rounded,
+                            size: 18,
+                            color: Colors.white.withValues(alpha: 0.6),
+                          ),
+                        ],
                       ),
-                      Icon(
-                        Icons.expand_more_rounded,
-                        size: 18,
-                        color: Colors.white.withValues(alpha: 0.6),
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
+            if (wide)
+              Expanded(
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 440),
+                    child: V3Pressable(
+                      focusRadius: 999,
+                      onTap: onSearch,
+                      child: V3Glass(
+                        radius: 999,
+                        blur: 0,
+                        color: V3.circleButton,
+                        borderColor: V3.glassCardBorder,
+                        child: SizedBox(
+                          height: 40,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.search_rounded,
+                                  size: 18,
+                                  color: Colors.white.withValues(alpha: 0.75),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  tr('搜索'),
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    color: Colors.white.withValues(alpha: 0.65),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            else
+              const Spacer(),
+            ...actions,
+            if (onXiaozhi != null) ...[
+              const SizedBox(width: 8),
+              V3CircleButton(
+                icon: Icons.mic_rounded,
+                tooltip: tr('小智 · 找剧搭子'),
+                onTap: onXiaozhi!,
+              ),
+            ],
+            if (showSearch && !wide) ...[
+              const SizedBox(width: 8),
+              V3CircleButton(
+                icon: Icons.search_rounded,
+                tooltip: tr('搜索'),
+                onTap: onSearch,
+              ),
+            ],
+          ],
         ),
-        const Spacer(),
-        ...actions,
-        if (onXiaozhi != null) ...[
-          const SizedBox(width: 8),
-          V3CircleButton(
-            icon: Icons.mic_rounded,
-            tooltip: tr('小智 · 找剧搭子'),
-            onTap: onXiaozhi!,
-          ),
-        ],
-        if (showSearch) ...[
-          const SizedBox(width: 8),
-          V3CircleButton(
-            icon: Icons.search_rounded,
-            tooltip: tr('搜索'),
-            onTap: onSearch,
-          ),
-        ],
-      ],
-    ),
+      );
+    },
   );
 }
 

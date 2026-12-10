@@ -24,8 +24,8 @@ import 'motion/motion_widgets.dart';
         24.0,
       ),
       FormFactor.window => (
-        math.max(2, ((width + 18) / 178).floor()),
-        18.0,
+        math.max(2, ((width + 16) / 164).floor()),
+        16.0,
         24.0,
       ),
       FormFactor.pad => ((width / 180).floor().clamp(4, 9), 18.0, 22.0),

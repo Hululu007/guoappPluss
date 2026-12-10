@@ -19,6 +19,7 @@ import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
 import '../settings/sync_code_dialog.dart';
 import '../shell/app_shell.dart';
+import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
 import '../xiaozhi/xiaozhi_panel.dart';
@@ -325,8 +326,15 @@ class V3HomeState extends State<V3Home> {
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
+    final screenWidth = MediaQuery.sizeOf(context).width;
     // 参考图手机左右边距约 16（令牌 pageInset 手机档 24 偏大，见汇报令牌建议）。
-    final inset = form == FormFactor.phone ? 16.0 : V3.pageInset(form);
+    // 宽屏内容限宽约 1680 居中：超宽屏边距随之增大，板块/卡片不被拉散。
+    final inset = form == FormFactor.phone
+        ? 16.0
+        : V3.pageInset(form) +
+              (form == FormFactor.window || form == FormFactor.pad
+                  ? math.max(0.0, (screenWidth - 1680) / 2)
+                  : 0.0);
     final cardWidth = switch (form) {
       // 手机按屏宽算：一屏约 3 张露边可滑（inset 两侧 + 2 个间距）。
       FormFactor.phone =>
@@ -334,9 +342,10 @@ class V3HomeState extends State<V3Home> {
           98.0,
           110.0,
         ),
-      FormFactor.pad => 148.0,
+      // 平板/窗口卡宽随屏宽收放，窄窗口不挤、宽屏不稀。
+      FormFactor.pad => (screenWidth / 7.2).clamp(132.0, 152.0),
       FormFactor.television => 300.0,
-      FormFactor.window => 168.0,
+      FormFactor.window => (screenWidth / 9.6).clamp(138.0, 164.0),
     };
     return ListenableBuilder(
       listenable: Listenable.merge([_explore, widget.store]),
@@ -449,7 +458,9 @@ class V3HomeState extends State<V3Home> {
                                 maxHeight: switch (form) {
                                   FormFactor.television =>
                                     MediaQuery.sizeOf(context).height * 0.56,
-                                  FormFactor.window => 480,
+                                  FormFactor.window =>
+                                    (MediaQuery.sizeOf(context).height * 0.58)
+                                        .clamp(440.0, 640.0),
                                   _ => double.infinity,
                                 },
                               ),
@@ -492,8 +503,13 @@ class V3HomeState extends State<V3Home> {
                                       CrossAxisAlignment.stretch,
                                   children: [
                                     V3SourceHeader(
-                                      inset: 16,
+                                      inset: form == FormFactor.phone
+                                          ? 16
+                                          : inset,
                                       showSearch: false,
+                                      wideSearch:
+                                          form == FormFactor.window ||
+                                          form == FormFactor.pad,
                                       onSearch: () => openSearch(
                                         context,
                                         widget.store,
@@ -573,7 +589,7 @@ class V3HomeState extends State<V3Home> {
                         _categoryTabs.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 14, 0, 0),
+                          padding: EdgeInsets.fromLTRB(inset, 14, 0, 0),
                           child: _CategoryRow(
                             tabs: _categoryTabs,
                             inset: inset,
@@ -913,6 +929,38 @@ class _CategoryRow extends StatelessWidget {
   );
 }
 
+/// Hero 长标题平衡断行：Flutter 贪心排版会把第一行塞满，
+/// 14 字标题常剩单字孤行。按字宽估算（汉字 1、ASCII 约 0.55）
+/// 在总宽中点附近手动断行，两行长度接近；断点避开标点行首，
+/// 优先落在逗号/冒号之后。短标题原样返回。
+String _balancedHeroTitle(String title, {int threshold = 11}) {
+  final runes = title.runes.toList();
+  if (runes.length <= threshold) return title;
+  double unit(int r) => r < 0x1100 ? 0.55 : 1.0;
+  final total = runes.fold<double>(0, (sum, r) => sum + unit(r));
+  const noStart = '，。！？、：；）》】」』…·,.!?:;)';
+  const preferAfter = '，、：；,;:';
+  var best = -1;
+  var bestScore = double.infinity;
+  var acc = 0.0;
+  for (var i = 0; i < runes.length - 1; i++) {
+    acc += unit(runes[i]);
+    final next = String.fromCharCode(runes[i + 1]);
+    if (noStart.contains(next)) continue;
+    // 两侧至少各留约 3 个汉字宽，避免断出短行。
+    if (acc < 3 || total - acc < 3) continue;
+    var score = (acc - total / 2).abs();
+    if (preferAfter.contains(String.fromCharCode(runes[i]))) score -= 1.2;
+    if (score < bestScore) {
+      bestScore = score;
+      best = i + 1;
+    }
+  }
+  if (best <= 0) return title;
+  return '${String.fromCharCodes(runes.take(best))}\n'
+      '${String.fromCharCodes(runes.skip(best))}';
+}
+
 /// Hero 轮播：非电视端为内嵌圆角卡，电视端为全幅大图。
 class _HeroCard extends StatelessWidget {
   const _HeroCard({
@@ -1001,10 +1049,14 @@ class _HeroCard extends StatelessWidget {
                 ),
                 if (items.length > 1)
                   Positioned(
-                    left: 0,
-                    right: 0,
+                    // 宽屏 Hero 左文右图，指示器跟文案左对齐；其余居中。
+                    left: form == FormFactor.window ? inset : 0,
+                    right: form == FormFactor.window ? null : 0,
                     bottom: television ? 16 : 13,
                     child: Row(
+                      mainAxisSize: form == FormFactor.window
+                          ? MainAxisSize.min
+                          : MainAxisSize.max,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
                         for (var i = 0; i < items.length; i++) ...[
@@ -1055,7 +1107,10 @@ class _HeroCard extends StatelessWidget {
         height: screenHeight * 0.56,
         child: card,
       ),
-      FormFactor.window => SizedBox(height: 480, child: card),
+      FormFactor.window => SizedBox(
+        height: (screenHeight * 0.58).clamp(440.0, 640.0),
+        child: card,
+      ),
     };
   }
 }
@@ -1087,8 +1142,184 @@ class _HeroPage extends StatelessWidget {
   final String? tmdbScore;
 
   @override
-  Widget build(BuildContext context) =>
-      television ? _televisionPage(context) : _cardPage(context);
+  Widget build(BuildContext context) {
+    if (television) return _televisionPage(context);
+    // 宽屏（PC/平板横屏）右图左文，窄屏保持手机居中版式。
+    return LayoutBuilder(
+      builder: (context, constraints) => constraints.maxWidth >= 840
+          ? _widePage(context, constraints.maxWidth)
+          : _cardPage(context),
+    );
+  }
+
+  /// 宽屏 Hero（参考短剧之家 PC 版，合理化而非照搬）：
+  /// 右侧约 46% 清晰竖版封面、左侧封面模糊氛围压暗，
+  /// 标题/题材胶囊/简介/立即播放+收藏左对齐，封面不变形。
+  Widget _widePage(BuildContext context, double width) {
+    final titleSize = width >= 1280 ? 40.0 : 34.0;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        CoverBackdrop(
+          drama: drama,
+          sigma: 36,
+          opacity: 0.6,
+          overlay: const LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [Color(0xE617120F), Color(0x9917120F), Color(0x3317120F)],
+            stops: [0, 0.55, 1],
+          ),
+        ),
+        Positioned(
+          right: 0,
+          top: 0,
+          bottom: 0,
+          width: width * 0.46,
+          child: CoverImage(
+            drama: drama,
+            repository: AppScope.of(context).repository,
+            placeholder: const ColoredBox(color: V3.bgSecondary),
+            alignment: const Alignment(0, -0.35),
+            decodeWidth: 1080,
+          ),
+        ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.centerLeft,
+              end: Alignment.centerRight,
+              colors: [V3.bgPrimary, Color(0x0017120F)],
+              stops: [0.42, 0.72],
+            ),
+          ),
+        ),
+        const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Color(0x4017120F),
+                Color(0x0017120F),
+                Color(0x6617120F),
+                V3.bgPrimary,
+              ],
+              stops: [0, 0.3, 0.78, 1],
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onDetail,
+              canRequestFocus: false,
+              excludeFromSemantics: true,
+              splashColor: Colors.transparent,
+              highlightColor: Colors.white.withValues(alpha: 0.03),
+            ),
+          ),
+        ),
+        Positioned(
+          left: inset,
+          bottom: 56,
+          width: math.min(width * 0.52, 620),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _balancedHeroTitle(drama.title, threshold: 15),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: drama.title.length > 22
+                      ? titleSize - 10
+                      : drama.title.length > 16
+                      ? titleSize - 6
+                      : titleSize,
+                  height: 1.15,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.5,
+                  color: Colors.white,
+                  shadows: const [
+                    Shadow(color: Color(0x99000000), blurRadius: 18),
+                  ],
+                ),
+              ),
+              if (_meta.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: V3.circleButton,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: V3.glassCardBorder),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    child: Text(
+                      _meta,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+              if (drama.description.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  drama.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    height: 1.5,
+                    color: Colors.white.withValues(alpha: 0.88),
+                    shadows: const [
+                      Shadow(color: Color(0x80000000), blurRadius: 12),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _GradientPill(
+                    icon: Icons.play_arrow_rounded,
+                    label: tr('立即播放'),
+                    onTap: onPlay,
+                    height: 52,
+                    fontSize: 16,
+                    iconSize: 22,
+                    focusRadius: V3.radiusButton,
+                    revealOnly: true,
+                  ),
+                  const SizedBox(width: 12),
+                  _GlassPill(
+                    icon: favorite
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    label: favorite ? tr('已收藏') : tr('加入收藏'),
+                    onTap: onToggleFavorite,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 
   Widget _televisionPage(BuildContext context) {
     final size = MediaQuery.sizeOf(context);
@@ -1161,12 +1392,12 @@ class _HeroPage extends StatelessWidget {
                 ),
               const SizedBox(height: 8),
               Text(
-                drama.title,
-                maxLines: 1,
+                _balancedHeroTitle(drama.title, threshold: 18),
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: titleSize,
+                  fontSize: drama.title.length > 18 ? titleSize - 8 : titleSize,
                   height: 1.12,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.8,
@@ -1300,16 +1531,19 @@ class _HeroPage extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              drama.title,
+              // 平衡断行根治孤字：14 字标题两行各约 7 字，
+              // 再配合降一档字号（24/21/19），不再单字收尾。
+              _balancedHeroTitle(drama.title),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: TextStyle(
-                // 长标题降字号，避免末行只剩一个孤字。
-                fontSize: drama.title.length > 16
-                    ? 23
+                fontSize: drama.title.length > 22
+                    ? 19
+                    : drama.title.length > 16
+                    ? 21
                     : drama.title.length > 11
-                    ? 26
+                    ? 24
                     : 29,
                 height: 1.18,
                 fontWeight: FontWeight.w800,
