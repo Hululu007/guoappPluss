@@ -697,11 +697,54 @@ bool isRemovedLocalProxyAddress(String address) {
       !uri.hasPort;
 }
 
+/// playerContent 的 drm clearkey -> 16 字节内容密钥 hex
+/// （PlaybackPlan.decryptionKey，mpv decryption_key 用）。
+/// 形态容忍与 Go shim 同口径：{type:"clearkey",key:JWK 文本/对象}、
+/// {key:"<hex>"}、{key:"<base64url>"}；取不出返回空串不阻断。
+String spiderClearkeyHex(Object? drm) {
+  try {
+    Object? raw = drm;
+    if (raw is String) {
+      final text = raw.trim();
+      if (text.isEmpty) return '';
+      try {
+        raw = jsonDecode(text);
+      } catch (_) {
+        raw = {'key': text};
+      }
+    }
+    if (raw is! Map) return '';
+    Object? key = raw['key'];
+    if (key is String && key.trim().startsWith('{')) {
+      try {
+        key = jsonDecode(key);
+      } catch (_) {}
+    }
+    var encoded = '';
+    if (key is Map && key['keys'] is List && (key['keys'] as List).isNotEmpty) {
+      final first = (key['keys'] as List).first;
+      if (first is Map) encoded = _text(first['k']).trim();
+    } else if (key is String) {
+      encoded = key.trim();
+    }
+    if (encoded.isEmpty) return '';
+    if (RegExp(r'^[0-9a-fA-F]{32}$').hasMatch(encoded)) {
+      return encoded.toLowerCase();
+    }
+    final normalized = base64Url.normalize(encoded);
+    final bytes = base64Url.decode(normalized);
+    if (bytes.length != 16) return '';
+    return bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  } catch (_) {
+    return '';
+  }
+}
+
 /// playerContent 结果拆解：播放地址 + header + 是否需网页嗅探。
 /// parse=1 且非直链时 address 是播放网页，需嗅探出直链（见 web_sniff）；
 /// url 可能是 {values,position} 形态；header 透传
 /// （Referer/Cookie/User-Agent/Origin 及其余键）。
-({String address, Map<String, String> headers, bool needsSniff})
+({String address, Map<String, String> headers, bool needsSniff, String decryptionKey})
 spiderPlaybackTarget(Map<String, dynamic> result) {
   var url = result['url'] ?? result['playUrl'] ?? result['data'];
   // 数组形态：[地址] 或 [名称, 地址, 名称, 地址...]（FongMi 多线路
@@ -759,11 +802,15 @@ spiderPlaybackTarget(Map<String, dynamic> result) {
       }
     }
   }
+  final decryptionKey = spiderClearkeyHex(result['drm']);
   return (
     address: address,
     headers: headers,
+    decryptionKey: decryptionKey,
     // .ts 直链不嗅探（嗅探命中判定排除分片，但站源明确给的 ts 是直链）。
+    // 带 drm clearkey 的是加密直链，嗅探会丢密钥/播放头，绝不嗅探。
     needsSniff:
+        decryptionKey.isEmpty &&
         intValue(result['parse']) == 1 &&
         !isSniffMediaUrl(address) &&
         !RegExp(r'\.ts(\?|$)', caseSensitive: false).hasMatch(address),
@@ -777,7 +824,11 @@ PlaybackPlan spiderPlayback(Map<String, dynamic> result) {
   if (target.needsSniff) {
     throw AndroidSpiderFailure(tr('网页嗅探未找到播放地址，请重试或换线路'));
   }
-  return PlaybackPlan(url: target.address, headers: target.headers);
+  return PlaybackPlan(
+    url: target.address,
+    headers: target.headers,
+    decryptionKey: target.decryptionKey,
+  );
 }
 
 /// 一个已装（或暂存待确认）的安卓 Python 爬虫站点记录，持久化到
@@ -1051,20 +1102,44 @@ class AndroidSpiderService {
     if (kind == 'python' && _desktop && !_host.available) {
       throw AndroidSpiderFailure(tr('本机缺少内置 Python 运行时，请重装应用后重试'));
     }
-    var site = await _download(raw);
+    final site = await _download(raw, useCache: true);
+    final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
+    _pending[token] = site;
+    // 载入速度对齐 FongMi：FongMi 导入接口只解析配置、站点点开
+    // 才加载脚本；此前 prepare 同步 validate 会逐站 exec 脚本顶层
+    // （加载器还要联网下主体），20 个 py 站串行校验拖慢整批载入，
+    // 且校验失败本来就不拒装。改后台校验：prepare 下载落盘即返回，
+    // 校验结果异步回填 failure 标记（暂存/已装都更新），
+    // 点开时真加载成功 _call 会清标记。
+    unawaited(_validateInBackground(site, token));
+    final existing = _sites.any((item) => item.id == site.id);
+    return site.module(installed: existing, token: token);
+  }
+
+  Future<void> _validateInBackground(
+    AndroidSpiderSite site,
+    String token,
+  ) async {
     try {
       await _validate(site);
     } on AndroidSpiderFailure catch (failure) {
-      // 校验失败不拒装：加载器脚本顶层联网、依赖缺失、超时都可能
-      // 只是当下环境问题，FongMi 也是先装站、打开时才加载。
-      // 标记 failure 展示原因，用户点开时再真加载重试，
-      // 成功调用后 _call 会清掉标记。
-      site = site.copyWith(failure: failure.message);
-    }
-    final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
-    _pending[token] = site;
-    final existing = _sites.any((item) => item.id == site.id);
-    return site.module(installed: existing, token: token);
+      final pending = _pending[token];
+      if (pending != null && pending.id == site.id) {
+        _pending[token] = pending.copyWith(failure: failure.message);
+      }
+      if (_sites.any((item) => item.id == site.id)) {
+        _sites = [
+          for (final item in _sites)
+            if (item.id == site.id)
+              item.copyWith(failure: failure.message)
+            else
+              item,
+        ];
+        try {
+          await _save();
+        } catch (_) {}
+      }
+    } catch (_) {}
   }
 
   /// 确认安装暂存站点：落盘注册（同 id 覆盖），返回站源 id。
@@ -1132,7 +1207,10 @@ class AndroidSpiderService {
     } catch (_) {}
   }
 
-  Future<AndroidSpiderSite> _download(Map<String, dynamic> raw) async {
+  Future<AndroidSpiderSite> _download(
+    Map<String, dynamic> raw, {
+    bool useCache = false,
+  }) async {
     final directory = _directory;
     if (directory == null) {
       throw AndroidSpiderFailure(tr('安卓爬虫配置尚未初始化'));
@@ -1175,9 +1253,28 @@ class AndroidSpiderService {
     if (localPath != null && !fromLocalConfig) {
       throw AndroidSpiderFailure(tr('远程接口不能读取本机文件，已拒绝该站点'));
     }
-    final bytes = localPath != null
-        ? await _readLocal(localPath, androidSpiderScriptMaxBytes)
-        : await _fetch(url, androidSpiderScriptMaxBytes);
+    // 脚本缓存（FongMi 级别）：同站同 api 已装且脚本文件在，
+    // 导入/重载接口直接复用本地脚本不重下载（更新走刷新链
+    // 强制下载比对）；ext/name 等配置字段仍按新配置生成。
+    List<int>? cachedBytes;
+    if (useCache && localPath == null) {
+      for (final existing in [..._sites, ..._pending.values]) {
+        if (existing.id == id &&
+            existing.api.trim() == _text(raw['api']).trim() &&
+            existing.scriptPath.isNotEmpty) {
+          final cached = File(existing.scriptPath);
+          if (await cached.exists() && await cached.length() > 0) {
+            cachedBytes = await cached.readAsBytes();
+          }
+          break;
+        }
+      }
+    }
+    final bytes =
+        cachedBytes ??
+        (localPath != null
+            ? await _readLocal(localPath, androidSpiderScriptMaxBytes)
+            : await _fetch(url, androidSpiderScriptMaxBytes));
     final head = String.fromCharCodes(bytes.take(4096));
     if (head.contains('secspider/') || head.contains('payload.base64:')) {
       throw AndroidSpiderFailure(
@@ -1302,6 +1399,13 @@ class AndroidSpiderService {
             throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
           }
         }
+        // 服务端提前断开（实测接口站脚本下载常 IncompleteRead）：
+        // 声明长度与实际不符按失败换 UA 重试，不把截断脚本装上。
+        final declared = response.contentLength;
+        if (declared > 0 && builder.length != declared) {
+          lastFailure = AndroidSpiderFailure(tr('下载不完整，请检查网络后重试'));
+          continue;
+        }
         return builder.takeBytes();
       } on AndroidSpiderFailure {
         rethrow;
@@ -1309,6 +1413,9 @@ class AndroidSpiderService {
         lastFailure = AndroidSpiderFailure(tr('下载超时，请检查网络后重试'));
       } on SocketException {
         lastFailure = AndroidSpiderFailure(tr('无法连接下载地址，请检查网络'));
+      } on HttpException {
+        // 连接被对端关闭/响应截断：换下一个 UA 重试。
+        lastFailure = AndroidSpiderFailure(tr('下载不完整，请检查网络后重试'));
       } finally {
         client.close(force: true);
       }
@@ -1638,7 +1745,11 @@ class AndroidSpiderService {
     ]);
     final target = spiderPlaybackTarget(result);
     if (!target.needsSniff) {
-      return PlaybackPlan(url: target.address, headers: target.headers);
+      return PlaybackPlan(
+        url: target.address,
+        headers: target.headers,
+        decryptionKey: target.decryptionKey,
+      );
     }
     // parse=1 网页嗅探：静态提取 + 安卓 WebView 真加载找直链。
     final sniffed =

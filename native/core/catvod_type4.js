@@ -837,11 +837,15 @@ export default class Type4Spider extends Spider {
     const text = t4Str(url).trim();
     if (/^(data|blob):/i.test(text)) return true;
     return /\.(m3u8|mp4|mkv|flv|ts|mov|webm|m4v|avi|wmv|mpg|mpeg|mp3|m4a)(\?|#|$)/i
-      .test(text) || /\/m3u8(\/|\?|#|$)/i.test(text);
+      .test(text) || /\/m3u8(\/|\?|#|$)/i.test(text) ||
+      // 无扩展名签名直链（红果 CDN）：路径含 video/tos 或
+      // 查询带 mime_type=video_mp4，与 Go isSniffMediaURL 同口径。
+      /video\/tos\//i.test(text) || /mime_type=video/i.test(text) ||
+      /mime=video/i.test(text);
   }
 
   // 播放头归一：对象 / JSON 文本 / "Key: Value" 多行文本 / 字符串数组。
-  // ext 头打底，接口返回头覆盖；无 Referer 时补接口站根地址。
+  // ext 头打底，接口返回头覆盖；Referer 只透传显式给出的，不合成。
   normalizePlayHeader(raw) {
     const header = Object.assign({}, this.headers);
     let parsed = raw;
@@ -880,9 +884,10 @@ export default class Type4Spider extends Spider {
         header[key.trim()] = value;
       }
     }
-    if (!this.hasHeader(header, "referer")) {
-      try { header.Referer = new URL(this.api).origin + "/"; } catch (_) {}
-    }
+    // 不合成 Referer：接口没给就别加。唐三红果 CDN 对 api 站源
+    // Referer 直接 403（实测 UA 单独 206、加 api Referer 403），
+    // FongMi 也只透传接口给的 header。需要 Referer 的站会在
+    // play 响应或 ext 里显式给出。
     return header;
   }
 
@@ -929,15 +934,24 @@ export default class Type4Spider extends Spider {
     } else {
       parse = jx || !this.isDirectMedia(url) ? 1 : 0;
     }
-    if (parse === 0 && !this.isDirectMedia(url) &&
+    if (parse === 0 && parseRaw === undefined && !this.isDirectMedia(url) &&
         /^https?:\/\//i.test(url)) {
-      parse = 1; // 标了直链却是网页地址，交宿主嗅探更稳
+      parse = 1; // 未声明 parse 且非直链形态，交宿主嗅探更稳
     }
+    // 接口显式 parse=0 必须尊重（FongMi 同口径）：唐三红果等站
+    // 返回无扩展名签名 mp4（mime_type=video_mp4）+ drm clearkey，
+    // 改判 parse=1 会走网页嗅探丢掉 drm/播放头，黑屏 0:00。
     if (jx && this.playUrl && parse === 1 &&
         !url.startsWith(this.playUrl)) {
       url = this.applyPlayUrl(url);
     }
-    return {parse, url, header, jx: parse, playUrl: this.playUrl || ""};
+    const result = {parse, url, header, jx: parse, playUrl: this.playUrl || ""};
+    // drm/format 原样透传：clearkey 密钥由宿主 shim 转 cencKey
+    // 走流代理解密，丢掉就是加密 mp4 黑屏。
+    if (data.drm !== undefined && data.drm !== null) result.drm = data.drm;
+    const format = t4Str(t4First(data, ["format", "mime", "mimeType"])).trim();
+    if (format) result.format = format;
+    return result;
   }
 
   async playerContent(flag, id, vipFlags) {
@@ -973,11 +987,12 @@ export default class Type4Spider extends Spider {
         jx: 1, playUrl: this.playUrl,
       };
     }
-    // 无解析前缀：试接口站播放接口（ac=play / play=），
-    // 返回 parse/url/header/jx；失败降级为原地址 parse=1 嗅探，不抛错。
+    // 无解析前缀：试接口站播放接口。FongMi type4 标准形态是
+    // ?play=<id>&flag=，先试它；ac=play 是部分 CMS 的备选形态
+    // （唐三红果 ac=play 会回首页列表，先试它纯浪费一次请求）。
     const variants = [
-      {ac: "play", flag: t4Str(flag), id: url},
       {play: url, flag: t4Str(flag)},
+      {ac: "play", flag: t4Str(flag), id: url},
     ];
     for (const params of variants) {
       try {

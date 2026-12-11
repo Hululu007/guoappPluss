@@ -1334,6 +1334,19 @@ class Spider:
             merged.update(explicit)
         return merged or None
 
+    def _request_retry(self, send):
+        """连接被对端提前关闭/响应截断时重试一次（FongMi OkHttp
+        自带连接失败重试；requests 不重试，接口站脚本请求常
+        IncompleteRead 整站空/报错，实测免登悦视界分类即此形态）。"""
+        try:
+            return send()
+        except Exception as exc:
+            name = type(exc).__name__
+            if name not in ("IncompleteRead", "ChunkedEncodingError",
+                            "ConnectionError", "ProtocolError"):
+                raise
+            return send()
+
     def fetch(self, url, params=None, headers=None,
               timeout=DEFAULT_TIMEOUT, cookies=None, **kwargs):
         """GET：返回值既是响应文本，也是带 .text/.json() 的响应对象。
@@ -1349,14 +1362,17 @@ class Spider:
                 headers, bool):
             timeout, headers = headers, None
         kwargs.setdefault("verify", False)
-        response = self.session.get(
+        merged = self._merged_headers(headers)
+        normalized_cookies = _normalize_cookies(cookies)
+        timeout_value = self._timeout(timeout)
+        response = self._request_retry(lambda: self.session.get(
             url,
             params=params,
-            headers=self._merged_headers(headers),
-            cookies=_normalize_cookies(cookies),
-            timeout=self._timeout(timeout),
+            headers=merged,
+            cookies=normalized_cookies,
+            timeout=timeout_value,
             **kwargs
-        )
+        ))
         return self._wrap(response)
 
     # get 是 fetch 的别名，兼容两种写法。
@@ -1385,16 +1401,19 @@ class Spider:
         if json is None and "json" in kwargs:
             json = kwargs.pop("json")
         kwargs.setdefault("verify", False)
-        response = self.session.post(
+        merged = self._merged_headers(headers)
+        normalized_cookies = _normalize_cookies(cookies)
+        timeout_value = self._timeout(timeout)
+        response = self._request_retry(lambda: self.session.post(
             url,
             data=data,
             json=json,
             params=params,
-            headers=self._merged_headers(headers),
-            cookies=_normalize_cookies(cookies),
-            timeout=self._timeout(timeout),
+            headers=merged,
+            cookies=normalized_cookies,
+            timeout=timeout_value,
             **kwargs
-        )
+        ))
         return self._wrap(response)
 
     def request(self, url, method="GET", **kwargs):

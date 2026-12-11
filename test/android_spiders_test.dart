@@ -340,6 +340,20 @@ void main() {
           ),
         ),
       );
+      // drm clearkey（红果系）：密钥转 decryptionKey hex、UA 透传、
+      // 加密直链不标嗅探。
+      final drmPlan = spiderPlayback({
+        'parse': 0,
+        'url': 'https://cdn.example.com/video/tos/cn/x/?mime_type=video_mp4',
+        'header': {'User-Agent': 'com.phoenix.read/73732'},
+        'drm': {
+          'type': 'clearkey',
+          'key':
+              '{"keys":[{"k":"AAECAwQFBgcICQoLDA0ODw","kid":"AAECAwQFBgcICQoLDA0ODw","kty":"oct"}],"type":"temporary"}',
+        },
+      });
+      expect(drmPlan.decryptionKey, '000102030405060708090a0b0c0d0e0f');
+      expect(drmPlan.headers['User-Agent'], 'com.phoenix.read/73732');
     });
 
     test('网页嗅探提取：直链判定、HTML 提取、iframe 递归', () async {
@@ -503,7 +517,8 @@ void main() {
       expect(module.runtime, androidSpiderPythonRuntime);
       expect(module.description, contains('仅装信任来源'));
       expect(module.installed, isFalse);
-      // validate 契约 args。
+      // validate 后台异步，契约 args。
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       final validate = calls.singleWhere((call) => call.method == 'validate');
       final validateArgs = Map<Object?, Object?>.from(
         validate.arguments as Map,
@@ -611,6 +626,7 @@ void main() {
         'api': 'https://x.com/spider.py',
       });
       expect(module.runtime, androidSpiderPythonRuntime);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       final validate = calls.singleWhere((call) => call.method == 'validate');
       final args = Map<Object?, Object?>.from(validate.arguments as Map);
       expect(args['kind'], 'python');
@@ -765,10 +781,11 @@ void main() {
               return jsonEncode({'list': []});
             },
           );
-      // 校验失败不拒装：标记原因先装上，点开时真加载重试。
+      // 校验后台异步（对齐 FongMi 懒加载）：prepare 下载即返回不拒装，
+      // 校验失败标记异步回填，点开时真加载重试。
       final module = await service.prepare(pythonRaw());
-      expect(module.error, contains('语法错误'));
       expect(await service.install(module.token), 'catvod-demo');
+      await Future<void>.delayed(const Duration(milliseconds: 50));
       expect(service.installed.single.failure, contains('语法错误'));
     });
 

@@ -26,6 +26,42 @@ function __cvIsHex(text) {
   return typeof text === "string" && text.length > 0 && text.length % 2 === 0 &&
     /^[0-9a-fA-F]+$/.test(text);
 }
+// playerContent 的 drm clearkey -> 16 字节内容密钥（cencKey）。
+// 形态容忍：{type:"clearkey",key:JWK JSON 文本/对象}、
+// {key:"<hex>"}、{key:"<base64url>"}、drm 直接是文本。
+// 取不出返回 null（不阻断播放，宿主按无密钥直连降级）。
+function __cvClearkeyBytes(drm) {
+  try {
+    let raw = drm;
+    if (typeof raw === "string") {
+      const text = raw.trim();
+      if (!text) return null;
+      try { raw = JSON.parse(text); } catch (_) { raw = {key: text}; }
+    }
+    if (!__cvObj(raw)) return null;
+    let key = raw.key;
+    if (typeof key === "string" && key.trim().startsWith("{")) {
+      try { key = JSON.parse(key); } catch (_) {}
+    }
+    let encoded = "";
+    if (__cvObj(key) && Array.isArray(key.keys) && key.keys.length > 0) {
+      encoded = __cvStr(key.keys[0] && key.keys[0].k).trim();
+    } else if (typeof key === "string") {
+      encoded = key.trim();
+    }
+    if (!encoded) return null;
+    if (__cvIsHex(encoded) && encoded.length === 32) {
+      return host.hexDecode(encoded);
+    }
+    // base64url -> 标准 base64 再解（host.base64Decode 只认标准字母表）。
+    let normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
+    while (normalized.length % 4 !== 0) normalized += "=";
+    const bytes = host.base64Decode(normalized);
+    return bytes && bytes.length === 16 ? bytes : null;
+  } catch (_) {
+    return null;
+  }
+}
 // 糖果内部宿主原语：host.* 兼容面会覆盖 host.fetch/host.log 等同名成员，
 // 先留存原实现供 shim 内部使用（同步 fetch 供 sniff/page 真做）。
 const __cvHostFetch = host.fetch;
@@ -2458,7 +2494,8 @@ function __catvodAdapt(SpiderClass, extend) {
       // 宿主网页嗅探（Go 核心静态提取，见 provider_sniff.go）；
       // wvplayer 的 playerSelector/click/script 无 WebView 不执行。
       const needsSniff = (Number(data.parse) === 1 || data.type === "wvplayer") &&
-        !/\.(m3u8|mp4|mkv|flv|ts|mov|webm)(\?|$)/i.test(__cvStr(data.url));
+        !/\.(m3u8|mp4|mkv|flv|ts|mov|webm)(\?|$)/i.test(__cvStr(data.url)) &&
+        !/video\/tos\/|mime_type=video|mime=video/i.test(__cvStr(data.url));
       let url = data.url;
       if (__cvObj(url) && Array.isArray(url.values)) {
         const chosen = url.values[Number(url.position) || 0] || url.values[0] || {};
@@ -2496,6 +2533,12 @@ function __catvodAdapt(SpiderClass, extend) {
       const media = {url, referer};
       if (needsSniff) media.parse = true;
       if (Object.keys(credentials).length > 0) media.credentials = credentials;
+      // drm clearkey（唐三红果 type4 / 部分 py 站同形态）：
+      // {type:"clearkey",key:"{\"keys\":[{\"k\":\"<base64url>\",\"kid\":...}]}"}
+      // 或 key 直接是 hex/base64。取出 16 字节内容密钥转 cencKey，
+      // 宿主流代理据此解密 CENC mp4；丢掉就是黑屏 0:00。
+      const cencKey = __cvClearkeyBytes(data.drm);
+      if (cencKey) media.cencKey = cencKey;
       return media;
     },
   };

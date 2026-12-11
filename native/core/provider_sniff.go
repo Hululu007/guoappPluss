@@ -36,7 +36,8 @@ func isSniffMediaURL(raw string) bool {
 	lower := strings.ToLower(raw)
 	return strings.Contains(lower, "video/tos/") ||
 		strings.Contains(lower, "videoplayback") ||
-		strings.Contains(lower, "mime=video")
+		strings.Contains(lower, "mime=video") ||
+		strings.Contains(lower, "mime_type=video")
 }
 
 // extractSniffMediaURL 从页面文本提取媒体直链，m3u8 优先。

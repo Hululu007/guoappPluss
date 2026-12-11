@@ -102,7 +102,7 @@ func TestCatvodType4FiveEntries(t *testing.T) {
 	}
 	media, err := p.ResolveMedia(ctx, Task{Chapter: lines[1].Chapters[0]})
 	if err != nil || media.URL != "https://backup.example.invalid/1.mp4" ||
-		media.Referer != "https://cms.example.invalid/" {
+		media.Referer != "" {
 		t.Fatalf("media = %+v, %v", media, err)
 	}
 	// 请求参数与自定义头：ac/t/pg/wd/ids 齐全，ext headers 透传。
@@ -610,6 +610,61 @@ func TestCatvodType4PlayerPlayAPIAndPlayURL(t *testing.T) {
 	if err != nil || !media.Parse ||
 		media.URL != "https://page.example.invalid/watch/1" {
 		t.Fatalf("播放降级 = %+v, %v", media, err)
+	}
+}
+
+func TestCatvodType4ClearkeyDRMAndPlayHeader(t *testing.T) {
+	ctx := context.Background()
+	detail := `{"code":1,"list":[{"vod_id":1,"vod_name":"红果剧",` +
+		`"vod_play_from":"红果","vod_play_url":"第1集$ep-1"}]}`
+	// 唐三红果形态：?play=&flag= 返回 parse=0 + 无扩展名签名 mp4 +
+	// header UA + drm clearkey；ac=play 回首页列表（不应先试）。
+	// 密钥 k 为 base64url 的 16 字节 0x00..0x0f。
+	p, host := catvodType4Provider(t, nil, func(request HTTPRequest) (int, string) {
+		query := type4Query(request)
+		if query.Has("play") {
+			if query.Get("play") != "ep-1" || query.Get("flag") != "红果" {
+				t.Errorf("play 请求参数 = %v", query)
+			}
+			return 200, `{"parse":0,"format":"video/mp4",` +
+				`"url":"https://cdn.example.invalid/video/tos/cn/x/?mime_type=video_mp4",` +
+				`"header":{"User-Agent":"com.phoenix.read/73732"},` +
+				`"drm":{"type":"clearkey","forceKey":true,"key":` +
+				`"{\"keys\":[{\"k\":\"AAECAwQFBgcICQoLDA0ODw\",\"kid\":\"AAECAwQFBgcICQoLDA0ODw\",\"kty\":\"oct\"}],\"type\":\"temporary\"}"}}`
+		}
+		if query.Get("ac") == "play" {
+			return 200, `{"class":[{"type_id":"a","type_name":"甲"}],"list":[]}`
+		}
+		return 200, detail
+	})
+	_, chapters, err := p.Detail(ctx, "1")
+	if err != nil || len(chapters) != 1 {
+		t.Fatalf("detail = %+v, %v", chapters, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if media.Parse {
+		t.Fatalf("显式 parse=0 不应改判嗅探：%+v", media)
+	}
+	if media.Credentials == nil ||
+		media.Credentials.UserAgent != "com.phoenix.read/73732" ||
+		media.Credentials.Headers["User-Agent"] != "com.phoenix.read/73732" {
+		t.Fatalf("播放头 UA 丢失：%+v", media.Credentials)
+	}
+	wantKey := []byte{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+	if media.Referer != "" || media.Credentials.Referer != "" ||
+		media.Credentials.Headers["Referer"] != "" {
+		t.Fatalf("不应合成 Referer（红果 CDN 对 api Referer 403）：%+v", media)
+	}
+	if string(media.CENCKey) != string(wantKey) {
+		t.Fatalf("clearkey 未转 cencKey：%x", media.CENCKey)
+	}
+	for _, request := range host.requests {
+		if type4Query(request).Get("ac") == "play" {
+			t.Fatalf("play= 形态已成功不应再试 ac=play：%s", request.URL)
+		}
 	}
 }
 

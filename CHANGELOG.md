@@ -2,6 +2,14 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.9+203
+
+- 唐三红果（type4）黑屏修复：播放接口 ?play=&flag= 返回 parse=0 + 无扩展名签名 mp4 + header UA（com.phoenix.read）+ drm clearkey，此前 type4 适配器丢弃 drm/format、把显式 parse=0 改判 parse=1 走网页嗅探，catvod shim 也不转密钥，加密 mp4 无密钥黑屏 0:00。现尊重显式 parse=0、先试 FongMi 标准 play= 形态、drm/format 原样透传，shim 把 clearkey 内容密钥转 cencKey 走流代理解密，播放头 UA 全量透传到流代理与播放计划；不再合成 api 站源 Referer（实测红果 CDN 加该 Referer 直接 403、UA 单独 206）。
+- Python 站同形态补齐：playerContent 带 drm clearkey 时转 PlaybackPlan.decryptionKey（mpv decryption_key），加密直链不标网页嗅探；无扩展名直链判定补 mime_type=video（Go/Dart/JS 三处同口径）。
+- 脚本下载防截断：接口站脚本下载常被对端提前断开，声明长度与实际不符或连接截断时换 UA 重试，不再把截断脚本装上或裸抛异常。
+- 载入/起播速度（对照 FongMi 懒加载）：Python 站 prepare 不再同步 validate 逐站 exec 脚本顶层（加载器联网下主体拖慢整批），下载落盘即返回、后台校验异步回填 failure 标记；type4 播放先试标准 play= 形态少一次无用请求；Python fetch/post 连接截断（IncompleteRead 等）自动重试一次（OkHttp 同口径）；脚本缓存：同站同 api 已装时 Python/JS 脚本复用本地文件不重下载，更新走刷新哈希比对链。
+- F佬红果（type3 py）复测全链通：首页分类/推荐、分类、详情、播放本地解密代理 Range 拉取 206 ftyp 正常（2.5.7 宿主对齐后恢复）。
+
 ## 2.5.8+202
 
 - Python 兼容修复（py.json 253 站并行分批复测）：PC/无 Chaquopy 平台注入 java 垫片，脚本顶层无保护 `from java import jclass`（如 PDF阅读）不再整站加载失败，非 Java 功能照常跑，真调用时抛明确错误供脚本降级分支接住；安卓 Chaquopy 自带真 java 模块时不注入、不遮挡。

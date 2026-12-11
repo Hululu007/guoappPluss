@@ -1438,10 +1438,26 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		code = []byte(catvodType4Adapter)
 		description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
 	} else {
-		var err error
-		code, err = engine.fetchCatvodCode(ctx, site.API)
-		if err != nil {
-			return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
+		// 脚本缓存（FongMi 级别）：同站同 api 已装时复用本地代码，
+		// 重载接口不重下载 JS（更新走 catvodRefresh 哈希比对链）。
+		installedDir := filepath.Join(
+			engine.downloader.moduleRoot(), catvodModuleID(site.Key))
+		if installed, err := readModuleManifest(installedDir); err == nil &&
+			installed.manifest.Catvod != nil &&
+			installed.manifest.Catvod.Type == site.Type &&
+			installed.manifest.Catvod.APIURL == site.API {
+			if cached, err := os.ReadFile(
+				filepath.Join(installedDir, moduleEntry)); err == nil &&
+				len(cached) > 0 {
+				code = cached
+			}
+		}
+		if len(code) == 0 {
+			var err error
+			code, err = engine.fetchCatvodCode(ctx, site.API)
+			if err != nil {
+				return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
+			}
 		}
 	}
 	adult := false

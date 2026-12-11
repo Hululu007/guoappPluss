@@ -84,6 +84,7 @@ bool isSniffMediaUrl(String url) {
   return whole.contains('video/tos/') ||
       whole.contains('videoplayback') ||
       whole.contains('mime=video') ||
+      whole.contains('mime_type=video') ||
       whole.contains('/obj/tos-') && whole.contains('video');
 }
 
