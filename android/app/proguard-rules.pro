@@ -10,7 +10,10 @@
 # Chaquopy Python 运行时（JNI 反射）。
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
-# Rhino JS 引擎（反射调用宿主 API）；java.beans 是桌面 JDK 类，
-# Android 无此包，Rhino 的 JavaToJSONConverters 仅可选引用。
--keep class org.mozilla.javascript.** { *; }
+# Rhino JS 引擎反射调用宿主 API，宿主类名/方法名不能混淆。
+-keep class com.jiaguoliang.candy.runtime.js.** { *; }
+# java.beans/awt/swing 是桌面 JDK 类，Android 无此包；Rhino 的
+# JavaToJSONConverters 与 tools.debugger 仅可选引用，不会运行。
 -dontwarn java.beans.**
+-dontwarn java.awt.**
+-dontwarn javax.swing.**
