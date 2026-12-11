@@ -705,11 +705,6 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
-                            bigRank: form != FormFactor.television,
-                            rankOf: (drama) {
-                              final index = rankItems.indexOf(drama);
-                              return index < 0 ? null : index + 1;
-                            },
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('热门剧'), drama),
                             onOpen: _open,
@@ -1954,7 +1949,7 @@ class _EmptyRail extends StatelessWidget {
   );
 }
 
-/// 海报横滑带；榜单带名次角标，卡片点击进详情。
+/// 海报横滑带；卡片点击进详情。
 /// 电视端 [landscape] 时改 16:9 横版卡，其余形态保持竖版海报卡。
 class _Rail extends StatefulWidget {
   const _Rail({
@@ -1967,10 +1962,8 @@ class _Rail extends StatefulWidget {
     this.actionIcon,
     this.onAction,
     this.onTitleTap,
-    this.rankOf,
     this.scoreOf,
     this.landscape = false,
-    this.bigRank = false,
     this.onCardFocus,
   });
   final String title;
@@ -1983,14 +1976,10 @@ class _Rail extends StatefulWidget {
   final IconData? actionIcon;
   final VoidCallback? onAction;
   final VoidCallback? onTitleTap;
-  final int? Function(Drama drama)? rankOf;
 
   /// TMDB 评分徽章来源（按片名匹配趋势，命中才显示）。
   final String? Function(Drama drama)? scoreOf;
   final bool landscape;
-
-  /// 热门行大数字排名（手机/平板/窗口）：描边大数字压在海报左下。
-  final bool bigRank;
 
   @override
   State<_Rail> createState() => _RailState();
@@ -2051,7 +2040,6 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
-                    rank: widget.rankOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: TvFocusMemory.nodeFor(title, items[i].id),
                     onFocusChanged: (focused) {
@@ -2062,10 +2050,6 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
-                    rank: widget.bigRank ? null : widget.rankOf?.call(items[i]),
-                    bigRank: widget.bigRank
-                        ? widget.rankOf?.call(items[i])
-                        : null,
                     onTap: () => widget.onOpen(items[i]),
                   ),
           ),
@@ -2195,7 +2179,6 @@ class _LandscapeCard extends StatelessWidget {
     required this.drama,
     required this.width,
     required this.onTap,
-    this.rank,
     this.subtitle,
     this.progress,
     this.focusNode,
@@ -2205,7 +2188,6 @@ class _LandscapeCard extends StatelessWidget {
   final Drama drama;
   final double width;
   final VoidCallback onTap;
-  final int? rank;
   final String? subtitle;
   final double? progress;
   final FocusNode? focusNode;
@@ -2254,30 +2236,6 @@ class _LandscapeCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (rank case final rank?)
-              Positioned(
-                left: 10,
-                top: 10,
-                child: V3Glass(
-                  radius: 9,
-                  color: V3.circleButton,
-                  blur: 0,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3,
-                    ),
-                    child: Text(
-                      '$rank',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             if (progress != null)
               Positioned(
                 right: 10,
@@ -2395,8 +2353,6 @@ class _PosterCard extends StatelessWidget {
     required this.drama,
     required this.width,
     required this.onTap,
-    this.rank,
-    this.bigRank,
     this.subtitle,
     this.progress,
     this.tmdbScore,
@@ -2404,10 +2360,6 @@ class _PosterCard extends StatelessWidget {
   final Drama drama;
   final double width;
   final VoidCallback onTap;
-  final int? rank;
-
-  /// 大数字排名：描边数字压海报左下，卡片整体加宽容纳数字。
-  final int? bigRank;
   final String? subtitle;
   final double? progress;
 
@@ -2425,7 +2377,7 @@ class _PosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: bigRank != null ? width + 36 : width,
+    width: width,
     // 整卡可点（含标题/副标题），此前只有封面能点，点字没反应。
     child: V3Pressable(
       onTap: onTap,
@@ -2433,13 +2385,13 @@ class _PosterCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: bigRank != null ? width + 36 : width,
+            width: width,
             height: width * 1.5,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 Positioned(
-                  left: bigRank != null ? 36 : 0,
+                  left: 0,
                   top: 0,
                   width: width,
                   height: width * 1.5,
@@ -2450,27 +2402,6 @@ class _PosterCard extends StatelessWidget {
                     exploreBlur: true,
                   ),
                 ),
-                if (bigRank case final bigRank?)
-                  Positioned(
-                    left: 0,
-                    bottom: -6,
-                    child: Text(
-                      '$bigRank',
-                      style: TextStyle(
-                        fontSize: 88,
-                        height: 1,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -4,
-                        foreground: Paint()
-                          ..style = PaintingStyle.stroke
-                          ..strokeWidth = 2.5
-                          ..color = Colors.white,
-                        shadows: const [
-                          Shadow(color: Color(0x66000000), blurRadius: 8),
-                        ],
-                      ),
-                    ),
-                  ),
                 if (progress != null)
                   Positioned(
                     left: 0,
@@ -2482,30 +2413,6 @@ class _PosterCard extends StatelessWidget {
                       color: Colors.white,
                       backgroundColor: Colors.white.withValues(alpha: 0.24),
                       stopIndicatorColor: Colors.transparent,
-                    ),
-                  ),
-                if (rank case final rank?)
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: V3Glass(
-                      radius: 9,
-                      color: V3.circleButton,
-                      blur: 0,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          '$rank',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
                     ),
                   ),
                 if (tmdbScore != null || drama.score.isNotEmpty)
@@ -2552,7 +2459,7 @@ class _PosterCard extends StatelessWidget {
           ),
           const SizedBox(height: V3.coverCaptionGap),
           Padding(
-            padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
+            padding: EdgeInsets.zero,
             child: Text(
               drama.title,
               maxLines: 2,
@@ -2568,7 +2475,7 @@ class _PosterCard extends StatelessWidget {
           if (_sub.isNotEmpty) ...[
             const SizedBox(height: V3.cardTitleSubGap),
             Padding(
-              padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
+              padding: EdgeInsets.zero,
               child: Text(
                 _sub,
                 maxLines: 1,
