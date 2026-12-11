@@ -589,7 +589,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --output release/altstore.json \
             --notes-file changes.md
-          gh release create "$TAG" release/* --target "$SHA" --title "小果影视 ${VERSION}" --notes-file notes.md
+          gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
       - name: 同步下载页与更新清单
         if: needs.prepare.outputs.release_type == 'release'
         env:
@@ -636,7 +636,7 @@ jobs:
           fi
           changes="$(cat changes.md 2>/dev/null || true)"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          text="小果影视 ${VERSION} 已发布"
+          text="糖果 ${VERSION%%+*} 已发布"
           if [ -n "$changes" ]; then
             text="$(printf '%s\n\n更新内容：\n\n%s' "$text" "${changes:0:3500}")"
           fi
