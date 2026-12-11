@@ -11,10 +11,12 @@ package core
 // 一次懒启动并明确报错，不悄悄直连。
 //
 // 全端：安卓/Windows/macOS/Linux 由 Go 核心下载对应架构
-// 内核并以子进程运行；安卓下载到应用数据目录执行可能被
-// 系统 W^X 策略拦截（targetSdk 高时），失败原因进状态与
-// 日志明示，不假装运行中。iOS 沙盒禁止执行下载的二进制，
-// 明确标注不支持，连接方式里选 mihomo 同样报错提示。
+// 内核并以子进程运行。安卓 targetSdk>=29 起 W^X 策略禁止
+// 直接 exec 应用数据目录里的下载文件（permission denied），
+// 改经系统 linker（/system/bin/linker64，32 位 linker）加载
+// 执行内核，保留下载/更新内核能力且不把 60MB 内核塞进
+// APK；linker 不可用时回退直接执行。iOS 沙盒禁止执行
+// 下载的二进制，明确标注不支持，选 mihomo 同样报错提示。
 
 import (
 	"archive/zip"
@@ -698,62 +700,124 @@ func (m *mihomoManager) start(ctx context.Context) error {
 	mixedPort := m.settings.MixedPort
 	m.mu.Unlock()
 
-	command := exec.Command(kernel, "-d", dir, "-f", filepath.Join(dir, "config.yaml"))
+	_ = os.Chmod(kernel, 0755)
+	_ = os.MkdirAll(filepath.Join(dir, "tmp"), 0700)
+	var lastErr error
+	for _, args := range mihomoLaunchCommands(kernel, dir) {
+		if err := m.launch(ctx, args, dir, mixedPort); err != nil {
+			lastErr = err
+			m.logf("内核启动方式 %s 失败：%v", args[0], err)
+			continue
+		}
+		return nil
+	}
+	m.mu.Lock()
+	m.lastError = "内核启动失败：" + lastErr.Error()
+	m.logLocked(m.lastError)
+	m.mu.Unlock()
+	return errors.New(m.lastError)
+}
+
+// mihomoLaunchCommands 内核启动命令候选（按优先级）。
+// 安卓经系统 linker 执行：直接 exec 数据目录文件会被 W^X
+// 拦截报 permission denied，linker 加载 PIE 内核不受此限
+// （与 FongMi 类壳子下载运行内核同一机制）；linker 缺失
+// 或加载失败再回退直接执行。其它平台直接执行。
+func mihomoLaunchCommands(kernel, dir string) [][]string {
+	return mihomoLaunchCommandsFor(runtime.GOOS, runtime.GOARCH, kernel, dir,
+		func(path string) bool {
+			info, err := os.Stat(path)
+			return err == nil && !info.IsDir()
+		})
+}
+
+func mihomoLaunchCommandsFor(goos, goarch, kernel, dir string, exists func(string) bool) [][]string {
+	args := []string{"-d", dir, "-f", filepath.Join(dir, "config.yaml")}
+	direct := append([]string{kernel}, args...)
+	if goos != "android" {
+		return [][]string{direct}
+	}
+	linker := "/system/bin/linker64"
+	if goarch == "arm" || goarch == "386" {
+		linker = "/system/bin/linker"
+	}
+	if !exists(linker) {
+		return [][]string{direct}
+	}
+	viaLinker := append([]string{linker, kernel}, args...)
+	return [][]string{viaLinker, direct}
+}
+
+// launch 以一种方式启动内核并等控制面就绪；进程秒退或
+// 控制面超时则杀掉清理，返回错误供上层换下一种方式。
+func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, mixedPort int) error {
+	command := exec.Command(args[0], args[1:]...)
 	command.Stdout = mihomoLogWriter{m}
 	command.Stderr = mihomoLogWriter{m}
+	// 安卓没有 /tmp，内核临时文件落数据目录。
+	command.Env = append(os.Environ(), "TMPDIR="+filepath.Join(dir, "tmp"), "HOME="+dir)
 	if err := command.Start(); err != nil {
-		m.mu.Lock()
-		m.lastError = "内核启动失败：" + err.Error()
-		if runtime.GOOS == "android" {
-			m.lastError += "（安卓可能拦截执行下载的二进制）"
-		}
-		m.logLocked(m.lastError)
-		m.mu.Unlock()
-		return errors.New(m.lastError)
+		return err
 	}
 	m.mu.Lock()
 	m.cmd = command
 	m.running = true
 	m.startedAt = time.Now()
 	m.lastError = ""
-	m.logLocked(fmt.Sprintf("内核已开启，代理端口 %d", mixedPort))
 	m.mu.Unlock()
-	go func() {
-		err := command.Wait()
-		m.mu.Lock()
-		if m.cmd == command {
-			m.cmd = nil
-			m.running = false
-			if err != nil {
-				m.lastError = "内核已退出：" + err.Error()
-				m.logLocked(m.lastError)
-			} else {
-				m.logLocked("内核已停止")
-			}
-		}
-		m.mu.Unlock()
-	}()
-	// 等控制面就绪；进程秒退（如安卓 W^X 拦截）立刻报出来。
+	done := make(chan error, 1)
+	go func() { done <- command.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		running, lastError := m.running, m.lastError
-		m.mu.Unlock()
-		if !running {
-			if lastError == "" {
-				lastError = "内核启动后立即退出，见运行日志"
+		select {
+		case err := <-done:
+			m.mu.Lock()
+			if m.cmd == command {
+				m.cmd = nil
+				m.running = false
 			}
-			return errors.New(lastError)
+			m.mu.Unlock()
+			if err != nil {
+				return fmt.Errorf("内核启动后立即退出：%v", err)
+			}
+			return errors.New("内核启动后立即退出，见运行日志")
+		default:
 		}
 		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		_, err := m.controller(probeCtx, http.MethodGet, "/version", nil)
 		cancel()
 		if err == nil {
+			m.mu.Lock()
+			m.logLocked(fmt.Sprintf("内核已开启，代理端口 %d", mixedPort))
+			m.mu.Unlock()
+			go func() {
+				err := <-done
+				m.mu.Lock()
+				if m.cmd == command {
+					m.cmd = nil
+					m.running = false
+					if err != nil {
+						m.lastError = "内核已退出：" + err.Error()
+						m.logLocked(m.lastError)
+					} else {
+						m.logLocked("内核已停止")
+					}
+				}
+				m.mu.Unlock()
+			}()
 			m.engine.resetNetwork()
 			return nil
 		}
 		time.Sleep(250 * time.Millisecond)
 	}
+	_ = command.Process.Kill()
+	<-done
+	m.mu.Lock()
+	if m.cmd == command {
+		m.cmd = nil
+		m.running = false
+	}
+	m.mu.Unlock()
 	return errors.New("内核已启动但控制面未就绪，见运行日志")
 }
 

@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.23+217
+
+- 修复安卓 mihomo 内核启动 permission denied：targetSdk>=29 的 W^X 策略禁止直接 exec 应用数据目录里下载的二进制，改经系统 linker（arm64/x86_64 用 /system/bin/linker64，32 位用 linker）加载执行下载的内核，linker 不可用/加载失败回退直接执行；保留下载/更新内核，不把约 60MB 内核打包进 APK。内核临时目录改落数据目录（安卓无 /tmp）。
+
 ## 2.5.22+216
 
 - 字号尺寸以首页为准统一全 App：板块/面板标题 20 w800（TV 25）、卡片标题 15 w600、副标题/caption 12、胶囊 13 w600 内边距 15/8 间距 9、页边距 16、卡间距 11。令牌层 fontRailTitle 修正为 20/25 并删除误导的 fontCardTitleTv；主题 textTheme 各角色字号钉死（不再用 Material 默认 22/16/14 分叉），chipTheme 13 w600+15/8、listTile 标题 15 w600/副标题 12、对话框 20 w800/正文 14、AppBar 20 w800、底栏字 12。

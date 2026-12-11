@@ -78,3 +78,25 @@ func TestProxyRouterMihomoMode(t *testing.T) {
 		t.Fatalf("mihomo resolver not used: %v %v", proxy, err)
 	}
 }
+
+func TestMihomoLaunchCommandsAndroidLinker(t *testing.T) {
+	yes := func(string) bool { return true }
+	no := func(string) bool { return false }
+	got := mihomoLaunchCommandsFor("android", "arm64", "/data/mihomo", "/data", yes)
+	if len(got) != 2 || got[0][0] != "/system/bin/linker64" || got[0][1] != "/data/mihomo" ||
+		got[1][0] != "/data/mihomo" {
+		t.Fatalf("android arm64 launch = %v", got)
+	}
+	got = mihomoLaunchCommandsFor("android", "arm", "/data/mihomo", "/data", yes)
+	if got[0][0] != "/system/bin/linker" {
+		t.Fatalf("android arm launch = %v", got)
+	}
+	got = mihomoLaunchCommandsFor("android", "arm64", "/data/mihomo", "/data", no)
+	if len(got) != 1 || got[0][0] != "/data/mihomo" {
+		t.Fatalf("android no-linker launch = %v", got)
+	}
+	got = mihomoLaunchCommandsFor("linux", "amd64", "/data/mihomo", "/data", yes)
+	if len(got) != 1 || got[0][0] != "/data/mihomo" {
+		t.Fatalf("linux launch = %v", got)
+	}
+}
