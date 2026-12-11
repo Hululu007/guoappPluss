@@ -20,7 +20,7 @@ import 'ui/modules/module_install.dart';
 /// `/storage/emulated/0/Download/Candy/{modules,py,js}`），
 /// 这里扫描两目录生成 FongMi 配置，经本机回环服务
 /// `http://127.0.0.1:9979/local/config.json` 提供，影视配置页
-/// 点「本地资源」即载入这个地址；长按或启动时重新扫描生成，
+/// 点「本地资源」即重新扫描生成并载入这个地址（启动时同样），
 /// 新放进去的爬虫热加载进来、删掉的随之消失。脚本 api 写
 /// 本机 file:// 绝对路径，安装走与接口导入相同的 prepareCatvod
 /// 链，同目录依赖文件也在原地可达。
@@ -353,7 +353,7 @@ var _syncing = false;
 
 /// 启动热加载：重新扫描生成配置；当前接口正是本地资源时，
 /// 把站点同步到最新（新装、更新、删掉消失），与影视配置页
-/// 长按刷新同口径。当前接口是别的接口时只生成配置不动站点。
+/// 点按刷新载入同口径。当前接口是别的接口时只生成配置不动站点。
 Future<void> refreshLocalResourcesOnStartup(
   AppRepository repository,
   LocalStore store,

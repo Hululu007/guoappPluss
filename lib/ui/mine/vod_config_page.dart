@@ -318,10 +318,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
   }
 
-  /// 本地资源：点按默认载入本机配置地址；长按重新扫描
-  /// Candy/py 与 Candy/js 两目录生成配置再载入（热加载：
-  /// 新放的爬虫进来、删掉的消失）。载入提示报 Python/JS 个数，
-  /// 与载入 FongMi 接口同口径。
+  /// 本地资源：点按重新扫描 Candy/py 与 Candy/js 两目录
+  /// 生成配置再载入（刷新+载入一步，热加载：新放的爬虫
+  /// 进来、删掉的消失），不再另设长按/刷新按钮。载入提示
+  /// 报 Python/JS 个数，与载入 FongMi 接口同口径。
   Future<void> _loadLocalResources() async {
     if (!_canManage) return;
     // 默认地址只用于载入，不填进配置输入框，输入框保持空白。
@@ -349,7 +349,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     if (scan.sites.isEmpty) {
       _show(
-        tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+        tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。', [
           scan.rootPath,
         ]),
       );
@@ -402,7 +402,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     } catch (_) {}
     await _reload();
     _show(
-      tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+      tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。', [
         scan?.rootPath ?? '',
       ]),
     );
@@ -756,7 +756,6 @@ class _VodConfigPageState extends State<VodConfigPage> {
                         radius: 20,
                         child: OutlinedButton.icon(
                           onPressed: _canManage ? _loadLocalResources : null,
-                          onLongPress: _canManage ? _loadLocalResources : null,
                           icon: const Icon(Icons.folder_open_rounded, size: 18),
                           label: Text(tr('本地资源')),
                         ),
@@ -798,25 +797,14 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     ),
                   ],
                   const SizedBox(height: 20),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          _localScan == null
-                              ? tr('本地资源')
-                              : tr('本地资源（Python {0} · JS {1}）', [
-                                  _localScan!.pythonCount,
-                                  _localScan!.jsCount,
-                                ]),
-                          style: theme.textTheme.titleSmall,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: tr('刷新本地资源'),
-                        icon: const Icon(Icons.refresh_rounded),
-                        onPressed: _canManage ? _loadLocalResources : null,
-                      ),
-                    ],
+                  Text(
+                    _localScan == null
+                        ? tr('本地资源')
+                        : tr('本地资源（Python {0} · JS {1}）', [
+                            _localScan!.pythonCount,
+                            _localScan!.jsCount,
+                          ]),
+                    style: theme.textTheme.titleSmall,
                   ),
                   const SizedBox(height: 8),
                   Wrap(
@@ -851,7 +839,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         tr(
-                          '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。',
+                          '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」刷新载入。',
                         ),
                       ),
                     )

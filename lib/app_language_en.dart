@@ -140,7 +140,6 @@ const englishTexts = <String, String>{
   '仓库里的站点都已安装。': 'All repository sites are installed.',
   '安装 .zip 站源包': 'Install a .zip source package',
   '本地资源（Python {0} · JS {1}）': 'Local resources (Python {0} · JS {1})',
-  '刷新本地资源': 'Refresh local resources',
   '添加 Python 爬虫': 'Add Python spider',
   '添加 JS 爬虫': 'Add JS spider',
   '覆盖已有爬虫？': 'Overwrite existing spider?',
@@ -160,8 +159,8 @@ const englishTexts = <String, String>{
   '这个文件夹里没有 .{0} 文件': 'No .{0} files in this folder',
   '系统选择器': 'System picker',
   '添加 {0} 个': 'Add {0}',
-  '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
-      'No spider files yet: tap Add Python spider or Add JS spider above to add files, or put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
+  '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」刷新载入。':
+      'No spider files yet: tap Add Python spider or Add JS spider above to add files, or put Python spiders in Candy/py and JS spiders in Candy/js, then tap Local resources to refresh and load.',
   '删除本地爬虫？': 'Delete local spider?',
   '文件 {0} 会被删除，对应站点随之消失。':
       'File {0} will be deleted and its site will disappear.',
@@ -1744,8 +1743,8 @@ const englishTexts = <String, String>{
   '本地资源：Python 爬虫 {0} 个，JS 爬虫 {1} 个':
       'Local resources: {0} Python spiders, {1} JS spiders',
   '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
-  '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。':
-      'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then long-press Local resources to refresh.',
+  '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。':
+      'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then tap Local resources to refresh and load.',
   '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
       'Only .zip module packages in the folder below are scanned here. Put Python/JS spiders in the py and js folders beside them and load them via Mine > Video config > Local resources. Installed sites live in the app internal folder and do not appear here.',
   '拿不到本地文件路径，请把配置放到本机存储后重试':
