@@ -49,7 +49,7 @@ class PlayerSurface extends StatefulWidget {
     required this.fullscreen,
     required this.wide,
     required this.onFullscreen,
-    required this.onWide,
+    this.onWide,
     this.onWheel,
     this.onPointerDown,
     this.onMiniWindow,
@@ -64,7 +64,7 @@ class PlayerSurface extends StatefulWidget {
   final bool fullscreen;
   final bool wide;
   final VoidCallback onFullscreen;
-  final VoidCallback onWide;
+  final VoidCallback? onWide;
   final bool Function(PointerSignalEvent)? onWheel;
   final bool Function(PointerDownEvent)? onPointerDown;
   final VoidCallback? onMiniWindow;
@@ -359,7 +359,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           (event.position - down).distance > kTouchSlop) {
         return;
       }
-      widget.onWide();
+      widget.onWide?.call();
     }
   }
 
@@ -972,7 +972,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     // 被挤掉，只剩右键/返回能退，用户以为卡在宽屏。触屏被右键
     // 带进宽屏时同理要给退出钮。
     final showWide =
-        (!widget.touch || widget.wide) && !widget.fullscreen && fits(_iconSlot);
+        (!widget.touch || widget.wide) &&
+        !widget.fullscreen &&
+        widget.onWide != null &&
+        fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
     final showDanmaku = _session.danmakuSupported && fits(_iconSlot + 4);

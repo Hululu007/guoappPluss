@@ -95,13 +95,14 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
   | 能力 | 导出函数 |
   | --- | --- |
   | `search` | `search(page, query)` |
-  | `account` | `account(command, payload)`：`command` 为空返回 `{ loggedIn, name, hint?, registerUrl?, captcha?, fields? }`（省略 `fields` 时默认 `identifier` + `password`；`fields` 每项含 `key`、`label`、`type`（`text`/`password`/`url`/`multiline`）、`required`、`hint`、`maxLength`；`captcha` 为 `slider` 时走滑块验证并调用 `command: "captcha"`）；`command: "login"` 接收表单字段（滑块模式附带 `captchaId` 与 `track`）并返回 `{ loggedIn, name }`；`command: "logout"` 退出登录并返回 `{ loggedIn: false, name: "" }` |
+  | `account` | `account(command, payload)`：`command` 为空返回 `{ loggedIn, name, hint?, registerUrl?, captcha?, guest?, fields? }`（省略 `fields` 时默认 `identifier` + `password`；`fields` 每项含 `key`、`label`、`type`（`text`/`password`/`url`/`multiline`）、`required`、`hint`、`maxLength`；`captcha` 为 `slider` 时走滑块验证并调用 `command: "captcha"`；`guest: true` 时在安装或更新模块后自动以本机 `installId` 调用 `command: "register"`（已存在或未登录时再调 `"login"`），仅当 `captcha: "slider"` 时附带滑块验证）；`command: "login"` / `"register"` 接收表单字段（滑块模式附带 `captchaId` 与 `track`）并返回 `{ loggedIn, name }`；`command: "logout"` 退出登录并返回 `{ loggedIn: false, name: "" }` |
   | `suggestions` | `suggestions(query)`，返回字符串数组 |
   | `recommendations` | `validRecommendation(genre, cursor)`（参数无效时抛错）、`recommendations(genre, cursor, seen)`，返回 `{ items, cursor, hasMore }` |
   | `danmaku` | `danmakuIds(task)`，返回 `{ series, video }` 或 `null`；`danmaku(series, video, startMs, durationMs)` |
   | `devices` | `devices(register)`，返回是否就绪 |
   | `seasons` | `seasons(sourceId)`，返回 `[{ number, drama }]` |
   | `cover` | `coverAddress(drama, sourceId)`，返回封面地址 |
+  | `coverDecrypt` | 需 `api: 2`；`coverDecrypt(address)`，封面不是明文图片时调用，返回单条解密规则、最多 4 条规则数组或 `null`：`type` 支持 `aes-cbc`（十六进制 `key`/`iv`，`padding` 为 `pkcs7` 默认或 `none`，自动跳过可选 `Salted__` 头）、`aes-ecb`（十六进制 `key`，`padding` 为 `none` 默认或 `pkcs7`）、`xor`（十六进制 `key`，可选 `limit` 指定只异或前 N 字节，0 为整图）与 `text-xor`（1 字节十六进制 `key`，可选 `limit` 默认 `4096`，异或后按 `data:image/...;base64,` 解码）；未命中时回退首字节单字节 XOR 通用解码 |
   | `metadata` | `needsExtraMetadata(drama)`、`extraMetadata(drama, sourceId)`，返回要合并的剧集字段（`id` 须与原剧相同）或 `null` |
   | `catalogState` | `catalogState()`、`restoreCatalogState(state)`，状态由应用随目录缓存保存 |
   | `mediaAuth` | `mediaAuthorization(address, referer)`，返回 `{ header, value }`，附加到清单域名下、路径以 `mediaAuthPaths` 某项开头的媒体请求上；`rejectMediaAuthorization(address, value)` 在该凭证被站点拒绝时调用，随后重取一次 |

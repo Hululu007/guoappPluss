@@ -1,7 +1,9 @@
 package core
 
 import (
+	"bytes"
 	"context"
+	"crypto/cipher"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -11,6 +13,49 @@ import (
 	"strings"
 	"sync"
 )
+
+type CoverDecrypt struct {
+	Type    string `json:"type"`
+	Key     string `json:"key"`
+	IV      string `json:"iv,omitempty"`
+	Padding string `json:"padding,omitempty"`
+	Limit   int    `json:"limit,omitempty"`
+
+	block    cipher.Block
+	keyBytes []byte
+	ivBytes  []byte
+}
+
+type CoverDecryptList []CoverDecrypt
+
+func (list *CoverDecryptList) UnmarshalJSON(raw []byte) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*list = nil
+		return nil
+	}
+	switch trimmed[0] {
+	case '{':
+		var item CoverDecrypt
+		if err := json.Unmarshal(trimmed, &item); err != nil {
+			return err
+		}
+		*list = CoverDecryptList{item}
+		return nil
+	case '[':
+		var items []CoverDecrypt
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return errors.New("coverDecrypt 不能为空数组")
+		}
+		*list = CoverDecryptList(items)
+		return nil
+	default:
+		return errors.New("coverDecrypt 须为对象或对象数组")
+	}
+}
 
 type SourceDescriptor struct {
 	ID                 string
@@ -168,6 +213,10 @@ type Season struct {
 
 type SeasonProvider interface {
 	Seasons(ctx context.Context, sourceID string) ([]Season, error)
+}
+
+type CoverDecryptProvider interface {
+	CoverDecrypt(ctx context.Context, address string) ([]CoverDecrypt, error)
 }
 
 var ErrCategoriesIncomplete = errors.New("categories incomplete")
