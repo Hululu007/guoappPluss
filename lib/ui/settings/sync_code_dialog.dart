@@ -174,10 +174,9 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                   const SizedBox(height: 4),
                   Text(
                     tr('上次同步：{0}', [
-                      DateTime.fromMillisecondsSinceEpoch(config.lastSyncAt)
-                          .toLocal()
-                          .toString()
-                          .substring(0, 16),
+                      DateTime.fromMillisecondsSinceEpoch(
+                        config.lastSyncAt,
+                      ).toLocal().toString().substring(0, 16),
                     ]),
                     style: theme.textTheme.bodySmall,
                     textAlign: TextAlign.center,
@@ -187,10 +186,9 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                   const SizedBox(height: 4),
                   Text(
                     tr('上次同步失败（{0}）：{1}', [
-                      DateTime.fromMillisecondsSinceEpoch(config.lastErrorAt)
-                          .toLocal()
-                          .toString()
-                          .substring(0, 16),
+                      DateTime.fromMillisecondsSinceEpoch(
+                        config.lastErrorAt,
+                      ).toLocal().toString().substring(0, 16),
                       config.lastError,
                     ]),
                     style: theme.textTheme.bodySmall?.copyWith(
@@ -202,7 +200,9 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                 if (isLegacySyncCode(config.code)) ...[
                   const SizedBox(height: 8),
                   Text(
-                    tr('这是旧版 10 位同步码，仍可继续同步；建议点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对，强度更高。'),
+                    tr(
+                      '这是旧版 10 位同步码，建议重新生成：点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对。旧码将于 2027-06-09 停止接受。',
+                    ),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.error,
                     ),

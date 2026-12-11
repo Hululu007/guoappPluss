@@ -576,7 +576,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
                     onTap: () => unawaited(_agent?.reconnectNow()),
                     child: Text(
                       '${_device.deviceId.isEmpty ? _status : '${tr('设备 ID')}：${_device.deviceId} · $_status'}'
-                      '${_xstore.secretsDegraded ? ' · ${tr('凭据未加密：系统凭据库不可用')}' : ''}',
+                      '${_xstore.secretsDegraded ? ' · ${tr('凭据库不可用：登录状态可能无法保存')}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

@@ -1477,7 +1477,7 @@ class AndroidSpiderService {
     }
   }
 
-  /// iOS/iPad 借力：脚本内容随请求下发同网引擎执行。
+  /// iOS/iPad 借力：只带 siteKey，同网引擎用其本机已装模块执行。
   Future<String> _borrowCall(
     AndroidSpiderSite site,
     String op,
@@ -1490,11 +1490,9 @@ class AndroidSpiderService {
         tr('未发现同网 Python 引擎：请在安卓/PC 糖果开启借力引擎并保持同一局域网，或本机跳过该站点'),
       );
     }
-    final script = await File(site.scriptPath).readAsString();
     try {
       return await client.call(
         op: op,
-        script: script,
         ext: spiderExtText(site.ext),
         method: method,
         args: args,

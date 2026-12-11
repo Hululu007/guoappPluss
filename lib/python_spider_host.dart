@@ -3,8 +3,11 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' show Hmac, sha256;
+
 import 'app_language.dart';
-import 'lan_module_server.dart' show isPrivateIpv4, localLanAddresses;
+import 'lan_module_server.dart'
+    show isLanRemote, isPrivateIpv4, lanTokenMatches, localLanAddresses;
 
 /// PC Python 爬虫子进程宿主 + iOS/iPad 同网借力引擎协议。
 ///
@@ -19,8 +22,9 @@ import 'lan_module_server.dart' show isPrivateIpv4, localLanAddresses;
 /// 无可用引擎时明确报错标注，不静默失败。
 ///
 /// 安全：.py 是任意代码。PC 子进程以当前用户权限运行；借力服务
-/// 只在局域网监听、带配对 token，执行的是对方设备上已装站点的
-/// 脚本（脚本内容随请求下发，服务端落临时文件执行）。
+/// 只在局域网监听、带配对 token + HMAC 签名（ts/nonce 防重放），
+/// 请求只带 siteKey，脚本一律从服务端本机已装模块取，
+/// 不接受请求正文下发脚本。
 
 class PythonSpiderHostFailure implements Exception {
   const PythonSpiderHostFailure(this.message);
@@ -317,20 +321,36 @@ class PythonEnginePeer {
 }
 
 /// 借力调用执行器：服务端把请求交给本机引擎（安卓 MethodChannel
-/// 或 PC 子进程宿主）。script 为脚本内容（借力端没有对方文件系统），
-/// 服务端落临时文件后执行，ext/method/args 与本地通道同契约。
-typedef PythonEngineExecutor = Future<String> Function({
-  required String op,
-  required String script,
-  required String ext,
-  required String method,
-  required List<Object?> args,
-  required String siteKey,
-});
+/// 或 PC 子进程宿主）。script 由服务端按 siteKey 从本机已装模块
+/// 解析（见 [PythonEngineScriptResolver]），请求方无权下发脚本，
+/// ext/method/args 与本地通道同契约。
+typedef PythonEngineExecutor =
+    Future<String> Function({
+      required String op,
+      required String script,
+      required String ext,
+      required String method,
+      required List<Object?> args,
+      required String siteKey,
+    });
+
+/// 按 siteKey 解析服务端本机已装模块的脚本内容；未装返回 null。
+typedef PythonEngineScriptResolver = Future<String?> Function(String siteKey);
+
+/// 借力请求签名：HMAC-SHA256(token, "ts.nonce.body")。
+String pythonEngineSignature(
+  String token,
+  String ts,
+  String nonce,
+  String body,
+) => Hmac(
+  sha256,
+  utf8.encode(token),
+).convert(utf8.encode('$ts.$nonce.$body')).toString();
 
 /// 引擎服务端骨架：局域网 HTTP + UDP 信标。token 为配对码，
-/// 请求头 x-candy-token 校验；无 token 不起服务（防局域网任意
-/// 设备下发任意 Python 代码执行）。
+/// 请求头 x-candy-token 常量时间校验 + x-candy-ts/nonce/sig
+/// 签名防重放 + 按来源失败限速；无 token 不起服务。
 class PythonEngineServer {
   PythonEngineServer._(this._server, this._token, this.addresses, this._name);
 
@@ -340,12 +360,15 @@ class PythonEngineServer {
   final String _name;
   RawDatagramSocket? _beaconSocket;
   var _closed = false;
+  final _seenNonces = <String, DateTime>{};
+  final _failures = <String, List<DateTime>>{};
 
   int get port => _server.port;
 
   static Future<PythonEngineServer> start({
     required String token,
     required PythonEngineExecutor executor,
+    required PythonEngineScriptResolver scriptResolver,
     String? name,
   }) async {
     if (token.trim().isEmpty) {
@@ -360,7 +383,9 @@ class PythonEngineServer {
       addresses,
       name ?? (host.isEmpty ? tr('糖果设备') : host),
     );
-    server.listen((request) => engine._handle(request, executor));
+    server.listen(
+      (request) => engine._handle(request, executor, scriptResolver),
+    );
     unawaited(engine._beacon());
     return engine;
   }
@@ -410,6 +435,7 @@ class PythonEngineServer {
   Future<void> _handle(
     HttpRequest request,
     PythonEngineExecutor executor,
+    PythonEngineScriptResolver scriptResolver,
   ) async {
     Future<void> reply(int status, Object body) async {
       request.response.statusCode = status;
@@ -418,8 +444,26 @@ class PythonEngineServer {
       await request.response.close();
     }
 
+    final remote = request.connectionInfo?.remoteAddress.address ?? '';
+    bool rateLimited() {
+      final now = DateTime.now();
+      final list = _failures[remote] ??= [];
+      list.removeWhere((t) => now.difference(t) > const Duration(minutes: 1));
+      return list.length >= 5;
+    }
+
+    void noteFailure() => (_failures[remote] ??= []).add(DateTime.now());
+
     try {
-      if (request.headers.value('x-candy-token') != _token) {
+      if (!isLanRemote(request) || rateLimited()) {
+        await reply(429, {'ok': false, 'error': 'rate limited'});
+        return;
+      }
+      if (!lanTokenMatches(
+        request.headers.value('x-candy-token') ?? '',
+        _token,
+      )) {
+        noteFailure();
         await reply(401, {'ok': false, 'error': 'unauthorized'});
         return;
       }
@@ -441,20 +485,56 @@ class PythonEngineServer {
         await reply(413, {'ok': false, 'error': 'too large'});
         return;
       }
+      final ts = request.headers.value('x-candy-ts') ?? '';
+      final nonce = request.headers.value('x-candy-nonce') ?? '';
+      final sig = request.headers.value('x-candy-sig') ?? '';
+      final tsMs = int.tryParse(ts) ?? 0;
+      final now = DateTime.now();
+      _seenNonces.removeWhere(
+        (_, at) => now.difference(at) > const Duration(minutes: 2),
+      );
+      if (nonce.isEmpty ||
+          (now.millisecondsSinceEpoch - tsMs).abs() > 60000 ||
+          _seenNonces.containsKey(nonce) ||
+          !lanTokenMatches(
+            sig,
+            pythonEngineSignature(_token, ts, nonce, text),
+          )) {
+        noteFailure();
+        await reply(401, {'ok': false, 'error': 'bad signature'});
+        return;
+      }
+      _seenNonces[nonce] = now;
       final decoded = _tryJson(text);
       if (decoded is! Map) {
         await reply(400, {'ok': false, 'error': 'bad json'});
         return;
       }
+      if (decoded.containsKey('script')) {
+        await reply(400, {
+          'ok': false,
+          'error': 'script body not accepted; send siteKey only',
+        });
+        return;
+      }
+      final siteKey = decoded['siteKey']?.toString() ?? '';
+      final script = siteKey.isEmpty ? null : await scriptResolver(siteKey);
+      if (script == null || script.isEmpty) {
+        await reply(404, {
+          'ok': false,
+          'error': 'module not installed on engine device',
+        });
+        return;
+      }
       final result = await executor(
         op: decoded['op']?.toString() ?? 'call',
-        script: decoded['script']?.toString() ?? '',
+        script: script,
         ext: decoded['ext']?.toString() ?? '',
         method: decoded['method']?.toString() ?? '',
         args: decoded['args'] is List
             ? List<Object?>.from(decoded['args'] as List)
             : const [],
-        siteKey: decoded['siteKey']?.toString() ?? '',
+        siteKey: siteKey,
       );
       await reply(200, {'ok': true, 'result': result});
     } catch (error) {
@@ -536,7 +616,6 @@ class PythonEngineBorrowClient {
 
   Future<String> call({
     required String op,
-    required String script,
     required String ext,
     required String method,
     required List<Object?> args,
@@ -549,18 +628,27 @@ class PythonEngineBorrowClient {
       final request = await client.postUrl(
         Uri.parse('${peer.endpoint}/v1/python/call'),
       );
+      final body = jsonEncode({
+        'op': op,
+        'ext': ext,
+        'method': method,
+        'args': args,
+        'siteKey': siteKey,
+      });
+      final ts = DateTime.now().millisecondsSinceEpoch.toString();
+      final nonce = List.generate(
+        16,
+        (_) => Random.secure().nextInt(16).toRadixString(16),
+      ).join();
       request.headers.set('x-candy-token', token);
-      request.headers.contentType = ContentType.json;
-      request.write(
-        jsonEncode({
-          'op': op,
-          'script': script,
-          'ext': ext,
-          'method': method,
-          'args': args,
-          'siteKey': siteKey,
-        }),
+      request.headers.set('x-candy-ts', ts);
+      request.headers.set('x-candy-nonce', nonce);
+      request.headers.set(
+        'x-candy-sig',
+        pythonEngineSignature(token, ts, nonce, body),
       );
+      request.headers.contentType = ContentType.json;
+      request.write(body);
       final response = await request.close().timeout(
         const Duration(seconds: 75),
       );

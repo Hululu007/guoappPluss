@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math';
 
 import '../local_store.dart';
@@ -14,21 +15,32 @@ import 'xiaozhi_secrets.dart';
 /// （见 xiaozhi_secrets.dart），内存中以 [_secrets] 持有，文件里只留
 /// `secretStorage` 标记（secure / plaintext-degraded）。
 /// 旧版本明文 token 在 [load] 时自动迁移进凭据库并从文件删除
-/// （含 .bak 备份副本）。凭据库不可用（Linux 无 Secret Service、
-/// KeyStore 损坏等）时明确降级：token 暂以明文存文件、标记
-/// plaintext-degraded、[secretsDegraded] 为真供 UI 提示，
-/// 下次启动凭据库恢复后自动再迁移，不静默假装已加密。
+/// （含 .bak 备份副本）。明文回退只允许 Linux 无 Secret Service：
+/// 暂以明文存文件、标记 plaintext-degraded。安卓/Windows/iOS/macOS
+/// 凭据库不可用时绝不明文落盘：token 只留内存（重启需重新登录）、
+/// 标记 unavailable。两种情况 [secretsDegraded] 均为真供 UI 提示，
+/// 凭据库恢复后自动再迁移，不静默降级。
 class XiaozhiStore {
-  XiaozhiStore(this.store, {XiaozhiSecretVault? vault})
-    : _vault = vault ?? const SystemXiaozhiSecretVault();
+  XiaozhiStore(
+    this.store, {
+    XiaozhiSecretVault? vault,
+    bool? allowPlaintextFallback,
+  }) : _vault = vault ?? const SystemXiaozhiSecretVault(),
+       _allowPlaintextFallback = allowPlaintextFallback ?? Platform.isLinux;
 
   final LocalStore store;
   final XiaozhiSecretVault _vault;
+
+  /// 仅 Linux（无 Secret Service）允许明文回退；其余平台禁止。
+  final bool _allowPlaintextFallback;
   Map<String, Object?> _data = {};
   final Map<String, String> _secrets = {};
 
-  /// 当前以明文存在文件里的 secret 键（降级状态），其余 secret 只在凭据库。
+  /// 当前以明文存在文件里的 secret 键（仅 Linux 降级），其余 secret 只在凭据库。
   final Set<String> _plaintextSecrets = {};
+
+  /// 凭据库不可用且不允许明文回退、只留内存的 secret 键。
+  final Set<String> _unavailableSecrets = {};
   Future<void>? _loading;
   Future<void> _queue = Future<void>.value();
   late final int _epoch = store.profileEpoch;
@@ -41,10 +53,17 @@ class XiaozhiStore {
 
   String get _file => 'users/$_profileId/xiaozhi.json';
 
+  String get _storageMarkerValue => _plaintextSecrets.isNotEmpty
+      ? 'plaintext-degraded'
+      : _unavailableSecrets.isNotEmpty
+      ? 'unavailable'
+      : 'secure';
+
   String _vaultKey(String key) => 'xiaozhi.$_profileId.$key';
 
   /// 有 token 正以明文落盘（凭据库不可用降级中），UI 应明确提示。
-  bool get secretsDegraded => _plaintextSecrets.isNotEmpty;
+  bool get secretsDegraded =>
+      _plaintextSecrets.isNotEmpty || _unavailableSecrets.isNotEmpty;
 
   Future<void> load() => _loading ??= _load();
 
@@ -103,7 +122,15 @@ class XiaozhiStore {
           fileChanged = true;
           scrubBackup = true;
         } catch (_) {
-          _plaintextSecrets.add(key);
+          if (_allowPlaintextFallback) {
+            _plaintextSecrets.add(key);
+          } else {
+            // 非 Linux 不留明文：清文件（含 .bak），本次会话内存可用。
+            _unavailableSecrets.add(key);
+            _data.remove(key);
+            fileChanged = true;
+            scrubBackup = true;
+          }
         }
         continue;
       }
@@ -121,7 +148,7 @@ class XiaozhiStore {
       }
     }
     _writeTombstones(tombstones);
-    final marker = secretsDegraded ? 'plaintext-degraded' : 'secure';
+    final marker = _storageMarkerValue;
     if (_data[_storageMarker] != marker) {
       _data[_storageMarker] = marker;
       fileChanged = true;
@@ -187,9 +214,7 @@ class XiaozhiStore {
         scrubBackup = await _storeSecret(entry.key, entry.value) || scrubBackup;
       }
       if (secretPatch.isNotEmpty) {
-        _data[_storageMarker] = secretsDegraded
-            ? 'plaintext-degraded'
-            : 'secure';
+        _data[_storageMarker] = _storageMarkerValue;
       }
       try {
         await _persist(scrubBackup: scrubBackup);
@@ -208,6 +233,7 @@ class XiaozhiStore {
     if (value.isEmpty) {
       _data.remove(key);
       _plaintextSecrets.remove(key);
+      _unavailableSecrets.remove(key);
       try {
         await _vault.delete(_vaultKey(key)).timeout(_vaultTimeout);
         final tombstones = _tombstones()..remove(key);
@@ -223,14 +249,22 @@ class XiaozhiStore {
       await _vault.write(_vaultKey(key), value).timeout(_vaultTimeout);
       _data.remove(key);
       _plaintextSecrets.remove(key);
+      _unavailableSecrets.remove(key);
       final tombstones = _tombstones()..remove(key);
       _writeTombstones(tombstones);
       return hadPlaintext;
     } catch (_) {
-      // 凭据库不可用：明文降级并明确标记，不假装已加密。
-      _data[key] = value;
-      _plaintextSecrets.add(key);
-      return hadPlaintext && oldPlaintext != value;
+      if (_allowPlaintextFallback) {
+        // 仅 Linux：明文降级并明确标记，不假装已加密。
+        _data[key] = value;
+        _plaintextSecrets.add(key);
+        return hadPlaintext && oldPlaintext != value;
+      }
+      // 安卓/Windows 等：绝不明文落盘，只留内存并标记不可用。
+      _data.remove(key);
+      _plaintextSecrets.remove(key);
+      _unavailableSecrets.add(key);
+      return hadPlaintext;
     }
   }
 

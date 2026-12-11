@@ -1594,8 +1594,8 @@ const englishTexts = <String, String>{
   '上次失败：{0}': 'Last error: {0}',
   '上次同步：{0}': 'Last synced: {0}',
   '上次同步失败（{0}）：{1}': 'Last sync failed ({0}): {1}',
-  '这是旧版 10 位同步码，仍可继续同步；建议点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对，强度更高。':
-      'This is a legacy 10-character sync code and still works. For stronger protection, generate a new 13-character code and re-pair your other devices with it.',
+  '这是旧版 10 位同步码，建议重新生成：点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对。旧码将于 2027-06-09 停止接受。':
+      'This is a legacy 10-character sync code. Please regenerate: tap "New code" for a 13-character code and re-pair other devices. Legacy codes stop being accepted on 2027-06-09.',
   '输入同步码（如 ABCDE-FGHJ-KMNP）': 'Enter sync code (e.g. ABCDE-FGHJ-KMNP)',
   '同步码格式不对，应为 13 位字母数字（旧版 10 位也可）':
       'Invalid sync code: expected 13 characters (legacy 10 also accepted)',
@@ -1993,8 +1993,7 @@ const englishTexts = <String, String>{
   '配对': 'Pair',
   '配对码': 'Pairing code',
   '已绑定': 'Bound',
-  '凭据未加密：系统凭据库不可用':
-      'Credentials not encrypted: system credential store unavailable',
+  '凭据库不可用：登录状态可能无法保存': 'Credential store unavailable: sign-in may not persist',
   '连接': 'Connect',
   '断开': 'Disconnect',
   '寻找中': 'Searching',

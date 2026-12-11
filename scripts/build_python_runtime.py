@@ -41,10 +41,17 @@ import sys
 import tarfile
 import urllib.request
 
-# python-build-standalone 固定版本（升级时更新三平台 URL 与 sha256，
-# 从其 GitHub release 的 SHA256SUMS 取值）。
+# python-build-standalone 固定版本（升级时同步更新 PBS_SHA256，
+# 从其 GitHub release 的 SHA256SUMS 取值；下载后强制比对）。
 PBS_RELEASE = "20251202"
 PBS_PYTHON = "3.12.12"
+PBS_SHA256 = {
+    "windows-x64": "e9a580c6b351dc2dcd01637fbf5ea3a2a0822d3e640104ae09f62f132f744a32",
+    "macos-arm64": "8a6b1f121f6a1d1f00f449eeed048a96a052d75c901737403026976c6561f60a",
+    "macos-x64": "5713cad240056294d1c0307b501889d9eebd63ff4afde990ca88b05c276c1056",
+    "linux-x64": "0c4fea94c5ab7d0c3cc34fced0449310c01cb063de6018413984bf7283afe479",
+    "linux-arm64": "b4a9e20da633166c48f44ce0215702aea33cb4f78b7246611a7ddd2191f06199",
+}
 PLATFORMS = {
     "windows-x64": "x86_64-pc-windows-msvc",
     "macos-arm64": "aarch64-apple-darwin",
@@ -161,17 +168,24 @@ def build(platform, out_dir, keep_archive=False):
         archive = os.path.join(out_dir, archive_name)
         if not os.path.exists(archive):
             download(url, archive)
-        digest = hashlib.sha256(open(archive, "rb").read()).hexdigest()
-        print("sha256", digest)
+        with open(archive, "rb") as fh:
+            digest = hashlib.file_digest(fh, "sha256").hexdigest()
+        expected = PBS_SHA256[platform]
+        if digest != expected:
+            raise SystemExit(
+                f"sha256 不符，拒绝解包：{archive_name} 期望 {expected} 实际 {digest}"
+            )
+        print("sha256 ok", digest)
         with tarfile.open(archive) as tar:
-            members = tar.getmembers()
-            for member in members:
-                # 包内顶层 python/ 目录剥掉一层。
-                parts = member.name.split("/", 1)
-                if len(parts) < 2 or not parts[1]:
+            for member in tar.getmembers():
+                # 只接受包内顶层 python/ 下的成员，剥掉一层；
+                # filter='data' 拒绝绝对路径/.. 与危险链接。
+                if not member.name.startswith("python/"):
                     continue
-                member.name = parts[1]
-                tar.extract(member, runtime_dir)
+                member.name = member.name[len("python/"):]
+                if not member.name:
+                    continue
+                tar.extract(member, runtime_dir, filter="data")
         if not keep_archive:
             os.remove(archive)
         copy_host(runtime_dir)

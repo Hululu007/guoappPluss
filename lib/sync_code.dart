@@ -39,6 +39,13 @@ const _codeLength = 13; // 新码 65 bit 熵
 const _legacyCodeLength = 10; // 旧码 50 bit，仅兼容已配对设备读/互通
 const _kdfIterations = 100000; // PBKDF2-HMAC-SHA256（新码）
 
+/// 旧 10 位码兼容到期日：此后只接受 13 位新码（输入/配对均拒绝旧码），
+/// 给已配对设备留足迁移窗口。同步页旧码提示带此日期。
+final legacySyncCodeSunset = DateTime.utc(2027, 6, 9);
+
+bool legacySyncCodeExpired([DateTime? now]) =>
+    !(now ?? DateTime.now()).toUtc().isBefore(legacySyncCodeSunset);
+
 String generateSyncCode() {
   final random = Random.secure();
   return List.generate(
@@ -56,9 +63,11 @@ String? normalizeSyncCode(String input) {
       .replaceAll('O', '0')
       .replaceAll('I', '1')
       .replaceAll('L', '1');
-  // 旧 10 位码继续可输入/可读（已配对设备不丢配对与数据），
-  // 新生成一律 13 位；迁移靠用户换码后各设备重新配对，
-  // 同步页会对旧码给出明确提示，不静默降级也不强制失效。
+  // 旧 10 位码到期前继续可输入（已配对设备不丢配对与数据），
+  // 新生成一律 13 位；到期后只收 13 位，见 [legacySyncCodeSunset]。
+  if (cleaned.length == _legacyCodeLength && legacySyncCodeExpired()) {
+    return null;
+  }
   if (cleaned.length != _codeLength && cleaned.length != _legacyCodeLength) {
     return null;
   }
@@ -254,8 +263,7 @@ class SyncCodeServer {
   ) {
     _server.listen(
       _handle,
-      onError: (Object error) =>
-          DiaryService.add('[同步码] 局域网监听出错：$error'),
+      onError: (Object error) => DiaryService.add('[同步码] 局域网监听出错：$error'),
     );
     unawaited(_beacon());
   }
@@ -1040,9 +1048,7 @@ class SyncCodeService {
       await store.setSyncCodeConfig(
         store.syncCodeConfig.copyWith(
           lastErrorAt: DateTime.now().millisecondsSinceEpoch,
-          lastError: message.length > 200
-              ? message.substring(0, 200)
-              : message,
+          lastError: message.length > 200 ? message.substring(0, 200) : message,
         ),
       );
     } catch (recordError) {
@@ -1079,9 +1085,7 @@ class SyncCodeService {
       if (peer.legacy) {
         // 旧对端明确提示升级，不试交换、不降级旧协议；
         // 中继（如已配置）仍可继续兜底同步。
-        peerError ??= StateError(
-          tr('对方设备版本过旧，请将两台设备都升级到最新版后再同步'),
-        );
+        peerError ??= StateError(tr('对方设备版本过旧，请将两台设备都升级到最新版后再同步'));
         DiaryService.add('[同步码] 跳过旧版本设备 ${peer.address}，需升级后同步');
         continue;
       }

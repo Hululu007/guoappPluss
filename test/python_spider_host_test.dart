@@ -27,8 +27,9 @@ void main() {
     });
 
     test('子进程宿主 validate/call 全链（系统 Python + 共享源码）', () async {
-      final hostScript = File('android/shared/python-spider/desktop_host.py')
-          .absolute;
+      final hostScript = File(
+        'android/shared/python-spider/desktop_host.py',
+      ).absolute;
       if (!hostScript.existsSync()) {
         markTestSkipped('共享宿主源码不在工作目录');
         return;
@@ -83,14 +84,18 @@ class Spider(BaseSpider):
     test('服务端 token 校验 + 客户端调用', () async {
       final server = await PythonEngineServer.start(
         token: '123456',
-        executor: ({
-          required op,
-          required script,
-          required ext,
-          required method,
-          required args,
-          required siteKey,
-        }) async => jsonEncode({'op': op, 'method': method}),
+        executor:
+            ({
+              required op,
+              required script,
+              required ext,
+              required method,
+              required args,
+              required siteKey,
+            }) async =>
+                jsonEncode({'op': op, 'method': method, 'script': script}),
+        scriptResolver: (siteKey) async =>
+            siteKey == 'demo' ? '# local module' : null,
       );
       addTearDown(server.close);
       final client = PythonEngineBorrowClient(token: '123456');
@@ -98,25 +103,56 @@ class Spider(BaseSpider):
       // 太慢，这里验证服务端 HTTP 契约本身。
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
-      Future<(int, Map)> post(String token) async {
+      var nonceSeq = 0;
+      Future<(int, Map)> post(
+        String token, {
+        Map<String, Object?> payload = const {
+          'op': 'call',
+          'siteKey': 'demo',
+          'method': 'homeContent',
+        },
+        bool sign = true,
+      }) async {
         final request = await http.postUrl(
           Uri.parse('http://127.0.0.1:${server.port}/v1/python/call'),
         );
+        final body = jsonEncode(payload);
+        final ts = DateTime.now().millisecondsSinceEpoch.toString();
+        final nonce = 'n${nonceSeq++}';
         request.headers.set('x-candy-token', token);
+        if (sign) {
+          request.headers.set('x-candy-ts', ts);
+          request.headers.set('x-candy-nonce', nonce);
+          request.headers.set(
+            'x-candy-sig',
+            pythonEngineSignature(token, ts, nonce, body),
+          );
+        }
         request.headers.contentType = ContentType.json;
-        request.write(
-          jsonEncode({'op': 'call', 'script': 'x', 'method': 'homeContent'}),
-        );
+        request.write(body);
         final response = await request.close();
-        final body = jsonDecode(await utf8.decoder.bind(response).join());
-        return (response.statusCode, body as Map);
+        final decoded = jsonDecode(await utf8.decoder.bind(response).join());
+        return (response.statusCode, decoded as Map);
       }
 
       final (badStatus, _) = await post('000000');
       expect(badStatus, 401);
+      final (unsignedStatus, _) = await post('123456', sign: false);
+      expect(unsignedStatus, 401);
+      final (scriptStatus, _) = await post(
+        '123456',
+        payload: {'op': 'call', 'siteKey': 'demo', 'script': 'evil()'},
+      );
+      expect(scriptStatus, 400);
+      final (missingStatus, _) = await post(
+        '123456',
+        payload: {'op': 'call', 'siteKey': 'nope'},
+      );
+      expect(missingStatus, 404);
       final (okStatus, body) = await post('123456');
       expect(okStatus, 200);
       expect(body['ok'], isTrue);
+      expect(body['result'], contains('# local module'));
       expect(client.token, '123456');
     });
 
@@ -124,14 +160,16 @@ class Spider(BaseSpider):
       await expectLater(
         PythonEngineServer.start(
           token: '',
-          executor: ({
-            required op,
-            required script,
-            required ext,
-            required method,
-            required args,
-            required siteKey,
-          }) async => '',
+          executor:
+              ({
+                required op,
+                required script,
+                required ext,
+                required method,
+                required args,
+                required siteKey,
+              }) async => '',
+          scriptResolver: (_) async => null,
         ),
         throwsA(isA<PythonSpiderHostFailure>()),
       );
