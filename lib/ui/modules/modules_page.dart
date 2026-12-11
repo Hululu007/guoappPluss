@@ -807,7 +807,7 @@ class _ModulesPageState extends State<ModulesPage>
     final modules = _modules;
     int count(bool Function(SourceModule) test) =>
         modules?.where(test).length ?? 0;
-    // PC 探活随包 python-runtime 是否真在，缺包如实标缺失，
+    // PC 探活随包 Python 运行时（macOS 按架构目录）是否真在，缺包如实标缺失，
     // 不按平台写死「已内置」。
     final pythonStatus = Platform.isAndroid
         ? _RuntimeStatus.bundled

@@ -29,9 +29,11 @@ const _skipDirectories = {
   '__pycache__',
 };
 
-/// 不扫描的文件：包标记、基类、智能加载自身与已删除的
-/// CatVod index.js 形态接口文件。
-const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py', 'index.js'};
+/// 不扫描的文件：包标记、基类与智能加载自身。index.js 不按
+/// 文件名一刀切：本地包里它也常是正经 JS 爬虫，靠内容嗅探
+/// 区分（见 looksLikeSpiderScript），已删除的 CatVod 服务端
+/// index.js 形态不生成站点。
+const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py'};
 
 class SmartLoadSite {
   const SmartLoadSite({
@@ -107,6 +109,24 @@ bool looksLikeSpiderScript(String name, String head) {
         head.contains('from base.spider') ||
         head.contains('import spider');
   }
+  if (lower == 'index.js') {
+    // CatVod 服务端 index.js 是起 HTTP 服务的入口（已删除形态），
+    // 不是站点；带服务痕迹直接排除。反之有明确爬虫入口
+    // （homeContent/Spider 类/__jsEvalReturn）的 index.js 是
+    // 正经 JS 爬虫，照常生成站点。仅 export default 不够格，
+    // 工具模块也常这么写。
+    const serverMarkers = [
+      'catServerFactory',
+      'createServer(',
+      'server.listen',
+      '.listen(',
+      'fastify',
+    ];
+    if (serverMarkers.any(head.contains)) return false;
+    return head.contains('homeContent') ||
+        head.contains('class Spider') ||
+        head.contains('__jsEvalReturn');
+  }
   return head.contains('homeContent') ||
       head.contains('class Spider') ||
       head.contains('export default') ||
@@ -139,7 +159,12 @@ SmartLoadSite _siteFor(String rootPath, String path, Set<String> usedNames) {
   final relative = _relative(rootPath, path);
   final fileName = relative.split('/').last;
   final stem = fileName.substring(0, fileName.lastIndexOf('.'));
-  var name = stem;
+  // index.js 爬虫用父目录名当站名（js/某站/index.js → 某站），
+  // 不然一排站点全叫 index 分不清。
+  final parts0 = relative.split('/');
+  var name = stem.toLowerCase() == 'index' && parts0.length > 1
+      ? parts0[parts0.length - 2]
+      : stem;
   if (!usedNames.add(name)) {
     // 同名不同目录：带上父目录区分，key 本就按相对路径唯一。
     final parts = relative.split('/');
@@ -256,23 +281,65 @@ Future<List<SmartLoadSite>> extractSmartLoadZip(
         entry.key,
   ];
   if (spiderEntries.isEmpty) return const [];
-  // 解全部文件而非只解爬虫：依赖模块、ext 配置文件与爬虫
-  // 同目录，loadModule/相对 ext 靠它们。总量上限由读 zip 层把关。
-  // 同名 zip 重装先清旧解包：新版删掉的爬虫不再残留被扫出。
-  if (await destination.exists()) {
-    await destination.delete(recursive: true);
+  // 原子替换：先解到同级临时目录并扫描确认，全部成功才与旧
+  // 解包换位。解包中途失败（磁盘满/条目冲突）旧站点原样保留，
+  // 不留半包；换位中途崩溃，下次进来先把 .smart-old 恢复。
+  final destinationPath = destination.absolute.path;
+  final staging = Directory('$destinationPath.smart-tmp');
+  final retired = Directory('$destinationPath.smart-old');
+  await destination.parent.create(recursive: true);
+  if (!await destination.exists() && await retired.exists()) {
+    await retired.rename(destinationPath);
   }
-  await destination.create(recursive: true);
-  for (final entry in files.entries) {
-    final relative = entry.key.replaceAll('\\', '/');
-    if (relative.isEmpty ||
-        relative.startsWith('/') ||
-        relative.split('/').contains('..')) {
-      continue;
+  if (await staging.exists()) await staging.delete(recursive: true);
+  try {
+    // 解全部文件而非只解爬虫：依赖模块、ext 配置文件与爬虫
+    // 同目录，loadModule/相对 ext 靠它们。总量上限由读 zip 层把关。
+    await staging.create(recursive: true);
+    for (final entry in files.entries) {
+      final relative = entry.key.replaceAll('\\', '/');
+      if (relative.isEmpty ||
+          relative.startsWith('/') ||
+          relative.split('/').contains('..')) {
+        continue;
+      }
+      final target = File('${staging.absolute.path}/$relative');
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes(entry.value, flush: true);
     }
-    final target = File('${destination.absolute.path}/$relative');
-    await target.parent.create(recursive: true);
-    await target.writeAsBytes(entry.value, flush: true);
+    if (scanSmartLoadDirectory(staging).isEmpty) {
+      await staging.delete(recursive: true);
+      return const [];
+    }
+  } catch (_) {
+    // 失败只清临时目录，旧解包不动。
+    await staging.delete(recursive: true).catchError((Object _) => staging);
+    rethrow;
+  }
+  // 换位：旧解包先退到 .smart-old，新包就位后才删旧的；
+  // 新包 rename 失败就把旧的搬回来，不留空目录。
+  if (await retired.exists()) await retired.delete(recursive: true);
+  final hadDestination =
+      await FileSystemEntity.type(destinationPath) !=
+      FileSystemEntityType.notFound;
+  if (hadDestination) {
+    // destination 正常是目录；万一是残留文件/链接也一并退位。
+    if (await FileSystemEntity.isDirectory(destinationPath)) {
+      await destination.rename(retired.path);
+    } else {
+      await File(destinationPath).rename(retired.path);
+    }
+  }
+  try {
+    await staging.rename(destinationPath);
+  } catch (_) {
+    if (hadDestination && !await destination.exists()) {
+      await retired.rename(destinationPath);
+    }
+    rethrow;
+  }
+  if (hadDestination) {
+    await retired.delete(recursive: true).catchError((Object _) => retired);
   }
   return scanSmartLoadDirectory(destination);
 }

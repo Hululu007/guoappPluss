@@ -957,4 +957,30 @@ void main() {
     expect(store.incognitoBrowse, 'adult');
   });
 
+  test('startup scrubs legacy borrow tokens from settings and backup',
+      () async {
+    final store = await _open();
+    // 模拟旧版落盘：主文件与 .bak 都含借力/引擎 token。
+    for (final name in ['settings.json', 'settings.json.bak']) {
+      _file(store, name).writeAsStringSync(
+        jsonEncode({
+          'themeMode': 'dark',
+          'pythonBorrowToken': 'borrow-secret',
+          'pythonEngineToken': 'engine-secret',
+          'pythonEngineEnabled': true,
+        }),
+      );
+    }
+    final restarted = await restartStore(store);
+    expect(restarted.themeMode, 'dark');
+    final onDisk = _file(store, 'settings.json').readAsStringSync();
+    expect(onDisk, isNot(contains('borrow-secret')));
+    expect(onDisk, isNot(contains('pythonEngine')));
+    // 写新版改名出的 .bak 含旧 token，必须一并 scrub。
+    final backup = _file(store, 'settings.json.bak');
+    if (backup.existsSync()) {
+      expect(backup.readAsStringSync(), isNot(contains('secret')));
+    }
+  });
+
 }

@@ -53,6 +53,13 @@ def verify_macos_application(application):
     for symbol in ['_DuanjuRequest', '_DuanjuFree']:
         if symbol not in symbols:
             raise SystemExit('macOS 包缺少 FFI 入口：' + symbol)
+    # universal 包双架构 Python 运行时缺一不可，缺了对应架构
+    # Mac 的 Python 站点就跑不了，出包前拦下。
+    resources = application / 'Contents' / 'Resources'
+    for arch in ['arm64', 'x64']:
+        interpreter = resources / f'python-runtime-{arch}' / 'bin' / 'python3'
+        if not interpreter.is_file():
+            raise SystemExit(f'macOS 包缺少 {arch} Python 运行时：' + str(interpreter))
     frameworks = application / 'Contents' / 'Frameworks'
     for required in ['App.framework', 'FlutterMacOS.framework', 'Mpv.framework', 'ffmpegkit.framework']:
         if not (frameworks / required).is_dir():

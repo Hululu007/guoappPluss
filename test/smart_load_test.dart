@@ -32,8 +32,12 @@ void main() {
         '    def homeContent(self, filter): return {}\n');
     write('智能加载.py', 'class Spider:\n'
         '    def homeContent(self, filter): return {}\n');
-    // CatVod index.js 形态已删除：同名文件不生成站点。
-    write('js/index.js', 'export default class Spider {\n'
+    // CatVod 服务端 index.js（起 HTTP 服务）已删除：内容嗅探排除。
+    write('js/index.js', 'import { catServerFactory } from "./server.js";\n'
+        'const server = catServerFactory();\nserver.listen(9978);\n');
+    // 正经 JS 爬虫也可以叫 index.js：有爬虫入口就生成站点，
+    // 站名取父目录。
+    write('js/丁站/index.js', 'export default class Spider {\n'
         '  async homeContent() { return {}; }\n}\n');
     return root;
   }
@@ -41,10 +45,11 @@ void main() {
   test('scan generates py/js sites, skips deps and non-spider dirs', () async {
     final root = await packageRoot();
     final sites = scanSmartLoadDirectory(root);
-    expect(sites.map((site) => site.name), ['乙站', '甲站', '丙站']);
+    expect(sites.map((site) => site.name), ['乙站', '甲站', '丁站', '丙站']);
     expect(sites.map((site) => site.key), [
       'smart-py-乙站',
       'smart-py-甲站',
+      'smart-js-丁站-index',
       'smart-js-丙站',
     ]);
     expect(sites.where((site) => site.isPython), hasLength(2));
@@ -66,7 +71,7 @@ void main() {
       await File('${root.path}/$smartLoadConfigName').readAsString(),
     ) as Map<String, dynamic>;
     final rows = config['sites'] as List;
-    expect(rows, hasLength(3));
+    expect(rows, hasLength(4));
     expect((rows.first as Map)['api'], './py/乙站.py');
     expect((rows.last as Map)['api'], './js/丙站.js');
   });
@@ -122,6 +127,47 @@ void main() {
       await extractSmartLoadZip(readZipFiles(moduleBytes)!, destination),
       isEmpty,
     );
+  });
+
+  test('zip re-extract atomically replaces, failure keeps old package',
+      () async {
+    final parent = await Directory.systemTemp.createTemp('smart-load-atomic');
+    addTearDown(() => parent.delete(recursive: true));
+    final destination = Directory('${parent.path}/pkg');
+    Map<String, Uint8List> pkg(Map<String, String> entries) => {
+      for (final entry in entries.entries)
+        entry.key: Uint8List.fromList(utf8.encode(entry.value)),
+    };
+    const spider =
+        'class Spider:\n    def homeContent(self, filter): return {}\n';
+    var sites = await extractSmartLoadZip(
+      pkg({'py/旧站.py': spider, 'py/保留.py': spider}),
+      destination,
+    );
+    expect(sites.map((site) => site.name), ['保留', '旧站']);
+
+    // 新版删掉旧站：原子替换后不再残留。
+    sites = await extractSmartLoadZip(
+      pkg({'py/保留.py': spider, 'py/新站.py': spider}),
+      destination,
+    );
+    expect(sites.map((site) => site.name), ['保留', '新站']);
+    expect(File('${destination.path}/py/旧站.py').existsSync(), isFalse);
+
+    // 解包中途失败（条目与目录冲突）：旧包原样保留，不留半包。
+    await expectLater(
+      extractSmartLoadZip(
+        pkg({'py/甲.py': spider, 'py/甲.py/冲突.txt': 'x'}),
+        destination,
+      ),
+      throwsA(isA<FileSystemException>()),
+    );
+    expect(
+      scanSmartLoadDirectory(destination).map((site) => site.name),
+      ['保留', '新站'],
+    );
+    expect(Directory('${destination.path}.smart-tmp').existsSync(), isFalse);
+    expect(Directory('${destination.path}.smart-old').existsSync(), isFalse);
   });
 
   test('missing directory scans empty', () {

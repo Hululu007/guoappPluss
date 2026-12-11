@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'package:duanju_app/android_spiders.dart';
@@ -24,6 +25,39 @@ void main() {
       expect(located, isNotNull);
       expect(located!.bundled, isTrue);
       expect(located.executable, endsWith('bin/python3'));
+    });
+
+    test('macOS 双架构按进程架构选运行时目录，无后缀兜底在后', () {
+      final arm = pythonRuntimeCandidates(
+        exeDir: '/app/MacOS',
+        abi: Abi.macosArm64,
+      )
+          .where((c) => c.startsWith('/app/'))
+          .toList();
+      expect(arm, [
+        '/app/MacOS/python-runtime-arm64',
+        '/app/MacOS/../Resources/python-runtime-arm64',
+        '/app/MacOS/python-runtime',
+        '/app/MacOS/../Resources/python-runtime',
+      ]);
+      final x64 = pythonRuntimeCandidates(
+        exeDir: '/app/MacOS',
+        abi: Abi.macosX64,
+      );
+      expect(x64, contains('/app/MacOS/../Resources/python-runtime-x64'));
+      expect(x64, isNot(contains('/app/MacOS/../Resources/python-runtime-arm64')));
+      // 非 macOS 不带架构目录。
+      final win = pythonRuntimeCandidates(
+        exeDir: r'C:\app',
+        abi: Abi.windowsX64,
+      )
+          .where((c) => c.startsWith(r'C:\app'))
+          .toList();
+      expect(win, [
+        r'C:\app/python-runtime',
+        r'C:\app/../Resources/python-runtime',
+      ]);
+      expect(pythonRuntimeArchSuffix(Abi.linuxX64), isNull);
     });
 
     test('子进程宿主 validate/call 全链（系统 Python + 共享源码）', () async {

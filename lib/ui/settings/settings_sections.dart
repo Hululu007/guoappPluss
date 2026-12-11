@@ -1206,9 +1206,11 @@ class SettingsSection extends StatelessWidget {
         title: Text(playbackOnly ? tr('重置播放设置？') : tr('重置全部设置？')),
         content: Text(
           playbackOnly
-              ? tr('倍速、画质、弹幕、手势、播放内核与解码方式恢复默认。\n历史、收藏、追剧、接口和模块不受影响。')
+              ? tr(
+                  '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。',
+                )
               : tr(
-                  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块和用户。',
+                  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序。',
                 ),
         ),
         actions: [
@@ -1231,9 +1233,17 @@ class SettingsSection extends StatelessWidget {
       ),
     );
     if (accepted != true || !context.mounted) return;
+    // 分步记进度：中途失败要说清已重置到哪一步，不能只报
+    // 错误让人以为一点没动（或已全部成功）。
+    var completed = 0;
+    Future<void> step(Future<void> Function() run) async {
+      await run();
+      completed++;
+    }
+
     try {
       if (playbackOnly) {
-        await store.resetPlaybackSettings();
+        await step(store.resetPlaybackSettings);
       } else {
         // 代理/并发在资源设置里：读不到（非管理员或读取失败）时
         // 先停下，不要只重置一半还报全部成功。
@@ -1241,17 +1251,23 @@ class SettingsSection extends StatelessWidget {
         if (editor.settings == null) {
           throw StateError(tr('无法读取网络与下载设置'));
         }
-        await store.resetAllSettings();
-        await setBossKey(null);
-        await editor.save(const ResourceSettings());
-        await setWindowOnTop(false);
-        await setMiniWindowOnTop(true);
+        await step(store.resetAllSettings);
+        await step(() => setBossKey(null));
+        await step(() => editor.save(const ResourceSettings()));
+        await step(() => setWindowOnTop(false));
+        await step(() => setMiniWindowOnTop(true));
       }
     } catch (failure) {
       if (context.mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              completed == 0
+                  ? tr('重置未执行：{0}', [failure])
+                  : tr('已重置部分设置，后续步骤失败，请再点一次重置补齐：{0}', [failure]),
+            ),
+          ),
+        );
       }
       return;
     }

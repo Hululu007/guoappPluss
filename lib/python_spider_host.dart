@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 
 import 'app_language.dart';
@@ -7,7 +8,9 @@ import 'app_language.dart';
 /// PC Python 爬虫子进程宿主。
 ///
 /// PC（Windows/macOS/Linux）：内置离线 Python 包随 App 分发
-/// （scripts/build_python_runtime.py 生成 python-runtime/，含解释器、
+/// （scripts/build_python_runtime.py 生成，Windows/Linux 为
+/// python-runtime/，macOS universal 包双架构各一份
+/// python-runtime-arm64/ 与 python-runtime-x64/，含解释器、
 /// bs4/Crypto/pyquery/lxml/requests/json5 依赖与 host/ 共享源码），
 /// Dart 起子进程跑 desktop_host.py，stdin/stdout JSON-lines 通信，
 /// 与安卓 Chaquopy 同一份 spider_runner/base.spider 协议。
@@ -35,16 +38,31 @@ class PythonRuntimeLocation {
 bool get isDesktopPlatform =>
     Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 
-/// 候选运行时根目录：环境变量覆盖（开发）→ 可执行文件旁
-/// python-runtime → macOS .app Resources/python-runtime。
-/// 运行时随包内置，不再单独下载/后装。
-List<String> pythonRuntimeCandidates() {
-  final exeDir = File(Platform.resolvedExecutable).parent.path;
+/// macOS 进程架构对应的运行时目录后缀：universal 包双架构各带
+/// 一份运行时，按当前进程实际运行的切片选（Rosetta 下跑 x64
+/// 切片就选 x64）；非 macOS 返回 null，走无后缀 python-runtime。
+String? pythonRuntimeArchSuffix(Abi abi) => switch (abi) {
+  Abi.macosArm64 => 'arm64',
+  Abi.macosX64 => 'x64',
+  _ => null,
+};
+
+/// 候选运行时根目录：环境变量覆盖（开发）→ 本架构目录
+/// （macOS：python-runtime-arm64/x64，可执行文件旁与 .app
+/// Resources 各一）→ 无后缀 python-runtime（Windows/Linux
+/// 正式包与旧 macOS 包兜底）。运行时随包内置，不再单独下载/后装。
+List<String> pythonRuntimeCandidates({String? exeDir, Abi? abi}) {
+  final dir = exeDir ?? File(Platform.resolvedExecutable).parent.path;
+  final suffix = pythonRuntimeArchSuffix(abi ?? Abi.current());
   return [
     if ((Platform.environment['CANDY_PYTHON_RUNTIME'] ?? '').isNotEmpty)
       Platform.environment['CANDY_PYTHON_RUNTIME']!,
-    '$exeDir/python-runtime',
-    '$exeDir/../Resources/python-runtime',
+    if (suffix != null) ...[
+      '$dir/python-runtime-$suffix',
+      '$dir/../Resources/python-runtime-$suffix',
+    ],
+    '$dir/python-runtime',
+    '$dir/../Resources/python-runtime',
   ];
 }
 

@@ -288,11 +288,27 @@ class LocalStore extends ChangeNotifier {
           .removeFile('users/${profile.id}/syncMeta.json')
           .catchError((Object _) {});
     }
-    // 同步/借力已删除：旧设置键不再读取，内存里先摘掉，
-    // 下次保存 settings 时落盘即干净；WebDAV 配置在偏好里一并清。
+    // 同步/借力已删除：旧 token 是凭据，不能只从内存摘掉等
+    // 下次保存——启动时立即落盘清掉，并 scrub 写新版时改名
+    // 出的 .bak 备份副本（旧版含 token）。落盘失败不挡启动，
+    // 下次启动再清；WebDAV 配置在偏好里一并清。
+    final hadLegacyTokens = _settings.keys.any(
+      (key) => key.startsWith('pythonEngine') || key == 'pythonBorrowToken',
+    );
     _settings.removeWhere(
       (key, _) => key.startsWith('pythonEngine') || key == 'pythonBorrowToken',
     );
+    if (hadLegacyTokens) {
+      await _write(_settingsFile, _settings).catchError((Object error) {
+        DiaryService.addThrottled(
+          'legacy-token-cleanup',
+          '[存储] 旧借力 token 清理落盘失败，下次启动再清：$error',
+        );
+      });
+    }
+    await files
+        .scrubBackup(_settingsFile, const ['pythonEngine', 'pythonBorrowToken'])
+        .catchError((Object _) {});
     await preferences.remove('webdav.config');
     await preferences.remove('webdav.lastSyncAt');
     await _loadUser();

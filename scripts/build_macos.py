@@ -95,13 +95,16 @@ def main():
     run([flutter, 'build', 'macos', '--release', '--no-pub',
          *app.flutter_arguments], env)
     # PC Python 爬虫内置离线运行时，放 .app/Contents/Resources/。
-    # universal 包暂按构建机架构带一份 Python 运行时，另一架构 Mac 的 Python 站点暂不可用（JS/type4 不受影响）。
-    import platform as _platform
-    _runtime_arch = 'macos-arm64' if _platform.machine() == 'arm64' else 'macos-x64'
-    run([sys.executable, root / 'scripts' / 'build_python_runtime.py',
-         '--platform', _runtime_arch,
-         '--out', root / 'build' / 'macos' / 'Build' / 'Products' / 'Release'
-         / 'duanju_app.app' / 'Contents' / 'Resources'], env)
+    # universal 包双架构各带一份（python-runtime-arm64/x64），
+    # Dart 侧按进程架构选目录，Apple 芯片与 Intel Mac 都能跑
+    # Python 站点；非构建机架构那份靠跨架构装 wheel 生成。
+    _resources = (root / 'build' / 'macos' / 'Build' / 'Products' / 'Release'
+                  / 'duanju_app.app' / 'Contents' / 'Resources')
+    for _arch in ('arm64', 'x64'):
+        run([sys.executable, root / 'scripts' / 'build_python_runtime.py',
+             '--platform', f'macos-{_arch}',
+             '--name', f'python-runtime-{_arch}',
+             '--out', _resources], env)
     run([sys.executable, root / 'scripts' / 'package_release.py', '--platform', 'macos'], env)
 
 

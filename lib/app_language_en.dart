@@ -1866,4 +1866,15 @@ const englishTexts = <String, String>{
       'Appearance, playback, download and notification preferences return to defaults; history, favorites, follows, configs and modules are kept',
   '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块和用户。':
       'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules and users.',
+  '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。':
+      'Only the current user\'s speed, quality, danmaku, gestures, engine and decoding return to defaults; other users are unaffected.\nHistory, favorites, follows, configs and modules are unaffected.',
+  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序。':
+      'Appearance, language, playback, danmaku, download, notification and update preferences return to defaults, as do proxy, download concurrency and the online module repository; the boss key is cleared.\nKept: history, favorites, follows, searches, configs, installed modules, users, TMDB key, privacy browsing switch, and source switches and order.',
+  '重置未执行：{0}': 'Reset did not run: {0}',
+  '已重置部分设置，后续步骤失败，请再点一次重置补齐：{0}':
+      'Some settings were reset, but a later step failed. Tap Reset again to finish: {0}',
+  '正在加载热门剧…': 'Loading popular dramas…',
+  '热门剧加载失败，点重试再试一次': 'Popular dramas failed to load; tap Retry',
+  '这个站源暂时没有热门剧，换个站源或稍后再试':
+      'This source has no popular dramas right now; switch source or try later',
 };

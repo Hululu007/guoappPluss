@@ -52,5 +52,6 @@ Dart `spiderExtText/isRelativeSpiderExtPath` 与 Go
 - 安卓 JS（Rhino）为纯 Java/dex、无 native 库，universal
   不分 ABI，新增 dex 体积未实测（需 CI 构建后核对 APK 增量）。
 - PC Python 离线包体积见 `docs/python-runtime.md`（约 98MB 级，
-  随平台包分发）；macOS universal 包内 Python 暂按构建机
-  架构，另一架构机器上 Python 站点会明确报错（不再后装补救）。
+  随平台包分发）；macOS universal 包内双架构各带一份
+  （`python-runtime-arm64/`、`python-runtime-x64/`，约双倍
+  体积），运行时按进程架构选目录，双架构 Python 站点均可用。

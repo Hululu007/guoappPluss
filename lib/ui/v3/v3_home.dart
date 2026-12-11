@@ -251,7 +251,9 @@ class V3HomeState extends State<V3Home> {
     final hot = pick(
       (tab) => tab.name.contains('热门') || tab.name.contains('热播'),
     );
-    if (hot != null) sections.add(_HomeSection(hot, tr('热门剧')));
+    if (hot != null) {
+      sections.add(_HomeSection(hot, tr('热门剧'), isHot: true));
+    }
     for (final name in const ['漫剧', '真人剧', 'AI剧', 'AI漫剧', 'AI短剧', '短剧']) {
       if (sections.length >= 4) break;
       final tab = pick((tab) => norm(tab.name) == name);
@@ -267,7 +269,7 @@ class V3HomeState extends State<V3Home> {
 
   /// 板块懒加载：首屏渲染后延迟启动，逐个串行拉取（等上一个结束
   /// 或超时 5 秒再下一个），避免多个分类请求同时挤占首屏带宽。
-  /// 失败/为空的板块在 build 里直接不渲染，不报错。
+  /// 失败/为空的普通板块在 build 里不渲染；热门剧留空态+重试。
   void _scheduleSections(String sourceId, List<_HomeSection> sections) {
     if (_sectionSourceId != sourceId) {
       _sectionSourceId = sourceId;
@@ -649,7 +651,39 @@ class V3HomeState extends State<V3Home> {
                         ),
                       ),
                     for (final section in sections)
-                      if ((_sectionFeeds[section.tab.id]?.items ??
+                      // 热门剧固定板块：加载中/为空/失败都留空态行，
+                      // 不整排消失让人以为功能没了；其余板块为空隐藏。
+                      if (section.isHot &&
+                          (_sectionFeeds[section.tab.id]?.items ??
+                                  const <Drama>[])
+                              .isEmpty)
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                            child: _EmptyRail(
+                              title: section.title,
+                              inset: inset,
+                              television: form == FormFactor.television,
+                              loading:
+                                  _sectionFeeds[section.tab.id] == null ||
+                                  _sectionFeeds[section.tab.id]!.loading,
+                              error: _sectionFeeds[section.tab.id]?.error ?? '',
+                              onTitleTap: () => openPage(
+                                context,
+                                (_) => ExplorePage(
+                                  store: widget.store,
+                                  initialTabId: section.tab.id,
+                                ),
+                              ),
+                              onRetry: () {
+                                final feed = _explore.feedOf(section.tab);
+                                _sectionFeeds[section.tab.id] = feed;
+                                unawaited(feed.reload(force: true));
+                              },
+                            ),
+                          ),
+                        )
+                      else if ((_sectionFeeds[section.tab.id]?.items ??
                               const <Drama>[])
                           .isNotEmpty)
                         SliverToBoxAdapter(
@@ -857,9 +891,13 @@ class _FocusBackdrop extends StatelessWidget {
 
 /// 首页分类板块：一个分类 tab + 板块标题。
 class _HomeSection {
-  const _HomeSection(this.tab, this.title);
+  const _HomeSection(this.tab, this.title, {this.isHot = false});
   final CatalogCategory tab;
   final String title;
+
+  /// 热门剧是首页固定板块：为空/失败时显示空态+重试，
+  /// 不整排消失（其余分类板块为空仍隐藏，避免空排占屏）。
+  final bool isHot;
 }
 
 /// 推荐 tab 常量别名，避免与局部变量重名。
@@ -1754,6 +1792,99 @@ class _RailHeader extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 热门剧空态：标题照常（可点进分类），下方一行说明+重试，
+/// 加载中转小圈。板块不消失，用户知道是没内容/加载失败。
+class _EmptyRail extends StatelessWidget {
+  const _EmptyRail({
+    required this.title,
+    required this.inset,
+    required this.loading,
+    required this.error,
+    required this.onRetry,
+    this.onTitleTap,
+    this.television = false,
+  });
+  final String title;
+  final double inset;
+  final bool loading;
+  final String error;
+  final VoidCallback onRetry;
+  final VoidCallback? onTitleTap;
+  final bool television;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      _RailHeader(
+        title: title,
+        inset: inset,
+        onTitleTap: onTitleTap,
+        television: television,
+      ),
+      Padding(
+        padding: EdgeInsets.only(right: inset, top: 10),
+        child: Row(
+          children: [
+            if (loading) ...[
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: Text(
+                loading
+                    ? tr('正在加载热门剧…')
+                    : error.isNotEmpty
+                    ? tr('热门剧加载失败，点重试再试一次')
+                    : tr('这个站源暂时没有热门剧，换个站源或稍后再试'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: television ? 16 : 14,
+                  color: V3.textTertiary,
+                ),
+              ),
+            ),
+            if (!loading)
+              V3Pressable(
+                onTap: onRetry,
+                focusRadius: 999,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: V3.circleButton,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: V3.glassCardBorder),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 7,
+                    ),
+                    child: Text(
+                      tr('重试'),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ],
+  );
 }
 
 /// 海报横滑带，卡片点击进详情。

@@ -129,6 +129,16 @@ class LocalFiles {
     if (await target.exists()) await target.delete(recursive: true);
   }
 
+  /// 备份副本里含敏感旧键（如已删除功能的 token）时删掉备份：
+  /// 主文件写新版会把旧版改名成 .bak，凭据不能在备份里残留。
+  /// 不含则保留备份的容错作用。
+  Future<void> scrubBackup(String name, List<String> needles) async {
+    final backup = File('${_file(root, name).path}.bak');
+    if (!await backup.exists()) return;
+    final text = await backup.readAsString().catchError((Object _) => '');
+    if (needles.any(text.contains)) await backup.delete();
+  }
+
   /// 删除单个记录文件（含 .bak 备份副本），不存在时静默跳过。
   Future<void> removeFile(String name) async {
     final file = _file(root, name);

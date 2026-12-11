@@ -10,7 +10,8 @@ pip 清单对齐：requests/beautifulsoup4/pycryptodome/pyquery/
 json5（pyquery 连带 lxml/cssselect）。
 
 产物：
-  <out>/python-runtime/
+  <out>/python-runtime/（--name 可改目录名，macOS universal
+  双架构用 python-runtime-arm64 / python-runtime-x64）
     python.exe | bin/python3 ...   解释器与标准库
     lib/.../site-packages          预装依赖
     host/desktop_host.py           子进程宿主
@@ -26,9 +27,13 @@ json5（pyquery 连带 lxml/cssselect）。
   # 仅组装 host 源码 + 用当前解释器装依赖（本地验证）：
   python3 scripts/build_python_runtime.py --platform host-only --out /tmp/rt
 
-打包脚本把 <out>/python-runtime 放到 App 可执行文件旁
-（macOS 放 .app/Contents/Resources/），Dart 侧
-lib/python_spider_host.dart 按此定位。
+打包脚本把产物放到 App 可执行文件旁（macOS 双架构两份都放
+.app/Contents/Resources/），Dart 侧 lib/python_spider_host.dart
+按进程架构选目录定位。
+
+跨架构（如 arm64 构建机打 macos-x64 包）目标解释器跑不起来时，
+依赖改用构建机 pip 按目标 platform/abi 只下 wheel 装进
+site-packages，不依赖 Rosetta。
 """
 
 import argparse
@@ -112,6 +117,37 @@ def install_dependencies(python_exe):
     )
 
 
+# 跨架构装依赖的目标 wheel platform 标签。macOS 以 App 最低
+# 系统版本 12 为准，<=12 的 universal2/单架构 wheel 都能命中。
+CROSS_PIP_PLATFORMS = {
+    "macos-arm64": "macosx_12_0_arm64",
+    "macos-x64": "macosx_12_0_x86_64",
+}
+
+
+def install_dependencies_cross(platform, runtime_dir):
+    """目标解释器在构建机跑不了时，用构建机 pip 只下目标架构
+    wheel 装进运行时 site-packages（依赖均为 wheel 分发）。"""
+    pip_platform = CROSS_PIP_PLATFORMS.get(platform)
+    if pip_platform is None:
+        raise SystemExit(f"{platform} 无跨架构装依赖路径，请在对应平台构建机上运行本脚本")
+    major, minor = PBS_PYTHON.split(".")[:2]
+    site_packages = os.path.join(
+        runtime_dir, "lib", f"python{major}.{minor}", "site-packages")
+    os.makedirs(site_packages, exist_ok=True)
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "--no-cache-dir",
+         "--disable-pip-version-check", "--upgrade",
+         "--target", site_packages,
+         "--platform", pip_platform,
+         "--python-version", f"{major}.{minor}",
+         "--implementation", "cp",
+         "--abi", f"cp{major}{minor}",
+         "--only-binary=:all:", *DEPENDENCIES],
+        check=True,
+    )
+
+
 def slim(runtime_dir):
     """瘦身：删头文件、测试套件、tk/idle 等爬虫用不到的大块，
     stripped 包约 140MB -> 约 90MB。保留 ssl/sqlite/ctypes 等标准库扩展。"""
@@ -123,6 +159,8 @@ def slim(runtime_dir):
         "lib/python*/site-packages/pip", "lib/python*/site-packages/setuptools",
         "lib/python*/site-packages/lxml/tests",
         "lib/python*/site-packages/Crypto/SelfTest",
+        # 跨架构 pip --target 生成的入口脚本（shebang 指向构建机）。
+        "lib/python*/site-packages/bin",
     ]
     for pattern in patterns:
         for path in glob.glob(os.path.join(runtime_dir, pattern)):
@@ -140,8 +178,10 @@ def slim(runtime_dir):
             dirs.remove("__pycache__")
 
 
-def build(platform, out_dir, keep_archive=False):
-    runtime_dir = os.path.join(out_dir, "python-runtime")
+def build(platform, out_dir, keep_archive=False, name="python-runtime"):
+    if not name or os.path.basename(name) != name:
+        raise SystemExit(f"--name 只能是单层目录名：{name!r}")
+    runtime_dir = os.path.join(out_dir, name)
     if os.path.exists(runtime_dir):
         shutil.rmtree(runtime_dir)
     os.makedirs(runtime_dir)
@@ -192,14 +232,19 @@ def build(platform, out_dir, keep_archive=False):
         python_exe = interpreter_in(runtime_dir)
         if python_exe is None:
             raise SystemExit(f"解包后未找到解释器：{runtime_dir}")
-        # 交叉平台包在构建机上跑不了目标解释器时，依赖需在对应
-        # 平台 CI 上装（workflow 分平台构建即满足）；同平台直接装。
+        # 同架构（或 Rosetta 能跑）直接用目标解释器装依赖；
+        # 跑不了（如 arm64 机打 x64 包且无 Rosetta、Intel 机打
+        # arm64 包）改跨架构只下 wheel 装，两条都失败才报错。
         try:
             install_dependencies(python_exe)
         except (OSError, subprocess.CalledProcessError) as exc:
-            raise SystemExit(
-                f"依赖安装失败（{exc}）：请在 {platform} 构建机上运行本脚本"
-            )
+            print(f"目标解释器装依赖失败（{exc}），改跨架构装 wheel")
+            try:
+                install_dependencies_cross(platform, runtime_dir)
+            except (OSError, subprocess.CalledProcessError) as cross_exc:
+                raise SystemExit(
+                    f"依赖安装失败：目标解释器 {exc}；跨架构 {cross_exc}"
+                )
 
     slim(runtime_dir)
     manifest = {
@@ -219,10 +264,12 @@ def main():
     parser.add_argument("--platform", required=True,
                         choices=[*PLATFORMS, "host-only"])
     parser.add_argument("--out", required=True)
+    parser.add_argument("--name", default="python-runtime",
+                        help="产物目录名（macOS 双架构用 python-runtime-arm64/x64）")
     parser.add_argument("--keep-archive", action="store_true")
     args = parser.parse_args()
     os.makedirs(args.out, exist_ok=True)
-    build(args.platform, args.out, keep_archive=args.keep_archive)
+    build(args.platform, args.out, keep_archive=args.keep_archive, name=args.name)
 
 
 if __name__ == "__main__":

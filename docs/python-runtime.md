@@ -14,11 +14,16 @@
   与安卓 Chaquopy pip 清单对齐）+ `host/` 共享源码
   （desktop_host.py/spider_runner.py/base/spider.py/jsonpath.py，
   与安卓同一份不漂移）。瘦身后 Linux x64 约 98MB。
-- 三平台构建脚本已接入：Windows 放 exe 旁、Linux 放 bundle 内、
-  macOS 放 .app/Contents/Resources（universal 暂按构建机架构，
-  另一架构机器上 Python 站点明确报错，不再后装补救）。
+- 三平台构建脚本已接入：Windows 放 exe 旁、Linux 放 bundle 内
+  （均为 `python-runtime/`）；macOS universal 包双架构各带一份
+  放 .app/Contents/Resources（`python-runtime-arm64/` 与
+  `python-runtime-x64/`），Apple 芯片与 Intel Mac 都能跑
+  Python 站点。非构建机架构那份的依赖由构建机 pip 跨架构
+  只下 wheel 装入，不依赖 Rosetta。
 - Dart 侧 `lib/python_spider_host.dart` 定位顺序：环境变量
-  `CANDY_PYTHON_RUNTIME`（开发）→ exe 旁 → macOS Resources。
+  `CANDY_PYTHON_RUNTIME`（开发）→ 本架构目录（macOS 按进程
+  实际运行切片选 arm64/x64，exe 旁与 Resources 各一）→
+  无后缀 `python-runtime`（Windows/Linux 与旧 macOS 包兜底）。
   运行时随包内置、不再单独下载；缺运行时 prepare 明确报错
   引导重装应用，不静默用系统 Python
   （`CANDY_PYTHON_HOST` 仅开发兜底）。
