@@ -55,7 +55,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   /// 配置输入框保持空白、不显示这个地址。
   List<String> get _visibleHistory => [
     for (final address in _store.catvodImportHistory)
-      if (address != localConfigUrl) address,
+      if (!isLocalConfigUrl(address)) address,
   ];
 
   @override
@@ -63,7 +63,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     super.initState();
     _history = _visibleHistory;
     // 当前接口是本地资源时输入框保持空白，不显示本机默认地址。
-    _controller.text = _store.vodConfigAddress == localConfigUrl
+    _controller.text = isLocalConfigUrl(_store.vodConfigAddress)
         ? ''
         : _store.vodConfigAddress.isNotEmpty
         ? _store.vodConfigAddress
@@ -265,7 +265,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         } catch (_) {}
       }
       // 取消时不切换当前接口（旧站保留、地址不变），只记历史方便重试。
-      if ((isUrl || isLocalFile) && input != localConfigUrl) {
+      if ((isUrl || isLocalFile) && !isLocalConfigUrl(input)) {
         await _store.addCatvodImportHistory(input);
       }
       if (!mounted) return;
@@ -355,7 +355,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       );
       return;
     }
-    await _apply(local: scan, inputOverride: localConfigUrl);
+    await _apply(local: scan, inputOverride: scan.configUrl);
   }
 
   /// 本地资源列表管理：删掉爬虫文件后重新扫描；当前接口是
@@ -388,7 +388,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       return;
     }
     await _reloadLocalScan();
-    if (_store.vodConfigAddress != localConfigUrl) {
+    if (!isLocalConfigUrl(_store.vodConfigAddress)) {
       _show(tr('已删除 {0}', [site.name]));
       return;
     }
@@ -474,7 +474,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       }
     }
     await _reloadLocalScan();
-    if (added > 0 && _store.vodConfigAddress == localConfigUrl) {
+    if (added > 0 && isLocalConfigUrl(_store.vodConfigAddress)) {
       await _loadLocalResources();
       return;
     }
@@ -632,7 +632,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       ? () {
                           // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
                           // 本地资源不把默认地址填进输入框，保持空白。
-                          if (_store.vodConfigAddress == localConfigUrl) {
+                          if (isLocalConfigUrl(_store.vodConfigAddress)) {
                             _loadLocalResources();
                           } else {
                             _controller.text = _store.vodConfigAddress;

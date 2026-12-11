@@ -57,6 +57,7 @@ class UpdaterBridge(
                 )
                 "moduleArchiveAccess" -> result.success(moduleArchiveAccess())
                 "openModuleArchiveAccess" -> openModuleArchiveAccess(result)
+                "ensureCandyDirectories" -> ensureCandyDirectories(result)
                 else -> result.notImplemented()
             }
         }
@@ -192,6 +193,58 @@ class UpdaterBridge(
         } catch (error: Exception) {
             result.error("save_failed", error.message ?: "无法保存到公共下载目录", null)
         }
+    }
+
+    /**
+     * 建 Download/Candy/{modules,py,js} 三文件夹。没给「全部文件
+     * 访问」时直接 mkdir 公共目录会被系统拒，改走 MediaStore 在
+     * 每个目录落一个占位文件把目录建出来（不需要全部文件权限），
+     * 占位条目随即删掉，空目录留在文件系统里供用户放爬虫。
+     */
+    private fun ensureCandyDirectories(result: MethodChannel.Result) {
+        val downloads = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_DOWNLOADS,
+        )
+        for (name in listOf("modules", "py", "js")) {
+            val directory = File(downloads, "Candy/$name")
+            if (directory.isDirectory) continue
+            try {
+                directory.mkdirs()
+            } catch (_: Exception) {
+            }
+            if (directory.isDirectory || Build.VERSION.SDK_INT < 29) continue
+            try {
+                val resolver = activity.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, ".candy-keep")
+                    put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+                    put(MediaStore.Downloads.RELATIVE_PATH, "Download/Candy/$name")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    values,
+                )
+                if (uri != null) {
+                    try {
+                        resolver.openOutputStream(uri)?.use { it.write(0) }
+                    } catch (_: Exception) {
+                    }
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    try {
+                        resolver.update(uri, values, null, null)
+                    } catch (_: Exception) {
+                    }
+                    try {
+                        resolver.delete(uri, null, null)
+                    } catch (_: Exception) {
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        result.success(true)
     }
 
     private fun openArchiveDirectory(result: MethodChannel.Result) {

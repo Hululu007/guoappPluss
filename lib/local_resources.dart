@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'android_spiders.dart';
@@ -25,13 +26,31 @@ import 'ui/modules/module_install.dart';
 /// 链，同目录依赖文件也在原地可达。
 const localConfigUrl = 'http://127.0.0.1:9979/local/config.json';
 const _localPort = 9979;
+
+/// 9979 被别的软件占时服务顺延到后续端口，实际地址随之变；
+/// 判断「当前接口是本地资源」认回环任意端口的这个路径。
+bool isLocalConfigUrl(String? address) =>
+    address != null &&
+    RegExp(
+      r'^http://127\.0\.0\.1:\d+/local/config\.json$',
+    ).hasMatch(address.trim());
+
+String localConfigUrlForPort(int port) =>
+    'http://127.0.0.1:$port/local/config.json';
 const _androidCandyPath = '/storage/emulated/0/Download/Candy';
 
 class LocalResourceScan {
-  const LocalResourceScan({required this.rootPath, required this.sites});
+  const LocalResourceScan({
+    required this.rootPath,
+    required this.sites,
+    this.configUrl = localConfigUrl,
+  });
 
   final String rootPath;
   final List<SmartLoadSite> sites;
+
+  /// 回环服务实际地址：默认 9979，被占顺延后是实际端口。
+  final String configUrl;
 
   int get pythonCount => sites.where((site) => site.isPython).length;
   int get jsCount => sites.length - pythonCount;
@@ -48,10 +67,33 @@ Future<String> localResourceRootPath() async {
 /// 创建 Candy 三文件夹（modules/py/js），启动/刷新时调用，
 /// 安装后首次启动即建好，方便用户直接放文件。
 Future<void> ensureCandyDirectories(String rootPath) async {
+  bool missing() => [
+    'modules',
+    'py',
+    'js',
+  ].any((name) => !Directory('$rootPath/$name').existsSync());
   for (final name in ['modules', 'py', 'js']) {
     try {
       await Directory('$rootPath/$name').create(recursive: true);
     } catch (_) {}
+  }
+  if (!missing()) return;
+  // 安卓没给「全部文件访问」时直接建公共 Download/Candy 子目录
+  // 会被系统拒（此前静默吞掉，py/js 文件夹一直没建出来）：
+  // 走原生 MediaStore 在 Download/Candy/{modules,py,js} 落占位
+  // 文件把目录建出来，不需要全部文件权限。
+  if (Platform.isAndroid) {
+    try {
+      await const MethodChannel(
+        'duanju/updater',
+      ).invokeMethod<void>('ensureCandyDirectories');
+    } catch (_) {}
+  }
+  if (missing()) {
+    DiaryService.add(
+      '[Local] Candy 三文件夹创建失败（$rootPath）：'
+      '请在系统设置里给糖果开「全部文件访问」',
+    );
   }
 }
 
@@ -117,7 +159,10 @@ Future<File> writeLocalResourceFile({
 /// 只扫描不生成：影视配置页本地资源列表展示用。
 Future<LocalResourceScan> scanLocalResources() async {
   final rootPath = await localResourceRootPath();
+  // 进影视配置页就把三文件夹建好，不等点「本地资源」。
+  await ensureCandyDirectories(rootPath);
   return LocalResourceScan(
+    configUrl: localConfigUrlForPort(LocalResourceServer.port),
     rootPath: rootPath,
     sites: scanLocalResourceSites(Directory(rootPath)),
   );
@@ -138,8 +183,12 @@ Future<LocalResourceScan> refreshLocalResources() async {
       '${local.path}/config.json',
     ).writeAsString(localResourceConfigJson(sites), flush: true);
   } catch (_) {}
-  await LocalResourceServer.ensureStarted(rootPath);
-  return LocalResourceScan(rootPath: rootPath, sites: sites);
+  final port = await LocalResourceServer.ensureStarted(rootPath);
+  return LocalResourceScan(
+    rootPath: rootPath,
+    sites: sites,
+    configUrl: localConfigUrlForPort(port),
+  );
 }
 
 /// 回环配置服务：只绑 127.0.0.1:9979，只读。
@@ -148,17 +197,73 @@ Future<LocalResourceScan> refreshLocalResources() async {
 /// 与同目录依赖文件，路径穿越一律拒绝。
 class LocalResourceServer {
   static HttpServer? _server;
+  static Future<int>? _starting;
   static String _rootPath = '';
 
-  static Future<void> ensureStarted(String rootPath) async {
+  /// 实际监听端口（9979 被占顺延后为顺延端口）。
+  static int port = _localPort;
+
+  /// 串行启动：启动热加载与点「本地资源」并发时只绑一次，
+  /// 此前两边同时 bind 9979，后到的一边直接报端口占用。
+  static Future<int> ensureStarted(String rootPath) {
     _rootPath = rootPath;
-    if (_server != null) return;
-    final server = await HttpServer.bind(
-      InternetAddress.loopbackIPv4,
-      _localPort,
-    );
+    if (_server != null) return Future.value(port);
+    return _starting ??= _start().whenComplete(() => _starting = null);
+  }
+
+  static Future<int> _start() async {
+    // 优先 9979；被占时先探是不是自家服务（上个进程/并发残留），
+    // 是就复用；是别的软件占的就顺延端口，不再整页报错。
+    for (var candidate = _localPort; candidate < _localPort + 10; candidate++) {
+      try {
+        final server = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          candidate,
+        );
+        _server = server;
+        port = candidate;
+        server.listen(_handle, onError: (_) {});
+        if (candidate != _localPort) {
+          DiaryService.add('[Local] 9979 被占用，本地资源服务改用 $candidate');
+        }
+        return port;
+      } on SocketException {
+        if (candidate == _localPort && await _probeOwnServer(candidate)) {
+          port = candidate;
+          return port;
+        }
+      }
+    }
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
+    port = server.port;
     server.listen(_handle, onError: (_) {});
+    DiaryService.add('[Local] 本地资源服务改用随机端口 $port');
+    return port;
+  }
+
+  /// 探 9979 上是不是自家本地资源服务（回配置 JSON）。
+  static Future<bool> _probeOwnServer(int candidate) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
+    try {
+      final request = await client.getUrl(
+        Uri.parse(localConfigUrlForPort(candidate)),
+      );
+      final response = await request.close().timeout(
+        const Duration(seconds: 2),
+      );
+      if (response.statusCode != HttpStatus.ok) return false;
+      final body = await response
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 2));
+      final decoded = jsonDecode(body);
+      return decoded is Map && decoded['sites'] is List;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
   }
 
   static Future<void> _handle(HttpRequest request) async {
@@ -235,13 +340,13 @@ Future<void> refreshLocalResourcesOnStartup(
       '[Local] 本地资源扫描：Python ${scan.pythonCount} 个，'
       'JS ${scan.jsCount} 个',
     );
-    if (store.vodConfigAddress != localConfigUrl ||
+    if (!isLocalConfigUrl(store.vodConfigAddress) ||
         !store.profile.admin ||
         store.locked ||
         scan.sites.isEmpty) {
       return;
     }
-    final sites = await repository.catvodSites(url: localConfigUrl);
+    final sites = await repository.catvodSites(url: scan.configUrl);
     final seenIds = <String>{};
     final supported = [
       for (final site in sites)

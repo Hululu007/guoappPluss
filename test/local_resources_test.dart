@@ -93,4 +93,46 @@ void main() {
     expect(File('${root.path}/js/乙站.js').existsSync(), isTrue);
     expect(Directory('${root.path}/modules/js').existsSync(), isFalse);
   });
+
+  test('isLocalConfigUrl recognizes fallback ports only', () {
+    expect(isLocalConfigUrl(localConfigUrl), isTrue);
+    expect(
+      isLocalConfigUrl('http://127.0.0.1:9983/local/config.json'),
+      isTrue,
+    );
+    expect(isLocalConfigUrl('http://127.0.0.1:9979/other.json'), isFalse);
+    expect(isLocalConfigUrl('https://example.com/local/config.json'), isFalse);
+    expect(isLocalConfigUrl(''), isFalse);
+    expect(isLocalConfigUrl(null), isFalse);
+  });
+
+  test(
+    'server start is serialized and falls back when 9979 is taken',
+    () async {
+      final root = await Directory.systemTemp.createTemp('local-server');
+      addTearDown(() => root.delete(recursive: true));
+      HttpServer? blocker;
+      try {
+        blocker = await HttpServer.bind(InternetAddress.loopbackIPv4, 9979);
+      } on SocketException {
+        // 本机 9979 已被占，同样验证顺延。
+      }
+      addTearDown(() => blocker?.close(force: true));
+      final ports = await Future.wait([
+        LocalResourceServer.ensureStarted(root.path),
+        LocalResourceServer.ensureStarted(root.path),
+      ]);
+      expect(ports[0], ports[1]);
+      expect(ports[0], isNot(9979));
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      final request = await client.getUrl(
+        Uri.parse(localConfigUrlForPort(ports[0])),
+      );
+      final response = await request.close();
+      expect(response.statusCode, HttpStatus.ok);
+      final body = await response.transform(utf8.decoder).join();
+      expect((jsonDecode(body) as Map)['sites'], isList);
+    },
+  );
 }
