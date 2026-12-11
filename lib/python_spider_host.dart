@@ -513,10 +513,14 @@ class PythonEngineServer {
     _onPairingFrozenChanged?.call(frozen);
   }
 
-  /// 单独撤销一台已配对设备，其长 token 立即失效。
+  /// 单独撤销一台已配对设备，其长 token 立即失效，并连带冻结
+  /// 短码：被撤销设备客户端遇 401 会拿手里的短码自动重配，
+  /// 若机主正解冻给别台配对，撤销会被它绕回来。机主要再配
+  /// 新设备时在设置页手动解冻即可。
   bool revokeDevice(String id) {
     if (_issuedDevices.remove(id) == null) return false;
     _onDevicesChanged?.call(pairedDevices);
+    setPairingFrozen(true);
     return true;
   }
 

@@ -202,14 +202,22 @@ class Spider(BaseSpider):
       expect(body['ok'], isTrue);
       expect(body['result'], contains('# local module'));
       // 单独撤销第一台：其 token 立即失效，第二台不受影响。
+      // 撤销时即使正解冻给别台配对，也要连带冻结，防被撤销
+      // 设备拿短码自动重配绕回。
       final first = server.pairedDevices.firstWhere(
         (device) => device.name == 'iPad',
       );
+      server.setPairingFrozen(false);
+      expect(server.pairingFrozen, isFalse);
       expect(server.revokeDevice(first.id), isTrue);
+      expect(server.pairingFrozen, isTrue);
+      expect((await pair('123456', name: 'iPad')).$1, 403);
       expect(server.revokeDevice(first.id), isFalse);
       expect(server.pairedCount, 1);
-      expect((await post(longToken)).$1, 401);
+      // 先验第二台不受影响，再验被撤销 token 失效（失败计数
+      // 达限速阈值后同来源请求回 429，顺序反了会误判）。
       expect((await post(secondToken)).$1, 200);
+      expect((await post(longToken)).$1, 401);
       expect(client.paired, isFalse);
     });
 
@@ -330,13 +338,17 @@ class Spider(BaseSpider):
       // 未装模块与路径型 siteKey 都不映射，不按路径拼文件名。
       expect((await post('nope')).$1, 404);
       expect((await post('../../etc/passwd')).$1, 404);
-      // 配对后自动冻结；单独撤销后该 token 失效。
+      // 配对后自动冻结；解冻状态下单独撤销也连带冻结，
+      // 防被撤销设备用短码自动重配，且该 token 失效。
       expect(service.enginePairingFrozen, isTrue);
       expect(service.enginePairedDevices, hasLength(1));
+      service.setEnginePairingFrozen(false);
+      expect(service.enginePairingFrozen, isFalse);
       expect(
         await service.revokeEngineDevice(service.enginePairedDevices.single.id),
         isTrue,
       );
+      expect(service.enginePairingFrozen, isTrue);
       expect(service.enginePairedCount, 0);
       expect((await post('demo')).$1, 401);
 

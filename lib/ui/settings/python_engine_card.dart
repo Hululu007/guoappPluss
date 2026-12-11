@@ -144,7 +144,10 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
     setState(() => _busy = true);
     try {
       await saveSetting(context, () async {
-        await repository.revokePythonEngineDevice(device.id);
+        // 撤销成功连带冻结短码并落盘，防被撤销设备用短码自动重配。
+        if (await repository.revokePythonEngineDevice(device.id)) {
+          await widget.store.setPythonEnginePairingFrozen(true);
+        }
       });
       if (mounted) {
         ScaffoldMessenger.of(

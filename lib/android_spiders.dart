@@ -1098,7 +1098,9 @@ class AndroidSpiderService {
     _engineServer?.setPairingFrozen(frozen);
   }
 
-  /// 单独撤销一台已配对设备，立即失效并落盘。
+  /// 单独撤销一台已配对设备，立即失效并落盘；撤销成功连带
+  /// 冻结短码，防被撤销设备拿短码自动重配绕回（引擎运行时
+  /// 由服务端 revokeDevice 冻结并经回调落盘，未运行时这里补）。
   Future<bool> revokeEngineDevice(String id) async {
     final server = _engineServer;
     if (server != null) return server.revokeDevice(id);
@@ -1109,6 +1111,8 @@ class AndroidSpiderService {
     ];
     if (_engineDevices.length == before) return false;
     await _persistEngineIssuedTokens();
+    _enginePairingFrozen = true;
+    onEnginePairingFrozenChanged?.call(true);
     return true;
   }
 
