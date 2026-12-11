@@ -7,16 +7,20 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../python_spider_host.dart'
-    show PythonEnginePairedDevice, newPythonEngineToken;
+    show
+        PythonEnginePairedDevice,
+        newPythonEngineToken,
+        pythonEnginePairingWindow;
 import '../app_scope.dart';
 import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 
 /// 借力引擎：安卓/PC 本机作 Python 引擎，iOS/iPad 同网借力跑
 /// Python 爬虫站。服务端只执行本机已装模块（按 siteKey 映射）；
-/// 6 位短码只在首次配对时换长 token（存系统凭据库），配对成功
-/// 自动冻结短码，手动解冻才能再配；已配对设备可逐台撤销，换码
-/// 撤销全部。开关、短码与冻结状态存本机，不进备份。
+/// 6 位短码只在首次配对时换长 token（存系统凭据库），手动解冻
+/// 开启 5 分钟配对窗口，窗口内可配多台、到期自动冻结；已配对
+/// 设备可逐台撤销，换码撤销全部。开关、短码与窗口截止存本机，
+/// 不进备份。
 /// iOS/iPad 本机无 Python 运行时，这里只填同网引擎的配对码。
 class PythonEngineCard extends StatefulWidget {
   const PythonEngineCard({super.key, required this.store});
@@ -42,18 +46,39 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
       if (!mounted) return;
       final repository = AppScope.of(context).repository;
       if (!repository.pythonEngineCanServe) return;
+      // 引擎未运行时服务层没有本机保存的冻结/窗口状态，先恢复
+      // 进来再展示与倒计时，免得把已冻结显示成开放。
+      final savedFrozen = widget.store.pythonEnginePairingFrozenState;
+      if (!repository.pythonEngineRunning && savedFrozen != null) {
+        repository.setPythonEnginePairingFrozen(
+          savedFrozen,
+          openUntil: widget.store.pythonEnginePairingOpenUntil,
+        );
+      }
       await repository.loadPythonEnginePairedDevices(
         widget.store.pythonEngineToken,
       );
       if (mounted) setState(() {});
-      _refreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+      _refreshTimer = Timer.periodic(const Duration(seconds: 1), (_) {
         if (!mounted) return;
         final frozen = repository.pythonEnginePairingFrozen;
-        if (frozen != widget.store.pythonEnginePairingFrozenState) {
-          unawaited(widget.store.setPythonEnginePairingFrozen(frozen));
+        final openUntil = repository.pythonEnginePairingOpenUntil;
+        if (frozen != widget.store.pythonEnginePairingFrozenState ||
+            openUntil?.millisecondsSinceEpoch !=
+                widget
+                    .store
+                    .pythonEnginePairingOpenUntil
+                    ?.millisecondsSinceEpoch) {
+          unawaited(
+            widget.store.setPythonEnginePairingFrozen(
+              frozen,
+              openUntil: openUntil,
+            ),
+          );
         }
+        final remaining = openUntil?.difference(DateTime.now()).inSeconds;
         final signature =
-            '$frozen|${repository.pythonEngineRunning}|'
+            '$frozen|$remaining|${repository.pythonEngineRunning}|'
             '${repository.pythonEnginePairedDevices.map((d) => '${d.id}:${d.lastSeenAt.millisecondsSinceEpoch}').join(',')}';
         if (signature == _refreshSignature) return;
         _refreshSignature = signature;
@@ -78,8 +103,14 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           enabled,
           token: widget.store.pythonEngineToken,
           pairingFrozen: widget.store.pythonEnginePairingFrozenState,
+          pairingOpenUntil: widget.store.pythonEnginePairingOpenUntil,
         );
-        await widget.store.setPythonEngine(enabled: enabled, token: code);
+        await widget.store.setPythonEngine(
+          enabled: enabled,
+          token: code,
+          pairingFrozen: repository.pythonEnginePairingFrozen,
+          pairingOpenUntil: repository.pythonEnginePairingOpenUntil,
+        );
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -100,6 +131,7 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           enabled: true,
           token: code,
           pairingFrozen: false,
+          pairingOpenUntil: repository.pythonEnginePairingOpenUntil,
         );
       });
     } finally {
@@ -113,7 +145,10 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
     try {
       await saveSetting(context, () async {
         repository.setPythonEnginePairingFrozen(!open);
-        await widget.store.setPythonEnginePairingFrozen(!open);
+        await widget.store.setPythonEnginePairingFrozen(
+          !open,
+          openUntil: repository.pythonEnginePairingOpenUntil,
+        );
       });
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -273,7 +308,11 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
             title: tr('允许新设备配对'),
             subtitle: frozen
                 ? tr('配对码已冻结：已配对设备照常借力，新设备填码会被拒绝；要再配一台先打开这里')
-                : tr('配对开放中：同网设备填 6 位码即可配对，配对成功后自动冻结'),
+                : tr('配对开放中：剩余 {0}，窗口内同网设备填 6 位码可配多台，到期自动冻结', [
+                    _pairingRemainingLabel(
+                      repository.pythonEnginePairingOpenUntil,
+                    ),
+                  ]),
             value: !frozen,
             onChanged: _busy ? null : _setPairingOpen,
           ),
@@ -310,6 +349,15 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           ),
       ],
     );
+  }
+
+  /// 配对窗口剩余时间 m:ss；无截止（不应发生）按满窗口显示。
+  String _pairingRemainingLabel(DateTime? openUntil) {
+    var seconds =
+        openUntil?.difference(DateTime.now()).inSeconds ??
+        pythonEnginePairingWindow.inSeconds;
+    if (seconds < 0) seconds = 0;
+    return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
   String _deviceSubtitle(PythonEnginePairedDevice device) {

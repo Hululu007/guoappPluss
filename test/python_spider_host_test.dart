@@ -162,6 +162,14 @@ class Spider(BaseSpider):
         return (response.statusCode, decoded as Map);
       }
 
+      // 开放状态是 5 分钟窗口：有截止时间，剩余接近满格。
+      expect(server.pairingFrozen, isFalse);
+      expect(server.pairingOpenUntil, isNotNull);
+      expect(server.pairingRemaining, greaterThan(const Duration(minutes: 4)));
+      expect(
+        server.pairingRemaining,
+        lessThanOrEqualTo(pythonEnginePairingWindow),
+      );
       // 短码本身不能调用，错码配对拒绝，正确短码换长 token。
       final (shortStatus, _) = await post('123456');
       expect(shortStatus, 401);
@@ -171,17 +179,22 @@ class Spider(BaseSpider):
       final longToken = pairBody['token'] as String;
       expect(longToken, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(server.pairedCount, 1);
-      // 配对成功自动冻结：正确短码再配也被拒，解冻后可配第二台。
-      expect(server.pairingFrozen, isTrue);
+      // 窗口内可多次配对：配对成功不提前冻结，第二台直接配。
+      expect(server.pairingFrozen, isFalse);
       expect(server.pairedDevices.single.name, 'iPad');
       expect(server.pairedDevices.single.remote, isNotEmpty);
-      expect((await pair('123456', name: 'iPhone')).$1, 403);
-      server.setPairingFrozen(false);
       final (secondStatus, secondBody) = await pair('123456', name: 'iPhone');
       expect(secondStatus, 200);
       final secondToken = secondBody['token'] as String;
       expect(server.pairedCount, 2);
-      expect(server.pairingFrozen, isTrue);
+      expect(server.pairingFrozen, isFalse);
+      // 手动冻结后正确短码也被拒；解冻重开一个窗口。
+      server.setPairingFrozen(true);
+      expect(server.pairingOpenUntil, isNull);
+      expect((await pair('123456', name: 'iPhone')).$1, 403);
+      server.setPairingFrozen(false);
+      expect(server.pairingFrozen, isFalse);
+      expect(server.pairingOpenUntil, isNotNull);
 
       final (badStatus, _) = await post('000000');
       expect(badStatus, 401);
@@ -211,6 +224,7 @@ class Spider(BaseSpider):
       expect(server.pairingFrozen, isFalse);
       expect(server.revokeDevice(first.id), isTrue);
       expect(server.pairingFrozen, isTrue);
+      expect(server.pairingOpenUntil, isNull);
       expect((await pair('123456', name: 'iPad')).$1, 403);
       expect(server.revokeDevice(first.id), isFalse);
       expect(server.pairedCount, 1);
@@ -219,6 +233,54 @@ class Spider(BaseSpider):
       expect((await post(secondToken)).$1, 200);
       expect((await post(longToken)).$1, 401);
       expect(client.paired, isFalse);
+    });
+
+    test('解冻窗口到期自动冻结，窗口内可配多台', () async {
+      final server = await PythonEngineServer.start(
+        pairingCode: '123456',
+        pairingWindow: const Duration(milliseconds: 600),
+        executor:
+            ({
+              required op,
+              required script,
+              required ext,
+              required method,
+              required args,
+              required siteKey,
+            }) async => '',
+        scriptResolver: (_) async => null,
+      );
+      addTearDown(server.close);
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      Future<int> pair(String name) async {
+        final request = await http.postUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/v1/python/pair'),
+        );
+        request.headers.contentType = ContentType.json;
+        request.write(
+          jsonEncode({'code': '123456', 'name': name, 'platform': 'ios'}),
+        );
+        final response = await request.close();
+        await utf8.decoder.bind(response).join();
+        return response.statusCode;
+      }
+
+      expect(await pair('iPad'), 200);
+      expect(await pair('iPhone'), 200);
+      expect(server.pairedCount, 2);
+      expect(server.pairingFrozen, isFalse);
+      // 到期自动冻结：正确短码也被拒，已配对设备不受影响。
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      expect(server.pairingFrozen, isTrue);
+      expect(server.pairingOpenUntil, isNull);
+      expect(server.pairingRemaining, isNull);
+      expect(await pair('iPad'), 403);
+      // 再次解冻重开窗口，可继续配对。
+      server.setPairingFrozen(false);
+      expect(server.pairingFrozen, isFalse);
+      expect(await pair('Mac'), 200);
+      expect(server.pairedCount, 3);
     });
 
     test('无配对码不起服务；配对码 6 位数字', () async {
@@ -338,17 +400,17 @@ class Spider(BaseSpider):
       // 未装模块与路径型 siteKey 都不映射，不按路径拼文件名。
       expect((await post('nope')).$1, 404);
       expect((await post('../../etc/passwd')).$1, 404);
-      // 配对后自动冻结；解冻状态下单独撤销也连带冻结，
-      // 防被撤销设备用短码自动重配，且该 token 失效。
-      expect(service.enginePairingFrozen, isTrue);
-      expect(service.enginePairedDevices, hasLength(1));
-      service.setEnginePairingFrozen(false);
+      // 配对后仍在 5 分钟窗口内（不提前冻结，有截止时间）；
+      // 单独撤销连带冻结，防被撤销设备用短码自动重配。
       expect(service.enginePairingFrozen, isFalse);
+      expect(service.enginePairingOpenUntil, isNotNull);
+      expect(service.enginePairedDevices, hasLength(1));
       expect(
         await service.revokeEngineDevice(service.enginePairedDevices.single.id),
         isTrue,
       );
       expect(service.enginePairingFrozen, isTrue);
+      expect(service.enginePairingOpenUntil, isNull);
       expect(service.enginePairedCount, 0);
       expect((await post('demo')).$1, 401);
 

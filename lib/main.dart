@@ -251,6 +251,7 @@ class _AppBootstrapState extends State<AppBootstrap>
                 true,
                 token: local.pythonEngineToken,
                 pairingFrozen: local.pythonEnginePairingFrozenState,
+                pairingOpenUntil: local.pythonEnginePairingOpenUntil,
               )
               .then((code) async {
                 if (code != local.pythonEngineToken) {

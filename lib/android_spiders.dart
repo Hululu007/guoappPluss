@@ -1057,13 +1057,15 @@ class AndroidSpiderService {
   String _engineToken = '';
   var _engineDevices = <PythonEnginePairedDevice>[];
   var _enginePairingFrozen = false;
+  DateTime? _enginePairingOpenUntil;
+  Timer? _enginePairingTimer;
   final _engineRecentCalls = <PythonEngineCallRecord>[];
 
   /// 最近调用记录回调（设置页持久化展示，机主自查）。
   void Function(PythonEngineCallRecord record)? onEngineCall;
 
-  /// 配对冻结状态变化回调（配对成功自动冻结时落本机设置）。
-  void Function(bool frozen)? onEnginePairingFrozenChanged;
+  /// 配对冻结/窗口截止变化回调（落本机设置，重启恢复剩余）。
+  void Function(bool frozen, DateTime? openUntil)? onEnginePairingFrozenChanged;
 
   /// 本机能否作借力引擎：安卓走 Chaquopy 通道、PC 走子进程宿主；
   /// iOS/iPad 无 Python 运行时，只能作借力客户端。
@@ -1080,9 +1082,23 @@ class AndroidSpiderService {
   List<PythonEnginePairedDevice> get enginePairedDevices =>
       List.unmodifiable(_engineDevices);
 
-  /// 短码是否冻结（配对成功自动冻结，手动解冻再配）。
-  bool get enginePairingFrozen =>
-      _engineServer?.pairingFrozen ?? _enginePairingFrozen;
+  /// 短码是否冻结（解冻窗口到期自动冻结，手动解冻再配）。
+  bool get enginePairingFrozen {
+    final server = _engineServer;
+    if (server != null) return server.pairingFrozen;
+    if (!_enginePairingFrozen &&
+        _enginePairingOpenUntil != null &&
+        !_enginePairingOpenUntil!.isAfter(DateTime.now())) {
+      _enginePairingFrozen = true;
+      _enginePairingOpenUntil = null;
+    }
+    return _enginePairingFrozen;
+  }
+
+  /// 配对窗口截止时间；冻结时为 null，设置页显示剩余时间。
+  DateTime? get enginePairingOpenUntil => enginePairingFrozen
+      ? null
+      : _engineServer?.pairingOpenUntil ?? _enginePairingOpenUntil;
 
   /// 引擎未运行时也把已配对清单从凭据库读出来供设置页展示/撤销。
   Future<void> loadEnginePairedDevices(String code) async {
@@ -1092,10 +1108,38 @@ class AndroidSpiderService {
     await _loadEngineIssuedTokens(code.trim());
   }
 
-  /// 手动冻结/解冻短码；引擎未运行时先记状态，下次启动生效。
-  void setEnginePairingFrozen(bool frozen) {
+  /// 手动冻结/解冻短码：解冻开启 5 分钟窗口，窗口内可多次
+  /// 配对，到期自动冻结。引擎未运行时本机计时，下次启动按
+  /// 剩余截止恢复；[openUntil] 给定则按该截止恢复（不重置）。
+  void setEnginePairingFrozen(bool frozen, {DateTime? openUntil}) {
+    final server = _engineServer;
+    if (server != null) {
+      server.setPairingFrozen(frozen, openUntil: openUntil);
+      return;
+    }
+    _enginePairingTimer?.cancel();
+    _enginePairingTimer = null;
     _enginePairingFrozen = frozen;
-    _engineServer?.setPairingFrozen(frozen);
+    _enginePairingOpenUntil = frozen
+        ? null
+        : openUntil ?? DateTime.now().add(pythonEnginePairingWindow);
+    if (!frozen) {
+      final delay = _enginePairingOpenUntil!.difference(DateTime.now());
+      if (delay <= Duration.zero) {
+        _enginePairingFrozen = true;
+        _enginePairingOpenUntil = null;
+      } else {
+        _enginePairingTimer = Timer(delay, () {
+          _enginePairingFrozen = true;
+          _enginePairingOpenUntil = null;
+          onEnginePairingFrozenChanged?.call(true, null);
+        });
+      }
+    }
+    onEnginePairingFrozenChanged?.call(
+      _enginePairingFrozen,
+      _enginePairingOpenUntil,
+    );
   }
 
   /// 单独撤销一台已配对设备，立即失效并落盘；撤销成功连带
@@ -1111,8 +1155,11 @@ class AndroidSpiderService {
     ];
     if (_engineDevices.length == before) return false;
     await _persistEngineIssuedTokens();
+    _enginePairingTimer?.cancel();
+    _enginePairingTimer = null;
     _enginePairingFrozen = true;
-    onEnginePairingFrozenChanged?.call(true);
+    _enginePairingOpenUntil = null;
+    onEnginePairingFrozenChanged?.call(true, null);
     return true;
   }
 
@@ -1124,14 +1171,19 @@ class AndroidSpiderService {
   /// 重复开启且短码不变时不重启。短码只用于首次配对换长 token，
   /// 已发长 token 清单存凭据库，重启/开关后已配对设备不用重填；
   /// 换短码即撤销全部已发长 token，旧设备必须用新码重新配对。
-  /// [pairingFrozen] 为本机保存的冻结状态；配对成功自动冻结，
-  /// 换码时传 false 解冻。返回当前配对短码（关闭时返回原码）。
+  /// [pairingFrozen]/[pairingOpenUntil] 为本机保存的冻结状态与
+  /// 窗口截止；换码时传 false 解冻（新开一个窗口）。
+  /// 返回当前配对短码（关闭时返回原码）。
   Future<String> setEngineEnabled(
     bool enabled, {
     String token = '',
     bool? pairingFrozen,
+    DateTime? pairingOpenUntil,
   }) async {
-    if (pairingFrozen != null) _enginePairingFrozen = pairingFrozen;
+    if (pairingFrozen != null) {
+      _enginePairingFrozen = pairingFrozen;
+      _enginePairingOpenUntil = pairingFrozen ? null : pairingOpenUntil;
+    }
     if (!enabled) {
       await _engineServer?.close();
       _engineServer = null;
@@ -1143,7 +1195,13 @@ class AndroidSpiderService {
     final code = token.trim().isEmpty ? newPythonEngineToken() : token.trim();
     if (_engineServer != null && code == _engineToken) {
       if (pairingFrozen != null) {
-        _engineServer!.setPairingFrozen(pairingFrozen);
+        // 同码重复开启不重置窗口剩余：按保存的截止恢复。
+        _engineServer!.setPairingFrozen(
+          pairingFrozen,
+          openUntil: pairingFrozen
+              ? null
+              : pairingOpenUntil ?? _engineServer!.pairingOpenUntil,
+        );
       }
       return code;
     }
@@ -1154,7 +1212,8 @@ class AndroidSpiderService {
       // 升级迁移/首次启动未保存过冻结状态：已有已配对设备就
       // 默认冻结短码，没有设备才开放首次配对。
       _enginePairingFrozen = _engineDevices.isNotEmpty;
-      onEnginePairingFrozenChanged?.call(_enginePairingFrozen);
+      _enginePairingOpenUntil = null;
+      onEnginePairingFrozenChanged?.call(_enginePairingFrozen, null);
     }
     // 先记当前短码：配对回调落盘清单时要绑这个码。
     _engineToken = code;
@@ -1163,13 +1222,17 @@ class AndroidSpiderService {
         pairingCode: code,
         issuedDevices: _engineDevices,
         pairingFrozen: _enginePairingFrozen,
+        pairingOpenUntil: _enginePairingOpenUntil,
         onDevicesChanged: (devices) {
           _engineDevices = devices;
           unawaited(_persistEngineIssuedTokens());
         },
-        onPairingFrozenChanged: (frozen) {
+        onPairingFrozenChanged: (frozen, openUntil) {
           _enginePairingFrozen = frozen;
-          onEnginePairingFrozenChanged?.call(frozen);
+          _enginePairingOpenUntil = openUntil;
+          _enginePairingTimer?.cancel();
+          _enginePairingTimer = null;
+          onEnginePairingFrozenChanged?.call(frozen, openUntil);
         },
         onCall: _recordEngineCall,
         executor: _executeEngineCall,

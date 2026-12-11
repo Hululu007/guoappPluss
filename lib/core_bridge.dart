@@ -213,14 +213,16 @@ abstract class AppRepository {
   int get pythonEnginePairedCount => 0;
   List<PythonEnginePairedDevice> get pythonEnginePairedDevices => const [];
   bool get pythonEnginePairingFrozen => false;
+  DateTime? get pythonEnginePairingOpenUntil => null;
   List<PythonEngineCallRecord> get pythonEngineRecentCalls => const [];
   Future<void> loadPythonEnginePairedDevices(String code) async {}
-  void setPythonEnginePairingFrozen(bool frozen) {}
+  void setPythonEnginePairingFrozen(bool frozen, {DateTime? openUntil}) {}
   Future<bool> revokePythonEngineDevice(String id) async => false;
   Future<String> setPythonEngineEnabled(
     bool enabled, {
     String token = '',
     bool? pairingFrozen,
+    DateTime? pairingOpenUntil,
   }) async => throw AppFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
 
   /// iOS/iPad 借力客户端配对码注入。
@@ -454,11 +456,13 @@ class NativeRepository extends AppRepository {
       final store = access;
       if (store != null) unawaited(store.addPythonEngineCall(record));
     };
-    // 配对成功自动冻结：落本机设置，重启后仍冻结。
-    _androidSpiders.onEnginePairingFrozenChanged = (frozen) {
+    // 冻结/窗口截止变化落本机设置：重启后冻结仍在、窗口剩余不重置。
+    _androidSpiders.onEnginePairingFrozenChanged = (frozen, openUntil) {
       final store = access;
       if (store != null) {
-        unawaited(store.setPythonEnginePairingFrozen(frozen));
+        unawaited(
+          store.setPythonEnginePairingFrozen(frozen, openUntil: openUntil),
+        );
       }
     };
   }
@@ -484,11 +488,14 @@ class NativeRepository extends AppRepository {
   @override
   bool get pythonEnginePairingFrozen => _androidSpiders.enginePairingFrozen;
   @override
+  DateTime? get pythonEnginePairingOpenUntil =>
+      _androidSpiders.enginePairingOpenUntil;
+  @override
   Future<void> loadPythonEnginePairedDevices(String code) =>
       _androidSpiders.loadEnginePairedDevices(code);
   @override
-  void setPythonEnginePairingFrozen(bool frozen) =>
-      _androidSpiders.setEnginePairingFrozen(frozen);
+  void setPythonEnginePairingFrozen(bool frozen, {DateTime? openUntil}) =>
+      _androidSpiders.setEnginePairingFrozen(frozen, openUntil: openUntil);
   @override
   Future<bool> revokePythonEngineDevice(String id) =>
       _androidSpiders.revokeEngineDevice(id);
@@ -500,12 +507,14 @@ class NativeRepository extends AppRepository {
     bool enabled, {
     String token = '',
     bool? pairingFrozen,
+    DateTime? pairingOpenUntil,
   }) async {
     try {
       return await _androidSpiders.setEngineEnabled(
         enabled,
         token: token,
         pairingFrozen: pairingFrozen,
+        pairingOpenUntil: pairingOpenUntil,
       );
     } on AndroidSpiderFailure catch (failure) {
       throw AppFailure(failure.message);

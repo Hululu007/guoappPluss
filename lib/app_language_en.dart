@@ -118,8 +118,8 @@ const englishTexts = <String, String>{
   '允许新设备配对': 'Allow new devices to pair',
   '配对码已冻结：已配对设备照常借力，新设备填码会被拒绝；要再配一台先打开这里':
       'Pairing code frozen: paired devices keep working, new pairings are refused; turn this on to pair another device',
-  '配对开放中：同网设备填 6 位码即可配对，配对成功后自动冻结':
-      'Pairing open: devices on this network can pair with the 6-digit code; it freezes automatically after pairing',
+  '配对开放中：剩余 {0}，窗口内同网设备填 6 位码可配多台，到期自动冻结':
+      'Pairing open: {0} left; devices on this network can pair with the 6-digit code during this window, then it freezes automatically',
   '暂无已配对设备，同网 iOS/iPad 填配对码后出现在这里':
       'No paired devices yet; iOS/iPad on this network appear here after pairing',
   '配对短码只在首次配对时使用，之后凭长 token 调用；可逐台撤销':

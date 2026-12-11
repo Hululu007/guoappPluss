@@ -902,15 +902,23 @@ class LocalStore extends ChangeNotifier {
     _ => '',
   };
 
-  /// 配对短码冻结：配对成功自动冻结，机主手动解冻才能再配新设备。
-  /// null=从未设置（升级迁移）：启动时按有无已配对设备推断，
-  /// 已有设备默认冻结、无设备默认开放。
+  /// 配对短码冻结：机主解冻开启 5 分钟窗口，窗口内可多次配对，
+  /// 到期自动冻结。null=从未设置（升级迁移）：启动时按有无已
+  /// 配对设备推断，已有设备默认冻结、无设备默认开放一个窗口。
   bool? get pythonEnginePairingFrozenState =>
       switch (_settings['pythonEnginePairingFrozen']) {
         final bool frozen => frozen,
         _ => null,
       };
   bool get pythonEnginePairingFrozen => pythonEnginePairingFrozenState ?? false;
+
+  /// 配对窗口截止时间（epoch 毫秒落盘）；冻结或未开放时为 null。
+  /// 重启按剩余恢复，不把窗口重置回满格。
+  DateTime? get pythonEnginePairingOpenUntil =>
+      switch (_settings['pythonEnginePairingOpenUntil']) {
+        final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
+        _ => null,
+      };
 
   /// iOS/iPad 借力客户端配对码（填同网安卓/PC 引擎显示的码）。
   String get pythonBorrowToken => switch (_settings['pythonBorrowToken']) {
@@ -1250,16 +1258,31 @@ class LocalStore extends ChangeNotifier {
     required bool enabled,
     String? token,
     bool? pairingFrozen,
+    DateTime? pairingOpenUntil,
   }) => _queue(
     () => _saveSettings({
       ..._settings,
       'pythonEngineEnabled': enabled,
       'pythonEngineToken': ?token,
       'pythonEnginePairingFrozen': ?pairingFrozen,
+      if (pairingFrozen != null)
+        'pythonEnginePairingOpenUntil': pairingFrozen
+            ? null
+            : pairingOpenUntil?.millisecondsSinceEpoch,
     }),
   );
-  Future<void> setPythonEnginePairingFrozen(bool frozen) =>
-      _setting('pythonEnginePairingFrozen', frozen);
+  Future<void> setPythonEnginePairingFrozen(
+    bool frozen, {
+    DateTime? openUntil,
+  }) => _queue(
+    () => _saveSettings({
+      ..._settings,
+      'pythonEnginePairingFrozen': frozen,
+      'pythonEnginePairingOpenUntil': frozen
+          ? null
+          : openUntil?.millisecondsSinceEpoch,
+    }),
+  );
   Future<void> setPythonBorrowToken(String value) =>
       _setting('pythonBorrowToken', value.trim());
   Future<void> addPythonEngineCall(PythonEngineCallRecord record) => _queue(
@@ -1319,6 +1342,7 @@ class LocalStore extends ChangeNotifier {
         'pythonEngineEnabled',
         'pythonEngineToken',
         'pythonEnginePairingFrozen',
+        'pythonEnginePairingOpenUntil',
         'pythonBorrowToken',
         'pythonEngineRecentCalls',
       };

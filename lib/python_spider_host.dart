@@ -31,8 +31,8 @@ import 'lan_module_server.dart'
 /// 256 位长 token（两端收进系统凭据库），后续调用只认长 token
 /// + HMAC 签名（ts/nonce 防重放）；机主换配对码即撤销全部已发
 /// 长 token。请求只带 siteKey，脚本一律从服务端本机已装模块取，
-/// 不接受请求正文下发脚本。配对成功后短码自动冻结，机主在设置页
-/// 手动解冻才能再配新设备；已配对设备可逐台撤销。
+/// 不接受请求正文下发脚本。机主解冻短码后有 5 分钟配对窗口，
+/// 窗口内可配多台，到期自动冻结；已配对设备可逐台撤销。
 
 class PythonSpiderHostFailure implements Exception {
   const PythonSpiderHostFailure(this.message);
@@ -314,6 +314,9 @@ const pythonEngineBeaconPort = 48767;
 const pythonEngineMulticastGroup = '239.255.42.100';
 const pythonEngineProtocolVersion = 1;
 
+/// 解冻后的配对窗口：窗口内可多次配对，到期自动冻结短码。
+const pythonEnginePairingWindow = Duration(minutes: 5);
+
 class PythonEnginePeer {
   const PythonEnginePeer({
     required this.name,
@@ -472,7 +475,9 @@ class PythonEngineServer {
     this._issuedDevices,
     this.addresses,
     this._name,
-    this._pairingFrozen, {
+    this._pairingFrozen,
+    this._pairingOpenUntil,
+    this._pairingWindow, {
     this._onDevicesChanged,
     this._onPairingFrozenChanged,
     this._onCall,
@@ -484,9 +489,13 @@ class PythonEngineServer {
   final List<String> addresses;
   final String _name;
   bool _pairingFrozen;
+  DateTime? _pairingOpenUntil;
+  final Duration _pairingWindow;
+  Timer? _pairingTimer;
   final void Function(List<PythonEnginePairedDevice> devices)?
   _onDevicesChanged;
-  final void Function(bool frozen)? _onPairingFrozenChanged;
+  final void Function(bool frozen, DateTime? openUntil)?
+  _onPairingFrozenChanged;
   final void Function(String siteKey, String remote, bool ok)? _onCall;
   RawDatagramSocket? _beaconSocket;
   var _closed = false;
@@ -504,13 +513,63 @@ class PythonEngineServer {
         ..sort((a, b) => b.pairedAt.compareTo(a.pairedAt));
 
   /// 短码是否冻结：冻结时拒绝新配对，已配对设备调用不受影响。
-  bool get pairingFrozen => _pairingFrozen;
+  /// 解冻窗口到期即冻结（定时器与读取时双重判定，不靠单点）。
+  bool get pairingFrozen {
+    _freezeIfWindowExpired();
+    return _pairingFrozen;
+  }
 
-  /// 机主手动冻结/解冻短码。解冻后下一次配对成功会自动再冻结。
-  void setPairingFrozen(bool frozen) {
-    if (_pairingFrozen == frozen) return;
-    _pairingFrozen = frozen;
-    _onPairingFrozenChanged?.call(frozen);
+  /// 配对窗口截止时间；冻结时为 null。设置页据此显示剩余时间。
+  DateTime? get pairingOpenUntil => pairingFrozen ? null : _pairingOpenUntil;
+
+  /// 窗口剩余时长；冻结时为 null。
+  Duration? get pairingRemaining {
+    final until = pairingOpenUntil;
+    if (until == null) return null;
+    final left = until.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  void _freezeIfWindowExpired() {
+    if (_pairingFrozen) return;
+    final until = _pairingOpenUntil;
+    if (until != null && !until.isAfter(DateTime.now())) {
+      setPairingFrozen(true);
+    }
+  }
+
+  void _schedulePairingFreeze() {
+    _pairingTimer?.cancel();
+    _pairingTimer = null;
+    final until = _pairingOpenUntil;
+    if (_pairingFrozen || until == null) return;
+    final delay = until.difference(DateTime.now());
+    if (delay <= Duration.zero) {
+      setPairingFrozen(true);
+      return;
+    }
+    _pairingTimer = Timer(delay, () => setPairingFrozen(true));
+  }
+
+  /// 机主手动冻结/解冻短码。解冻开启一个配对窗口（默认 5 分钟），
+  /// 窗口内可多次配对，到期自动冻结；重复解冻重新计时。
+  /// [openUntil] 给定则按该截止时间恢复窗口（重启不重置剩余）。
+  void setPairingFrozen(bool frozen, {DateTime? openUntil}) {
+    if (frozen) {
+      _pairingTimer?.cancel();
+      _pairingTimer = null;
+      final changed = !_pairingFrozen || _pairingOpenUntil != null;
+      _pairingFrozen = true;
+      _pairingOpenUntil = null;
+      if (changed) _onPairingFrozenChanged?.call(true, null);
+      return;
+    }
+    _pairingFrozen = false;
+    _pairingOpenUntil = openUntil ?? DateTime.now().add(_pairingWindow);
+    _schedulePairingFreeze();
+    if (!_pairingFrozen) {
+      _onPairingFrozenChanged?.call(false, _pairingOpenUntil);
+    }
   }
 
   /// 单独撤销一台已配对设备，其长 token 立即失效，并连带冻结
@@ -531,8 +590,10 @@ class PythonEngineServer {
     Set<String> issuedTokens = const {},
     List<PythonEnginePairedDevice> issuedDevices = const [],
     bool pairingFrozen = false,
+    DateTime? pairingOpenUntil,
+    Duration pairingWindow = pythonEnginePairingWindow,
     void Function(List<PythonEnginePairedDevice> devices)? onDevicesChanged,
-    void Function(bool frozen)? onPairingFrozenChanged,
+    void Function(bool frozen, DateTime? openUntil)? onPairingFrozenChanged,
     void Function(String siteKey, String remote, bool ok)? onCall,
     String? name,
   }) async {
@@ -549,17 +610,34 @@ class PythonEngineServer {
       final device = PythonEnginePairedDevice.fromJson({'token': token});
       if (device != null) devices.putIfAbsent(device.id, () => device);
     }
+    // 开放状态一律时间盒化：无截止时间按一个窗口起算，截止已过
+    // 直接冻结（重启不把剩余时间重置回满格）。
+    var frozen = pairingFrozen;
+    DateTime? openUntil;
+    if (!frozen) {
+      openUntil = pairingOpenUntil ?? DateTime.now().add(pairingWindow);
+      if (!openUntil.isAfter(DateTime.now())) {
+        frozen = true;
+        openUntil = null;
+      }
+    }
     final engine = PythonEngineServer._(
       server,
       pairingCode.trim(),
       devices,
       addresses,
       name ?? (host.isEmpty ? tr('糖果设备') : host),
-      pairingFrozen,
+      frozen,
+      openUntil,
+      pairingWindow,
       onDevicesChanged: onDevicesChanged,
       onPairingFrozenChanged: onPairingFrozenChanged,
       onCall: onCall,
     );
+    engine._schedulePairingFreeze();
+    // 把归一化后的冻结/截止状态回报上层落盘（首次开放补截止、
+    // 过期开放转冻结），与传入一致时上层写同值无副作用。
+    onPairingFrozenChanged?.call(frozen, openUntil);
     server.listen(
       (request) => engine._handle(request, executor, scriptResolver),
     );
@@ -667,7 +745,7 @@ class PythonEngineServer {
           await reply(413, {'ok': false, 'error': 'too large'});
           return;
         }
-        if (_pairingFrozen) {
+        if (pairingFrozen) {
           await reply(403, {'ok': false, 'error': 'pairing frozen'});
           return;
         }
@@ -695,9 +773,8 @@ class PythonEngineServer {
         );
         _issuedDevices[device.id] = device;
         _onDevicesChanged?.call(pairedDevices);
-        // 配对完成自动冻结短码，缩小 6 位码暴露窗口；再配新设备
-        // 由机主在设置页手动解冻。
-        setPairingFrozen(true);
+        // 窗口内可继续配下一台，不因配对成功提前冻结；到期由
+        // 定时器自动冻结，6 位码暴露面只在窗口这几分钟。
         final token = device.token;
         await reply(200, {
           'ok': true,
@@ -802,6 +879,7 @@ class PythonEngineServer {
 
   Future<void> close() async {
     _closed = true;
+    _pairingTimer?.cancel();
     _beaconSocket?.close();
     await _server.close(force: true);
   }
