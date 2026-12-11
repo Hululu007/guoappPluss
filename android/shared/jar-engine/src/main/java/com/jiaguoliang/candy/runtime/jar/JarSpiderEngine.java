@@ -96,8 +96,11 @@ public class JarSpiderEngine implements JarSpiderRuntime {
             }
             if (result instanceof Boolean || result instanceof Number) {
                 JsonObject object = new JsonObject();
-                object.addProperty("value", result instanceof Boolean
-                        ? (Boolean) result : ((Number) result).doubleValue());
+                if (result instanceof Boolean) {
+                    object.addProperty("value", (Boolean) result);
+                } else {
+                    object.addProperty("value", ((Number) result).doubleValue());
+                }
                 return object.toString();
             }
             return gson.toJson(result);
