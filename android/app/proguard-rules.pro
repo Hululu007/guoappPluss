@@ -10,3 +10,7 @@
 # Chaquopy Python 运行时（JNI 反射）。
 -keep class com.chaquo.python.** { *; }
 -dontwarn com.chaquo.python.**
+# Rhino JS 引擎（反射调用宿主 API）；java.beans 是桌面 JDK 类，
+# Android 无此包，Rhino 的 JavaToJSONConverters 仅可选引用。
+-keep class org.mozilla.javascript.** { *; }
+-dontwarn java.beans.**
