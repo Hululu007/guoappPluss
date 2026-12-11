@@ -1,4 +1,5 @@
 import 'app_language.dart';
+import 'models.dart';
 
 /// 已知需登录才能用的模块（实测声明 account 能力且不登录播不了）。
 /// Jordan 决定需登录的不要了：默认过滤隐藏，模块中心可开关显示。
@@ -122,10 +123,35 @@ class SourceModule {
       capabilities.contains('requiresLogin') ||
       isLoginModuleId(id);
 
-  bool get isCatvod =>
-      runtime == 'catvod-js' || runtime == 'catvod-python';
+  bool get isCatvod => runtime == 'catvod-js' || runtime == 'catvod-python';
   bool get isAndroidSpider => runtime == 'catvod-python';
 }
+
+/// 接口站点（影视配置载入的 Python/JS/type4 站）统一成站源：
+/// 全部站源弹窗与影视配置站点同一份列表，不再只有模块站源。
+/// 已装才发布；同 id 时原生/安卓爬虫的完整站源优先（见 core_bridge）。
+SourceSite? catvodModuleSourceSite(SourceModule module) {
+  if (!module.isCatvod || !module.installed || module.id.isEmpty) return null;
+  return SourceSite(
+    module.id,
+    module.name,
+    module.description,
+    group: 'catvod',
+    groupLabel: tr('接口站点'),
+    pagedSearch: module.capabilities.contains('search'),
+    quickSearch: module.capabilities.contains('quickSearch'),
+    recommends: true,
+    adult: module.adult,
+    vipPrompt: false,
+  );
+}
+
+/// 站源类型标注，与影视配置站点列表同口径。
+String sourceModuleTypeLabel(SourceModule module) => switch (module.runtime) {
+  'catvod-python' => tr('Python 爬虫'),
+  'catvod-js' => tr('JS 爬虫 / 接口站'),
+  _ => module.bundled ? tr('内置站源') : tr('模块站源'),
+};
 
 String describeDynamicHostPolicy(SourceModule module) {
   final policy = module.dynamicHosts;

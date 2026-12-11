@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.12+206
+
+- 全部站源弹窗与影视配置站点统一：接口站点（Python/JS/type4）也进站源列表，不再只有红果等模块站源。打开弹窗前先刷新模块列表并把已装接口站发布进站源表（同 id 时原生/安卓爬虫完整站源优先），弹窗按配置顺序列全部已启用站点并标注类型（Python 爬虫/JS 爬虫/内置/模块，与影视配置站点列表同口径），点选可直接切换。
+
 ## 2.5.11+205
 
 - 影视配置「本地资源」：原「选本地文件」改按钮「本地资源」，点按默认载入 http://127.0.0.1:9979/local/config.json；长按重新扫描 /storage/emulated/0/Download/Candy/modules/py 与 modules/js 两目录（Python/JS 爬虫分别放）生成配置再载入，载入提示报 Python/JS 爬虫个数，与载入 FongMi 接口同口径。配置由本机回环服务现扫现生成并落 modules/local/config.json，脚本经 /local/py、/local/js 提供。

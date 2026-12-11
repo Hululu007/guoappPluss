@@ -109,6 +109,8 @@ const englishTexts = <String, String>{
   '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
       'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
   '内置站源': 'Bundled source',
+  '模块站源': 'Module source',
+  '接口站点': 'API sites',
   '当前站源': 'Current source',
   '已禁用': 'Disabled',
   '卸载 {0}？': 'Uninstall {0}?',

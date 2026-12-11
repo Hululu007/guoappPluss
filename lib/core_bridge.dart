@@ -434,6 +434,7 @@ class NativeRepository extends AppRepository {
   final _androidSpiders = AndroidSpiderService();
 
   List<SourceSite> _nativeSources = const [];
+  List<SourceSite> _moduleSources = const [];
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
   final _activeReads = <String, int>{};
@@ -1222,11 +1223,34 @@ class NativeRepository extends AppRepository {
     // 合并去重：同 id 时 Dart 侧站源（安卓爬虫）优先，
     // 避免与 Go 同名模块（如站点形态切换残留）重复出现。
     final byId = <String, SourceSite>{};
-    for (final site in [..._nativeSources, ..._androidSpiders.sites]) {
+    for (final site in [
+      ..._moduleSources,
+      ..._nativeSources,
+      ..._androidSpiders.sites,
+    ]) {
       byId[site.id] = site;
     }
     SourceSite.install(byId.values);
     access?.sourcesChanged();
+  }
+
+  /// 统一站源列表：影视配置的接口站点也进全部站源。
+  /// 原生源表/安卓爬虫表漏掉的已装接口站（JS/type4/Python）
+  /// 从模块列表补发布，同 id 时完整站源优先覆盖此兜底。
+  void _publishModuleSources(List<SourceModule> modules) {
+    final sites = [
+      for (final module in modules) ?catvodModuleSourceSite(module),
+    ];
+    final unchanged =
+        sites.length == _moduleSources.length &&
+        [
+          for (var i = 0; i < sites.length; i++)
+            sites[i].id == _moduleSources[i].id &&
+                sites[i].name == _moduleSources[i].name,
+        ].every((same) => same);
+    if (unchanged) return;
+    _moduleSources = sites;
+    _publishSources();
   }
 
   @override
@@ -1251,6 +1275,7 @@ class NativeRepository extends AppRepository {
     final orderIndex = <String, int>{
       for (var i = 0; i < SourceSite.order.length; i++) SourceSite.order[i]: i,
     };
+    _publishModuleSources(merged);
     if (orderIndex.isEmpty) return merged;
     final indexed = [for (var i = 0; i < merged.length; i++) (i, merged[i])]
       ..sort((a, b) {
