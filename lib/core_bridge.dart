@@ -21,8 +21,6 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'android_spiders.dart';
-import 'python_spider_host.dart'
-    show PythonEngineCallRecord, PythonEnginePairedDevice;
 import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
@@ -205,28 +203,6 @@ abstract class AppRepository {
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
 
-  /// 借力引擎（本机作 Python 引擎供 iOS/iPad 同网借力）。
-  bool get pythonEngineCanServe => false;
-  bool get pythonEngineRunning => false;
-  int? get pythonEnginePort => null;
-  List<String> get pythonEngineAddresses => const [];
-  int get pythonEnginePairedCount => 0;
-  List<PythonEnginePairedDevice> get pythonEnginePairedDevices => const [];
-  bool get pythonEnginePairingFrozen => false;
-  DateTime? get pythonEnginePairingOpenUntil => null;
-  List<PythonEngineCallRecord> get pythonEngineRecentCalls => const [];
-  Future<void> loadPythonEnginePairedDevices(String code) async {}
-  void setPythonEnginePairingFrozen(bool frozen, {DateTime? openUntil}) {}
-  Future<bool> revokePythonEngineDevice(String id) async => false;
-  Future<String> setPythonEngineEnabled(
-    bool enabled, {
-    String token = '',
-    bool? pairingFrozen,
-    DateTime? pairingOpenUntil,
-  }) async => throw AppFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
-
-  /// iOS/iPad 借力客户端配对码注入。
-  void setPythonBorrowToken(String token) {}
   Future<void> recordVideoDiagnostic(
     String message, {
     String source = '',
@@ -450,80 +426,13 @@ class NativeRepository extends AppRepository {
   static final _coverPaths = <String, String>{};
   static final _memoryCovers = <String, Uint8List>{};
   static final _coverInflight = <String, Future<CoverAsset>>{};
-  NativeRepository({this.background = false}) {
-    // 借力最近调用落本机设置，设置页自查（模块/时间/来源 IP）。
-    _androidSpiders.onEngineCall = (record) {
-      final store = access;
-      if (store != null) unawaited(store.addPythonEngineCall(record));
-    };
-    // 冻结/窗口截止变化落本机设置：重启后冻结仍在、窗口剩余不重置。
-    _androidSpiders.onEnginePairingFrozenChanged = (frozen, openUntil) {
-      final store = access;
-      if (store != null) {
-        unawaited(
-          store.setPythonEnginePairingFrozen(frozen, openUntil: openUntil),
-        );
-      }
-    };
-  }
+  NativeRepository({this.background = false});
   final bool background;
   LocalStore? access;
 
-  /// 安卓 Python 爬虫（仅安卓装得上，非安卓恒为空）。
+  /// Python 爬虫站点（安卓/PC 内置引擎，iOS 明确报错跳过）。
   final _androidSpiders = AndroidSpiderService();
 
-  @override
-  bool get pythonEngineCanServe => _androidSpiders.canServeEngine;
-  @override
-  bool get pythonEngineRunning => _androidSpiders.engineRunning;
-  @override
-  int? get pythonEnginePort => _androidSpiders.enginePort;
-  @override
-  List<String> get pythonEngineAddresses => _androidSpiders.engineAddresses;
-  @override
-  int get pythonEnginePairedCount => _androidSpiders.enginePairedCount;
-  @override
-  List<PythonEnginePairedDevice> get pythonEnginePairedDevices =>
-      _androidSpiders.enginePairedDevices;
-  @override
-  bool get pythonEnginePairingFrozen => _androidSpiders.enginePairingFrozen;
-  @override
-  DateTime? get pythonEnginePairingOpenUntil =>
-      _androidSpiders.enginePairingOpenUntil;
-  @override
-  Future<void> loadPythonEnginePairedDevices(String code) =>
-      _androidSpiders.loadEnginePairedDevices(code);
-  @override
-  void setPythonEnginePairingFrozen(bool frozen, {DateTime? openUntil}) =>
-      _androidSpiders.setEnginePairingFrozen(frozen, openUntil: openUntil);
-  @override
-  Future<bool> revokePythonEngineDevice(String id) =>
-      _androidSpiders.revokeEngineDevice(id);
-  @override
-  List<PythonEngineCallRecord> get pythonEngineRecentCalls =>
-      _androidSpiders.engineRecentCalls;
-  @override
-  Future<String> setPythonEngineEnabled(
-    bool enabled, {
-    String token = '',
-    bool? pairingFrozen,
-    DateTime? pairingOpenUntil,
-  }) async {
-    try {
-      return await _androidSpiders.setEngineEnabled(
-        enabled,
-        token: token,
-        pairingFrozen: pairingFrozen,
-        pairingOpenUntil: pairingOpenUntil,
-      );
-    } on AndroidSpiderFailure catch (failure) {
-      throw AppFailure(failure.message);
-    }
-  }
-
-  @override
-  void setPythonBorrowToken(String token) =>
-      _androidSpiders.borrowToken = token;
   List<SourceSite> _nativeSources = const [];
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;
@@ -1405,9 +1314,9 @@ class NativeRepository extends AppRepository {
   @override
   Future<SourceModule> prepareCatvod(CatvodSite site) async {
     _adminPermission();
-    // Python 爬虫走安卓通道（非安卓在服务内报错说明跳过）；
-    // Java（csp_）站点同样走安卓通道（jar 引擎），非安卓明确报错。
-    // JS/type4 走 Go 核心，全端不变。
+    // Python 爬虫走内置引擎通道（安卓 Chaquopy / PC 离线包，
+    // iOS 在服务内明确报错）；Java（csp_）已不支持，同样分流
+    // 到服务内明确报错。JS/type4 走 Go 核心内置引擎，全端不变。
     if (isAndroidSpiderSite(site.raw)) {
       return _androidSpiders.prepare(site.raw);
     }

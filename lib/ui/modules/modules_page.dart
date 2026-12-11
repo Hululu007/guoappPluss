@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -14,15 +13,13 @@ import '../../app_language.dart';
 import '../../app_permissions.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
-import '../../lan_module_server.dart';
 import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../../runtime_modules.dart';
+import '../../smart_load.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
-import 'lan_transfer_dialog.dart';
 import 'link_diagnostics_view.dart';
 import '../shell/app_shell.dart';
 import 'module_export.dart';
@@ -61,7 +58,8 @@ Map<String, String> _missingSources(
   return {for (final source in sources) source: describe(source)};
 }
 
-/// 运行时页签 = 爬虫引擎（Python/JS 两个）；已安装页签集中管已装的
+/// 运行时页签 = 已内置的爬虫引擎（Python/JS 两个，只读展示，
+/// 不再下载）；已安装页签集中管已装的
 /// 站源模块（禁用/卸载）。播放引擎（MPV/ExoPlayer）随应用内置、
 /// 不单独列；Node/QuickJS 与 JS 引擎重复，BD-J/Thunder 未集成，
 /// 都不列占位行。FongMi 接口站点不在这里管：「我的 › 影视配置」
@@ -79,24 +77,13 @@ class _ModulesPageState extends State<ModulesPage>
   late final _tabs = TabController(length: _tabLabels.length, vsync: this)
     ..addListener(_tabChanged);
   List<SourceModule>? _modules;
-  final _runtimes = <String, RuntimeModuleStatus?>{};
-  final _runtimeBusy = <String>{};
-
-  /// 刷新查到的可更新版本（id -> versionName），行内徽标/摘要显示。
-  final _runtimeUpdates = <String, String>{};
-  bool _runtimeChecking = false;
-  bool _runtimeInstallingAll = false;
-
-  /// 一键安装全部时等系统确认结果，逐个装不叠确认框。
-  Completer<bool>? _runtimeInstallWaiter;
-
-  /// 本页注册的安装结果回调，销毁时注销，别留死引用抢后续结果。
-  void Function(bool success, String message)? _onRuntimeInstallResult;
   String? _error;
   ModuleStore? _index;
   String? _indexError;
   bool _busy = false;
   List<ModuleArchiveFile>? _archives;
+  List<SmartLoadSite> _smartSites = const [];
+  String _smartRoot = '';
   String? _archiveError;
   String _archiveAccess = 'media';
   ModuleDirectories? _directories;
@@ -104,22 +91,25 @@ class _ModulesPageState extends State<ModulesPage>
   final _archiveSelected = <String>{};
   var _revision = 0;
 
-  /// 第三方在线仓库（spiders_v2.json 索引）：默认公开仓库可删，
-  /// 自定义地址持久化。模块逐个装，不换接口、不删已有站点。
-  static const _defaultRepos = [
-    'https://raw.githubusercontent.com/har01d5/tvbox/master/spiders_v2.json',
-    'https://raw.githubusercontent.com/wab201/alist-tvbox-plugins/master/spiders_v2.json',
-  ];
-
-  /// 小果格式在线仓库（index.json）：官方 + 个人二开，可切换，
-  /// 当前地址持久化并在页签顶部明示。
+  /// 在线仓库（index.json）：只保留官方 + 个人两个预置仓库，
+  /// 可切换，当前地址持久化并在页签顶部明示；不再提供添加
+  /// 第三方仓库入口，旧版存的自定义/第三方地址回落官方仓库。
   static const _indexRepos = <String, String>{
     '官方仓库': 'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
     'xg-modules 个人仓库': 'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json',
   };
-  String get _indexUrl =>
-      _store.preferences.getString('moduleIndexUrl') ??
-      _indexRepos.values.first;
+  String get _indexUrl {
+    final saved = _store.preferences.getString('moduleIndexUrl');
+    // 只认官方/个人仓库及其镜像派生地址（链接诊断一键切换写入），
+    // 旧版第三方/自定义地址回落官方仓库。
+    if (saved != null &&
+        _indexRepos.values.any(
+          (repo) => saved == repo || saved.endsWith(repo),
+        )) {
+      return saved;
+    }
+    return _indexRepos.values.first;
+  }
 
   /// 需登录模块默认过滤隐藏（Jordan：需登录的不要了），
   /// 开关打开才显示，显示时标注「需登录 · 已下线」且不可安装。
@@ -129,61 +119,6 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _setShowLoginModules(bool value) async {
     await _store.preferences.setBool('showLoginModules', value);
     if (mounted) setState(() {});
-  }
-
-  List<CatvodSite>? _repoSites;
-  String _repoUrl = '';
-  String? _repoError;
-
-  List<String> get _repos {
-    final saved = _store.preferences.getStringList('moduleRepos');
-    return saved ?? _defaultRepos;
-  }
-
-  Future<void> _saveRepos(List<String> repos) =>
-      _store.preferences.setStringList('moduleRepos', repos);
-
-  Future<void> _loadRepo(String url) => _run(() async {
-    try {
-      final sites = await _repository.catvodSites(url: url);
-      if (mounted) {
-        setState(() {
-          _repoSites = sites;
-          _repoUrl = url;
-          _repoError = null;
-        });
-      }
-    } catch (failure) {
-      if (mounted) {
-        setState(() {
-          _repoSites = null;
-          _repoUrl = url;
-          _repoError = '$failure';
-        });
-      }
-    }
-  });
-
-  Future<void> _installRepoSite(CatvodSite site) => _run(() async {
-    final module = await _repository
-        .prepareCatvod(site)
-        .timeout(const Duration(seconds: 90));
-    await _install(module);
-  });
-
-  Future<void> _addRepo() async {
-    final address = await showDialog<String>(
-      context: context,
-      builder: (_) => const _AddressDialog(),
-    );
-    if (address == null || address.isEmpty) return;
-    final repos = [..._repos];
-    if (!repos.contains(address)) {
-      repos.add(address);
-      await _saveRepos(repos);
-    }
-    if (mounted) setState(() {});
-    await _loadRepo(address);
   }
 
   final _groupsScope = FocusScopeNode(
@@ -206,26 +141,14 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   void initState() {
     super.initState();
-    RuntimeModules.onInstallResult = _onRuntimeInstallResult =
-        (success, message) {
-          final waiter = _runtimeInstallWaiter;
-          if (waiter != null && !waiter.isCompleted) waiter.complete(success);
-          if (!mounted) return;
-          _show(success ? tr('爬虫引擎模块已安装') : tr('模块安装未完成：{0}', [message]));
-          _loadRuntimes();
-        };
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
-      _loadRuntimes();
       _loadIndex();
     });
   }
 
   @override
   void dispose() {
-    if (identical(RuntimeModules.onInstallResult, _onRuntimeInstallResult)) {
-      RuntimeModules.onInstallResult = null;
-    }
     _tabs.dispose();
     _groupsScope.dispose();
     _detailScope.dispose();
@@ -250,10 +173,20 @@ class _ModulesPageState extends State<ModulesPage>
       try {
         directories = await moduleDirectories();
       } catch (_) {}
+      // 智能加载：同一目录里的本地包 py/js 爬虫一并扫描生成站点。
+      var smartSites = const <SmartLoadSite>[];
+      var smartRoot = '';
+      final archivePath = directories?.archivePath;
+      if (archivePath != null && archivePath.isNotEmpty) {
+        smartRoot = archivePath;
+        smartSites = scanSmartLoadDirectory(Directory(archivePath));
+      }
       if (!mounted) return;
       setState(() {
         _archiveAccess = access;
         _archives = files;
+        _smartSites = smartSites;
+        _smartRoot = smartRoot;
         _archiveSelected.removeWhere(
           (location) => !files.any((file) => file.location == location),
         );
@@ -405,11 +338,11 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['zip'],
+        allowedExtensions: ['zip', 'py', 'js'],
       );
     } on PlatformException catch (error) {
       if (error.code == 'explorer_not_found') {
-        throw AppFailure(tr('当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」'));
+        throw AppFailure(tr('当前设备没有系统文件管理器，请使用「输入下载地址」'));
       }
       rethrow;
     }
@@ -426,7 +359,27 @@ class _ModulesPageState extends State<ModulesPage>
       );
       await File(location).writeAsBytes(await file.readAsBytes());
     }
+    final lower = location.toLowerCase();
+    if (lower.endsWith('.py') || lower.endsWith('.js')) {
+      // 单个爬虫文件：以所在目录为包根智能生成一个站点。
+      final root = File(location).parent;
+      final scanned = scanSmartLoadDirectory(root);
+      final sites = scanned
+          .where((site) => site.path == File(location).absolute.path)
+          .toList();
+      if (sites.isEmpty) {
+        throw AppFailure(tr('这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）'));
+      }
+      _smartRoot = root.absolute.path;
+      // 接口文件写全量扫描结果，只安装选中的这一个。
+      _smartSites = scanned;
+      await _installSmartSites(sites);
+      return;
+    }
     final bytes = await File(location).readAsBytes();
+    if (await _installSmartZip(bytes, path_lib.basename(location)) >= 0) {
+      return;
+    }
     if (parseModuleBundle(bytes) != null) {
       final count = await installModuleArchiveBytes(
         _repository,
@@ -449,25 +402,6 @@ class _ModulesPageState extends State<ModulesPage>
     await _run(
       () async => _install(await _repository.prepareModule(url: address)),
     );
-  }
-
-  Future<void> _installLan() async {
-    final payload = await showLanTransferDialog(context);
-    if (payload == null || !mounted) return;
-    await _run(() async {
-      switch (payload) {
-        case LanModuleUrl(:final url):
-          await _install(await _repository.prepareModule(url: url));
-        case LanModuleFile(:final path):
-          try {
-            await _install(await _repository.prepareModule(file: path));
-          } finally {
-            try {
-              await File(path).delete();
-            } catch (_) {}
-          }
-      }
-    });
   }
 
   Future<void> _download(ModuleIndexEntry entry) => _run(() async {
@@ -852,326 +786,61 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
-  /// 引擎模块状态全部加载（并行查、一次刷新），
-  /// 单个查不到不挡其余显示。
-  Future<void> _loadRuntimes() async {
-    final statuses = await Future.wait([
-      for (final id in runtimeModuleIds) RuntimeModules.status(id),
-    ]);
-    if (!mounted) return;
-    setState(() {
-      for (final (index, id) in runtimeModuleIds.indexed) {
-        _runtimes[id] = statuses[index];
-      }
-    });
-  }
-
-  Future<void> _runtimeAction(String id, String name, String action) async {
-    if (_runtimeBusy.contains(id)) return;
-    setState(() => _runtimeBusy.add(id));
-    try {
-      switch (action) {
-        case 'check':
-          final result = await RuntimeModules.checkUpdate(id);
-          if (!mounted) return;
-          _show(
-            result['available'] == true
-                ? tr('有新版 {0} 模块 {1}，点安装更新', [
-                    name,
-                    result['versionName'] ?? '',
-                  ])
-                : tr('{0} 模块已是最新', [name]),
-          );
-        case 'install':
-          _show(tr('正在下载 {0} 模块…', [name]));
-          await RuntimeModules.install(id);
-          if (mounted) _show(tr('已提交系统安装，请在系统确认框完成'));
-        case 'uninstall':
-          await RuntimeModules.uninstall(id);
-      }
-    } catch (failure) {
-      if (mounted) _show('$failure');
-    } finally {
-      if (mounted) setState(() => _runtimeBusy.remove(id));
-      await _loadRuntimes();
-    }
-  }
-
-  String _runtimeName(String id) => switch (id) {
-    pythonRuntimeModuleId => tr('Python 爬虫引擎'),
-    jarRuntimeModuleId => tr('Java jar 爬虫引擎'),
-    _ => tr('JS 爬虫引擎'),
-  };
-
-  bool get _runtimeBatchBusy =>
-      _runtimeChecking || _runtimeInstallingAll || _runtimeBusy.isNotEmpty;
-
-  /// 刷新模块更新：逐个拉 catalog 比对（加速源自动换源在原生侧），
-  /// 结果记到行内徽标；单个失败不中断，汇总报。
-  Future<void> _refreshRuntimeUpdates() async {
-    if (!Platform.isAndroid || _runtimeBatchBusy) return;
-    setState(() => _runtimeChecking = true);
-    final updates = <String, String>{};
-    var failures = 0;
-    try {
-      for (final id in runtimeModuleIds) {
-        try {
-          final result = await RuntimeModules.checkUpdate(id);
-          if (result['available'] == true) {
-            updates[id] = '${result['versionName'] ?? ''}';
-          }
-        } catch (_) {
-          failures++;
-        }
-      }
-      if (!mounted) return;
-      if (failures < runtimeModuleIds.length) {
-        setState(() {
-          _runtimeUpdates
-            ..clear()
-            ..addAll(updates);
-        });
-      }
-      await _loadRuntimes();
-      if (!mounted) return;
-      _show(
-        updates.isEmpty
-            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('引擎模块都已是最新'))
-            : tr('有 {0} 个引擎模块可更新：{1}', [
-                updates.length,
-                updates.entries
-                    .map((e) => '${_runtimeName(e.key)} ${e.value}')
-                    .join(tr('，')),
-              ]),
-      );
-    } finally {
-      if (mounted) setState(() => _runtimeChecking = false);
-    }
-  }
-
-  /// 一键安装全部：未装的装上、已装有新版的更新，逐个下载提交
-  /// 系统安装并等确认结果再装下一个（电视盒子不叠确认框）；
-  /// 单个失败/取消不中断整批，最后汇总。已是最新则不重复装。
-  Future<void> _installAllRuntimes() async {
-    if (!Platform.isAndroid || _runtimeBatchBusy) return;
-    if (!_store.profile.admin || _store.locked) {
-      _show(tr('当前用户无安装权限'));
-      return;
-    }
-    setState(() => _runtimeInstallingAll = true);
-    var installed = 0;
-    var skipped = 0;
-    final failures = <String>[];
-    try {
-      await _loadRuntimes();
-      for (final id in runtimeModuleIds) {
-        if (!mounted) return;
-        final status = _runtimes[id];
-        var needsInstall = status?.usable != true;
-        if (!needsInstall) {
-          try {
-            final result = await RuntimeModules.checkUpdate(id);
-            needsInstall = result['available'] == true;
-            if (needsInstall && mounted) {
-              setState(
-                () => _runtimeUpdates[id] = '${result['versionName'] ?? ''}',
-              );
-            }
-          } catch (_) {
-            // 查不到更新时已装的保持现状，不误报失败。
-          }
-        }
-        if (!needsInstall) {
-          skipped++;
-          continue;
-        }
-        _show(tr('正在下载 {0} 模块…', [_runtimeName(id)]));
-        final waiter = Completer<bool>();
-        _runtimeInstallWaiter = waiter;
-        try {
-          await RuntimeModules.install(id);
-          if (mounted) _show(tr('已提交系统安装，请在系统确认框完成'));
-          final success = await waiter.future.timeout(
-            const Duration(minutes: 10),
-            onTimeout: () => false,
-          );
-          if (success) {
-            installed++;
-            _runtimeUpdates.remove(id);
-          } else {
-            failures.add(_runtimeName(id));
-          }
-        } catch (failure) {
-          failures.add('${_runtimeName(id)}：$failure');
-        } finally {
-          if (identical(_runtimeInstallWaiter, waiter)) {
-            _runtimeInstallWaiter = null;
-          }
-        }
-        await _loadRuntimes();
-      }
-      if (!mounted) return;
-      _show(
-        failures.isEmpty
-            ? (installed == 0
-                  ? tr('引擎模块都已是最新')
-                  : tr('已安装 {0} 个引擎模块，{1} 个已是最新', [installed, skipped]))
-            : tr('已安装 {0} 个，失败 {1} 个：{2}', [
-                installed,
-                failures.length,
-                failures.join(tr('；')),
-              ]),
-      );
-    } finally {
-      if (mounted) setState(() => _runtimeInstallingAll = false);
-      await _loadRuntimes();
-    }
-  }
-
-  /// 运行时模块：Python/JS/Java jar 三个爬虫引擎，全部列出；
-  /// 本平台没有的如实标明，不做假按钮、不列重复/占位引擎。
+  /// 运行时：Python/JS 两个爬虫引擎已写死内置进壳子，只读展示，
+  /// 不再下载/更新/卸载；本平台没有的如实标明，不做假按钮。
   /// 每行附带当前有多少已装站点在用这个引擎。
   Widget _runtimeTab() {
     final modules = _modules;
     int count(bool Function(SourceModule) test) =>
         modules?.where(test).length ?? 0;
-    final android = Platform.isAndroid;
-    // 只列三个真模块：播放引擎随应用内置不单独列，Node/QuickJS
-    // 与 JS 引擎重复、BD-J/Thunder 未集成，都不占行。
+    final pythonBundled =
+        Platform.isAndroid ||
+        Platform.isWindows ||
+        Platform.isMacOS ||
+        Platform.isLinux;
     final runtimes = <_RuntimeInfo>[
       _RuntimeInfo(
         name: tr('Python 爬虫引擎'),
         icon: Icons.terminal_rounded,
         color: const Color(0xFF0A84FF),
         purpose: tr('运行配置里的 .py 爬虫，新旧版脚本同一引擎'),
-        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
+        status: pythonBundled
+            ? _RuntimeStatus.bundled
+            : _RuntimeStatus.notOnPlatform,
         sites: count((m) => m.runtime == 'catvod-python'),
-        moduleId: android ? pythonRuntimeModuleId : null,
       ),
       _RuntimeInfo(
         name: tr('JS 爬虫引擎'),
         icon: Icons.javascript_rounded,
         color: const Color(0xFFFFD60A),
-        purpose: tr('运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块'),
+        purpose: tr('运行 JS 爬虫与 type4 接口站，全平台内置'),
         status: _RuntimeStatus.bundled,
         sites: count((m) => m.runtime == 'catvod-js'),
-        moduleId: android ? jsRuntimeModuleId : null,
-      ),
-      _RuntimeInfo(
-        name: tr('Java jar 爬虫引擎'),
-        icon: Icons.coffee_rounded,
-        color: const Color(0xFFFF9F0A),
-        purpose: tr('运行配置里的 csp_ Java jar 爬虫，仅安卓可装独立模块'),
-        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
-        sites: count((m) => m.runtime == 'catvod-java'),
-        moduleId: android ? jarRuntimeModuleId : null,
       ),
     ];
     return _list([
       _Note(
         tr(
-          '模块是爬虫运行时引擎，Python、JS、Java jar 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。',
+          '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「我的 › 影视配置」里管。',
         ),
       ),
-      if (android)
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            FocusRing(
-              radius: 20,
-              child: FilledButton.icon(
-                onPressed: _runtimeBatchBusy ? null : _installAllRuntimes,
-                icon: _runtimeInstallingAll
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.download_rounded, size: 18),
-                label: Text(tr('一键安装全部')),
-              ),
-            ),
-            FocusRing(
-              radius: 20,
-              child: OutlinedButton.icon(
-                onPressed: _runtimeBatchBusy ? null : _refreshRuntimeUpdates,
-                icon: _runtimeChecking
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded, size: 18),
-                label: Text(tr('刷新模块更新')),
-              ),
-            ),
-            if (_runtimeUpdates.isNotEmpty)
-              Text(tr('有 {0} 个引擎模块可更新', [_runtimeUpdates.length])),
-          ],
-        ),
       if (_error case final error?) _Note(error),
       GroupCard(
         children: [
           for (final runtime in runtimes)
             SettingsTile(
               title: runtime.name,
-              // 窄行：名称 + 一行小字，状态看右侧徽标，详情点开看。
               subtitle: modules != null && runtime.sites != null
                   ? tr('已装 {0} 个站点在用', [runtime.sites])
                   : runtime.purpose,
               icon: runtime.icon,
               iconColor: runtime.color,
-              trailing: runtime.moduleId != null
-                  ? _runtimeBadge(runtime.moduleId!)
-                  : _runtimeStatusBadge(runtime.status),
+              trailing: _runtimeStatusBadge(runtime.status),
               onTap: () => _runtimeDetails(runtime),
             ),
         ],
       ),
     ]);
-  }
-
-  String _runtimeSummary(String id) {
-    final status = _runtimes[id];
-    if (status == null) return tr('模块状态读取中');
-    final update = _runtimeUpdates[id];
-    if (update != null) {
-      return tr('有新版模块 {0}，点一键安装全部更新', [update]);
-    }
-    if (status.usable) {
-      return status.restartRequired
-          ? tr('模块 {0} 已更新，重启应用后生效', [status.versionName])
-          : tr('独立模块 {0} 运行中', [status.versionName]);
-    }
-    if (status.installed) return tr('模块已装但不兼容，内置引擎兜底中');
-    return tr('未装独立模块，内置引擎兜底中，可单独安装更新');
-  }
-
-  Widget _runtimeBadge(String id) {
-    if (_runtimeUpdates.containsKey(id)) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.system_update_rounded, size: 20),
-          const SizedBox(width: 4),
-          Text(tr('有更新')),
-        ],
-      );
-    }
-    final status = _runtimes[id];
-    if (status != null && status.usable) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.check_rounded, size: 20),
-          const SizedBox(width: 4),
-          Text(tr('模块 {0}', [status.versionName])),
-        ],
-      );
-    }
-    return Text(tr('内置兜底'));
   }
 
   Widget _runtimeStatusBadge(_RuntimeStatus status) => switch (status) {
@@ -1193,61 +862,21 @@ class _ModulesPageState extends State<ModulesPage>
       content: Text(
         [
           runtime.purpose,
-          if (runtime.moduleId != null)
-            [
-              _runtimeSummary(runtime.moduleId!),
-              tr(
-                '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。',
-              ),
-            ].join('\n\n')
-          else
-            switch (runtime.status) {
-              _RuntimeStatus.bundled => tr(
-                '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。',
-              ),
-              _RuntimeStatus.notOnPlatform => tr(
-                '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。',
-              ),
-            },
+          switch (runtime.status) {
+            _RuntimeStatus.bundled => tr(
+              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。',
+            ),
+            _RuntimeStatus.notOnPlatform => tr(
+              'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。',
+            ),
+          },
         ].join('\n\n'),
       ),
       actions: [
-        if (runtime.moduleId case final moduleId?) ...[
-          TextButton(
-            onPressed: _runtimeBusy.contains(moduleId)
-                ? null
-                : () {
-                    Navigator.of(dialogContext).pop();
-                    _runtimeAction(moduleId, runtime.name, 'check');
-                  },
-            child: Text(tr('检查更新')),
-          ),
-          if (_runtimes[moduleId]?.installed == true)
-            TextButton(
-              onPressed: _runtimeBusy.contains(moduleId)
-                  ? null
-                  : () {
-                      Navigator.of(dialogContext).pop();
-                      _runtimeAction(moduleId, runtime.name, 'uninstall');
-                    },
-              child: Text(tr('卸载模块')),
-            ),
-          FilledButton(
-            onPressed: _runtimeBusy.contains(moduleId)
-                ? null
-                : () {
-                    Navigator.of(dialogContext).pop();
-                    _runtimeAction(moduleId, runtime.name, 'install');
-                  },
-            child: Text(
-              _runtimes[moduleId]?.installed == true ? tr('更新模块') : tr('安装模块'),
-            ),
-          ),
-        ] else
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: Text(tr('知道了')),
-          ),
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: Text(tr('知道了')),
+        ),
       ],
     ),
   );
@@ -1380,15 +1009,14 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
+  /// 在官方/个人两个预置仓库间切换，不提供添加第三方仓库入口。
   Future<void> _switchIndexRepo() async {
-    final custom = _store.preferences.getStringList('moduleIndexRepos') ?? [];
-    final options = {..._indexRepos, for (final url in custom) url: url};
     final picked = await showDialog<String>(
       context: context,
       builder: (dialog) => SimpleDialog(
         title: Text(tr('选择在线仓库')),
         children: [
-          for (final entry in options.entries)
+          for (final entry in _indexRepos.entries)
             SimpleDialogOption(
               onPressed: () => Navigator.pop(dialog, entry.value),
               child: Text(
@@ -1397,36 +1025,16 @@ class _ModulesPageState extends State<ModulesPage>
                     : entry.key,
               ),
             ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(dialog, ''),
-            child: Text(tr('添加仓库索引地址')),
-          ),
         ],
       ),
     );
     if (picked == null || !mounted) return;
-    var url = picked;
-    if (url.isEmpty) {
-      final address = await showDialog<String>(
-        context: context,
-        builder: (_) => const _AddressDialog(),
-      );
-      if (address == null || address.isEmpty || !mounted) return;
-      url = address;
-      if (!options.containsValue(url)) {
-        await _store.preferences.setStringList('moduleIndexRepos', [
-          ...custom,
-          url,
-        ]);
-      }
-    }
-    await _store.preferences.setString('moduleIndexUrl', url);
+    await _store.preferences.setString('moduleIndexUrl', picked);
     if (mounted) setState(() {});
     await _loadIndex();
   }
 
-  List<Widget> _repoSection(bool enabled) {
-    final installed = {for (final module in _modules ?? const []) module.id};
+  List<Widget> _diagnosticsSection() {
     return [
       ValueListenableBuilder<int>(
         valueListenable: LinkDiagnostics.brokenCount,
@@ -1453,90 +1061,6 @@ class _ModulesPageState extends State<ModulesPage>
           ],
         ),
       ),
-      _Note(
-        tr('第三方在线仓库（公开索引，来源自负）：点仓库列模块，逐个安装/更新，不影响已有站点。加密模块需服务端解密，客户端会明确报错。'),
-      ),
-      GroupCard(
-        children: [
-          for (final repo in _repos)
-            SettingsTile(
-              icon: Icons.cloud_download_rounded,
-              title: repo.split('/').reversed.skip(1).firstOrNull ?? repo,
-              subtitle: repo,
-              enabled: enabled,
-              onTap: enabled ? () => _loadRepo(repo) : null,
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline_rounded),
-                onPressed: enabled
-                    ? () async {
-                        await _saveRepos([
-                          for (final r in _repos)
-                            if (r != repo) r,
-                        ]);
-                        if (mounted) setState(() {});
-                      }
-                    : null,
-              ),
-            ),
-          SettingsTile(
-            icon: Icons.add_link_rounded,
-            title: tr('添加仓库索引地址'),
-            subtitle: tr('spiders_v2.json 或 FongMi 接口地址'),
-            enabled: enabled,
-            onTap: enabled ? _addRepo : null,
-          ),
-        ],
-      ),
-      if (_repoError case final error?) _Note(error),
-      if (_repoSites case final sites?) ...[
-        _Note(
-          [
-            tr('仓库 {0}：{1} 个模块', [
-              _repoUrl,
-              sites
-                  .where((s) => _showLoginModules || !isLoginModuleId(s.key))
-                  .length,
-            ]),
-            // 需登录的被过滤时明说个数，开关在下方「显示需登录模块」，
-            // 免得仓库看起来是空的、找不到入口。
-            if (!_showLoginModules &&
-                sites.any((s) => isLoginModuleId(s.key)))
-              tr('{0} 个需登录模块已隐藏', [
-                sites.where((s) => isLoginModuleId(s.key)).length,
-              ]),
-          ].join(tr('，')),
-        ),
-        for (final site in sites)
-          if (_showLoginModules || !isLoginModuleId(site.key))
-            GroupCard(
-              children: [
-                SettingsTile(
-                  icon: Icons.extension_rounded,
-                  title: site.name,
-                  subtitle: isLoginModuleId(site.key)
-                      ? '${site.api} · ${tr('需登录 · 已下线')}'
-                      : site.supported
-                      ? site.api
-                      : '${site.api} · ${site.reason}',
-                  // 需登录模块与在线仓库一致：只显示、不可安装。
-                  enabled:
-                      enabled && site.supported && !isLoginModuleId(site.key),
-                  trailing: Text(
-                    isLoginModuleId(site.key)
-                        ? tr('不可安装')
-                        : installed.contains(site.key) ||
-                              installed.any((id) => id.contains(site.key))
-                        ? tr('更新')
-                        : tr('安装'),
-                  ),
-                  onTap:
-                      enabled && site.supported && !isLoginModuleId(site.key)
-                      ? () => _installRepoSite(site)
-                      : null,
-                ),
-              ],
-            ),
-      ],
     ];
   }
 
@@ -1553,15 +1077,7 @@ class _ModulesPageState extends State<ModulesPage>
       for (final module in _modules ?? const <SourceModule>[])
         module.id: module.version,
     };
-    // 第三方仓库的需登录模块也计入：否则索引里没有需登录模块时
-    // 开关不出现，仓库里被过滤的模块无处打开。
-    final loginHidden =
-        listed.where((e) => e.loginRequired).length +
-        (bundled
-            ? 0
-            : (_repoSites ?? const [])
-                  .where((s) => isLoginModuleId(s.key))
-                  .length);
+    final loginHidden = listed.where((e) => e.loginRequired).length;
     final visible = _showLoginModules
         ? listed
         : listed.where((e) => !e.loginRequired).toList();
@@ -1585,7 +1101,7 @@ class _ModulesPageState extends State<ModulesPage>
             ),
           ],
         ),
-        ..._repoSection(enabled),
+        ..._diagnosticsSection(),
       ],
       if (loginHidden > 0)
         SettingsCard(
@@ -1663,7 +1179,7 @@ class _ModulesPageState extends State<ModulesPage>
     ]);
   }
 
-  /// 热加载：.zip 站源包扫描安装，本地文件/下载地址/局域网也在此。
+  /// 热加载：.zip 站源包扫描安装，本地文件/下载地址也在此。
   Widget _hotLoadTab() {
     final enabled = _canInstall;
     final files = _archives;
@@ -1673,7 +1189,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里只扫描下面这一个 .zip 模块包目录：把包放进去，进这个页签会自动扫描，可单个安装，也可全选装。已安装的站点在应用内部目录里（不是 zip），不会出现在这里。',
+          '这里只扫描下面这一个目录：.zip 模块包、本地包文件夹（py/js 爬虫）放进去，进这个页签会自动扫描；本地包会智能生成站点并落一份智能接口.json，可单个安装也可全部安装。已安装的站点在应用内部目录里，不会出现在这里。',
         ),
       ),
       GroupCard(
@@ -1681,7 +1197,7 @@ class _ModulesPageState extends State<ModulesPage>
           SettingsTile(
             icon: Icons.folder_open_rounded,
             title: tr('选择本地文件'),
-            subtitle: tr('安装 .zip 站源包'),
+            subtitle: tr('安装 .zip 站源包 / 本地包，或单个 .py/.js 爬虫'),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
           ),
@@ -1691,13 +1207,6 @@ class _ModulesPageState extends State<ModulesPage>
             subtitle: tr('从地址下载 .zip 站源包安装'),
             enabled: enabled,
             onTap: enabled ? _installAddress : null,
-          ),
-          SettingsTile(
-            icon: Icons.wifi_rounded,
-            title: tr('局域网传输安装'),
-            subtitle: tr('同一局域网下扫码发送地址或上传 .zip 安装包'),
-            enabled: enabled,
-            onTap: enabled ? _installLan : null,
           ),
         ],
       ),
@@ -1801,7 +1310,138 @@ class _ModulesPageState extends State<ModulesPage>
           ],
         ),
       ],
+      if (_smartSites.isNotEmpty) ...[
+        _Note(
+          tr('智能加载：扫描到 {0} 个本地爬虫，已生成站点接口（智能接口.json）。爬虫是第三方代码，仅安装信任来源。', [
+            _smartSites.length,
+          ]),
+        ),
+        SettingsCard(
+          children: [
+            SettingsTile(
+              icon: Icons.auto_awesome_rounded,
+              title: tr('全部安装智能加载站点'),
+              subtitle: tr('共 {0} 个，装完自动启用', [_smartSites.length]),
+              enabled: enabled,
+              onTap: enabled ? () => _installSmartSites(_smartSites) : null,
+            ),
+            for (final site in _smartSites)
+              SettingsTile(
+                icon: site.isPython
+                    ? Icons.terminal_rounded
+                    : Icons.javascript_rounded,
+                title: site.name,
+                subtitle: [
+                  site.relativePath,
+                  if (site.isPython && Platform.isIOS)
+                    tr('iOS 不支持 Python 爬虫，已跳过'),
+                ].join(' · '),
+                enabled: enabled && !(site.isPython && Platform.isIOS),
+                trailing: IconButton(
+                  icon: const Icon(Icons.system_update_alt_rounded),
+                  tooltip: tr('安装'),
+                  onPressed: enabled && !(site.isPython && Platform.isIOS)
+                      ? () => _installSmartSites([site])
+                      : null,
+                ),
+                onTap: enabled && !(site.isPython && Platform.isIOS)
+                    ? () => _installSmartSites([site])
+                    : null,
+              ),
+          ],
+        ),
+      ],
     ]);
+  }
+
+  /// 智能加载安装：先落智能接口.json，再逐个安装生成站点。
+  Future<int> _installSmartSites(List<SmartLoadSite> sites) async {
+    final runnable = [
+      for (final site in sites)
+        if (!(site.isPython && Platform.isIOS)) site,
+    ];
+    if (runnable.isEmpty) return 0;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(tr('安装这 {0} 个智能加载站点？', [runnable.length])),
+        content: Text(
+          tr('本地爬虫会逐个校验并安装启用，可访问网络与本机文件，仅安装信任来源。\n{0}', [
+            runnable.map((site) => site.name).take(20).join('\n'),
+          ]),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialog, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: Text(tr('安装')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true) return 0;
+    final epoch = _store.profileEpoch;
+    var installed = 0;
+    Future<void> work() async {
+      await writeSmartLoadConfig(Directory(_smartRoot), _smartSites);
+      final result = await installSmartLoadSites(
+        _repository,
+        _store,
+        runnable,
+        rootPath: _smartRoot,
+        canContinue: () => !_store.locked && _store.profileEpoch == epoch,
+      );
+      _show(
+        [
+          tr('智能加载已安装 {0} 个站点', [result.succeeded]),
+          if (result.failures.isNotEmpty)
+            tr('{0} 个失败：{1}', [
+              result.failures.length,
+              result.failures.take(5).join(tr('；')),
+            ]),
+        ].join(tr('，')),
+      );
+      installed = result.succeeded;
+      await _scanArchives();
+    }
+
+    // 已在 _run 里（zip/单文件入口）时直接执行，避免忙碌守卫吞掉。
+    if (_busy) {
+      await work();
+      await _refresh();
+    } else {
+      await _run(work);
+    }
+    return installed;
+  }
+
+  /// 本地包 zip（无 manifest、含 py/js 爬虫）：解到应用目录后
+  /// 智能生成站点安装。不是本地包返回 -1，走普通模块包链。
+  Future<int> _installSmartZip(Uint8List bytes, String name) async {
+    final files = readZipFiles(bytes);
+    if (files == null) return -1;
+    final stem = name.toLowerCase().endsWith('.zip')
+        ? name.substring(0, name.length - 4)
+        : name;
+    final support = await getApplicationSupportDirectory();
+    final destination = Directory(
+      path_lib.join(support.path, 'smart-load', stem),
+    );
+    final sites = await extractSmartLoadZip(files, destination);
+    if (sites.isEmpty) return -1;
+    _smartRoot = destination.absolute.path;
+    _smartSites = sites;
+    return _installSmartSites(sites);
   }
 
   Future<void> _copyPath(String path) async {
@@ -1940,6 +1580,7 @@ class _ModulesPageState extends State<ModulesPage>
       await _scanArchives();
       return;
     }
+    if (await _installSmartZip(bytes, file.name) >= 0) return;
     final module = await _prepareArchive(file);
     await _install(module);
   });
@@ -2008,6 +1649,11 @@ class _ModulesPageState extends State<ModulesPage>
               name: file.name,
               canContinue: () => !_store.locked && _store.profileEpoch == epoch,
             );
+            continue;
+          }
+          final smartCount = await _installSmartZip(bytes, file.name);
+          if (smartCount >= 0) {
+            succeeded += smartCount;
             continue;
           }
           final warning = await applyModuleInstall(
@@ -2271,7 +1917,6 @@ class _RuntimeInfo {
     required this.purpose,
     required this.status,
     this.sites,
-    this.moduleId,
   });
   final String name;
   final IconData icon;
@@ -2281,10 +1926,6 @@ class _RuntimeInfo {
 
   /// 当前有多少已装站点在用这个引擎；与站点无关的引擎为 null。
   final int? sites;
-
-  /// 独立运行时模块 id（python/js）：可单独安装/更新/卸载，
-  /// 未装时宿主内置引擎兜底；null 为纯内置引擎。
-  final String? moduleId;
 }
 
 /// 模块窄行：一行一条——左侧图标、名称（+一行小字状态），
@@ -2618,7 +2259,7 @@ class _ModuleDetails extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 module.isAndroidSpider
-                    ? tr('这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。')
+                    ? tr('这是 FongMi Python 爬虫（内置引擎）：第三方代码可访问网络与本机文件，仅装信任来源。')
                     : tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
                 style: TextStyle(color: theme.colorScheme.error),
               ),

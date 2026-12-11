@@ -109,7 +109,7 @@ class SourceModule {
   final String error;
 
   /// 模块运行时：空/js 为糖果模块，catvod-js 为 FongMi JS 爬虫，
-  /// catvod-python 为安卓 Python 爬虫。
+  /// catvod-python 为 Python 爬虫（安卓/PC 内置引擎）。
   final String runtime;
 
   /// 爬虫站点所属的订阅配置地址（导入时记录），普通模块为空。
@@ -123,11 +123,8 @@ class SourceModule {
       isLoginModuleId(id);
 
   bool get isCatvod =>
-      runtime == 'catvod-js' ||
-      runtime == 'catvod-python' ||
-      runtime == 'catvod-java';
-  bool get isAndroidSpider =>
-      runtime == 'catvod-python' || runtime == 'catvod-java';
+      runtime == 'catvod-js' || runtime == 'catvod-python';
+  bool get isAndroidSpider => runtime == 'catvod-python';
 }
 
 String describeDynamicHostPolicy(SourceModule module) {
@@ -311,7 +308,7 @@ class CatvodSite {
   final bool supported;
   final String reason;
 
-  /// Python 爬虫（.py，仅安卓可装）。
+  /// Python 爬虫（.py，安卓/PC 内置引擎可装，iOS 不支持）。
   bool get isPython => api.split('?').first.toLowerCase().endsWith('.py');
 }
 

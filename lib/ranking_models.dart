@@ -59,3 +59,19 @@ class RankingPage {
     stale: json['stale'] == true,
   );
 }
+
+/// 热度数值：heat/views 里的数字（含「万」换算），无榜单站源排序用。
+double heatValue(Drama drama) {
+  for (final raw in [drama.heat, drama.views]) {
+    final match = RegExp(r'([\d.]+)\s*(万|亿)?').firstMatch(raw);
+    if (match == null) continue;
+    final value = double.tryParse(match.group(1)!) ?? 0;
+    if (value <= 0) continue;
+    return switch (match.group(2)) {
+      '万' => value * 10000,
+      '亿' => value * 100000000,
+      _ => value,
+    };
+  }
+  return 0;
+}

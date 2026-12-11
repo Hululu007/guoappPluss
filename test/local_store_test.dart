@@ -9,7 +9,6 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/theme_color.dart';
-import 'package:duanju_app/webdav_sync_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 
@@ -917,26 +916,6 @@ void main() {
     );
   });
 
-  test('WebDAV snapshot keeps combined favorites after restart', () async {
-    final store = await _open();
-    await store.toggleFavorite(first);
-    final snapshot = await store.exportSyncSnapshot();
-    await store.toggleFavorite(first);
-    expect(store.favorites, isEmpty);
-    expect(
-      await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch),
-      isTrue,
-    );
-    final restarted = await restartStore(store);
-    expect(restarted.favorites.single.id, first.id);
-    expect(restarted.following(first.id), isNotNull);
-    final restored = await restarted.exportSyncSnapshot();
-    expect(
-      restored.followStates[first.id]?.toJson(),
-      snapshot.followStates[first.id]?.toJson(),
-    );
-  });
-
   test('erasing all data clears preferences and blocks later writes', () async {
     final store = await _open({'plugin_secret': 'gone'});
     final leftover = await store.eraseAll(() async {
@@ -949,7 +928,7 @@ void main() {
     expect(store.files.root.existsSync(), isFalse);
   });
 
-  test('reset settings keeps records, config and sync', () async {
+  test('reset settings keeps records and config', () async {
     final store = await _open();
     await store.toggleFavorite(first);
     await store.setPlaybackPreferences(
@@ -978,37 +957,4 @@ void main() {
     expect(store.incognitoBrowse, 'adult');
   });
 
-  test('watch after future history-clear tombstone survives merge', () async {
-    final store = await _open();
-    final future = DateTime.now().millisecondsSinceEpoch + 24 * 60 * 60 * 1000;
-    await store.applySyncSnapshot(
-      SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        meta: SyncMeta(historyClearedAt: future),
-      ),
-      epoch: store.profileEpoch,
-    );
-    await store.saveWatch(
-      WatchEntry(
-        drama: first,
-        episode: 1,
-        position: 10,
-        duration: 100,
-        updatedAt: DateTime.now(),
-      ),
-    );
-    final local = await store.exportSyncSnapshot();
-    final merged = mergeSyncSnapshots(
-      local,
-      SyncSnapshot(
-        history: const [],
-        favorites: const [],
-        followStates: const {},
-        meta: SyncMeta(historyClearedAt: future),
-      ),
-    );
-    expect(merged.merged.history.single.drama.id, first.id);
-  });
 }

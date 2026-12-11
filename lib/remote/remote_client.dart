@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../app_language.dart';
-import '../lan_module_server.dart' show isPrivateIpv4;
+import '../lan_util.dart' show isPrivateIpv4;
 import 'remote_protocol.dart';
 
 /// 手机端遥控客户端：发现电视、配对、轮询状态、发指令。

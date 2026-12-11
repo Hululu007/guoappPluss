@@ -24,8 +24,6 @@ import '../v3/v3_tokens.dart';
 
 typedef _View = ({
   List<Drama> follows,
-  List<SourceSite> sources,
-  String source,
   List<FollowEntry> shown,
   Set<String>? selection,
 });
@@ -56,7 +54,6 @@ class _FollowPageState extends State<FollowPage> {
   final _editButton = FocusNode();
   final _entered = <Object>{};
   final _gridColumns = GridColumnsRef();
-  var _source = '';
   var _tab = _FollowTab.all;
   var _finishedOnly = false;
   Set<String>? _selection;
@@ -134,22 +131,20 @@ class _FollowPageState extends State<FollowPage> {
     _selection = selection;
   });
 
-  Future<void> _refresh(String source) {
+  Future<void> _refresh() {
     final active = _refreshing;
     if (active != null) return active;
     final updater = widget.updater;
     if (updater == null || !updater.supportsRefresh) return Future.value();
-    final task = _runRefresh(updater, source);
+    final task = _runRefresh(updater);
     _refreshing = task;
     return task.whenComplete(() {
       if (identical(_refreshing, task)) _refreshing = null;
     });
   }
 
-  Future<void> _runRefresh(FollowUpdater updater, String source) async {
-    final result = await updater.refresh(
-      source: source.isEmpty ? null : source,
-    );
+  Future<void> _runRefresh(FollowUpdater updater) async {
+    final result = await updater.refresh();
     if (!mounted) return;
     final String message;
     if (result.cancelled) {
@@ -238,8 +233,6 @@ class _FollowPageState extends State<FollowPage> {
     listenable: _listenable,
     builder: (context, _) {
       final follows = widget.store.favorites;
-      final sources = followedSources(follows);
-      final source = sources.any((site) => site.id == _source) ? _source : '';
       final entries = groupFollowedDramas(
         follows,
         stateOf: widget.store.following,
@@ -247,16 +240,13 @@ class _FollowPageState extends State<FollowPage> {
       );
       final shown = [
         for (final entry in entries)
-          if ((source.isEmpty || entry.source == source) &&
-              (!_finishedOnly || _isFinished(entry)) &&
+          if ((!_finishedOnly || _isFinished(entry)) &&
               _matchesTab(entry) &&
               matchesFollowEntry(entry, _query.text))
             entry,
       ];
       final view = (
         follows: follows,
-        sources: sources,
-        source: source,
         shown: shown,
         selection: _selection?.intersection({
           for (final entry in shown) entry.key,
@@ -325,9 +315,7 @@ class _FollowPageState extends State<FollowPage> {
           ),
   );
 
-  bool _hasRefreshTargets(_View view) => view.source.isEmpty
-      ? view.follows.isNotEmpty
-      : view.follows.any((drama) => drama.source == view.source);
+  bool _hasRefreshTargets(_View view) => view.follows.isNotEmpty;
 
   Widget? _refreshButtonFor(_View view, {bool icon = true}) {
     final updater = widget.updater;
@@ -352,7 +340,7 @@ class _FollowPageState extends State<FollowPage> {
     }
     return _textButton(
       tr('刷新'),
-      _hasRefreshTargets(view) ? () => _refresh(view.source) : null,
+      _hasRefreshTargets(view) ? () => _refresh() : null,
       icon: icon ? Icons.refresh_rounded : null,
       focusNode: _refreshButton,
     );
@@ -448,24 +436,6 @@ class _FollowPageState extends State<FollowPage> {
     ),
   );
 
-  Widget _sourceChip(String id, String label, _View view) => _v3
-      ? _pill(
-          key: ValueKey('follow-source-$id'),
-          label: label,
-          selected: view.source == id,
-          onTap: () => setState(() => _source = id),
-        )
-      : FocusRing(
-          radius: 8,
-          child: ChoiceChip(
-            key: ValueKey('follow-source-$id'),
-            label: Text(label),
-            showCheckmark: false,
-            selected: view.source == id,
-            onSelected: (_) => setState(() => _source = id),
-          ),
-        );
-
   /// 状态 tab 行：全部 / 想看 / 在看 / 有更新，真实过滤列表。
   Widget _tabsRow({required double inset}) => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
@@ -488,25 +458,6 @@ class _FollowPageState extends State<FollowPage> {
       ],
     ),
   );
-
-  Widget? _sources(_View view, {required double inset, bool scroll = false}) {
-    if (view.sources.length < 2) return null;
-    final chips = [
-      _sourceChip('', tr('全部'), view),
-      for (final site in view.sources) _sourceChip(site.id, site.name, view),
-    ];
-    if (scroll) {
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-        child: Row(spacing: 8, children: chips),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-      child: Wrap(spacing: 8, runSpacing: 8, children: chips),
-    );
-  }
 
   /// 参考图圆形钮：黑 40% 圆底 + 白图标（返回/刷新）。
   Widget _circleButton({
@@ -593,56 +544,9 @@ class _FollowPageState extends State<FollowPage> {
               onTap: refreshing
                   ? updater.cancelRefresh
                   : _hasRefreshTargets(view)
-                  ? () => _refresh(view.source)
+                  ? () => _refresh()
                   : null,
             ),
-        ],
-      ),
-    );
-  }
-
-  /// 本机/红果分段：选中灰底白字，未选中透明灰字（参考图）。
-  Widget _segment(_View view) {
-    Widget item(String label, bool selected, VoidCallback onTap) => Expanded(
-      child: Material(
-        color: selected
-            ? Colors.white.withValues(alpha: 0.22)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          splashColor: Colors.transparent,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? Colors.white : V3.textTertiary,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Container(
-      width: 128,
-      height: 42,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: V3.glassCard,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: V3.glassCardBorder),
-      ),
-      child: Row(
-        children: [
-          item(tr('本机'), view.source != hongguoSourceId, () {
-            setState(() => _source = '');
-          }),
-          item(tr('红果'), view.source == hongguoSourceId, () {
-            setState(() => _source = hongguoSourceId);
-          }),
         ],
       ),
     );
@@ -833,13 +737,7 @@ class _FollowPageState extends State<FollowPage> {
               _v3Header(view),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: Row(
-                  spacing: 10,
-                  children: [
-                    Expanded(child: _search(height: 42)),
-                    _segment(view),
-                  ],
-                ),
+                child: _search(height: 42),
               ),
               _textTabs(),
               _strip(),
@@ -867,7 +765,6 @@ class _FollowPageState extends State<FollowPage> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
                 child: _search(),
               ),
-              ?_sources(view, inset: 16, scroll: true),
               if (_v3 && selection == null) _tabsRow(inset: 16),
             ],
           ],
@@ -943,7 +840,6 @@ class _FollowPageState extends State<FollowPage> {
                 ),
               ),
             ),
-            ?_sources(view, inset: 24),
             if (_v3 && view.selection == null) _tabsRow(inset: 24),
           ],
         ),
@@ -1015,7 +911,6 @@ class _FollowPageState extends State<FollowPage> {
                   ),
                 ),
               ),
-            ?_sources(view, inset: televisionInset),
             if (_v3 && view.selection == null) _tabsRow(inset: televisionInset),
           ],
         ),
@@ -1178,7 +1073,7 @@ class _FollowPageState extends State<FollowPage> {
       ],
     );
     return pullable
-        ? PullRefresh(onRefresh: () => _refresh(view.source), child: scroll)
+        ? PullRefresh(onRefresh: () => _refresh(), child: scroll)
         : scroll;
   }
 

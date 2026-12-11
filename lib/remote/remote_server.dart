@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart';
 
 import '../app_language.dart';
 import '../current_playback.dart';
-import '../lan_module_server.dart'
+import '../lan_util.dart'
     show isPrivateIpv4, lanTokenMatches, localLanAddresses;
 import '../local_store.dart';
 import '../models.dart';

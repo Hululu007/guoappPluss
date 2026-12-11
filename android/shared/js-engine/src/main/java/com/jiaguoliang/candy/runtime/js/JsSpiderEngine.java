@@ -29,10 +29,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * JS 爬虫（catvod .js）引擎实现：Rhino 纯 Java 解释器
  * （optimizationLevel=-1 解释模式，安卓无字节码生成）。
  *
- * 形态与 Python 引擎一致：接口在宿主、实现 在模块 APK
- * （android/runtime-js 的 RuntimeEntry 继承本类）；同一份源码
- * 也可被宿主内置兜底引用（需同时把 shared/js-engine 的 assets
- * 加进宿主 sourceSets，shim 从 Context assets 读）。
+ * 与 Python 引擎一致写死内置进壳子：源码与 assets（shim）
+ * 都由 android/app 的 sourceSets 直接编进 APK，不再单独下载。
  *
  * 每个爬虫实例一个独立全局作用域：先求值 catvod_shim.js
  * （Spider 基类、__catvod、req、local、CryptoJS 等宿主面），

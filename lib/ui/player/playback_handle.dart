@@ -103,7 +103,7 @@ class PlaybackHandle {
       preview: preview,
     );
     // 预开（autoplay=false）与刷一刷预览句柄不抢占
-    // CurrentPlayback：停靠会话仍是小智等指令的目标。
+    // CurrentPlayback：停靠会话仍是外部指令的目标。
     // 预开句柄等用户真正点播 start() 时再注册。
     session.onEngaged = () => CurrentPlayback.register(session);
     if (autoplay && !preview) CurrentPlayback.register(session);

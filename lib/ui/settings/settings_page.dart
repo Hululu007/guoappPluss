@@ -175,10 +175,7 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.download =>
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
-      SettingsGroup.backup =>
-        scope.webDavSync?.configured == true
-            ? tr('WebDAV 已配置 · 导出与恢复备份')
-            : tr('WebDAV 云同步、导出与恢复备份'),
+      SettingsGroup.backup => tr('导出与恢复备份'),
       SettingsGroup.proxy => tr('连接方式、代理地址'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
       SettingsGroup.advanced => tr('重置播放设置、重置全部设置'),
@@ -363,7 +360,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Scaffold(
         appBar: GlassAppBar(title: tr('设置')),
         body: ListenableBuilder(
-          listenable: Listenable.merge([widget.store, ?scope.webDavSync]),
+          listenable: widget.store,
           builder: (context, _) => ListView(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
             children: [

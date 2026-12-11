@@ -115,6 +115,7 @@ export default class Type4Spider extends Spider {
       : Array.isArray(ext) ? ext
       : (this.ext.filters || this.ext.filter || null);
     this.serverFilters = null; // 首页响应里带回的 filters，homeContent 时填充
+    this.homeCache = null; // 首页响应短缓存（见 fetchHome）
     this.extLoaded = null;
     this.extFailedAt = 0;
   }
@@ -598,27 +599,51 @@ export default class Type4Spider extends Spider {
     return classes;
   }
 
-  async homeContent(filter) {
-    const variants = [{ac: "list", pg: 1}, {ac: "videolist", pg: 1}];
-    let primary = null;
-    let firstError = null;
-    for (const params of variants) {
-      try {
-        const data = await this.call(params);
-        if (!primary) {
-          primary = data;
-        } else {
-          // 合并两种形态各自拿到的 class/list/filters，不互相覆盖已有数据。
-          if (primary.class.length === 0) primary.class = data.class;
-          if (primary.list.length === 0) primary.list = data.list;
-          if (!primary.filters && data.filters) primary.filters = data.filters;
-        }
-        if (primary.class.length > 0) break;
-      } catch (error) {
-        if (!firstError) firstError = error;
-      }
+  // 首页响应（ac=list，class 缺失时再试 ac=videolist 合并）：
+  // 30 秒短缓存 + 在途去重。categories/homeVideoContent
+  // 连续调用（首页分类与推荐）只发一次接口请求；失败不缓存，
+  // 下次调用重试。实例被宿主池复用时生效，新实例自然冷启动。
+  fetchHome() {
+    const now = Date.now();
+    if (this.homeCache && now - this.homeCache.at < 30000) {
+      return this.homeCache.promise;
     }
-    if (!primary) throw firstError || new Error("接口无响应");
+    const promise = (async () => {
+      const variants = [{ac: "list", pg: 1}, {ac: "videolist", pg: 1}];
+      let primary = null;
+      let firstError = null;
+      for (const params of variants) {
+        try {
+          const data = await this.call(params);
+          if (!primary) {
+            primary = data;
+          } else {
+            // 合并两种形态各自拿到的 class/list/filters，不互相覆盖已有数据。
+            if (primary.class.length === 0) primary.class = data.class;
+            if (primary.list.length === 0) primary.list = data.list;
+            if (!primary.filters && data.filters) {
+              primary.filters = data.filters;
+            }
+          }
+          if (primary.class.length > 0) break;
+        } catch (error) {
+          if (!firstError) firstError = error;
+        }
+      }
+      if (!primary) throw firstError || new Error("接口无响应");
+      return primary;
+    })();
+    this.homeCache = {at: now, promise};
+    promise.catch(() => {
+      if (this.homeCache && this.homeCache.promise === promise) {
+        this.homeCache = null;
+      }
+    });
+    return promise;
+  }
+
+  async homeContent(filter) {
+    const primary = await this.fetchHome();
     if (primary.filters) this.serverFilters = primary.filters;
 
     let classes = this.normalizeClasses(primary.class);
@@ -682,9 +707,15 @@ export default class Type4Spider extends Spider {
 
   async homeVideoContent() {
     try {
-      const data = await this.attempts(
-        [{ac: "list", pg: 1}, {ac: "videolist", pg: 1}],
-        (item) => item.list.length > 0);
+      // 与 homeContent 共用首页缓存；首页 list 为空时
+      // 再试 ac=videolist 拿推荐（不进缓存，避免污染分类）。
+      let data = await this.fetchHome();
+      if (data.list.length === 0) {
+        try {
+          const retry = await this.call({ac: "videolist", pg: 1});
+          if (retry.list.length > 0) data = retry;
+        } catch (_) {}
+      }
       return this.normalizeList(data, 1);
     } catch (_) {
       return {list: [], page: 1, pagecount: 1, limit: 20, total: 0};
@@ -859,8 +890,11 @@ export default class Type4Spider extends Spider {
   applyPlayUrl(url) {
     if (!this.playUrl) return url;
     if (/\{url\}|%s|\$\{url\}/.test(this.playUrl)) {
+      // 用函数替换：编码后地址里的 $& / $' 等不能被
+      // String.replace 当替换模式展开。
+      const encoded = encodeURIComponent(url);
       return this.playUrl.replace(/\{url\}|%s|\$\{url\}/g,
-        encodeURIComponent(url));
+        () => encoded);
     }
     return this.playUrl + encodeURIComponent(url);
   }

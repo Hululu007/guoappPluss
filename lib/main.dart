@@ -241,28 +241,6 @@ class _AppBootstrapState extends State<AppBootstrap>
         ),
       ).wait;
       local.sourcesChanged();
-      // 借力：iOS/iPad 注入已存配对码；安卓/PC 上次开着引擎则
-      // 自动恢复监听（配对码不变，同网设备不用重新填）。
-      repository.setPythonBorrowToken(local.pythonBorrowToken);
-      if (local.pythonEngineEnabled && repository.pythonEngineCanServe) {
-        unawaited(
-          repository
-              .setPythonEngineEnabled(
-                true,
-                token: local.pythonEngineToken,
-                pairingFrozen: local.pythonEnginePairingFrozenState,
-                pairingOpenUntil: local.pythonEnginePairingOpenUntil,
-              )
-              .then((code) async {
-                if (code != local.pythonEngineToken) {
-                  await local.setPythonEngine(enabled: true, token: code);
-                }
-              })
-              .catchError((Object failure) {
-                DiaryService.add('[借力引擎] 启动失败：$failure');
-              }),
-        );
-      }
       unawaited(CrashReporter.flush(userEnabled: local.crashReports));
       if (!mounted) return;
       setState(() {

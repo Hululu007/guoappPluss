@@ -1,0 +1,273 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'source_modules.dart';
+
+/// 智能加载：本地包自动扫描生成站点接口。
+///
+/// 用户把本地包（文件夹，常见形态 `py/*.py` + `js/*.js`，也可
+/// 散放在根目录/子目录）放进热加载目录，或把本地包打成 zip
+/// 导入，这里递归扫描其中的 .py/.js 爬虫文件，逐个生成
+/// FongMi 站点条目（type 3，api 指向本机文件），并在包根目录
+/// 落一份 `智能接口.json`（相对路径 api），之后可直接把这份
+/// 接口文件当影视配置载入、刷新。安装走与接口导入相同的
+/// prepareCatvod 链：Python 走内置引擎，JS 走 Go 核心，
+/// 不新增执行面。jar/html/ui 等非爬虫文件不扫描（jar 已不支持）。
+const smartLoadConfigName = '智能接口.json';
+
+/// 不扫描的目录：皮肤/页面/依赖库/基类/缓存，里面的 py/js
+/// 不是站点（扫进来只会生成装不上的死条目）。
+const _skipDirectories = {
+  'ui',
+  'html',
+  'base',
+  'lib',
+  'libs',
+  'vendor',
+  'node_modules',
+  '__pycache__',
+};
+
+/// 不扫描的文件：包标记、基类与智能加载自身。
+const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py'};
+
+class SmartLoadSite {
+  const SmartLoadSite({
+    required this.key,
+    required this.name,
+    required this.path,
+    required this.relativePath,
+    required this.isPython,
+  });
+
+  /// 稳定站点 key：相对路径派生，同名不同目录不撞。
+  final String key;
+  final String name;
+
+  /// 爬虫文件绝对路径。
+  final String path;
+
+  /// 相对包根的路径（正斜杠），生成接口里写 `./<relativePath>`。
+  final String relativePath;
+  final bool isPython;
+
+  /// 生成站点条目：api 为本机 file:// 地址，configUrl 指向
+  /// 包根的智能接口.json（本地配置基准，相对 ext/刷新据此解析）。
+  CatvodSite toCatvodSite(String rootPath) {
+    final raw = <String, dynamic>{
+      'key': key,
+      'name': name,
+      'type': 3,
+      'api': Uri.file(path).toString(),
+      'ext': '',
+      'searchable': 1,
+      'quickSearch': 0,
+      'filterable': 1,
+      'configUrl': Uri.file('$rootPath/$smartLoadConfigName').toString(),
+    };
+    return CatvodSite(
+      raw: raw,
+      key: key,
+      name: name,
+      api: raw['api'] as String,
+      type: 3,
+      supported: true,
+    );
+  }
+
+  /// 智能接口.json 里的条目：相对 api，包整体搬走仍可载入。
+  Map<String, dynamic> toConfigSite() => {
+    'key': key,
+    'name': name,
+    'type': 3,
+    'api': './$relativePath',
+    'ext': '',
+    'searchable': 1,
+    'quickSearch': 0,
+    'filterable': 1,
+  };
+}
+
+bool _isSpiderFileName(String name) {
+  final lower = name.toLowerCase();
+  return (lower.endsWith('.py') || lower.endsWith('.js')) &&
+      !_skipFiles.contains(name);
+}
+
+/// 内容嗅探：依赖模块（crypto_core.py、lib 工具 js）不生成站点。
+/// 只读头部，判据取各生态的入口痕迹，宁可漏扫也不留死入口；
+/// 漏扫的文件用户仍可改名/移入 py、js 目录后重扫。
+bool looksLikeSpiderScript(String name, String head) {
+  final lower = name.toLowerCase();
+  if (lower.endsWith('.py')) {
+    return head.contains('class Spider') ||
+        head.contains('homeContent') ||
+        head.contains('from base.spider') ||
+        head.contains('import spider');
+  }
+  return head.contains('homeContent') ||
+      head.contains('class Spider') ||
+      head.contains('export default') ||
+      head.contains('module.exports');
+}
+
+String _relative(String rootPath, String path) {
+  var relative = path.startsWith(rootPath)
+      ? path.substring(rootPath.length)
+      : path;
+  relative = relative.replaceAll('\\', '/');
+  while (relative.startsWith('/')) {
+    relative = relative.substring(1);
+  }
+  return relative;
+}
+
+bool _skippedRelative(String relative) {
+  final parts = relative.split('/');
+  for (final part in parts.take(parts.length - 1)) {
+    if (part.startsWith('.') ||
+        _skipDirectories.contains(part.toLowerCase())) {
+      return true;
+    }
+  }
+  return false;
+}
+
+SmartLoadSite _siteFor(String rootPath, String path, Set<String> usedNames) {
+  final relative = _relative(rootPath, path);
+  final fileName = relative.split('/').last;
+  final stem = fileName.substring(0, fileName.lastIndexOf('.'));
+  var name = stem;
+  if (!usedNames.add(name)) {
+    // 同名不同目录：带上父目录区分，key 本就按相对路径唯一。
+    final parts = relative.split('/');
+    if (parts.length > 1) name = '${parts[parts.length - 2]}/$stem';
+    usedNames.add(name);
+  }
+  final keyBase = relative
+      .substring(0, relative.lastIndexOf('.'))
+      .replaceAll('/', '-');
+  return SmartLoadSite(
+    key: 'smart-$keyBase',
+    name: name,
+    path: path,
+    relativePath: relative,
+    isPython: fileName.toLowerCase().endsWith('.py'),
+  );
+}
+
+/// 递归扫描包根目录，返回可生成的站点（py 在前、按相对路径排序）。
+/// 目录不存在/不可读返回空，不抛错（热加载页签无权限时同理）。
+List<SmartLoadSite> scanSmartLoadDirectory(Directory root) {
+  if (!root.existsSync()) return const [];
+  final rootPath = root.absolute.path;
+  final candidates = <String>[];
+  try {
+    for (final entity in root.listSync(recursive: true, followLinks: false)) {
+      if (entity is! File) continue;
+      final relative = _relative(rootPath, entity.absolute.path);
+      if (!_isSpiderFileName(relative.split('/').last)) continue;
+      if (_skippedRelative(relative)) continue;
+      candidates.add(entity.absolute.path);
+    }
+  } catch (_) {
+    return const [];
+  }
+  candidates.sort();
+  final usedNames = <String>{};
+  final sites = <SmartLoadSite>[];
+  for (final path in candidates) {
+    String head;
+    try {
+      final file = File(path);
+      final length = file.lengthSync();
+      if (length == 0 || length > 8 * 1024 * 1024) continue;
+      final handle = file.openSync();
+      try {
+        head = utf8.decode(
+          handle.readSync(length < 262144 ? length : 262144),
+          allowMalformed: true,
+        );
+      } finally {
+        handle.closeSync();
+      }
+    } catch (_) {
+      continue;
+    }
+    if (!looksLikeSpiderScript(path.split('/').last, head)) continue;
+    sites.add(_siteFor(rootPath, path, usedNames));
+  }
+  sites.sort((a, b) {
+    if (a.isPython != b.isPython) return a.isPython ? -1 : 1;
+    return a.relativePath.compareTo(b.relativePath);
+  });
+  return sites;
+}
+
+/// 生成智能接口.json 内容（FongMi 配置形态，相对 api）。
+String smartLoadConfigJson(List<SmartLoadSite> sites) =>
+    const JsonEncoder.withIndent('  ').convert({
+      'sites': [for (final site in sites) site.toConfigSite()],
+    });
+
+/// 把智能接口.json 落到包根；写不了（只读目录/无权限）返回
+/// false，站点安装本身不受影响（api 已是绝对 file://）。
+Future<bool> writeSmartLoadConfig(
+  Directory root,
+  List<SmartLoadSite> sites,
+) async {
+  if (sites.isEmpty) return false;
+  try {
+    await File(
+      '${root.absolute.path}/$smartLoadConfigName',
+    ).writeAsString(smartLoadConfigJson(sites), flush: true);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// 本地包 zip 判定与解包：zip 里没有模块 manifest、但有
+/// py/js 爬虫文件时，把爬虫文件（连同同目录依赖文件）解到
+/// [destination] 后按目录扫描。返回站点列表；不是本地包
+/// （普通模块包/无爬虫）返回空。路径穿越条目由读 zip 层丢弃，
+/// 这里再挡一层 `..`/绝对路径。
+Future<List<SmartLoadSite>> extractSmartLoadZip(
+  Map<String, Uint8List> files,
+  Directory destination,
+) async {
+  final hasManifest = files.keys.any(
+    (name) => name.split('/').last == 'manifest.json',
+  );
+  if (hasManifest) return const [];
+  final spiderEntries = [
+    for (final entry in files.entries)
+      if (_isSpiderFileName(entry.key.split('/').last) &&
+          !_skippedRelative(entry.key) &&
+          looksLikeSpiderScript(
+            entry.key.split('/').last,
+            utf8.decode(
+              entry.value.take(262144).toList(),
+              allowMalformed: true,
+            ),
+          ))
+        entry.key,
+  ];
+  if (spiderEntries.isEmpty) return const [];
+  // 解全部文件而非只解爬虫：依赖模块、ext 配置文件与爬虫
+  // 同目录，loadModule/相对 ext 靠它们。总量上限由读 zip 层把关。
+  await destination.create(recursive: true);
+  for (final entry in files.entries) {
+    final relative = entry.key.replaceAll('\\', '/');
+    if (relative.isEmpty ||
+        relative.startsWith('/') ||
+        relative.split('/').contains('..')) {
+      continue;
+    }
+    final target = File('${destination.absolute.path}/$relative');
+    await target.parent.create(recursive: true);
+    await target.writeAsBytes(entry.value, flush: true);
+  }
+  return scanSmartLoadDirectory(destination);
+}

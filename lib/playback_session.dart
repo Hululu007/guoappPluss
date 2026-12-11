@@ -1503,7 +1503,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   /// 解析播放地址阶段就失败（爬虫详情/播放解析报错等）时按设置
-  /// 自动换线/换站；本地文件、需登录、直播、直连不换。
+  /// 自动换线/换站；本地文件、需登录、直连不换。
   Future<bool> _autoSwitchAfterLoadFailure(
     Object error,
     double position,
@@ -1513,7 +1513,6 @@ class PlaybackSession extends ChangeNotifier {
     if (mode == PlaybackFailureMode.off ||
         !_foreground ||
         directPlayback ||
-        detail.drama.source == 'live' ||
         (error is AppFailure &&
             (error.code == 'local_media' || error.code == 'source_login'))) {
       return false;
@@ -1539,10 +1538,7 @@ class PlaybackSession extends ChangeNotifier {
   /// 同集号同进度续播；候选详情失败/无同集就试下一候选，
   /// 最多试 5 个站点。全部不行返回 false 交上层报错。
   Future<bool> _switchSourceAuto(double position, int ticket) async {
-    if (_switchingSource ||
-        !_foreground ||
-        directPlayback ||
-        detail.drama.source == 'live') {
+    if (_switchingSource || !_foreground || directPlayback) {
       return false;
     }
     _switchingSource = true;
@@ -2510,15 +2506,11 @@ class PlaybackSession extends ChangeNotifier {
     return retry();
   }
 
-  /// 报错浮层能不能给手动换源入口：本地/直连/直播/需登录
+  /// 报错浮层能不能给手动换源入口：本地/直连/需登录
   /// 换站没意义，其余（包括失败模式关闭时）都给——手动点
   /// 就是明确同意，不受自动换线/换站开关限制。
   bool get canSwitchSourceManually =>
-      !preview &&
-      !directPlayback &&
-      !_localFailure &&
-      !_loginRequired &&
-      detail.drama.source != 'live';
+      !preview && !directPlayback && !_localFailure && !_loginRequired;
 
   /// 手动换源：聚搜同名剧换到其他站点同集续播（与自动换站
   /// 同一路径）。找不到可用站点时恢复报错态，不留空白页。

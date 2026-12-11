@@ -1,13 +1,13 @@
 package core
 
 // FongMi 爬虫兼容（runtime: "catvod-js"）：JS 爬虫 + type4 JSON 接口站，
-// 全端在 Go 核心内运行。Python（.py）与 Java jar（csp_*）爬虫仅安卓
-// 支持，由 Dart 侧 AndroidSpiderService 经 MethodChannel 交安卓原生
-// 通道执行；非安卓分类时明确标注跳过原因，不静默丢站。
-// Go 核心只负责配置分类（jar 地址/md5 透传给 Dart 下载校验），
-// 不下载不执行 Python/Java 爬虫。
-// 配置顶层 spider 字段是 jar 地址（url;md5;hash），站点级 jar 字段
-// 可覆盖；wallpaper/danmaku 等字段不读取。
+// 全端在 Go 核心内置 JS 引擎运行。Python（.py）爬虫由 Dart 侧
+// AndroidSpiderService 交壳内内置引擎执行（安卓 Chaquopy、
+// PC 内置离线包；iOS 无 Python 运行时，分类时明确标注跳过）。
+// Java jar（csp_*）爬虫与 CatVod index.js 形态接口已不支持，
+// 分类/导入时明确报错，不静默丢站。Go 核心只负责配置分类，
+// 不下载不执行 Python 爬虫。配置顶层 spider/jar、wallpaper、
+// danmaku 等字段不读取。
 // 爬虫原文存 main.js，加载时做 import/export 轻量变换并注入 catvod_shim.js，
 // 适配成糖果标准模块函数，复用 jsProvider 实例池与 Provider 接口。
 // 网络策略：爬虫域名事先未知，放开域名白名单，但只许公网标准端口
@@ -643,44 +643,14 @@ type catvodSite struct {
 	Supported   bool            `json:"supported"`
 	Reason      string          `json:"reason,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
-	// Jar 是站点级 jar 规格（url;md5;hash），覆盖顶层 spider；
-	// JarURL/JarMD5 是分类后解析出的下载地址与校验值（透传 Dart）。
-	Jar    string `json:"jar,omitempty"`
-	JarURL string `json:"jarUrl,omitempty"`
-	JarMD5 string `json:"jarMd5,omitempty"`
 }
 
 type catvodConfig struct {
-	// 顶层 spider 是 Java jar 地址规格（url;md5;hash），csp_ 站点
-	// 共用；wallpaper/danmaku 等字段不读取，未知字段忽略。
-	Spider string       `json:"spider,omitempty"`
-	Sites  []catvodSite `json:"sites"`
+	// 顶层 spider（jar 地址）/wallpaper/danmaku 等字段不读取，
+	// 未知字段忽略；只认 sites。
+	Sites []catvodSite `json:"sites"`
 }
 
-// parseCatvodJarSpec 解析 jar 规格：url、url;md5;hash、url;hash
-// 三种形态（FongMi 约定），相对 url 按配置地址补全。
-// 返回下载地址与 md5（无校验值为空串）。
-func parseCatvodJarSpec(spec string, base *url.URL) (string, string) {
-	parts := strings.Split(strings.TrimSpace(spec), ";")
-	if len(parts) == 0 || strings.TrimSpace(parts[0]) == "" {
-		return "", ""
-	}
-	address := strings.TrimSpace(parts[0])
-	if base != nil && !strings.Contains(address, "://") {
-		address = resolveCatvodRelative(base, address)
-	}
-	md5 := ""
-	for index := 1; index < len(parts); index++ {
-		value := strings.ToLower(strings.TrimSpace(parts[index]))
-		if value == "md5" {
-			continue
-		}
-		if len(value) == 32 && strings.Trim(value, "0123456789abcdef") == "" {
-			md5 = value
-		}
-	}
-	return address, md5
-}
 
 // UnmarshalJSON 容忍社区配置把数字写成字符串（如 "type": "3"）：
 // 严格 int 解码会让整份配置（266 站）因一个站点字段类型不规范
@@ -770,8 +740,8 @@ func intValue(value *int) int {
 func intPointer(value int) *int { return &value }
 
 // catvodSiteKind 判定站点爬虫种类，与平台无关：java（csp_*，
-// 安卓 jar 引擎）、python（.py）、js（type3 + .js）、type4，
-// 其余为空串。
+// 已不支持，仅分类标注）、python（.py）、js（type3 + .js）、
+// type4，其余为空串。
 func catvodSiteKind(site catvodSite) string {
 	api := strings.TrimSpace(site.API)
 	switch {
@@ -943,18 +913,11 @@ func classifyCatvodSite(site *catvodSite, base *url.URL) {
 	classifyCatvodSiteFor(site, base, goruntime.GOOS)
 }
 
-func classifyCatvodSiteJar(site *catvodSite, base *url.URL, jarSpec string) {
-	classifyCatvodSiteForJar(site, base, goruntime.GOOS, jarSpec)
-}
-
 // classifyCatvodSiteFor 是可注入平台的分类实现（测试机非安卓，
-// 靠它覆盖安卓分支）。JS/type4 全端可装；Python 与 Java jar
-// 仅安卓可装（走 Dart 安卓通道），非安卓说明跳过。
+// 靠它覆盖各平台分支）。JS/type4 全端可装；Python 安卓与 PC
+// （windows/linux/darwin）内置引擎可装，iOS 明确标注跳过；
+// Java（csp_）全平台不支持，明确标注。
 func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
-	classifyCatvodSiteForJar(site, base, goos, "")
-}
-
-func classifyCatvodSiteForJar(site *catvodSite, base *url.URL, goos, jarSpec string) {
 	site.API = strings.TrimSpace(site.API)
 	site.PlayURL = strings.TrimSpace(site.PlayURL)
 	site.Supported = false
@@ -964,37 +927,24 @@ func classifyCatvodSiteForJar(site *catvodSite, base *url.URL, goos, jarSpec str
 	}
 	switch catvodSiteKind(*site) {
 	case "java":
-		// 站点级 jar 优先于顶层 spider；相对 ext 先补全再判平台，
-		// 非安卓置灰也给解析后 jar 地址看清来源。
-		spec := site.Jar
-		if strings.TrimSpace(spec) == "" {
-			spec = jarSpec
-		}
-		site.JarURL, site.JarMD5 = parseCatvodJarSpec(spec, base)
 		resolveCatvodExt(site, base)
-		if goos != "android" {
-			site.Reason = "Java 爬虫（csp_）仅安卓支持，本机跳过（JS 与 type4 全端可用）"
-			return
-		}
-		if site.JarURL == "" {
-			site.Reason = "Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过"
-			return
-		}
-		if !catvodAPIAddressSupported(site.JarURL, base) {
-			site.Reason = "Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
-			return
-		}
-		site.Supported = true
+		site.Reason = "Java 爬虫（csp_）已不支持，已跳过该站点（JS/Python/type4 可用）"
 		return
 	case "python":
-		// 先解析相对 api/ext 再判平台：非安卓置灰也要给解析后
-		// 地址，方便看清站点来源（安卓走 Dart 通道安装）。
+		// 先解析相对 api/ext 再判平台：不支持的平台置灰也要给
+		// 解析后地址，方便看清站点来源。
 		if base != nil {
 			site.API = resolveCatvodRelative(base, site.API)
 		}
 		resolveCatvodExt(site, base)
-		if goos != "android" {
-			site.Reason = "Python 爬虫仅安卓支持，本机跳过（JS 与 type4 全端可用）"
+		switch goos {
+		case "android", "windows", "linux", "darwin":
+			// 安卓 Chaquopy / PC 内置离线包，引擎随包内置。
+		case "ios":
+			site.Reason = "iOS 不支持 Python 爬虫，已跳过该站点（JS 与 type4 可用）"
+			return
+		default:
+			site.Reason = "本机不支持 Python 爬虫，已跳过该站点（JS 与 type4 可用）"
 			return
 		}
 		if !catvodAPIAddressSupported(site.API, base) {
@@ -1103,10 +1053,6 @@ func parseCatvodConfigJSON(raw []byte) []byte {
 	var config catvodConfig
 	if json.Unmarshal(raw, &config) == nil && len(config.Sites) > 0 {
 		return raw
-	}
-	// 在线仓库索引 spiders_v2.json：数组形态转 sites。
-	if converted := parseSpiderRepoIndex(raw); converted != nil {
-		return converted
 	}
 	// 参考服务器 FixJson：去掉整行 // 注释再试（社区配置常带注释）。
 	lines := strings.Split(string(raw), "\n")
@@ -1347,12 +1293,25 @@ func readCatvodLocalFile(path string, limit int64) ([]byte, error) {
 	return os.ReadFile(path)
 }
 
+// isCatvodJSConfigPath 判断地址是否为 CatVod index.js /
+// index.js.md5 形态接口：该形态已删除，导入时明确报错，
+// 不再拉取 index.js 求值提取 sites（JS 爬虫 API 本身保留）。
+func isCatvodJSConfigPath(path string) bool {
+	lower := strings.ToLower(strings.TrimSpace(path))
+	return strings.HasSuffix(lower, "/index.js") ||
+		strings.HasSuffix(lower, "/index.js.md5") ||
+		lower == "index.js" || lower == "index.js.md5"
+}
+
 // catvodSites 解析 FongMi/TVBox 配置（地址、本地文件或粘贴文本），列出站点与支持情况。
 func (engine *nativeEngine) catvodSites(ctx context.Context, address, text string) (map[string]any, error) {
 	raw := []byte(strings.TrimSpace(text))
 	var base *url.URL
 	if len(raw) == 0 {
 		if localPath, localBase, isLocal := catvodLocalConfigPath(address); isLocal {
+			if isCatvodJSConfigPath(localPath) {
+				return nil, errors.New("CatVod index.js 形态接口已不支持，请改用 JSON 接口")
+			}
 			// 本地文件导入：相对 api/ext 以配置文件所在目录为基准。
 			base = localBase
 			content, err := readCatvodLocalFile(localPath, catvodConfigBytes)
@@ -1371,11 +1330,10 @@ func (engine *nativeEngine) catvodSites(ctx context.Context, address, text strin
 				return nil, errors.New("请填写配置地址、本地文件路径，或粘贴配置 JSON")
 			}
 			base = parsed
-			if isCatvodJSConfigURL(parsed.String()) {
-				raw, err = engine.fetchCatvodJSConfig(ctx, parsed.String())
-			} else {
-				raw, err = engine.fetchCatvodConfig(ctx, parsed.String())
+			if isCatvodJSConfigPath(parsed.Path) {
+				return nil, errors.New("CatVod index.js 形态接口已不支持，请改用 JSON 接口")
 			}
+			raw, err = engine.fetchCatvodConfig(ctx, parsed.String())
 			if err != nil {
 				return nil, fmt.Errorf("下载配置失败：%w", err)
 			}
@@ -1392,10 +1350,10 @@ func (engine *nativeEngine) catvodSites(ctx context.Context, address, text strin
 		return nil, errors.New("配置里没有 sites 站点列表")
 	}
 	for index := range config.Sites {
-		classifyCatvodSiteJar(&config.Sites[index], base, config.Spider)
+		classifyCatvodSite(&config.Sites[index], base)
 		// configUrl 只能由导入来源决定，绝不信任配置内容自带值：
 		// 粘贴配置塞 configUrl=file:///… 会伪装成本地文件导入，
-		// 让相对 api 解析到本机 JS/py/jar 并被读取执行。粘贴文本
+		// 让相对 api 解析到本机 JS/py 并被读取执行。粘贴文本
 		// 无基准，一律清空；地址/本地文件导入以实际来源覆盖。
 		if base != nil {
 			config.Sites[index].ConfigURL = base.String()
@@ -1448,9 +1406,9 @@ func catvodModuleID(siteKey string) string {
 }
 
 // prepareCatvodSite 安装单个站点：JS 爬虫下载代码，type4 用内置适配器生成，
-// 生成 manifest 并走现有暂存→确认→安装链。Python 与 Java jar 爬虫
-// 不在 Go 核心执行，必须走 Dart 安卓通道（AndroidSpiderService）。
-// 两者误入直接报错说明，不静默丢站。
+// 生成 manifest 并走现有暂存→确认→安装链。Python 爬虫不在 Go
+// 核心执行，走 Dart 内置引擎通道（AndroidSpiderService）；
+// Java（csp_）已不支持。两者误入直接报错说明，不静默丢站。
 func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawMessage) (nativeModuleInfo, error) {
 	var site catvodSite
 	if err := json.Unmarshal(raw, &site); err != nil {
@@ -1459,10 +1417,10 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 	switch catvodSiteKind(site) {
 	case "java":
 		return nativeModuleInfo{}, errors.New(
-			"Java 爬虫须走安卓通道安装（仅安卓支持），Go 核心不执行 jar")
+			"Java 爬虫（csp_）已不支持，已跳过该站点")
 	case "python":
 		return nativeModuleInfo{}, errors.New(
-			"Python 爬虫须走安卓通道安装（仅安卓支持），Go 核心不执行 .py")
+			"Python 爬虫须走内置引擎通道安装（安卓/PC），Go 核心不执行 .py")
 	}
 	var prepareBase *url.URL
 	if site.ConfigURL != "" {
@@ -1639,7 +1597,7 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 			candidate := config.Sites[index]
 			classifyCatvodSite(&candidate, base)
 			if kind := catvodSiteKind(candidate); kind == "java" || kind == "python" {
-				// Python 由 Dart 安卓通道刷新；Java 已不支持。
+				// Python 由 Dart 内置引擎通道刷新；Java 已不支持。
 				// 两者 Go 核心都不下载执行，保留现有版本。
 				return result, errors.New("订阅里该站点已变为 Java/Python 爬虫，保留现有版本")
 			}

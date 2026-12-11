@@ -17,9 +17,7 @@ import '../core_bridge.dart';
 import '../local_store.dart';
 import '../models.dart';
 import '../remote/remote_server.dart';
-import '../sync_code.dart';
 import '../theme_color.dart';
-import '../webdav_sync.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
 import 'detail/detail_page.dart';
@@ -70,8 +68,6 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   CoverBlur? _coverBlur;
   (bool, int)? _coverBlurKey;
   late (ThemeData, ThemeData) _themes;
-  WebDavSyncController? _webDavSync;
-  SyncCodeController? _syncCode;
   final _backgroundPlayback = BackgroundPlaybackController();
   String? _syncedLanguage;
   (String, int)? _syncedIncognito;
@@ -87,33 +83,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..addEarlyKeyEventHandler(_leaveTextField)
       ..addEarlyKeyEventHandler(_scrollPage)
       ..addLateKeyEventHandler(_escape);
-    if (widget.store case final store?) {
-      _webDavSync = WebDavSyncController(store);
-      _syncCode = SyncCodeController(store);
-    }
     _loadSystemColor();
-  }
-
-  @override
-  void didUpdateWidget(DuanjuApp oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
-      _webDavSync?.dispose();
-      _syncCode?.dispose();
-      _webDavSync = widget.store == null
-          ? null
-          : WebDavSyncController(widget.store!);
-      _syncCode = widget.store == null
-          ? null
-          : SyncCodeController(widget.store!);
-    }
   }
 
   @override
   void dispose() {
     _backgroundPlayback.dispose();
-    _webDavSync?.dispose();
-    _syncCode?.dispose();
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
       ..removeEarlyKeyEventHandler(_leaveTextField)
@@ -128,12 +103,6 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     _backgroundPlayback.syncAppLifecycle(state);
     if (state == AppLifecycleState.resumed) {
       _loadSystemColor();
-      _webDavSync?.onResumed();
-      _syncCode?.onResumed();
-    } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.detached) {
-      _webDavSync?.onPaused();
-      _syncCode?.onPaused();
     }
   }
 
@@ -523,7 +492,6 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
             },
             child: AppScope(
               repository: widget.repository,
-              webDavSync: _webDavSync,
               backgroundPlayback: _backgroundPlayback,
               formFactor: formFactor,
               systemColorAvailable: _systemColor != null,

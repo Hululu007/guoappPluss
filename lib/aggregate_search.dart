@@ -6,8 +6,8 @@ import 'models.dart';
 
 /// 聚合搜索 / 换源（对齐 FongMi 聚搜思路，自写实现）：
 /// 全部可搜站源限并发逐源搜索，结果流式到达即展示，单源失败/
-/// 超时不拖垮整批；同名剧保留各站源备选（换源靠它），不像小智
-/// 聚合那样去重只留一份。quickSearch 站源与当前站源优先排前。
+/// 超时不拖垮整批；同名剧保留各站源备选（换源靠它），不去重
+/// 只留一份。quickSearch 站源与当前站源优先排前。
 typedef AggregateSourceSearch = Future<List<Drama>> Function(
   SourceSite site,
   String query,

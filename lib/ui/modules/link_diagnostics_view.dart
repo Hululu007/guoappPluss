@@ -66,29 +66,21 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
     }
   }
 
-  /// 一键切换到可用地址：仓库写回 moduleRepos/moduleIndexUrl，
-  /// 影视接口写回当前接口地址；模块只提示更新，不擅自改记录。
+  /// 一键切换到可用地址：仓库写回 moduleIndexUrl（官方/个人
+  /// 仓库的镜像地址），影视接口写回当前接口地址；模块只提示
+  /// 更新，不擅自改记录。
   Future<void> _switchTo(LinkCheckResult result) async {
     final store = widget.store;
     switch (result.target.kind) {
       case LinkKind.repo:
-        if (result.target.url.contains('index.json')) {
-          await store.preferences.setString(
-            'moduleIndexUrl',
-            result.workingUrl,
-          );
-        } else {
-          final repos =
-              store.preferences.getStringList('moduleRepos') ?? const [];
-          await store.preferences.setStringList('moduleRepos', [
-            for (final repo in repos)
-              repo == result.target.url ? result.workingUrl : repo,
-          ]);
-        }
+        await store.preferences.setString(
+          'moduleIndexUrl',
+          result.workingUrl,
+        );
       case LinkKind.config:
         await store.setVodConfigAddress(result.workingUrl);
         await store.addCatvodImportHistory(result.workingUrl);
-      case LinkKind.module || LinkKind.runtime:
+      case LinkKind.module:
         break;
     }
     if (mounted) {
@@ -182,8 +174,7 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
                   ].join('\n'),
                   trailing:
                       result.switched &&
-                          result.target.kind != LinkKind.module &&
-                          result.target.kind != LinkKind.runtime
+                          result.target.kind != LinkKind.module
                       ? TextButton(
                           onPressed: () => _switchTo(result),
                           child: Text(tr('一键切换')),

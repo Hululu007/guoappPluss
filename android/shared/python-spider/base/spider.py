@@ -1,7 +1,6 @@
 """糖果 Python 爬虫基类：新版 FongMi 与旧版 TVBox .py 脚本同一套面。
 
-源码在 android/shared/python-spider，宿主内置兜底与 Python 运行时
-模块 APK 都指到这里（chaquopy sourceSets），保证同一份不漂移。
+源码在 android/shared/python-spider，安卓内置 Chaquopy 与 PC 内置离线包都指到这里，保证同一份不漂移。
 
 站点脚本通常这样写::
 
@@ -1200,6 +1199,23 @@ class Spider:
         return sockets
 
     def destroy(self):
+        # 本地/局域网代理服务一并关停：dispose 后旧实例不应
+        # 继续占用端口并分发请求（端口随机无冲突，但旧脚本
+        # 代码继续可达是残留面）。
+        for attr in ("_proxy_server", "_proxy_lan_server"):
+            server = getattr(self, attr, None)
+            if server is not None:
+                try:
+                    server.shutdown()
+                    server.server_close()
+                except Exception:
+                    pass
+                try:
+                    setattr(self, attr, None)
+                except Exception:
+                    pass
+        self._proxy_port = None
+        self._proxy_lan = None
         for socket in list(getattr(self, "_ws_socket_set", ()) or ()):
             try:
                 socket.close()
@@ -1262,6 +1278,26 @@ class Spider:
         except (TypeError, ValueError):
             return DEFAULT_TIMEOUT
 
+    def _merged_headers(self, headers):
+        """站点默认头（self.header/headers，init 里常设 UA/Referer/
+        Cookie）打底，单次请求头覆盖（大小写不敏感）。
+        旧版 TVBox 基类 fetch 默认带 self.header，不合并会丢
+        init 里设的 Referer/Cookie 导致整站 403。"""
+        merged = {}
+        try:
+            base = self.headers
+        except Exception:
+            base = None
+        if isinstance(base, dict):
+            merged.update(_normalize_headers(base) or {})
+        explicit = _normalize_headers(headers) if headers else None
+        if explicit:
+            for key in list(merged):
+                if key.lower() in {k.lower() for k in explicit}:
+                    del merged[key]
+            merged.update(explicit)
+        return merged or None
+
     def fetch(self, url, params=None, headers=None,
               timeout=DEFAULT_TIMEOUT, cookies=None, **kwargs):
         """GET：返回值既是响应文本，也是带 .text/.json() 的响应对象。
@@ -1279,7 +1315,7 @@ class Spider:
         response = self.session.get(
             url,
             params=params,
-            headers=_normalize_headers(headers),
+            headers=self._merged_headers(headers),
             cookies=_normalize_cookies(cookies),
             timeout=self._timeout(timeout),
             **kwargs
@@ -1316,7 +1352,7 @@ class Spider:
             data=data,
             json=json,
             params=params,
-            headers=_normalize_headers(headers),
+            headers=self._merged_headers(headers),
             cookies=_normalize_cookies(cookies),
             timeout=self._timeout(timeout),
             **kwargs
@@ -1363,7 +1399,7 @@ class Spider:
 
             def _handle(self):
                 parsed = urlparse(self.path)
-                params = dict(parse_qsl(parsed.query))
+                params = dict(parse_qsl(parsed.query, keep_blank_values=True))
                 remote = self.client_address[0] if self.client_address else ""
                 if remote not in ("127.0.0.1", "::1"):
                     # 局域网投屏：只接受私网来源+令牌+本站 siteKey。
@@ -1386,7 +1422,24 @@ class Spider:
                         self.end_headers()
                         return
                 params.pop("__cvToken", None)
-                params.update({k: v for k, v in self.headers.items()})
+                # 请求头只作补充，不覆盖 query 里的同名参数
+                # （url/do/siteKey 等以地址为准）。
+                for k, v in self.headers.items():
+                    params.setdefault(k, v)
+                if self.command == "POST":
+                    # 表单 POST 的字段同样进 param（query 优先）。
+                    try:
+                        length = int(self.headers.get(
+                            "Content-Length") or 0)
+                    except (TypeError, ValueError):
+                        length = 0
+                    if 0 < length <= 1048576 and "form-urlencoded" in (
+                            self.headers.get("Content-Type") or ""):
+                        body = self.rfile.read(length).decode(
+                            "utf-8", "replace")
+                        for k, v in parse_qsl(body,
+                                              keep_blank_values=True):
+                            params.setdefault(k, v)
                 try:
                     fn = None
                     for name in ("proxy", "localProxy"):
@@ -1425,6 +1478,8 @@ class Spider:
                             self.send_header(str(k), str(v))
                     if hasattr(body, "read"):
                         self.end_headers()
+                        if self.command == "HEAD":
+                            return
                         while True:
                             chunk = body.read(65536)
                             if not chunk:
@@ -1446,7 +1501,9 @@ class Spider:
                 except Exception as exc:
                     try:
                         msg = str(exc).encode("utf-8", "replace")
-                        self.send_response(500)
+                        # 代理异常统一 502（与旧壳口径一致），
+                        # 播放器据此走重试/换线而非当源站错误。
+                        self.send_response(502)
                         self.send_header("Content-Type", "text/plain")
                         self.send_header("Content-Length", str(len(msg)))
                         self.end_headers()
@@ -1541,9 +1598,9 @@ class Spider:
         if local is False:
             base = self._proxy_lan_base()
             merged["__cvToken"] = self._proxy_token
-            return "%s?%s" % (base, urlencode(merged))
+            return "%s?%s" % (base, urlencode(merged, doseq=True))
         port = self._proxy_server_port()
-        return "http://127.0.0.1:%d/proxy?%s" % (port, urlencode(merged))
+        return "http://127.0.0.1:%d/proxy?%s" % (port, urlencode(merged, doseq=True))
 
     def proxyUrl(self, params=None, local=True, **kwargs):
         return self.getProxyUrl(params, local=local, **kwargs)
@@ -1591,7 +1648,8 @@ class Spider:
         timeout = options.get("callTimeout") or options.get("timeout")
         kwargs = {
             "params": {k: v for k, v in (options.get("params") or {}).items() if v is not None} or None,
-            "headers": _normalize_headers(options.get("headers")),
+            "headers": self._merged_headers(
+                options.get("headers") or options.get("header")),
             "timeout": (float(timeout) / 1000.0) if timeout
                        else DEFAULT_TIMEOUT,
             "allow_redirects": options.get("redirect", 1) not in (0, False),
@@ -1637,7 +1695,8 @@ class Spider:
         timeout = options.get("timeout")
         response = self.session.get(
             url, params=options.get("params"),
-            headers=_normalize_headers(options.get("headers")),
+            headers=self._merged_headers(
+                options.get("headers") or options.get("header")),
             timeout=(float(timeout) / 1000.0) if timeout
                     else DEFAULT_TIMEOUT,
             stream=True)

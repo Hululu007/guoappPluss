@@ -32,7 +32,6 @@ import '../widgets/group_card.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
-import '../xiaozhi/xiaozhi_panel.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
 
@@ -317,10 +316,6 @@ class ExplorePageState extends State<ExplorePage> {
                                   pickSource(anchor, widget.store),
                               onSearch: () =>
                                   openSearch(context, widget.store, source),
-                              onXiaozhi: () => showXiaozhiPanel(
-                                context,
-                                store: widget.store,
-                              ),
                               actions: [
                                 if (widget.store.blurCoversButton)
                                   if (CoverBlurScope.of(context)
@@ -340,7 +335,7 @@ class ExplorePageState extends State<ExplorePage> {
                                   tooltip: tr('排行榜'),
                                   onPressed: () => openPage(
                                     context,
-                                    (_) => RankingCalendarPage(
+                                    (_) => RankingsPage(
                                       store: widget.store,
                                     ),
                                   ),
@@ -396,23 +391,13 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                             ],
                             actions: [
-                              // 小智不能只在 V3 首页有入口：切原版后
-                              // 全站无处打开，这里与 V3 顶栏对齐补上。
-                              BarButton(
-                                icon: Icons.smart_toy_rounded,
-                                tooltip: tr('小智 · 找剧搭子'),
-                                onPressed: () => showXiaozhiPanel(
-                                  context,
-                                  store: widget.store,
-                                ),
-                              ),
                               BarButton(
                                 icon: Icons.leaderboard_rounded,
                                 tooltip: tr('排行榜'),
                                 onPressed: () => openPage(
                                   context,
                                   (_) =>
-                                      RankingCalendarPage(store: widget.store),
+                                      RankingsPage(store: widget.store),
                                 ),
                               ),
                               BarButton(

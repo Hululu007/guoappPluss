@@ -9,6 +9,7 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../smart_load.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
@@ -291,4 +292,30 @@ class BatchInstallDialog extends StatelessWidget {
       ],
     );
   }
+}
+
+/// 智能加载批量安装：逐个 prepare+安装生成的站点，单站失败
+/// 收集后汇总，不中断其余（与接口导入同口径）。
+Future<({int succeeded, List<String> failures})> installSmartLoadSites(
+  AppRepository repository,
+  LocalStore store,
+  List<SmartLoadSite> sites, {
+  required String rootPath,
+  bool Function()? canContinue,
+}) async {
+  var succeeded = 0;
+  final failures = <String>[];
+  for (final site in sites) {
+    if (canContinue != null && !canContinue()) break;
+    try {
+      final module = await repository
+          .prepareCatvod(site.toCatvodSite(rootPath))
+          .timeout(const Duration(seconds: 90));
+      await applyModuleInstall(repository, store, module);
+      succeeded++;
+    } catch (failure) {
+      failures.add('${site.name}：$failure');
+    }
+  }
+  return (succeeded: succeeded, failures: failures);
 }

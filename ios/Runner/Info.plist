@@ -15,7 +15,7 @@
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>全端同步需要在同一 Wi-Fi 下找到你的电视和手机，同步观看记录。</string>
+	<string>手机遥控与投屏需要在同一 Wi-Fi 下找到你的电视和手机。</string>
 	<key>CFBundleName</key>
 	<string>duanju_app</string>
 	<key>CFBundlePackageType</key>

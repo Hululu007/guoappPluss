@@ -36,7 +36,7 @@ Uint8List buildModuleBundle(
 /// 若 bytes 是整包，返回内层模块 zip 列表；普通模块包返回 null。
 /// 支持 store 与 deflate 两种压缩（外部工具打的包也能拆）。
 List<ModuleBundleItem>? parseModuleBundle(Uint8List bytes) {
-  final files = _readZip(bytes);
+  final files = readZipFiles(bytes);
   if (files == null || !files.containsKey(moduleBundleManifest)) return null;
   try {
     final manifest = jsonDecode(utf8.decode(files[moduleBundleManifest]!));
@@ -57,7 +57,8 @@ List<ModuleBundleItem>? parseModuleBundle(Uint8List bytes) {
 
 /// 读 zip 全部文件（store/deflate），失败返回 null。防 zip 炸弹：
 /// 单文件与总量都设上限，路径穿越条目直接丢弃。
-Map<String, Uint8List>? _readZip(Uint8List bytes) {
+/// 智能加载本地包 zip 共用同一读取口径。
+Map<String, Uint8List>? readZipFiles(Uint8List bytes) {
   if (bytes.length < 22) return null;
   final data = bytes.buffer.asByteData(bytes.offsetInBytes, bytes.length);
   // 从尾部找 End of Central Directory。

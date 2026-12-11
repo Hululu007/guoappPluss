@@ -1,15 +1,55 @@
 const englishTexts = <String, String>{
+  '版本与更新': 'Version & updates',
+  '通知与隐私': 'Notifications & privacy',
+  '诊断与链接': 'Diagnostics & links',
+  '这里只扫描下面这一个目录：.zip 模块包、本地包文件夹（py/js 爬虫）放进去，进这个页签会自动扫描；本地包会智能生成站点并落一份智能接口.json，可单个安装也可全部安装。已安装的站点在应用内部目录里，不会出现在这里。':
+      'Only this folder is scanned: drop in .zip module packages or a local package folder (py/js spiders) and this tab scans it automatically. Local packages are smart-loaded into sites with a generated config file; install one or all. Installed sites live in app storage and do not appear here.',
+  '安装 .zip 站源包 / 本地包，或单个 .py/.js 爬虫':
+      'Install a .zip source package / local package, or a single .py/.js spider',
+  '智能加载：扫描到 {0} 个本地爬虫，已生成站点接口（智能接口.json）。爬虫是第三方代码，仅安装信任来源。':
+      'Smart load: found {0} local spiders and generated site entries (smart config file). Spiders are third-party code; only install trusted sources.',
+  '全部安装智能加载站点': 'Install all smart-loaded sites',
+  '共 {0} 个，装完自动启用': '{0} in total, enabled after install',
+  'iOS 不支持 Python 爬虫，已跳过':
+      'Python spiders are not supported on iOS; skipped',
+  '安装这 {0} 个智能加载站点？': 'Install these {0} smart-loaded sites?',
+  '本地爬虫会逐个校验并安装启用，可访问网络与本机文件，仅安装信任来源。\n{0}':
+      'Local spiders are validated, installed and enabled one by one. They can access the network and local files; only install trusted sources.\n{0}',
+  '智能加载已安装 {0} 个站点': 'Smart load installed {0} sites',
+  '这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）':
+      'This file does not look like a spider script (no Spider/homeContent entry found)',
   '当前在线仓库': 'Current online repository',
   '选择在线仓库': 'Choose online repository',
-  '第三方在线仓库（公开索引，来源自负）：点仓库列模块，逐个安装/更新，不影响已有站点。加密模块需服务端解密，客户端会明确报错。':
-      'Third-party online repositories (public indexes, use at your own risk): tap a repository to list modules and install/update individually without affecting existing sites. Encrypted modules need server-side decryption and will report an error.',
-  '添加仓库索引地址': 'Add repository index URL',
-  'spiders_v2.json 或 FongMi 接口地址': 'spiders_v2.json or a FongMi config URL',
-  '仓库 {0}：{1} 个模块': 'Repository {0}: {1} modules',
-  '该模块为加密形态（secspider），需 alist-tvbox 服务端解密，客户端不能直接安装':
-      'This module is encrypted (secspider) and needs alist-tvbox server-side decryption; it cannot be installed directly in the client',
+  'Java 爬虫（csp_）已不支持，已跳过该站点':
+      'Java (csp_) spiders are no longer supported; site skipped',
+  '不是 Python 爬虫站点': 'Not a Python spider site',
+  '本机缺少内置 Python 运行时，请重装应用后重试':
+      'Built-in Python runtime missing; reinstall the app and retry',
+  '内置 Python 运行时启动失败，请重装应用后重试':
+      'Built-in Python runtime failed to start; reinstall the app and retry',
+  '内置 Python 运行时启动超时，请重装应用后重试':
+      'Built-in Python runtime start timed out; reinstall the app and retry',
+  '该模块为加密形态（secspider），需服务端解密，客户端不能直接安装':
+      'This module is encrypted (secspider) and needs server-side decryption; it cannot be installed directly in the client',
+  'FongMi Python 爬虫（内置引擎）。第三方代码可访问网络与本机文件，仅装信任来源。':
+      'FongMi Python spider (built-in engine). Third-party code with network and file access. Only install trusted sources.',
+  '这是 FongMi Python 爬虫（内置引擎）：第三方代码可访问网络与本机文件，仅装信任来源。':
+      'This is a FongMi Python spider (built-in engine): third-party code with network and file access. Only install trusted sources.',
+  '运行 JS 爬虫与 type4 接口站，全平台内置':
+      'Runs JS spiders and type4 API sites; built in on all platforms',
+  '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「我的 › 影视配置」里管。':
+      'Spider engines (Python and JS) are built into the app; no separate download needed. Java jar (csp_) sites are no longer supported. Manage configs and sites in Me › Video config.',
+  'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。':
+      'iOS does not include the Python engine; Python sites are marked as skipped. Use JS spiders and type4 API sites on this platform.',
+  'Python / JS / type4 引擎已内置，状态见模块中心':
+      'Python / JS / type4 engines are built in; see Module Center for status',
+  '在模块中心切换到另一个在线仓库（官方/个人）':
+      'Switch to the other online repository (official/personal) in Module Center',
+  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（iOS 不支持 Python 爬虫，Java jar 站点已不支持）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。':
+      'Enter a FongMi video interface; sites run on the built-in JS engine (Python spiders are not supported on iOS, and Java jar sites are no longer supported). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
+  '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行（Java jar 站点已不支持）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。':
+      'Enter a FongMi video interface; sites run on the built-in Python / JS engines (Java jar sites are no longer supported). Switching interfaces removes the old sites. Below you can only enable or disable sites. Spiders are third-party code with network and file access; only load interfaces you trust.',
   '高级': 'Advanced',
-  '同步与备份': 'Sync & backup',
   '网络与代理': 'Network & proxy',
   '重置播放设置': 'Reset playback settings',
   '重置全部设置': 'Reset all settings',
@@ -25,8 +65,6 @@ const englishTexts = <String, String>{
   '诊断': 'Diagnostics',
   '平台': 'Platform',
   '引擎': 'Engines',
-  'Python / JS / type4 / jar（安卓）模块状态见模块中心':
-      'See Module Center for Python / JS / type4 / jar (Android) status',
   '播放诊断': 'Playback diagnostics',
   '暂无播放记录': 'No playback records yet',
   '崩溃记录': 'Crash records',
@@ -36,7 +74,6 @@ const englishTexts = <String, String>{
   '版本、平台、日志导出、播放诊断、引擎状态与崩溃记录':
       'Version, platform, log export, playback diagnostics, engine status and crashes',
   '重置设置': 'Reset settings',
-  'WebDAV 配置已变更，请重试': 'WebDAV settings changed; please retry',
   '导出与恢复备份': 'Export & restore backup',
   '下载目录': 'Download folder',
   '用户与密码': 'Users & passwords',
@@ -45,145 +82,37 @@ const englishTexts = <String, String>{
       'Skips the details page and plays directly; switch seasons at the top of the episode panel in the player',
   '倍速、画质、弹幕、手势、内核与解码恢复默认；历史、收藏、追剧不动':
       'Speed, quality, danmaku, gestures, engine and decoding return to defaults; history, favorites and follows are kept',
-  '外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块、同步配置保留':
-      'Appearance, playback, download and notification preferences return to defaults; history, favorites, follows, configs, modules and sync are kept',
   '设置错了找不到时，先在设置页顶部搜索；还找不到就重置对应一档，不会删观看记录。':
       'If you changed something and cannot find it, search at the top of Settings first; otherwise reset the matching tier. Watch records are not deleted.',
   '重置播放设置、重置全部设置': 'Reset playback or all settings',
   '倍速、画质、弹幕、手势、播放内核与解码方式恢复默认。\n历史、收藏、追剧、接口和模块不受影响。':
       'Speed, quality, danmaku, gestures, engine and decoding return to defaults.\nHistory, favorites, follows, configs and modules are unaffected.',
-  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、同步码和用户。':
-      'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules, sync code and users.',
   '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。':
       'Audio only, no screen needed: keeps playing when locked or in the background; control playback from the status-bar notification and the bottom mini bar after minimising. Progress is shared with normal viewing.',
-  '爬虫引擎模块已安装': 'Spider engine module installed',
-  '有新版 {0} 模块 {1}，点安装更新': 'New {0} module {1} available; tap Install to update',
-  '{0} 模块已是最新': '{0} module is up to date',
-  '正在下载 {0} 模块…': 'Downloading the {0} module…',
-  '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。':
-      'This is a standalone runtime module (separate package) that can be installed, updated and removed without waiting for an app release. Once installed it works with any FongMi config; switching configs only changes the sites. Without it the built-in engine runs sites as usual. Installation uses the system confirmation dialog, and only trusted-signed modules are loaded.',
-  '补装爬虫引擎模块？': 'Install the spider engine module?',
   'Python 爬虫引擎': 'Python spider engine',
-  'Java jar 爬虫引擎': 'Java jar spider engine',
-  '引擎模块都已是最新': 'All engine modules are up to date',
-  '不是 Python/Java 爬虫站点': 'Not a Python/Java spider site',
-  'Java 爬虫仅安卓支持，本机跳过': 'Java spiders are Android-only; skipped on this device',
-  'Python 爬虫仅安卓支持，本机跳过':
-      'Python spiders are Android-only; skipped on this device',
-  '本机缺少 Python 运行时，请在模块中心安装 Python 运行时后重试':
-      'Python runtime missing on this device; install it from the module center and retry',
-  'Python 运行时启动失败，请重装 Python 运行时模块':
-      'Python runtime failed to start; reinstall the Python runtime module',
-  'Python 运行时启动超时，请重装 Python 运行时模块':
-      'Python runtime start timed out; reinstall the Python runtime module',
   'Python 运行时已退出，请重试': 'Python runtime exited; please retry',
   'Python 爬虫执行失败': 'Python spider execution failed',
   'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
-  '未发现同网 Python 引擎：请在安卓/PC 糖果开启借力引擎并保持同一局域网，或本机跳过该站点':
-      'No Python engine found on this network: enable the engine on Android/PC Candy on the same LAN, or skip this site',
-  '借力引擎配对码不正确，请重新配对': 'Engine pairing code is incorrect; pair again',
-  '借力引擎调用失败，请检查同网设备': 'Engine call failed; check the device on this network',
-  '借力引擎调用超时，请检查同网设备': 'Engine call timed out; check the device on this network',
-  '无法连接借力引擎，请确认同网设备在线':
-      'Cannot connect to the engine; make sure the device is online',
-  '借力引擎需要配对码，未启动': 'Engine needs a pairing code; not started',
-  '借力引擎': 'Borrowed engine',
-  '借力引擎配对码': 'Borrowed engine pairing code',
-  '借力配对码': 'Borrowing pairing code',
-  '借力配对码已保存': 'Borrowing pairing code saved',
-  '已清除借力配对码': 'Borrowing pairing code cleared',
-  '本机没有 Python 运行时，不能作借力引擎':
-      'No Python runtime on this device; cannot serve as an engine',
-  '本机没有 Python 运行时：填同网安卓/PC 糖果「借力引擎」显示的 6 位配对码，首次借力时自动换长 token 保存，Python 爬虫站借那台设备运行':
-      'No Python runtime here: enter the 6-digit code shown by the borrowed engine on Android/PC Candy on this network; first use exchanges it for a saved long token, and Python spider sites run on that device',
-  '借力引擎启动失败，请检查局域网后重试': 'Engine failed to start; check the LAN and retry',
-  '借力引擎不支持该操作': 'Engine does not support this operation',
   '本机未安装该 Python 模块': 'Python module not installed on this device',
-  '运行中：同网 iOS/iPad 输入配对码配对后，可借本机已装的 Python 模块播放':
-      'Running: iOS/iPad on this network can pair with the code and play via Python modules installed here',
   '已开启但未运行，请关掉再打开重试': 'Enabled but not running; turn it off and on again',
   '开启后同网 iOS/iPad 可借本机 Python 运行时跑爬虫站，只执行本机已装模块':
       'When on, iOS/iPad on this network can borrow this Python runtime for spider sites; only modules installed here run',
   '在 iOS/iPad 糖果设置里填这个码；本机地址 {0}':
       'Enter this code in Candy settings on iOS/iPad; this device: {0}',
-  '在 iOS/iPad 糖果设置里填这个码（开启借力引擎后生效）':
-      'Enter this code in Candy settings on iOS/iPad (works once the engine is on)',
-  '配对码已复制': 'Pairing code copied',
-  '换一个配对码': 'Generate a new pairing code',
-  '换码后旧码与已配对设备立即失效，同网设备要重新填新码配对':
-      'The old code and paired devices stop working immediately; devices must pair again with the new code',
-  '已配对设备': 'Paired devices',
-  '借力引擎配对已冻结，请在引擎设备上解冻后再配对':
-      'Engine pairing is frozen; unfreeze it on the engine device first',
-  '允许新设备配对': 'Allow new devices to pair',
-  '配对码已冻结：已配对设备照常借力，新设备填码会被拒绝；要再配一台先打开这里':
-      'Pairing code frozen: paired devices keep working, new pairings are refused; turn this on to pair another device',
-  '配对开放中：剩余 {0}，窗口内同网设备填 6 位码可配多台，到期自动冻结':
-      'Pairing open: {0} left; devices on this network can pair with the 6-digit code during this window, then it freezes automatically',
-  '暂无已配对设备，同网 iOS/iPad 填配对码后出现在这里':
-      'No paired devices yet; iOS/iPad on this network appear here after pairing',
-  '配对短码只在首次配对时使用，之后凭长 token 调用；可逐台撤销':
-      'The short code is only used for first pairing; later calls use the long token. Devices can be revoked one by one',
   '撤销这台设备？': 'Revoke this device?',
-  '撤销后「{0}」的长 token 立即失效，要重新解冻配对才能再借力。':
-      'Revoking immediately invalidates the long token of "{0}"; unfreeze and pair again to borrow the engine',
   '已撤销该设备': 'Device revoked',
-  '配对于 {0}': 'Paired {0}',
-  '配对时间未知': 'Pairing time unknown',
   '· 最近 {0}': ' · last seen {0}',
   '来源 {0}': 'from {0}',
   '来源未知': 'source unknown',
-  '配对短码只在首次配对时使用，之后凭长 token 调用':
-      'The short code is only used for first pairing; later calls use the long token',
   '{0} 台': '{0}',
-  '最近借力调用': 'Recent borrowed-engine calls',
-  '暂无记录，同网设备借力后这里显示模块、时间与来源 IP':
-      'No records yet; module, time and source IP appear here after a device borrows the engine',
   '{0} · 来源 {1}': '{0} · from {1}',
   '成功': 'OK',
-  '借力时本机需保持糖果在前台或后台运行，锁屏久了系统可能停掉引擎。':
-      'Keep Candy running in foreground or background while lending; long screen-off may let the system stop the engine.',
   '6 位配对码': '6-digit pairing code',
   '留空清除': 'Leave empty to clear',
-  'Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过':
-      'Java (csp_) spider has no jar address (config spider or site jar field); skipped',
-  'Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）':
-      'Java spider jar address is not an http(s) link (import via config URL or local file for relative paths)',
-  'jar 文件校验失败（md5 不符），已拒绝安装':
-      'Jar verification failed (md5 mismatch); install refused',
-  'jar 文件无效（不是 zip/dex 包），已拒绝安装':
-      'Invalid jar file (not a zip/dex package); install refused',
-  'FongMi Java 爬虫 · {0}': 'FongMi Java spider · {0}',
-  'FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。':
-      'FongMi Java spider (Android jar channel). Third-party code with network and file access. Only install trusted sources.',
   '该站点播放地址依赖旧本地代理，暂不支持':
       'This site\'s playback URL relies on the old local proxy and is not supported',
-  '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。':
-      'This is a FongMi Python spider (Android only): third-party code with network and file access. Only install trusted sources.',
   '运行配置里的 .py 爬虫，新旧版脚本同一引擎':
       'Runs .py spiders from configs; old and new scripts share one engine',
-  '运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块':
-      'Runs JS spiders and type4 API sites; built-in on all platforms, standalone module available on Android',
-  '运行配置里的 csp_ Java jar 爬虫，仅安卓可装独立模块':
-      'Runs csp_ Java jar spiders from configs; standalone module on Android only',
-  '模块安装未完成：{0}': 'Module install not finished: {0}',
-  '已提交系统安装，请在系统确认框完成':
-      'Submitted to the system installer; please confirm there',
-  '模块状态读取中': 'Reading module status',
-  '模块 {0} 已更新，重启应用后生效': 'Module {0} updated; restart the app to apply',
-  '独立模块 {0} 运行中': 'Standalone module {0} in use',
-  '模块已装但不兼容，内置引擎兜底中':
-      'Module installed but incompatible; using the built-in engine',
-  '未装独立模块，内置引擎兜底中，可单独安装更新':
-      'No standalone module; using the built-in engine. Install it to update separately',
-  '模块 {0}': 'Module {0}',
-  '内置兜底': 'Built-in',
-  '卸载模块': 'Uninstall module',
-  '更新模块': 'Update module',
-  '安装模块': 'Install module',
-  '用内置引擎继续': 'Continue with built-in engine',
-  '模块补装失败，用内置引擎继续：{0}':
-      'Module install failed; continuing with the built-in engine: {0}',
   '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。':
       'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '运行时': 'Runtimes',
@@ -217,8 +146,6 @@ const englishTexts = <String, String>{
   '已装 {0} 个站点在用': '{0} installed sites use it',
   '已内置': 'Built in',
   '本平台未包含': 'Not on this platform',
-  '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。':
-      'This engine is only included in the Android build; use JS spiders and type4 API sites on this platform.',
   '一键导出全部': 'Export all',
   '重装': 'Reinstall',
   '已安装 {0}': 'Installed {0}',
@@ -285,7 +212,6 @@ const englishTexts = <String, String>{
   '随机播放': 'Shuffle',
   '单曲循环': 'Repeat one',
   '已添加': 'Added',
-  '名称（可选）': 'Name (optional)',
   '账号': 'Account',
   '切换': 'Switch',
   '无法初始化 ExoPlayer': 'Unable to initialize ExoPlayer',
@@ -429,7 +355,6 @@ const englishTexts = <String, String>{
   '请选择有效的 .zip 模块安装包': 'Choose a valid .zip module package',
   '已上传安装包，请在设备屏幕上确认安装':
       'Package uploaded. Confirm the installation on the device screen',
-  '局域网安装模块': 'Install Module over LAN',
   '提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。':
       'Send a module download URL or a local .zip package, then confirm the installation on the target device.',
   '发送下载地址': 'Send download URL',
@@ -438,12 +363,8 @@ const englishTexts = <String, String>{
   '上传 .zip 文件': 'Upload .zip file',
   '请先输入下载地址': 'Enter a download URL first',
   '正在发送…': 'Sending…',
-  '发送失败，请确认与目标设备在同一局域网':
-      'Failed to send. Make sure you\'re on the same LAN as the target device',
   '请先选择 .zip 文件': 'Choose a .zip file first',
   '正在上传…': 'Uploading…',
-  '上传失败，请确认与目标设备在同一局域网':
-      'Upload failed. Make sure you\'re on the same LAN as the target device',
   '{0} 内容无法解析': 'Can\'t parse the contents of {0}',
   '用户配置无效': 'Invalid user profile',
   '本地配置快照无效': 'Invalid local settings snapshot',
@@ -886,11 +807,6 @@ const englishTexts = <String, String>{
   '外观、播放、站源与网络': 'Appearance, playback, sources and network',
   '{0} · 轻点切换用户': '{0} · Tap to switch user',
   '{0} 部': '{0} dramas',
-  '无法启动局域网接收服务：{0}': 'Can\'t start the LAN receiver: {0}',
-  '未检测到局域网地址，请确认设备已连接 Wi-Fi 或有线网络后重试。':
-      'No LAN address found. Make sure the device is connected to Wi-Fi or Ethernet and try again.',
-  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，再输入验证码，即可发送模块下载地址或上传本地 .zip 安装包。':
-      'Scan the code with a phone or computer on the same LAN, or open the address below in a browser, then enter the verification code to send a module download URL or upload a local .zip package.',
   '验证码：{0}': 'Code: {0}',
   '请输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device',
   '验证': 'Verify',
@@ -903,7 +819,6 @@ const englishTexts = <String, String>{
   '电视上显示的 6 位配对码': '6-digit pairing code shown on the TV',
   '传输完成后会在此界面弹出确认，关闭窗口将停止接收。':
       'A confirmation appears here when the transfer finishes. Closing this window stops receiving.',
-  '局域网传输安装': 'Install over LAN',
   '切换地址 ({0}/{1})': 'Switch address ({0}/{1})',
   '设备注册未完成': 'Device registration incomplete',
   '{0} 已安装，但{1}；下次打开应用时会再次注册':
@@ -953,8 +868,6 @@ const englishTexts = <String, String>{
   '{0} 已安装': '{0} installed',
   '安装 {0} 个站源？': 'Install {0} sources?',
   '这些站源会逐个安装并启用。': 'These sources will be installed and enabled one by one.',
-  '当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」':
-      'This device has no system file manager. Use "Install over LAN" or "Enter download URL"',
   '安装包过大或无法读取': 'The package is too large or can\'t be read',
   '卸载': 'Uninstall',
   '还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。':
@@ -967,8 +880,6 @@ const englishTexts = <String, String>{
   '仓库里的模块都已安装。': 'All repository modules are installed.',
   '选择本地文件': 'Choose local file',
   '输入下载地址': 'Enter download URL',
-  '同一局域网下扫码发送地址或上传 .zip 安装包':
-      'Scan on the same LAN to send a URL or upload a .zip package',
   '未标注': 'Unspecified',
   '待恢复：{0}': 'Pending restore: {0}',
   '版本': 'Version',
@@ -1296,7 +1207,6 @@ const englishTexts = <String, String>{
   '显示弹幕': 'Show danmaku',
   '与播放页的弹幕开关同步': 'Synced with the danmaku switch on the player',
   '默认倍速': 'Default speed',
-  '与播放器内设置同步': 'Synced with the player setting',
   '长按倍速': 'Hold-to-speed',
   '按住画面或方向键时临时使用的倍速': 'Temporary speed while holding the screen or arrow keys',
   '默认清晰度': 'Default quality',
@@ -1494,7 +1404,6 @@ const englishTexts = <String, String>{
   '正在使用默认目录': 'Using the default folder',
   '迁移回应用默认目录': 'Move back to the app default folder',
   '历史': 'History',
-  '重命名': 'Rename',
   '重新导入': 'Re-import',
   '已装 {0} 个站点': '{0} sites installed',
   '「{0}」{1}': '"{0}" {1}',
@@ -1632,63 +1541,18 @@ const englishTexts = <String, String>{
   '昨天': 'Yesterday',
   '更早': 'Earlier',
   '备份': 'Backup',
-  'WebDAV 云同步': 'WebDAV cloud sync',
-  'WebDAV 已配置 · 导出与恢复备份': 'WebDAV configured · Export and restore backups',
-  'WebDAV 云同步、导出与恢复备份': 'WebDAV cloud sync, export and restore backups',
-  'WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。':
-      'WebDAV only syncs the current user\'s follows, update statuses, watch history, and search history. Passwords are stored locally only and are never included in backup files.',
-  '已清除 WebDAV 配置': 'WebDAV configuration cleared',
-  '配置已保存，但首次同步失败：{0}': 'Configuration saved, but initial sync failed: {0}',
-  'WebDAV 配置已保存': 'WebDAV configuration saved',
-  '用本机覆盖云端？': 'Overwrite cloud with local data?',
-  '用云端覆盖本机？': 'Overwrite local data with cloud?',
-  '将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。':
-      'This will replace the cloud file with the current user\'s local follows, update statuses, watch history, and search history. Unmerged changes from other devices will be overwritten.',
-  '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。':
-      'This will replace the current user\'s local follows, update statuses, watch history, and search history with the cloud file. Unsynced local changes will be lost.',
-  '覆盖云端': 'Overwrite cloud',
   '覆盖本机': 'Overwrite local',
-  '已用本机记录覆盖云端': 'Cloud overwritten with local records',
-  '已用云端记录覆盖本机': 'Local records overwritten with cloud',
-  '正在双向合并同步…': 'Syncing and merging…',
   '上次失败：{0}': 'Last error: {0}',
-  '上次同步：{0}': 'Last synced: {0}',
-  '上次同步失败（{0}）：{1}': 'Last sync failed ({0}): {1}',
-  '这是旧版 10 位同步码，建议重新生成：点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对。旧码将于 2027-06-09 停止接受。':
-      'This is a legacy 10-character sync code. Please regenerate: tap "New code" for a 13-character code and re-pair other devices. Legacy codes stop being accepted on 2027-06-09.',
-  '输入同步码（如 ABCDE-FGHJ-KMNP）': 'Enter sync code (e.g. ABCDE-FGHJ-KMNP)',
-  '同步码格式不对，应为 13 位字母数字（旧版 10 位也可）':
-      'Invalid sync code: expected 13 characters (legacy 10 also accepted)',
-  '对方设备版本过旧，请将两台设备都升级到最新版后再同步':
-      'The other device is on an old version. Update both devices to the latest version, then sync again.',
-  '同步请求已过期，请确认两台设备时间准确后重试':
-      'Sync request expired. Check that both devices have the correct time, then try again.',
-  '点击立即与云端双向合并追剧、观看记录与搜索历史':
-      'Tap to sync and merge follows, watch history, and search history with the cloud now',
   '刚刚': 'Just now',
   '{0} 分钟前': '{0} min ago',
   '今天 {0}': 'Today {0}',
-  '同步追剧、更新状态、观看记录与搜索历史，多端自动双向合并':
-      'Sync follows, update statuses, watch history, and search history across devices automatically',
   '已配置': 'Configured',
   '未配置': 'Not configured',
-  '局域网扫码配置': 'LAN QR code setup',
-  '同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端':
-      'Scan a QR code from a phone or computer on the same LAN to enter server details and password, ideal for TV',
-  '自动同步': 'Auto sync',
   '启动、切回前台以及追剧和播放进度变化时自动双向合并':
       'Automatically sync on launch, resume, and when follows or watch progress change',
-  '立即同步': 'Sync now',
-  '覆盖同步': 'Overwrite sync',
-  '用本机直接覆盖云端，或用云端直接覆盖本机':
-      'Directly overwrite cloud with local data, or local data with cloud',
   '选择覆盖方向': 'Choose overwrite direction',
-  '用本机覆盖云端': 'Overwrite cloud with local',
-  '用云端覆盖本机': 'Overwrite local with cloud',
   '正在测试连接…': 'Testing connection…',
   '连接成功，远程目录可用': 'Connected; remote folder is ready',
-  '确认局域网收到的配置': 'Confirm configuration received over LAN',
-  'WebDAV 服务器配置': 'WebDAV server settings',
   '服务器地址': 'Server URL',
   '远程目录': 'Remote folder',
   '选填': 'Optional',
@@ -1696,16 +1560,8 @@ const englishTexts = <String, String>{
   '选填，仅保存在本机': 'Optional, stored locally only',
   '测试中…': 'Testing…',
   '测试连接': 'Test connection',
-  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，再输入验证码，即可填写并发送 WebDAV 配置。':
-      'Scan the QR code with a phone or computer on the same LAN, or open the URL below in a browser, then enter the verification code to send your WebDAV configuration.',
-  '提交后会在此界面弹出确认，配置仅在当前局域网内传输；关闭窗口将停止接收。':
-      'A confirmation dialog will appear here once submitted. Data stays on your local network; closing this window stops receiving.',
-  '局域网配置 WebDAV': 'LAN WebDAV setup',
-  '填写 WebDAV 服务器信息后发送到目标设备，数据仅在当前局域网内传输。':
-      'Enter your WebDAV server details and send them to the target device. Data is transferred over your local network only.',
   '选填，如邮箱或账号': 'Optional, e.g. email or account',
   '留空则保持设备原有密码': 'Leave blank to keep the existing password on the device',
-  '选填，如坚果云应用密码': 'Optional, e.g. app-specific password',
   '发送到设备': 'Send to device',
   '请先填写服务器地址': 'Enter a server URL first',
   '已收到配置，请在目标设备确认':
@@ -1714,46 +1570,9 @@ const englishTexts = <String, String>{
   '提交格式无效': 'Invalid submission format',
   '已发送到设备，请在设备屏幕上确认保存':
       'Sent to the device. Confirm and save on the device screen',
-  '同步完成，已双向合并云端与本机记录': 'Sync complete; cloud and local records merged',
-  '同步完成，已拉取云端更新': 'Sync complete; pulled cloud updates',
-  '同步完成，已上传本机更新': 'Sync complete; uploaded local updates',
-  '同步完成，本机与云端已是最新': 'Sync complete; already up to date',
-  '仅管理员可以修改 WebDAV 设置': 'Only the admin can change WebDAV settings',
-  '云端暂无当前用户的同步记录': 'No cloud sync record found for the current user',
-  '当前用户已锁定，无法同步': 'Current user is locked; unable to sync',
-  '请先配置 WebDAV 服务器': 'Configure a WebDAV server first',
-  '同步服务已关闭': 'Sync service has been closed',
-  '云端同步文件过大': 'Cloud sync file is too large',
-  '云端同步文件编码无效': 'Cloud sync file encoding is invalid',
-  '同步数据超过 8 MiB 上限，请先整理记录':
-      'Sync data exceeds the 8 MiB limit. Clean up records first',
-  '连接 WebDAV 超时，请检查网络与服务器地址':
-      'WebDAV connection timed out. Check your network and server URL',
-  'WebDAV TLS/HTTPS 证书校验失败': 'WebDAV TLS/HTTPS certificate verification failed',
-  '无法连接 WebDAV 服务器：{0}': 'Unable to connect to WebDAV server: {0}',
-  'WebDAV 网络请求失败：{0}': 'WebDAV network request failed: {0}',
-  'WebDAV 账号或密码错误': 'Incorrect WebDAV username or password',
-  'WebDAV 没有访问或写入权限': 'No WebDAV read or write permission',
-  'WebDAV 路径不存在，请检查服务器地址': 'WebDAV path not found. Check the server URL',
-  'WebDAV 请求过于频繁，请稍后再试': 'Too many WebDAV requests. Try again later',
-  'WebDAV 云端存储空间不足': 'Insufficient WebDAV cloud storage',
-  'WebDAV 请求失败（HTTP {0}）': 'WebDAV request failed (HTTP {0})',
-  '请填写以 http:// 或 https:// 开头的 WebDAV 地址':
-      'Enter a WebDAV URL starting with http:// or https://',
   '远程目录格式无效': 'Invalid remote folder format',
   '远程目录层级过深': 'Remote folder path is too deep',
   '账号或密码过长': 'Username or password is too long',
-  '同步元数据无效': 'Invalid sync metadata',
-  '同步时间戳记录无效': 'Invalid sync timestamp map',
-  '同步时间戳键无效': 'Invalid sync timestamp key',
-  '同步时间戳值无效': 'Invalid sync timestamp value',
-  '同步清除时间无效': 'Invalid sync clear timestamp',
-  '云端同步文件格式无效': 'Invalid cloud sync file format',
-  '不支持的云端同步文件格式': 'Unsupported cloud sync file format',
-  '云端同步记录无效': 'Invalid cloud sync records',
-  '云端同步记录数量超出上限': 'Cloud sync record count exceeds the limit',
-  '云端追剧状态无效': 'Invalid cloud follow status',
-  '云端搜索记录无效': 'Invalid cloud search history',
   '统一音频': 'Normalizing audio',
   '第 {0} 集的画面格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
       'Episode {0} has a different video format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
@@ -1776,17 +1595,10 @@ const englishTexts = <String, String>{
   '后台下载': 'Run in background',
   '按订阅配置刷新已装 JS 爬虫，有新版自动更新':
       'Refresh installed JS spiders from their subscription config',
-  '一键安装全部': 'Install all',
-  '刷新模块更新': 'Refresh module updates',
-  '有 {0} 个引擎模块可更新：{1}': '{0} engine module updates available: {1}',
-  '有 {0} 个引擎模块可更新': '{0} engine module updates available',
   '模块更新检查失败，请检查网络后重试':
       'Module update check failed; check the network and retry',
   '当前用户无安装权限': 'Current user cannot install modules',
-  '已安装 {0} 个引擎模块，{1} 个已是最新':
-      'Installed {0} engine modules; {1} already up to date',
   '已安装 {0} 个，失败 {1} 个：{2}': 'Installed {0}; {1} failed: {2}',
-  '有新版模块 {0}，点一键安装全部更新': 'Module {0} available; tap Install all to update',
   '{0} 个校验失败已保留标注：{1}': '{0} kept with validation errors marked: {1}',
   '校验失败：{0}': 'Validation failed: {0}',
   '查全季': 'All seasons',
@@ -1906,10 +1718,6 @@ const englishTexts = <String, String>{
   '接口载入失败，已保留当前接口：{0}': 'Failed to load interface; current interface kept: {0}',
   '已载入 {0} 个站点': 'Loaded {0} sites',
   '旧接口 {0} 个站点已消失': '{0} sites from the old interface are gone',
-  '这个接口含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常载入。':
-      'This interface has {0} sites. The engine is a separate runtime module you can install and update on its own; installing now opens the system confirmation. You can also skip it and use the built-in engine; sites still load.',
-  '已提交系统安装，请在系统确认框完成；站点继续载入':
-      'Submitted to system installer; finish in the confirmation dialog. Sites keep loading',
   '清除影视配置？': 'Clear video config?',
   '当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。':
       'The current interface and its {0} sites will disappear. Follows, history and downloads are kept.',
@@ -1917,10 +1725,6 @@ const englishTexts = <String, String>{
   'Python 爬虫': 'Python spider',
   'JS 爬虫 / 接口站': 'JS spider / API site',
   '刷新接口': 'Refresh interface',
-  '输入 FongMi 影视接口，站点由内置 Python / JS / Java jar 引擎运行（Java 仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。':
-      'Enter a FongMi video interface; sites run on the built-in Python / JS / Java jar engines (Java is Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Spiders are third-party code with network and file access; only load interfaces you trust.',
-  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。':
-      'Enter a FongMi video interface; sites run on the built-in JS engine (Python spiders are Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
   '点播接口': 'VOD interface',
   'https://…/config.json、本地文件路径或粘贴 JSON':
       'https://…/config.json, a local file path, or paste JSON',
@@ -1943,8 +1747,6 @@ const englishTexts = <String, String>{
   '站点（{0} 个）': 'Sites ({0})',
   '还没有站点，输入接口后点「载入接口」。':
       'No sites yet. Enter an interface and tap Load interface.',
-  '模块是爬虫运行时引擎，Python、JS、Java jar 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。':
-      'Modules are spider runtime engines: Python, JS and Java jar. Install all to run any FongMi interface. Interfaces and sites are managed in Me › Video config.',
   '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。':
       'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Me › Video config.',
   '站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。':
@@ -1974,45 +1776,15 @@ const englishTexts = <String, String>{
   '这部剧暂时没有可播放的集数': 'No playable episodes for this title yet',
   '全 {0} 集': '{0} episodes',
   '排行榜': 'Rankings',
-  '追剧日历': 'Release calendar',
-  '上新日历': 'New releases',
-  '新剧推荐': 'New picks',
   '榜单加载失败': 'Failed to load rankings',
   '当前站源没有榜单，按热度排序': 'No rankings for this source; sorted by heat',
   '这个榜单还没有内容': 'Nothing on this chart yet',
   '{0}热度': '{0} heat',
-  '{0}月{1}日 · 今日上新': '{0}/{1} · New today',
-  '{0}月{1}日 · 上新': '{0}/{1} · New',
-  '共 {0} 部': '{0} titles',
-  '这天没有上新记录': 'No releases this day',
-  '只显示站源给出上线日期的剧和你的预约':
-      'Only titles with a release date from the source, plus your reservations',
-  '还没有新剧记录': 'No new titles yet',
-  '只显示站源给出上线日期的剧': 'Only titles with a release date from the source',
-  '{0}月{1}日上新': 'New {0}/{1}',
-  '已上线': 'Released',
-  '观看': 'Watch',
-  '周一': 'Mon',
-  '周二': 'Tue',
-  '周三': 'Wed',
-  '周四': 'Thu',
-  '周五': 'Fri',
-  '周六': 'Sat',
-  '周日': 'Sun',
   '需先打开小窗贴边隐藏': 'Turn on mini-window edge hide first',
   '去开启': 'Open settings',
   '稍后再说': 'Later',
-  '无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。同 Wi-Fi 走局域网直连，不在同一网络走中继。':
-      'No sign-up: enter the same sync code on each device to sync history, follows and favorites both ways, including deletions. Same Wi-Fi syncs directly; otherwise it uses the relay.',
-  '手机扫码或在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。':
-      'Scan with your phone, or enter this code under Settings → Backup → Sync code on the other device. The code is a key; do not share it.',
-  '启动、回前台、记录变更和定时自动同步，电视无需手动操作':
-      'Syncs on launch, resume, changes and on a timer; no manual steps on TV',
-  '自动同步已开启': 'Auto sync on',
-  '自动同步已关闭': 'Auto sync off',
-  // 高频缺译补齐（直播/听剧/遥控/统计/音乐等新功能文案）；
+  // 高频缺译补齐（听剧/遥控/统计/音乐等新功能文案）；
   // 全表仍有数百条长尾缺译，英文界面下回退中文，待分批补。
-  '直播': 'Live TV',
   '听剧': 'Listen',
   '继续听': 'Keep listening',
   '手机遥控': 'Phone remote',
@@ -2028,44 +1800,30 @@ const englishTexts = <String, String>{
   '取消收藏': 'Remove favorite',
   '加入收藏': 'Add to favorites',
   '收藏': 'Favorites',
-  '收藏频道': 'Favorite channels',
   '本地文件': 'Local files',
   '本地播放': 'Local playback',
   '本地 / 网址播放': 'Local / URL playback',
   '网址播放': 'Play from URL',
   '界面风格': 'Interface style',
-  '换机迁移': 'Device migration',
   '链接导入': 'Import from link',
-  '全端同步码': 'Sync code',
-  '同步数据过大': 'Sync data too large',
-  '同步数据无效': 'Invalid sync data',
-  '，中继已同步': ', synced via relay',
-  '仅限局域网内使用': 'LAN only',
   '糖果设备': 'Candy device',
   '糖果电视': 'Candy TV',
-  '小智 · 找剧搭子': 'Xiaozhi · drama buddy',
   '片源': 'Source',
   '爬虫站源': 'Spider source',
   '红果': 'Hongguo',
-  '本机': 'This device',
   '手动设备': 'Manual device',
   '手动连接': 'Connect manually',
   '配对': 'Pair',
   '配对码': 'Pairing code',
-  '已绑定': 'Bound',
-  '凭据库不可用：登录状态可能无法保存': 'Credential store unavailable: sign-in may not persist',
   '连接': 'Connect',
   '断开': 'Disconnect',
   '寻找中': 'Searching',
   '重新寻找': 'Search again',
-  '节目单': 'Program guide',
   '歌单名称': 'Playlist name',
   '歌曲': 'Songs',
   '{0} 首': '{0} songs',
-  '已添加 {0} 个直播订阅': 'Added {0} live subscriptions',
   '正在读取…': 'Reading…',
   '换一换': 'Shuffle',
-  '未分组': 'Ungrouped',
   '未知': 'Unknown',
   '娱乐': 'Entertainment',
   '片头': 'Intro',
@@ -2095,7 +1853,6 @@ const englishTexts = <String, String>{
   '订阅配置不是有效的 JSON，保留现有版本':
       'Subscription config is not valid JSON; keeping the current version',
   '影视接口': 'Video config',
-  '运行时目录': 'Runtime catalog',
   '连接超时': 'Connection timed out',
   '无法连接（DNS 或网络不通）': 'Cannot connect (DNS or network)',
   '请求失败：{0}': 'Request failed: {0}',
@@ -2109,14 +1866,10 @@ const englishTexts = <String, String>{
   'HTTP {0}': 'HTTP {0}',
   '原地址不可用，已找到可用镜像/备用地址，可一键切换':
       'Original address is down; a working mirror/backup was found',
-  '换一个在线仓库，或在模块中心删除该仓库后重新添加':
-      'Switch repository, or delete and re-add it in Modules',
   '到在线仓库检查更新，或卸载后从其他仓库重装':
       'Check for updates, or reinstall from another repository',
   '接口可能已失效，换一条影视接口地址重新载入':
       'Config may be dead; load a different config address',
-  '运行时目录不可达时用内置引擎兜底，稍后再查更新':
-      'Built-in engines cover runtime catalog outages; retry later',
   '链接诊断 {0}': 'Link diagnostics {0}',
   '链接诊断': 'Link diagnostics',
   '检测在线仓库、已安装模块与影视接口是否还活着，坏链自动试镜像与备用地址':
@@ -2147,13 +1900,11 @@ const englishTexts = <String, String>{
       'All modules here require login and are hidden; turn on the switch above to view them.',
   '需登录 · 已下线': 'Login required · retired',
   '需登录': 'Login required',
-  '按住麦克风说话，松开发送': 'Hold the mic to talk, release to send',
-  '已取消语音': 'Voice cancelled',
-  '没听清，再按住说一遍': 'Didn\'t catch that, hold and try again',
-  '正在转文字…': 'Transcribing…',
-  '松手取消': 'Release to cancel',
-  '正在聆听': 'Listening',
-  '秒': 's',
-  '上滑取消': 'slide up to cancel',
-  '语音识别启动失败': 'Voice recognition failed to start',
+  '本机不支持 Python 爬虫，已跳过该站点': 'Python spiders are not supported on this device; site skipped',
+  '当前设备没有系统文件管理器，请使用「输入下载地址」':
+      'No system file manager on this device; use "Enter download URL" instead',
+  '外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块保留':
+      'Appearance, playback, download and notification preferences return to defaults; history, favorites, follows, configs and modules are kept',
+  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块和用户。':
+      'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules and users.',
 };

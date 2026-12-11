@@ -3,12 +3,10 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
-    <!-- 全端同步局域网组播发现（电视/手机同网自动找到对方）。 -->
+    <!-- 投屏 SSDP 组播发现与手机遥控局域网发现。 -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS"/>
-    <!-- 小智长按说话：没声明时系统设置里给了权限识别器也拿不到。 -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/>
@@ -24,13 +22,6 @@
     <uses-feature android:name="android.software.leanback" android:required="false"/>
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <uses-feature android:name="android.hardware.faketouch" android:required="false"/>
-    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
-    <!-- Android 11+ 包可见性：不声明识别服务，isRecognitionAvailable 恒为 false。 -->
-    <queries>
-        <intent>
-            <action android:name="android.speech.RecognitionService"/>
-        </intent>
-    </queries>
     <application
         android:label="${appLabel}"
         android:name="${applicationName}"
@@ -79,10 +70,6 @@
         <service android:name=".PlaybackService"
             android:foregroundServiceType="mediaPlayback" android:exported="false"/>
         <meta-data android:name="flutterEmbedding" android:value="2"/>
-        <!-- 运行时模块 catalog 清单地址（照 FongMi 形态，Gradle/渠道可覆盖）。 -->
-        <meta-data
-            android:name="com.jiaguoliang.candy.runtime.catalog"
-            android:value="https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json"/>
         <receiver
             android:name=".ReservationReminderReceiver"
             android:exported="false"/>
@@ -94,17 +81,8 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
-        <receiver
-            android:name=".RuntimeInstallReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.jiaguoliang.candy.runtime.INSTALL_RESULT"/>
-            </intent-filter>
-        </receiver>
     </application>
     <queries>
-        <package android:name="com.jiaguoliang.candy.runtime.python"/>
-        <package android:name="com.jiaguoliang.candy.runtime.js"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

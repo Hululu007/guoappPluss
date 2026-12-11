@@ -19,7 +19,7 @@ void main() {
     });
 
     test('旧本地代理播放地址明确报错，不拿死地址去播', () {
-      // 9978 是 jar 引擎本地代理约定端口，活服务放行。
+      // 带端口的回环代理视为活服务，放行。
       expect(
         isRemovedLocalProxyAddress('http://127.0.0.1:9978/proxy?do=ck'),
         isFalse,
@@ -392,7 +392,6 @@ void main() {
         android: true,
         downloader: (url, maxBytes) async {
           if (url.endsWith('.py')) return utf8.encode('# spider');
-          if (url.endsWith('.jar')) return [0x50, 0x4b, 3, 4, 1, 2, 3];
           if (url.endsWith('config.json')) {
             return utf8.encode(
               jsonEncode({
@@ -444,7 +443,6 @@ void main() {
       'name': '演示站',
       'type': 3,
       'api': 'csp_Demo',
-      'jarUrl': 'https://x.com/spider.jar',
       'configUrl': 'https://x.com/config.json',
     };
 
@@ -616,64 +614,31 @@ void main() {
       expect(plan.headers['Cookie'], 'a=b');
     });
 
-    test('Java（csp_）jar 下载校验→install→调用全链', () async {
-      final module = await service.prepare(javaRaw());
-      expect(module.runtime, androidSpiderJavaRuntime);
-      final validate = calls.singleWhere((call) => call.method == 'validate');
-      final validateArgs = Map<Object?, Object?>.from(
-        validate.arguments as Map,
-      );
-      expect(validateArgs['kind'], 'java');
-      expect(validateArgs['api'], 'csp_Demo');
-      expect(validateArgs['scriptPath'], endsWith('.jar'));
-      final id = await service.install(module.token);
-      expect(service.installed.single.kind, 'java');
-      final categories = await service.categories(id);
-      expect(categories[1].name, '电影');
-      // 重载保留 java 站点（带 jarUrl）。
-      final reloaded = AndroidSpiderService(android: true);
-      await reloaded.load(support);
-      expect(reloaded.installed.single.kind, 'java');
-    });
-
-    test('Java jar md5 不符明确拒绝', () async {
-      final raw = javaRaw()..['jarMd5'] = '0123456789abcdef0123456789abcdef';
+    test('Java（csp_）已不支持，安卓也明确报错不下载', () async {
       await expectLater(
-        service.prepare(raw),
+        service.prepare(javaRaw()),
         throwsA(
           isA<AndroidSpiderFailure>().having(
             (failure) => failure.message,
             'message',
-            contains('md5'),
+            contains('已不支持'),
           ),
         ),
       );
+      expect(service.installed, isEmpty);
+      expect(calls, isEmpty);
     });
 
-    test('Java 缺 jar 地址明确报错，不静默丢站', () async {
-      final raw = javaRaw()..remove('jarUrl');
+    test('iOS（非安卓非桌面）prepare Python 说明跳过', () async {
+      final ios = AndroidSpiderService(android: false, desktop: false);
+      await ios.load(support);
       await expectLater(
-        service.prepare(raw),
+        ios.prepare(pythonRaw()),
         throwsA(
           isA<AndroidSpiderFailure>().having(
             (failure) => failure.message,
             'message',
-            contains('缺少 jar'),
-          ),
-        ),
-      );
-    });
-
-    test('非安卓 prepare 说明跳过', () async {
-      final desktop = AndroidSpiderService(android: false);
-      await desktop.load(support);
-      await expectLater(
-        desktop.prepare(pythonRaw()),
-        throwsA(
-          isA<AndroidSpiderFailure>().having(
-            (failure) => failure.message,
-            'message',
-            contains('仅安卓'),
+            contains('本机不支持 Python'),
           ),
         ),
       );
@@ -762,7 +727,7 @@ void main() {
       expect(service.installed, isEmpty);
     });
 
-    test('旧版无 jar 地址的 Java 站点记录 load 时滤掉并清理文件', () async {
+    test('旧版 Java 站点记录 load 时滤掉并清理 jar 文件', () async {
       final dir = Directory('${support.path}/android-spiders');
       await dir.create(recursive: true);
       final legacy = File('${dir.path}/legacy.bin');

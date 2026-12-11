@@ -7,7 +7,7 @@ import '../local_store.dart';
 import 'music_models.dart';
 
 /// 听歌本机状态：音源脚本、歌单、收藏、音质与播放模式，
-/// 落 `users/<id>/music.json`（与小智同一套串行写入与用户隔离）。
+/// 落 `users/<id>/music.json`（串行写入与用户隔离）。
 class MusicStore extends ChangeNotifier {
   MusicStore(this.store);
 

@@ -59,16 +59,6 @@ class PermissionBridge(
                 granted(Manifest.permission.POST_NOTIFICATIONS)
             ),
         "storage" to storageGranted(),
-        "microphone" to granted(Manifest.permission.RECORD_AUDIO),
-        // 问过且不再弹框 = 永久拒绝，只能去系统设置开。
-        "microphonePermanent" to (
-            !granted(Manifest.permission.RECORD_AUDIO) &&
-                activity.getSharedPreferences("permissions", android.content.Context.MODE_PRIVATE)
-                    .getBoolean("asked-microphone", false) &&
-                !activity.shouldShowRequestPermissionRationale(
-                    Manifest.permission.RECORD_AUDIO,
-                )
-            ),
         "sdk" to Build.VERSION.SDK_INT,
     )
 
@@ -86,13 +76,6 @@ class PermissionBridge(
                     !granted(Manifest.permission.POST_NOTIFICATIONS)
                 ) {
                     wanted.add(Manifest.permission.POST_NOTIFICATIONS)
-                }
-                "microphone" -> if (!granted(Manifest.permission.RECORD_AUDIO)) {
-                    activity.getSharedPreferences(
-                        "permissions",
-                        android.content.Context.MODE_PRIVATE,
-                    ).edit().putBoolean("asked-microphone", true).apply()
-                    wanted.add(Manifest.permission.RECORD_AUDIO)
                 }
                 // 存储：Android 11+ 是全部文件访问（系统设置页），运行时
                 // 弹窗申请不了，只回当前状态，由模块页引导去设置并复查。

@@ -23,8 +23,6 @@ import '../v3/v3_tokens.dart';
 
 typedef _View = ({
   List<WatchEntry> history,
-  List<SourceSite> sources,
-  String source,
   List<WatchEntry> shown,
   Set<String>? selection,
 });
@@ -45,7 +43,6 @@ class _HistoryPageState extends State<HistoryPage> {
   final _searchField = FocusNode();
   final _entered = <Object>{};
   final _gridColumns = GridColumnsRef();
-  var _source = '';
   Set<String>? _selection;
 
   bool get _v3 => widget.store.v3Ui;
@@ -150,18 +147,12 @@ class _HistoryPageState extends State<HistoryPage> {
     listenable: _listenable,
     builder: (context, _) {
       final history = widget.store.history;
-      final sources = watchedSources(history);
-      final source = sources.any((site) => site.id == _source) ? _source : '';
       final shown = [
         for (final entry in history)
-          if ((source.isEmpty || entry.drama.source == source) &&
-              matchesWatchTitle(entry, _query.text))
-            entry,
+          if (matchesWatchTitle(entry, _query.text)) entry,
       ];
       final view = (
         history: history,
-        sources: sources,
-        source: source,
         shown: shown,
         selection: _selection?.intersection({
           for (final entry in shown) entry.drama.id,
@@ -309,71 +300,6 @@ class _HistoryPageState extends State<HistoryPage> {
     ),
   );
 
-  Widget _sourceChip(String id, String label, _View view) {
-    final selected = view.source == id;
-    if (!_v3) {
-      return FocusRing(
-        radius: 8,
-        child: ChoiceChip(
-          key: ValueKey('history-source-$id'),
-          label: Text(label),
-          showCheckmark: false,
-          selected: selected,
-          onSelected: (_) => setState(() => _source = id),
-        ),
-      );
-    }
-    // 胶囊 tab：选中白底黑字，未选中深色玻璃白字（短剧之家）。
-    return FocusRing(
-      radius: 999,
-      child: Material(
-        key: ValueKey('history-source-$id'),
-        color: selected ? V3.pillWhite : V3.glassCard,
-        shape: StadiumBorder(
-          side: BorderSide(
-            color: selected ? Colors.transparent : V3.glassCardBorder,
-          ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () => setState(() => _source = id),
-          splashColor: Colors.transparent,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            child: Text(
-              label,
-              maxLines: 1,
-              style: TextStyle(
-                fontSize: 14,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? V3.onPillWhite : V3.textSecondary,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget? _sources(_View view, {required double inset, bool scroll = false}) {
-    if (view.sources.length < 2) return null;
-    final chips = [
-      _sourceChip('', tr('全部'), view),
-      for (final site in view.sources) _sourceChip(site.id, site.name, view),
-    ];
-    if (scroll) {
-      return SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-        child: Row(spacing: 8, children: chips),
-      );
-    }
-    return Padding(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-      child: Wrap(spacing: 8, runSpacing: 8, children: chips),
-    );
-  }
-
   /// 手机 V3 头部：返回圆钮 +「最近观看 · N」（参考图）。
   /// 编辑/清空入口在胶囊行与记录卡「更多/长按」，头部不放文字按钮。
   Widget _v3Header(_View view) => Padding(
@@ -430,53 +356,6 @@ class _HistoryPageState extends State<HistoryPage> {
       ],
     ),
   );
-
-  /// 本机/红果分段（与追剧页一致）。
-  Widget _segment(_View view) {
-    Widget item(String label, bool selected, VoidCallback onTap) => Expanded(
-      child: Material(
-        color: selected
-            ? Colors.white.withValues(alpha: 0.22)
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(11),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          splashColor: Colors.transparent,
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 14.5,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: selected ? Colors.white : V3.textTertiary,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    return Container(
-      width: 128,
-      height: 42,
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: V3.glassCard,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: V3.glassCardBorder),
-      ),
-      child: Row(
-        children: [
-          item(tr('本机'), view.source != hongguoSourceId, () {
-            setState(() => _source = '');
-          }),
-          item(tr('红果'), view.source == hongguoSourceId, () {
-            setState(() => _source = hongguoSourceId);
-          }),
-        ],
-      ),
-    );
-  }
 
   /// 清空记录 / 预约下一季玻璃胶囊行（参考图）。
   Widget _chips(_View view) {
@@ -668,13 +547,7 @@ class _HistoryPageState extends State<HistoryPage> {
               _v3Header(view),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: Row(
-                  spacing: 10,
-                  children: [
-                    Expanded(child: _search(height: 42)),
-                    _segment(view),
-                  ],
-                ),
+                child: _search(height: 42),
               ),
               _chips(view),
               if (view.shown.isNotEmpty)
@@ -704,7 +577,6 @@ class _HistoryPageState extends State<HistoryPage> {
                 padding: EdgeInsets.fromLTRB(16, root ? 0 : 4, 16, 8),
                 child: _search(),
               ),
-              ?_sources(view, inset: 16, scroll: true),
               if (_v3 && selection == null && view.shown.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
@@ -787,7 +659,6 @@ class _HistoryPageState extends State<HistoryPage> {
                 ),
               ),
             ),
-            ?_sources(view, inset: 24),
           ],
         ),
       ),
@@ -828,8 +699,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             ),
           ),
-          ?_sources(view, inset: televisionInset),
-        ],
+          ],
       ),
     ),
   );

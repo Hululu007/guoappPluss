@@ -21,7 +21,6 @@ import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../../window_on_top.dart';
 import '../app_scope.dart';
-import '../live/live_settings.dart';
 import '../player/custom_speed_slider.dart';
 import '../player/danmaku_settings.dart';
 import '../player/direct_play_page.dart';
@@ -34,15 +33,11 @@ import '../widgets/group_card.dart';
 import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'diagnostics_view.dart';
-import 'lan_migrate_dialog.dart';
-import 'python_engine_card.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
-import 'sync_code_dialog.dart';
-import 'webdav_card.dart';
 
-/// 分组按使用频率排：播放/外观/弹幕/下载在前，同步与站源相关居中，
+/// 分组按使用频率排：播放/外观/弹幕/下载在前，备份与站源相关居中，
 /// 低频与危险项（代理、控制、用户、重置）收进后面与「高级」。
 /// 双主题共用同一套设置，界面风格在外观里切换，两主题不各设一份。
 enum SettingsGroup {
@@ -50,7 +45,7 @@ enum SettingsGroup {
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
   danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
   download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
-  backup('同步与备份', Icons.cloud_sync_rounded, Color(0xFFBF5AF2)),
+  backup('备份', Icons.backup_rounded, Color(0xFFBF5AF2)),
   storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
   proxy('网络与代理', Icons.language_rounded, Color(0xFF64D2FF)),
   bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
@@ -99,7 +94,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '后台 听剧 锁屏 小窗 画中画',
     group: SettingsGroup.playback,
   ),
-  (title: tr('直播'), keywords: '直播 m3u 频道', group: SettingsGroup.playback),
   (
     title: tr('点开剧集直接播放（不进入详情页）'),
     keywords: '详情页 全季 相关季 直接播放 跳过详情 directPlay',
@@ -138,11 +132,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.download,
   ),
   (
-    title: tr('全端同步码'),
-    keywords: '同步 同步码 跨设备 webdav 备份 迁移',
-    group: SettingsGroup.backup,
-  ),
-  (
     title: tr('清理缓存'),
     keywords: '缓存 存储 目录 删除全部数据 空间',
     group: SettingsGroup.storage,
@@ -155,7 +144,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   ),
   (
     title: tr('追剧更新提醒'),
-    keywords: '通知 提醒 更新 检查更新 红果模块',
+    keywords: '通知 提醒 追剧 新集 新季',
     group: SettingsGroup.about,
   ),
   (
@@ -164,23 +153,8 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.about,
   ),
   (
-    title: tr('WebDAV 云同步'),
-    keywords: 'webdav 云同步 服务器 密码 坚果云',
-    group: SettingsGroup.backup,
-  ),
-  (
     title: tr('导出与恢复备份'),
     keywords: '备份 导出 恢复 导入 还原',
-    group: SettingsGroup.backup,
-  ),
-  (
-    title: tr('换机迁移'),
-    keywords: '迁移 换机 对传 配对码 新设备',
-    group: SettingsGroup.backup,
-  ),
-  (
-    title: tr('借力引擎'),
-    keywords: '借力 引擎 python 爬虫 ios ipad 同网 配对码',
     group: SettingsGroup.backup,
   ),
   (
@@ -207,6 +181,93 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     title: tr('重置设置'),
     keywords: '重置 恢复默认 还原 设置错了',
     group: SettingsGroup.advanced,
+  ),
+  // 以下与各分组实际设置项一一对应，新增设置项时同步补索引，
+  // 避免搜得到分组却找不到项、或项在却搜不到。
+  (title: tr('长按倍速'), keywords: '长按 倍速 按住', group: SettingsGroup.playback),
+  (title: tr('音量增强'), keywords: '音量 声音 200% 破音', group: SettingsGroup.playback),
+  (title: tr('片尾跳过'), keywords: '片尾 跳过 自动下一集', group: SettingsGroup.playback),
+  (
+    title: tr('本地 / 网址播放'),
+    keywords: '本地文件 网址直链 m3u8 mp4',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('预开下一集'), keywords: '预开 预载 下一集', group: SettingsGroup.playback),
+  (
+    title: tr('过滤 HLS 插播广告'),
+    keywords: '广告 hls 插播 过滤',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('横屏视频也使用竖屏样式'),
+    keywords: '横屏 竖屏 样式',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('双击快退/快进'), keywords: '双击 快退 快进 手势', group: SettingsGroup.playback),
+  (
+    title: tr('滑动调节亮度/音量'),
+    keywords: '滑动 亮度 音量 手势',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('上下滑动切换剧集'),
+    keywords: '滑动 切换剧集 手势',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('全屏显示时间'), keywords: '全屏 时间 时钟', group: SettingsGroup.playback),
+  (title: tr('全屏显示网速'), keywords: '全屏 网速 速度', group: SettingsGroup.playback),
+  (title: tr('窗口置顶'), keywords: '置顶 窗口 小窗', group: SettingsGroup.playback),
+  (title: tr('纯黑深色模式'), keywords: '纯黑 深色 oled', group: SettingsGroup.appearance),
+  (title: tr('跟随系统取色'), keywords: '取色 系统颜色 主题色', group: SettingsGroup.appearance),
+  (
+    title: tr('发现页显示横幅卡片'),
+    keywords: '发现页 横幅 hero',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('在主页导航显示历史'),
+    keywords: '主页 导航 历史 观看记录',
+    group: SettingsGroup.appearance,
+  ),
+  (title: tr('搜索用字母键盘'), keywords: '键盘 拼音 字母 搜索', group: SettingsGroup.appearance),
+  (title: tr('默认包含 VIP 集'), keywords: 'vip 下载 会员集', group: SettingsGroup.download),
+  (
+    title: tr('下载时同时缓存弹幕'),
+    keywords: '下载 弹幕 缓存',
+    group: SettingsGroup.download,
+  ),
+  (
+    title: tr('按站源分类保存'),
+    keywords: '下载 分类 站源 目录',
+    group: SettingsGroup.download,
+  ),
+  (
+    title: tr('下载完成后自动导出'),
+    keywords: '下载 导出 自动',
+    group: SettingsGroup.download,
+  ),
+  (title: tr('连接方式'), keywords: '连接 代理 直连 自动 网络', group: SettingsGroup.proxy),
+  (title: tr('检查更新'), keywords: '更新 版本 升级', group: SettingsGroup.about),
+  (
+    title: tr('启动时检查更新'),
+    keywords: '更新 启动 提示 版本',
+    group: SettingsGroup.about,
+  ),
+  (
+    title: tr('红果模块自动更新'),
+    keywords: '红果 模块 更新 热更新',
+    group: SettingsGroup.about,
+  ),
+  (
+    title: tr('匿名使用统计'),
+    keywords: '统计 匿名 隐私 使用人数',
+    group: SettingsGroup.about,
+  ),
+  (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
+  (
+    title: tr('兼容渲染模式'),
+    keywords: '渲染 impeller skia 没画面 黑屏',
+    group: SettingsGroup.playback,
   ),
 ];
 
@@ -349,7 +410,6 @@ class SettingsSection extends StatelessWidget {
     void savePreferences(PlaybackPreferences next) =>
         saveSetting(context, () => store.setPlaybackPreferences(next));
     return [
-      LiveSettingsCard(store: store),
       _speedCard(preferences, savePreferences),
       _qualityCard(preferences, savePreferences),
       SettingsCard(
@@ -904,12 +964,7 @@ class SettingsSection extends StatelessWidget {
     StorageView(store: store),
   ];
 
-  List<Widget> _backup() => [
-    WebDavCard(store: store),
-    _BackupCard(store: store),
-    PythonEngineCard(store: store),
-    _Note(tr('WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。')),
-  ];
+  List<Widget> _backup() => [_BackupCard(store: store)];
 
   List<Widget> _proxy(BuildContext context) {
     final admin = store.profile.admin;
@@ -1044,7 +1099,7 @@ class SettingsSection extends StatelessWidget {
         ),
         SettingsTile(
           title: tr('重置全部设置'),
-          subtitle: tr('外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块、同步配置保留'),
+          subtitle: tr('外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块保留'),
           onTap: () => _confirmReset(context, playbackOnly: false),
         ),
       ],
@@ -1064,7 +1119,7 @@ class SettingsSection extends StatelessWidget {
           playbackOnly
               ? tr('倍速、画质、弹幕、手势、播放内核与解码方式恢复默认。\n历史、收藏、追剧、接口和模块不受影响。')
               : tr(
-                  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、同步码和用户。',
+                  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块和用户。',
                 ),
         ),
         actions: [
@@ -1124,6 +1179,10 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _about(BuildContext context) {
     final version = formatDisplayVersion(AppScope.of(context).version);
     return [
+      SectionHeader(
+        title: tr('版本与更新'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+      ),
       SettingsCard(
         children: [
           SettingsTile(
@@ -1147,6 +1206,14 @@ class SettingsSection extends StatelessWidget {
                 saveSetting(context, () => store.setHongguoAutoUpdate(value)),
           ),
           const _HongguoUpdateTile(),
+        ],
+      ),
+      SectionHeader(
+        title: tr('通知与隐私'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+      ),
+      SettingsCard(
+        children: [
           SwitchTile(
             title: tr('匿名使用统计'),
             subtitle: tr('启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数'),
@@ -1179,6 +1246,14 @@ class SettingsSection extends StatelessWidget {
               CrashReporter.setEnabled(value);
             }),
           ),
+        ],
+      ),
+      SectionHeader(
+        title: tr('诊断与链接'),
+        padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+      ),
+      SettingsCard(
+        children: [
           SettingsTile(
             title: tr('诊断'),
             subtitle: tr('版本、平台、日志导出、播放诊断、引擎状态与崩溃记录'),
@@ -1334,20 +1409,6 @@ class _BackupCardState extends State<_BackupCard> {
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
-        ),
-        SettingsTile(
-          title: tr('换机迁移'),
-          subtitle: admin
-              ? tr('同一 Wi-Fi 下用 6 位配对码把追剧、记录、收藏和设置搬到新设备，不含账号密码')
-              : adminOnly,
-          enabled: admin && !_busy,
-          onTap: () => showLanMigrateDialog(context, store: widget.store),
-        ),
-        SettingsTile(
-          title: tr('全端同步码'),
-          subtitle: admin ? tr('无需注册，各设备输入同一同步码，记录、追剧与收藏双向同步') : adminOnly,
-          enabled: admin && !_busy,
-          onTap: () => showSyncCodeDialog(context, store: widget.store),
         ),
       ],
     );

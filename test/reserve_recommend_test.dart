@@ -1,6 +1,6 @@
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/reserve/reserve_recommend.dart';
-import 'package:duanju_app/xiaozhi/xiaozhi_taste.dart';
+import 'package:duanju_app/reserve/taste_profile.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 Drama drama(
@@ -22,11 +22,11 @@ Drama drama(
 
 void main() {
   final current = drama('cur', category: '穿越', tags: ['穿越', '甜宠']);
-  final taste = XiaozhiTasteProfile.build(
+  final taste = TasteProfile.build(
     favorites: [
       drama('fav', category: '穿越', tags: ['穿越', '甜宠']),
     ],
-    explicitAvoids: {'虐恋': 1},
+    recentSearches: ['不要虐恋'],
   );
 
   group('预约后同类推荐排序', () {
@@ -43,7 +43,7 @@ void main() {
       expect(rows.map((d) => d.id), ['c', 'b', 'a']);
     });
 
-    test('排除当前剧、已看、被拒题材、VIP 与同名', () {
+    test('排除当前剧、已看、明确不要的题材、VIP 与同名', () {
       final rows = ReserveRecommend.pick(
         current: current,
         pool: [
@@ -68,7 +68,7 @@ void main() {
           drama('a', category: '都市', tags: ['都市']),
           drama('b', category: '穿越', tags: ['穿越', '甜宠']),
         ],
-        taste: XiaozhiTasteProfile.build(),
+        taste: TasteProfile.build(),
       );
       expect(rows.first.id, 'b');
     });

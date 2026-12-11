@@ -11,15 +11,6 @@ import 'support/source_fixture.dart';
 
 void main() {
   setUpAll(installSourceFixture);
-  test('sources list only those with follows, in site order', () {
-    final follows = [drama('a'), drama('b'), drama('c', source: 'huangdou')];
-    expect(followedSources(follows).map((site) => site.id), [
-      'hongguo',
-      if (SourceSite.isAvailable('huangdou')) 'huangdou',
-    ]);
-    expect(followedSources(const []), isEmpty);
-  });
-
   test('titles match ignoring case, width and punctuation', () {
     final item = drama('a', title: '霸道总裁 · Love');
     expect(matchesFollowTitle(item, ''), isTrue);

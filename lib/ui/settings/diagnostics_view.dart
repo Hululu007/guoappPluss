@@ -53,7 +53,7 @@ class DiagnosticsView extends StatelessWidget {
                 ),
                 SettingsTile(
                   title: tr('引擎'),
-                  subtitle: tr('Python / JS / type4 / jar（安卓）模块状态见模块中心'),
+                  subtitle: tr('Python / JS / type4 引擎已内置，状态见模块中心'),
                 ),
                 SettingsTile(
                   title: tr('播放诊断'),

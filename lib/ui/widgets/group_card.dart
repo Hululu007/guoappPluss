@@ -34,7 +34,7 @@ IconData settingsIconFor(String title) {
   const rules = <(List<String>, IconData)>[
     (['弹幕'], Icons.subtitles_rounded),
     (['下载', '导出'], Icons.download_rounded),
-    (['备份', '恢复', '迁移', '同步码', '同步'], Icons.cloud_sync_rounded),
+    (['备份', '恢复'], Icons.backup_rounded),
     (['红果'], Icons.favorite_rounded),
     (['语言', '翻译'], Icons.translate_rounded),
     (['主题', '外观', '色板', '取色', '纯黑', '界面'], Icons.palette_rounded),
@@ -60,9 +60,7 @@ IconData settingsIconFor(String title) {
     (['历史', '记录'], Icons.history_rounded),
     (['搜索'], Icons.search_rounded),
     (['模糊', '封面', '海报'], Icons.visibility_off_rounded),
-    (['直播'], Icons.live_tv_rounded),
     (['音乐', '歌'], Icons.music_note_rounded),
-    (['小智'], Icons.smart_toy_rounded),
     (['播放', '连播', '预开'], Icons.play_arrow_rounded),
   ];
   for (final (keywords, icon) in rules) {

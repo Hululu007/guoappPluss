@@ -410,8 +410,8 @@ __HERO__
       <p>整集下载到本地，没网也能看；下载管理里统一查看与清理。</p></div>
     <div class="card"><div class="ic">◐</div><h3>后台与小窗播放</h3>
       <p>切后台、息屏继续播，退出播放页有小窗续播，进度按秒保存，下次接着看。</p></div>
-    <div class="card"><div class="ic">◎</div><h3>追剧 · 历史 · 同步</h3>
-      <p>追剧与观看历史本机管理，还能用 WebDAV 在自己的设备间同步，换机不丢进度。</p></div>
+    <div class="card"><div class="ic">◎</div><h3>追剧 · 历史 · 备份</h3>
+      <p>追剧与观看历史本机管理，可导出备份文件，换机时在新设备恢复。</p></div>
     <div class="card"><div class="ic">↻</div><h3>应用内更新</h3>
       <p>多条加速线路自动切换，断点续传不重下，下载完做完整性校验，坏包不会装进手机。</p></div>
     <div class="card"><div class="ic">✦</div><h3>V3 界面与电视焦点</h3>
@@ -452,15 +452,15 @@ __HERO__
       <div class="step"><b>2</b><div><strong>U 盘或电视助手安装</strong>
         <span>把 APK 拷到 U 盘插电视，或用电视助手推送安装。</span></div></div>
       <div class="step"><b>3</b><div><strong>遥控器选剧</strong>
-        <span>方向键移动焦点，确定键开播；追剧与历史和手机各记各的，可用 WebDAV 同步。</span></div></div>
+        <span>方向键移动焦点，确定键开播；追剧与历史各设备本机记录，可导出备份带走。</span></div></div>
     </div>
     <div class="step-col"><h3>● 电脑与 iOS</h3>
       <div class="step"><b>1</b><div><strong>Windows / macOS / Linux</strong>
         <span>Windows 有安装包与便携版，macOS 用通用 DMG，Linux 用 AppImage。</span></div></div>
       <div class="step"><b>2</b><div><strong>iOS 是未签名 IPA</strong>
         <span>需要用自己的证书或侧载工具签名后安装，不能直接点开装。</span></div></div>
-      <div class="step"><b>3</b><div><strong>数据互通靠 WebDAV</strong>
-        <span>各端填同一个 WebDAV，追剧与历史就能同步过去。</span></div></div>
+      <div class="step"><b>3</b><div><strong>换机靠备份文件</strong>
+        <span>旧设备在设置里导出备份，新设备恢复即可带走追剧与历史。</span></div></div>
     </div>
   </div>
 </section>
@@ -482,7 +482,7 @@ __DOWNLOAD__
     <details><summary>应用内更新下载慢或失败？</summary>
       <p>更新会自动在多条加速线路间切换并断点续传，下载完还会校验完整性；一直失败可以到本页手动下最新包覆盖安装，追剧与记录不会丢。</p></details>
     <details><summary>换手机了，追剧和进度怎么带走？</summary>
-      <p>在旧设备设置里配好 WebDAV 同步，新设备填同一个 WebDAV 拉取即可；站源模块也可以先导出备份，再在新设备导入。</p></details>
+      <p>在旧设备「设置 → 备份」导出备份文件，新设备在同一处恢复即可；站源模块也可以先导出备份，再在新设备导入。</p></details>
   </div>
 </section>
 

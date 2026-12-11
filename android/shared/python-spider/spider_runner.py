@@ -1,7 +1,6 @@
 """糖果 Python 爬虫运行器：宿主桥 / Python 引擎的调用入口。
 
-源码在 android/shared/python-spider，宿主内置兜底与 Python 运行时
-模块 APK 同一份（chaquopy sourceSets 指到共享目录），不漂移。
+源码在 android/shared/python-spider，安卓内置 Chaquopy 与 PC 内置离线包同一份，不漂移。
 新版 FongMi .py（五入口）与旧版 TVBox .py（init/fetch/regStr 等
 老面，见 base/spider.py）同一运行器：入口参数个数按签名截断，
 返回 dict/list/str/bytes/None 都容忍，统一转 JSON 字符串。
@@ -11,8 +10,8 @@
 - ``call(script_path, ext, method, args_json, site_key)``：按
   scriptPath+ext+siteKey（+文件 mtime/大小）缓存已 init 的实例，
   init 前注入 siteKey/缓存目录，调用入口，dict/str 结果统一转 JSON。
-本地代理服务已移除：不再有 proxy 分发入口，依赖
-proxy/localProxy 由 base.spider 本地代理服务分发。
+proxy/localProxy 由 base.spider 的回环随机端口代理服务分发
+（getProxyUrl 生成地址），runner 也放行直调。
 
 args 形态（与 Dart 契约一致）：
 homeContent[true]、homeVideoContent[]、categoryContent[tid,pg,true,extendMap]、
@@ -234,9 +233,22 @@ def _instance(script_path, ext, site_key=""):
         instance = _construct(clazz, ext or "")
         _ensure_base_attrs(instance)
         _inject_host_attrs(instance, script_path, site_key)
+        # init 前先把 ext 放进 extend：init() 无参或覆写 init
+        # 没调 super().__init__(extend) 的脚本，方法里读
+        # self.ext/self.extend 也能拿到站点配置原文。
+        if ext:
+            try:
+                instance.extend = ext
+            except Exception:
+                pass
         _preload_dependence(instance)
         _call_set_extend_info(instance, ext or "")
         _call_init(instance, ext or "")
+        if ext and not getattr(instance, "extend", ""):
+            try:
+                instance.extend = ext
+            except Exception:
+                pass
     except SpiderError:
         raise
     except Exception as exc:
@@ -409,6 +421,31 @@ def _invoke(instance, method, args):
     return result
 
 
+def _as_bool(value, fallback):
+    """bool 容忍：字符串 "false"/"0" 不能按 bool() 当真。"""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in ("true", "1", "yes"):
+            return True
+        if text in ("false", "0", "no", ""):
+            return False
+    return fallback
+
+
+def _as_page(value):
+    """页码归一：0/负数/非数字回第 1 页（与 type4 同口径），
+    避免把脏 pg 透传给站点接口拿到空页或报错。"""
+    try:
+        page = int(float(str(value).strip()))
+    except (TypeError, ValueError):
+        return "1"
+    return str(page) if page > 0 else "1"
+
+
 def _adapt_args(method, args):
     """把契约 args 规整成入口签名：页码转字符串、extend 保证 dict 等。"""
     args = list(args or [])
@@ -417,21 +454,31 @@ def _adapt_args(method, args):
         return args[index] if index < len(args) and args[index] is not None else fallback
 
     if method == "homeContent":
-        return [bool(at(0, True))]
+        return [_as_bool(at(0, True), True)]
     if method == "homeVideoContent":
         return []
     if method == "categoryContent":
         extend = at(3, {})
         if not isinstance(extend, dict):
             extend = {}
-        return [str(at(0, "")), str(at(1, "1")), bool(at(2, True)), extend]
+        # 筛选值统一字符串（FongMi extend 值恒为字符串，
+        # 脚本常与 "2024" 等字面量比较）；None 归空串。
+        extend = {
+            str(key): "" if value is None else
+            value if isinstance(value, (dict, list)) else str(value)
+            for key, value in extend.items()
+        }
+        return [str(at(0, "")), _as_page(at(1, "1")),
+                _as_bool(at(2, True), True), extend]
     if method == "detailContent":
         ids = at(0, [])
         if not isinstance(ids, list):
             ids = [ids]
         return [[str(item) for item in ids]]
     if method == "searchContent":
-        return [str(at(0, "")), bool(at(1, False)), str(at(2, "1"))]
+        # 缺省 quick=False、pg="1"：宿主只传 [key] 也成立。
+        return [str(at(0, "")), _as_bool(at(1, False), False),
+                _as_page(at(2, "1"))]
     if method == "playerContent":
         vip_flags = at(2, [])
         if not isinstance(vip_flags, list):
@@ -526,4 +573,12 @@ def dispose():
             destroy() if params in (0, None) else destroy(None)
         except Exception:
             pass
+        # 子类覆写 destroy 没调 super() 时，基类清理
+        # （代理服务/session/WS）仍要执行。
+        if getattr(type(instance), "destroy", None) is not getattr(
+                _BaseSpider, "destroy", None):
+            try:
+                _BaseSpider.destroy(instance)
+            except Exception:
+                pass
     return True

@@ -3,10 +3,9 @@ package com.jiaguoliang.candy.runtime.api;
 import android.content.Context;
 
 /**
- * Python 爬虫（.py）引擎的宿主接口，与 JsSpiderRuntime 同形态：
- * 接口在宿主、实现 在模块 APK（或宿主内置兜底，同一份共享源码）。
- * 任意实现本接口的宿主（糖果、上游小果等）装上模块即可跑
- * FongMi/TVBox 接口里的 .py 站点，换接口只换站点脚本与 ext。
+ * Python 爬虫（.py）引擎的壳内接口，与 JsSpiderRuntime 同形态：
+ * 实现（shared/python-engine，Chaquopy）写死内置进 APK，
+ * 不再单独下载运行时模块。
  *
  * 新旧兼容在引擎内：新版 FongMi .py（base.spider.Spider 五入口）与
  * 旧版 TVBox .py（init/fetch/regStr 等老面）同一引擎运行。
@@ -14,9 +13,7 @@ import android.content.Context;
 public interface PythonSpiderRuntime {
 
     /**
-     * 绑定 Context。模块形态下宿主传模块包的 Context
-     * （createPackageContext），Chaquopy 从模块 assets 解压运行时；
-     * 内置兜底传宿主 Context。
+     * 绑定宿主 Context，Chaquopy 从 APK 内置 assets 解压运行时。
      */
     void init(Context context);
 

@@ -8,11 +8,10 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
-import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException
-import com.jiaguoliang.candy.runtime.jar.JarSpiderEngine
+import com.jiaguoliang.candy.runtime.js.JsSpiderEngine
 import com.jiaguoliang.candy.runtime.python.PythonSpiderEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -24,29 +23,25 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 安卓爬虫桥：Python（.py）、Java jar（csp_）、JS（.js）三套运行时，
- * 统一走 MethodChannel `com.guoapp/spider`。
- *
- * 两个引擎都已拆成运行时模块（独立 APK，见 RuntimeModuleManager），
- * 装上即可兼容任意 FongMi/TVBox 接口，换接口只换脚本与 ext：
- * Python 模块优先，未装/不兼容时宿主内置同一份引擎源码兜底；
- * JS 全平台由 Go 核心引擎运行，本桥的 js 路径供模块引擎单独使用
- * （未装模块时明确报错，不假装可用）。
+ * 安卓爬虫桥：Python（.py）与 JS（.js）两套引擎写死内置进壳子，
+ * 统一走 MethodChannel `com.guoapp/spider`，不再下载运行时模块。
+ * Python 为 Chaquopy 内置解释器；JS 站点全平台默认走 Go 核心引擎，
+ * 本桥 js 路径为安卓内置 Rhino 引擎（同一 catvod 宿主面）。
+ * Java jar（csp_）爬虫已不支持，kind=java 明确报错。
  *
  * 契约（Dart 侧）：
  *  - method `call` / `validate`，arguments 为 Map：
- *    {kind:'python'|'java'|'js', siteId, scriptPath,
- *     ext（字符串）, method, args（List）}（java 另带 api=csp_类名）
+ *    {kind:'python'|'js', siteId, scriptPath,
+ *     ext（字符串）, method, args（List）}
  *  - `call` 返回 JSON 字符串；`validate` 返回 true，失败抛 PlatformException
  *    （中文原因）。
  *
- * 安全提示：.py 是任意代码，与 App 同进程同权限运行。
+ * 安全提示：.py/.js 是任意代码，与 App 同进程同权限运行。
  * 这里不做沙箱隔离，只做超时与异常收敛；来源可信与否由上层把关。
  */
 class SpiderBridge(
     context: Context,
     messenger: BinaryMessenger,
-    private val runtimeManager: RuntimeModuleManager,
 ) {
 
     private val appContext: Context = context.applicationContext
@@ -64,20 +59,19 @@ class SpiderBridge(
         Thread(runnable, "guoapp-spider-timeout").apply { isDaemon = true }
     })
 
-    /** 内置 Python 引擎兜底：与模块 APK 同一份源码（shared/python-engine）。 */
+    /** 内置 Python 引擎（shared/python-engine，随 APK 打包）。 */
     private val bundledPythonEngineDelegate = lazy<PythonSpiderRuntime> {
-        // 内置解释器一旦启动，模块版 Chaquopy 不能同进程再载，
-        // 通知管理器标 restartRequired，重启后模块优先接管。
-        runtimeManager.markBundledPythonStarted()
         PythonSpiderEngine().apply { init(appContext) }
     }
     private val bundledPythonEngine: PythonSpiderRuntime
         by bundledPythonEngineDelegate
 
-    /** 内置 Java jar 引擎兜底：与模块 APK 同一份源码（shared/jar-engine）。 */
-    private val bundledJarEngine: JarSpiderRuntime by lazy {
-        JarSpiderEngine().apply { init(appContext) }
+    /** 内置 JS 引擎（shared/js-engine + Rhino，随 APK 打包）。 */
+    private val bundledJsEngineDelegate = lazy<JsSpiderRuntime> {
+        JsSpiderEngine().apply { init(appContext) }
     }
+    private val bundledJsEngine: JsSpiderRuntime
+        by bundledJsEngineDelegate
 
     init {
         channel.setMethodCallHandler { call, result ->
@@ -96,7 +90,9 @@ class SpiderBridge(
         if (bundledPythonEngineDelegate.isInitialized()) {
             runCatching { bundledPythonEngine.dispose() }
         }
-        runCatching { bundledJarEngine.dispose() }
+        if (bundledJsEngineDelegate.isInitialized()) {
+            runCatching { bundledJsEngine.dispose() }
+        }
     }
 
     // ------------------------------------------------------------------ 调度
@@ -257,8 +253,12 @@ class SpiderBridge(
     private fun validate(request: Request) {
         when (request.kind) {
             "python" -> validatePython(request)
-            "java" -> validateJava(request)
             "js" -> validateJs(request)
+            // csp_ Java jar 引擎已删除：明确报错，不静默跳过。
+            "java" -> throw SpiderException(
+                "spider_unsupported",
+                "Java 爬虫（csp_）已不支持，请改用 JS/Python/type4 站点",
+            )
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
         }
     }
@@ -266,8 +266,11 @@ class SpiderBridge(
     private fun callSpider(request: Request): String {
         val raw = when (request.kind) {
             "python" -> callPython(request)
-            "java" -> callJava(request)
             "js" -> callJs(request)
+            "java" -> throw SpiderException(
+                "spider_unsupported",
+                "Java 爬虫（csp_）已不支持，请改用 JS/Python/type4 站点",
+            )
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
         }
         return raw.ifBlank { "{}" }
@@ -275,10 +278,7 @@ class SpiderBridge(
 
     // ---------------------------------------------------------------- Python
 
-    /** 模块引擎优先，未装/不兼容/内置已启动时内置兜底。 */
-    private fun pythonEngine(): PythonSpiderRuntime =
-        runCatching { runtimeManager.pythonEngineOrNull() }.getOrNull()
-            ?: bundledPythonEngine
+    private fun pythonEngine(): PythonSpiderRuntime = bundledPythonEngine
 
     private fun validatePython(request: Request) {
         try {
@@ -303,46 +303,11 @@ class SpiderBridge(
         }
     }
 
-    // ------------------------------------------------------------------ Java
-
-    /** 模块引擎优先，未装/不兼容时宿主内置同一份引擎兜底。 */
-    private fun jarEngine(): JarSpiderRuntime =
-        runCatching { runtimeManager.jarEngineOrNull() }.getOrNull()
-            ?: bundledJarEngine
-
-    private fun validateJava(request: Request) {
-        try {
-            jarEngine().validate(
-                request.siteId, request.scriptPath, request.api, request.ext,
-            )
-        } catch (e: SpiderRuntimeException) {
-            throw SpiderException(e.code, e.message ?: "Java 爬虫校验失败")
-        }
-    }
-
-    private fun callJava(request: Request): String {
-        return try {
-            jarEngine().call(
-                request.siteId, request.scriptPath, request.api,
-                request.ext, request.method, gson.toJson(request.args),
-            )
-        } catch (e: SpiderRuntimeException) {
-            throw SpiderException(e.code, e.message ?: "Java 爬虫调用失败")
-        }
-    }
 
     // -------------------------------------------------------------------- JS
 
-    /**
-     * JS 模块引擎（独立 APK）；糖果全平台 JS 站默认走 Go 核心，
-     * 本路径供模块引擎使用，未装模块明确报错。
-     */
-    private fun jsEngine(): JsSpiderRuntime =
-        runCatching { runtimeManager.jsEngineOrNull() }.getOrNull()
-            ?: throw SpiderException(
-                "spider_dependency",
-                "JS 爬虫引擎模块未安装，请在模块管理-运行时里安装",
-            )
+    /** 内置 JS 引擎；糖果全平台 JS 站默认走 Go 核心，本路径为安卓内置 Rhino。 */
+    private fun jsEngine(): JsSpiderRuntime = bundledJsEngine
 
     private fun validateJs(request: Request) {
         try {
@@ -374,7 +339,6 @@ class SpiderBridge(
         val siteKey: String,
         val scriptPath: String,
         val ext: String,
-        val api: String,
         val method: String,
         val args: List<Any?>,
     ) {
@@ -395,7 +359,6 @@ class SpiderBridge(
                         is String -> extValue
                         else -> Gson().toJson(extValue)
                     },
-                    api = text("api"),
                     method = text("method"),
                     args = (map["args"] as? List<*>)?.toList() ?: emptyList(),
                 )

@@ -11,8 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// - [storage] 旧系统读写下载目录；新系统是「全部文件访问」
 ///   （热加载扫描 Download/Candy/modules），只能去系统设置开。
 /// 安装未知应用是更新流程的专用权限，仍在更新弹窗里申请并续办。
-/// [microphone] 只在小智长按说话时按需申请，不进启动批量申请。
-enum AppPermission { notifications, storage, microphone }
+enum AppPermission { notifications, storage }
 
 class AppPermissions {
   static const channel = MethodChannel('duanju/permissions');
@@ -68,17 +67,6 @@ class AppPermissions {
     // 等首页先露出来再弹，别盖住启动画面。
     await Future<void>.delayed(const Duration(milliseconds: 600));
     await request(const [AppPermission.notifications, AppPermission.storage]);
-  }
-
-  /// 麦克风是否被永久拒绝（问过且系统不再弹框）：只能去系统设置开。
-  static Future<bool> microphonePermanent() async {
-    if (!supported) return false;
-    try {
-      final data = await channel.invokeMapMethod<String, dynamic>('status');
-      return data?['microphonePermanent'] == true;
-    } catch (_) {
-      return false;
-    }
   }
 
   /// 打开本应用系统设置页（永久拒绝后引导授权，回来复查状态）。

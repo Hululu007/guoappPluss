@@ -7,7 +7,7 @@ import 'squircle.dart';
 import 'v3_tokens.dart';
 
 /// V3 共享头部（短剧之家风格）：左侧站源胶囊（深色玻璃，点按切换站源），
-/// 右侧圆形玻璃图标组——附加动作 / 小智 / 搜索，首页与发现页共用。
+/// 右侧圆形玻璃图标组——附加动作 / 搜索，首页与发现页共用。
 /// 首页把本行叠在全幅 Hero 顶部；发现页单独成行。调用方负责 SafeArea。
 class V3SourceHeader extends StatelessWidget {
   const V3SourceHeader({
@@ -16,7 +16,6 @@ class V3SourceHeader extends StatelessWidget {
     required this.onSearch,
     required this.sourceName,
     required this.onSwitchSource,
-    this.onXiaozhi,
     this.actions = const [],
     this.showSearch = true,
     this.wideSearch = false,
@@ -25,9 +24,8 @@ class V3SourceHeader extends StatelessWidget {
   final VoidCallback onSearch;
   final String sourceName;
   final void Function(BuildContext anchor) onSwitchSource;
-  final VoidCallback? onXiaozhi;
 
-  /// 圆形图标组左侧的附加按钮：首页传设备互联/小智/换一换/榜单/画质，
+  /// 圆形图标组左侧的附加按钮：首页传换一换/榜单/画质，
   /// 发现页传封面模糊/刷新。每个都必须接真实功能，不放摆设。
   final List<Widget> actions;
 
@@ -136,14 +134,6 @@ class V3SourceHeader extends StatelessWidget {
             else
               const Spacer(),
             ...actions,
-            if (onXiaozhi != null) ...[
-              const SizedBox(width: 5),
-              V3CircleButton(
-                icon: Icons.smart_toy_rounded,
-                tooltip: tr('小智 · 找剧搭子'),
-                onTap: onXiaozhi!,
-              ),
-            ],
             if (showSearch && !wide) ...[
               const SizedBox(width: 5),
               V3CircleButton(

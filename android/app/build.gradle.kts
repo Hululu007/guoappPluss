@@ -201,11 +201,14 @@ android {
     sourceSets {
         getByName("main") {
             java {
-                // Python 引擎共享源码：宿主内置兜底与模块 APK 同一份。
+                // Python/JS 引擎写死内置进壳子：共享源码直接编进 APK，
+                // 不再单独下载运行时模块。JS 的 catvod shim 在下方 assets。
                 srcDir("../shared/python-engine/src/main/java")
-                // Java jar 引擎共享源码（含宿主 API 面 com.github.catvod.*）：
-                // 宿主内置兜底与模块 APK 同一份。
-                srcDir("../shared/jar-engine/src/main/java")
+                srcDir("../shared/js-engine/src/main/java")
+            }
+            assets {
+                // JS 引擎的 catvod shim（js/catvod_shim.js），随 APK 内置。
+                srcDir("../shared/js-engine/src/main/assets")
             }
         }
     }
@@ -241,30 +244,31 @@ chaquopy {
     }
     sourceSets {
         getByName("main") {
-            // Python 源码已移到共享目录 android/shared/python-spider
-            // （spider_runner.py + base/），宿主内置兜底与 Python
-            // 运行时模块 APK 同一份，不漂移。Chaquopy 17 文档：
+            // Python 源码在共享目录 android/shared/python-spider
+            // （spider_runner.py + base/），随 APK 内置，PC 离线包
+            // 也用同一份。Chaquopy 17 文档：
             // srcDir(...) 是在默认 src/main/python 之外追加，
             // setSrcDirs(...) 才是替换默认目录，故用后者。
-            // 改 pip 包/版本时 runtime-python/build.gradle.kts
-            // 的 chaquopy 块要同步改。
+            // 改 pip 包/版本时 PC 离线包（scripts/build_python_runtime.py）
+            // 的依赖清单要同步改。
             setSrcDirs(listOf("../shared/python-spider"))
         }
     }
 }
 
 dependencies {
-    // 运行时模块宿主接口（Python/JsSpiderRuntime），模块 APK 同一份。
+    // 壳内引擎接口（Python/JsSpiderRuntime），实现随 APK 内置。
     implementation(project(":runtime-api"))
     val media3Version = "1.9.2"
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
-    // SpiderBridge/RuntimeModuleManager 的 JSON 序列化与清单解析。
+    // SpiderBridge 与内置 JS 引擎（JsHost）的 JSON 序列化。
     implementation("com.google.code.gson:gson:2.11.0")
-    // jar 爬虫宿主面：Spider.client()/net.OkHttp 与社区 jar 高频
-    // 引用的 jsoup；与 runtime-jar 模块同版本。
+    // 内置 JS 引擎的 req 网络面（JsHost）。
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("org.jsoup:jsoup:1.17.2")
+    // 内置 JS 引擎解释器：纯 Java/dex、无 native 库，universal，
+    // 不分 ABI；体积为 dex 增量（见交付汇报，未实测）。
+    implementation("org.mozilla:rhino:1.7.15")
 }
 
 tasks.withType<JavaCompile>().configureEach {

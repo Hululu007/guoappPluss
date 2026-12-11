@@ -16,7 +16,6 @@ import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
-import '../live/live_page.dart';
 import '../modules/modules_page.dart';
 import 'vod_config_page.dart';
 import '../music/music_page.dart';
@@ -95,9 +94,6 @@ class MinePage extends StatelessWidget {
   void _openMusic(BuildContext context) =>
       openPage<void>(context, (_) => MusicPage(store: store));
 
-  void _openLive(BuildContext context) =>
-      openPage<void>(context, (_) => LivePage(store: store));
-
   void _openListen(BuildContext context) =>
       openPage<void>(context, (_) => ListenPage(store: store));
 
@@ -111,7 +107,7 @@ class MinePage extends StatelessWidget {
       openPage<void>(context, (_) => RemotePage(store: store));
 
   /// 入口分组（短剧之家「我的」）：我的 / 娱乐 / 设置，玻璃分组卡 +
-  /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。直播/听歌在娱乐组，
+  /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。听歌在娱乐组，
   /// 影视配置在上层（输入接口、站点启禁）。
   Widget _entries(BuildContext context) {
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
@@ -221,13 +217,6 @@ class MinePage extends StatelessWidget {
             color: const Color(0xFF34C759),
             v3: _v3,
             onTap: () => _openMusic(context),
-          ),
-          _Entry(
-            icon: Icons.live_tv_outlined,
-            title: tr('直播'),
-            color: const Color(0xFFF97316),
-            v3: _v3,
-            onTap: () => _openLive(context),
           ),
           _Entry(
             icon: Icons.headphones_outlined,
@@ -527,16 +516,6 @@ class MinePage extends StatelessWidget {
                         title: tr('听歌'),
                         subtitle: tr('落雪音源 · 歌单与歌词'),
                         onTap: () => _openMusic(context),
-                      ),
-                    ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.live_tv_outlined,
-                        v3: _v3,
-                        color: const Color(0xFFF97316),
-                        title: tr('直播'),
-                        subtitle: tr('订阅选台 · 节目表'),
-                        onTap: () => _openLive(context),
                       ),
                     ),
                     Expanded(

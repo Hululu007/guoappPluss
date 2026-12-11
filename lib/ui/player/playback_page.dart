@@ -16,7 +16,7 @@ import '../../picture_in_picture.dart';
 import '../../playback_session.dart';
 import '../../reserve/reservation_book.dart';
 import '../../reserve/reserve_recommend.dart';
-import '../../xiaozhi/xiaozhi_taste.dart';
+import '../../reserve/taste_profile.dart';
 import '../app_scope.dart';
 import 'audio_player_page.dart';
 import 'landscape_player_page.dart';
@@ -81,7 +81,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   bool _infiniteFetching = false;
   int _infiniteGen = 0;
   List<Drama> _infiniteCandidates = const [];
-  XiaozhiTasteProfile? _infiniteTaste;
+  TasteProfile? _infiniteTaste;
   int _infiniteIndex = 0;
   final _infiniteRemain = ValueNotifier<int>(
     ReserveRecommend.countdownSeconds * 1000,
@@ -91,7 +91,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   Drama? _infiniteCurrent;
   DramaSeason? _infiniteUpcoming;
   bool _infiniteReserved = false;
-  Future<({List<Drama> candidates, XiaozhiTasteProfile taste})>?
+  Future<({List<Drama> candidates, TasteProfile taste})>?
   _infinitePrefetch;
   String? _infinitePrefetchFor;
   final _infiniteDetailCache = <String, Future<DramaDetail?>>{};
@@ -257,7 +257,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   }
 
   /// 拉同类候选并提前拉首选详情，倒计时到点直接开播。
-  Future<({List<Drama> candidates, XiaozhiTasteProfile taste})> _fetchInfinite(
+  Future<({List<Drama> candidates, TasteProfile taste})> _fetchInfinite(
     Drama drama,
   ) {
     final scope = AppScope.of(context);
@@ -353,7 +353,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
     // 下一季待上线顺手静默预约（开关开着即同意无限流）：
     // 不加收藏、不弹通知权限，浮层里写明已预约。
     if (upcoming != null) unawaited(_silentReserve(drama, upcoming, gen));
-    ({List<Drama> candidates, XiaozhiTasteProfile taste}) fetched;
+    ({List<Drama> candidates, TasteProfile taste}) fetched;
     try {
       fetched =
           await (_infinitePrefetchFor == drama.id && _infinitePrefetch != null
@@ -368,7 +368,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
             .timeout(const Duration(seconds: 12));
       }
     } catch (_) {
-      fetched = (candidates: const [], taste: XiaozhiTasteProfile.build());
+      fetched = (candidates: const [], taste: TasteProfile.build());
     }
     if (!mounted || gen != _infiniteGen) return;
     if (ModalRoute.of(context)?.isCurrent != true) {

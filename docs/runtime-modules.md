@@ -1,88 +1,39 @@
-# 运行时模块（Python / JS 双引擎）
+# 内置爬虫引擎（Python / JS 双引擎）
 
-模块 = 运行时引擎，不是站点。两个模块装上即可兼容任意
-FongMi/TVBox 接口的 JS/Python/type4 站点：换接口只换站点脚本
-与 ext，引擎不变。Java（csp_）爬虫已不支持，导入时明确标注
-跳过；本地代理服务已移除（见下）。
+引擎不是站点，也不再是可下载模块：Python 与 JS 两个引擎
+写死内置进壳子，随应用版本一起更新，模块中心「运行时」页签
+只读展示。换 FongMi/TVBox 接口只换站点脚本与 ext，引擎不变。
+Java（csp_）爬虫与 CatVod `index.js` 形态接口已不支持，
+导入时明确标注跳过/报错；第三方在线仓库已删除，在线仓库
+只保留官方（guoapp-modules）与个人（xg-modules）两个预置
+仓库，可在模块中心切换，不提供添加仓库入口。
 
-| id | 引擎 | 包名 | compatibilityId | 包形态 |
-|---|---|---|---|---|
-| python | .py 爬虫（新旧版同一引擎） | com.jiaguoliang.candy.runtime.python | candy-python-spider-v1 | 按 ABI（arm64-v8a/armeabi-v7a/x86_64） |
-| js | catvod .js 爬虫 | com.jiaguoliang.candy.runtime.js | candy-js-spider-v1 | universal |
-
-## 通用接口（上游小果也能用）
-
-接口与 catalog 都是通用格式，不绑糖果：
-
-- `android/runtime-api/`：宿主接口库。`PythonSpiderRuntime` /
-  `JsSpiderRuntime` 两个接口同形态
-  （init/validate/call/dispose，argsJson 传参、返回 JSON 字符串），
-  `RuntimeModuleSpec` 常量（包名/compatibilityId/入口类/catalog 地址）。
-  接口在宿主、实现 在模块；接口库同时打进两边，DexClassLoader
-  父优先委托保证接口类只有宿主一份。
-- catalog 清单照 FongMi schema 1（见下），任意宿主按
-  id/packageName/compatibilityId/ABI/minSdk 选包、校验
-  size/sha256/runtime.json 后走系统安装、DexClassLoader 加载入口类。
-- 签名默认须与宿主一致。其他宿主（如上游小果）复用同一批模块包时，
-  把模块发布者签名证书 SHA-256 写进自己 Manifest 的
-  `com.jiaguoliang.candy.runtime.trustedSigners` meta-data
-  （逗号分隔），即可加载，不必自己重签；catalog 地址也可经
-  `com.jiaguoliang.candy.runtime.catalog` meta-data 改指自己的清单。
+| 引擎 | 站点 | 内置方式 |
+|---|---|---|
+| Python | .py 爬虫（新旧版同一引擎） | 安卓 Chaquopy 3.11 随 APK（按 ABI 分包）；PC 内置离线包随平台包（见 `docs/python-runtime.md`）；iOS 不支持，明确标注跳过 |
+| JS | catvod .js 爬虫 + type4 接口站 | 全平台 Go 核心内置引擎（catvod shim）；安卓另有 Rhino 引擎随 APK 内置（`android/shared/js-engine`） |
 
 ## 结构
 
-- `android/shared/python-engine/` +
-  `android/shared/python-spider/`（spider_runner + base.spider）、
-  `android/shared/js-engine/`：引擎实现源码，宿主内置兜底与模块 APK
-  共用同一份（两边 sourceSets 引入），不复制、不漂移。
-- `android/runtime-python/`、`android/runtime-js/`：模块 APK 工程。入口类均为
-  `com.jiaguoliang.candy.runtime.<id>.RuntimeEntry`，
-  `assets/runtime.json` 自描述，正式签名（V1+V2+V3），无启动图标。
-  Python 模块内含 Chaquopy 3.11 + requests/bs4/pycryptodome/pyquery，
-  按 ABI splits 出包；JS 模块为纯 Java 解释器 + catvod 宿主面注入。
+- `android/shared/python-engine/` + `android/shared/python-spider/`
+  （spider_runner + base.spider）、`android/shared/js-engine/`
+  （含 `assets/js/catvod_shim.js`）：引擎源码由 `android/app`
+  的 sourceSets 直接编进 APK；`android/runtime-api/` 只保留
+  壳内引擎接口（`PythonSpiderRuntime` / `JsSpiderRuntime`）。
+  原 `android/runtime-python|js|jar` 模块 APK 工程、
+  `android/shared/jar-engine`、运行时 catalog
+  （`scripts/runtime_catalog.py`、`Runtime modules` 工作流、
+  宿主下载/安装/卸载链）已全部删除，不再单独下载引擎。
+- 宿主 `SpiderBridge`：Python/JS 都走内置引擎；`kind=java`
+  明确报错「Java 爬虫（csp_）已不支持」。
+- Dart 侧 Python 站点走 `AndroidSpiderService`（安卓通道 /
+  PC 子进程宿主，iOS 明确报错）；JS/type4 走 Go 核心。
+  旧版已装的 Java 站点记录在 load 时滤掉并回收 jar 文件。
 - Python 新旧兼容在共享源码内：新版 FongMi .py 五入口与旧版
   TVBox .py 老面（init/fetch/regStr/getDependence 等）
   同一引擎运行。基类另有 siteKey（宿主注入配置 key）、
   getCache/setCache/delCache 与 local.get/set/delete（按站点隔离
-  持久缓存）、dialog（降级返回 None）。本地代理已移除：
-  getProxyUrl/proxyUrl 带原始地址（url/src/link）时直接回该
-  地址，其余明确抛错；proxy/localProxy 直调同样明确报错，
-  danmakuUrl 降级为空串。配置顶层 wallpaper/danmaku/spider
-  字段不读取，指向旧本地代理不影响分类与安装；播放地址硬编码
-  回环 /proxy 时明确报错，不拿死地址去播。
-- 宿主 `RuntimeModuleManager`：两模块统一拉清单→选包（本机 ABI
-  优先序，universal 兜底）→下载校验→PackageInstaller 安装→
-  子优先 DexClassLoader 加载（引擎/依赖取模块副本，接口库父优先；
-  Python 的 native 库目录指向模块 lib 目录，init 传模块包 Context）。
-  模块已更新但旧版已加载、或内置 Python 已先启动时标
-  restartRequired，重启生效。
-- 宿主 `SpiderBridge`：Python 模块优先，未装/不兼容用内置
-  同一份引擎兜底；JS 全平台由 Go 核心引擎运行，本桥 js 路径供
-  模块引擎使用。导入含 Python 站点的配置时提示补装对应模块。
-- Dart `lib/runtime_modules.dart` + 运行时页签两行
-  （状态/检查更新/安装/更新/卸载）。
-
-## catalog 清单
-
-照 FongMi schema 1：`{schema, modules:[{id, packageName,
-compatibilityId, versionCode, versionName, artifacts:[{abi, minSdk,
-size, sha256, url, mirrors}]}]}`，python 多 ABI 多 artifact。
-`mirrors` 是可选的加速地址数组（生成脚本按 GitHub 地址自动派生）：
-国内/电视盒子直连 GitHub 常超时，宿主拉 catalog 与下载模块包都
-按 mirrors → 派生加速源（ghproxy.imciel.com、gh-proxy.org、
-gh.nny.de5.net、gh.llkk.cc、edgeone.gh-proxy.org、ghfast.top、
-gh-proxy.com）→ GitHub 直连的顺序逐条试，失败/太慢/内容校验
-不过自动换源，`.part` 断点跨线路续传；旧清单没有 mirrors 时
-宿主按 url 自行派生。默认地址写在
-宿主 Manifest meta-data `com.jiaguoliang.candy.runtime.catalog`：
-`https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json`
-模板见 `docs/runtime/catalog.example.json`。
-
-发布：手动跑 GitHub Actions `Runtime modules` 工作流——构建两个
-模块 APK（正式签名）、`scripts/runtime_catalog.py` 合并生成
-catalog.json、上传到 `runtime` tag 的 Release。改模块版本时同步改
-`android/runtime-<id>/build.gradle.kts` 与 `assets/runtime.json`；
-引擎接口不兼容变更时升 compatibilityId（旧宿主自动忽略新模块）。
+  持久缓存）、dialog（降级返回 None）。
 
 ## ext 传参（双引擎一致）
 
@@ -91,13 +42,15 @@ Python/JS 的 ext 同一口径：配置里 ext 是字符串原样透传给
 序列化为 JSON 文本，缺失为空串；只有明确的相对路径
 （./ ../ / 开头或裸 .json/.txt/.xml/.php 路径）才按配置地址补全。
 Dart `spiderExtText/isRelativeSpiderExtPath` 与 Go
-`resolveCatvodExt` 同规则，模块引擎只接收已规整的字符串。
+`resolveCatvodExt` 同规则，引擎只接收已规整的字符串。
 
-## 后续（真机验证模块后再做）
+## 包体积 / ABI
 
-1. 移除宿主内置 Chaquopy + 引擎副本，主包瘦身；
-   届时导入 Python 配置必须补装模块（无兜底）。
-2. runtime.json files 逐文件 sha256 校验（FongMi 有，骨架阶段
-   只校验整包 sha256 + 签名 + runtime.json 关键字段）。
-3. JS 模块与 Go 核心 catvod 兼容面持续对齐（async 降级局限见
-   js-engine 注释）。
+- 安卓 Python（Chaquopy）本就随 APK 内置、按 ABI 分包
+  （arm64-v8a / armeabi-v7a / x86_64，mobile 含 x86_64，
+  TV 不发 x86_64），本次无新增体积。
+- 安卓 JS（Rhino）为纯 Java/dex、无 native 库，universal
+  不分 ABI，新增 dex 体积未实测（需 CI 构建后核对 APK 增量）。
+- PC Python 离线包体积见 `docs/python-runtime.md`（约 98MB 级，
+  随平台包分发）；macOS universal 包内 Python 暂按构建机
+  架构，另一架构机器上 Python 站点会明确报错（不再后装补救）。

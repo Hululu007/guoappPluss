@@ -13,9 +13,9 @@ import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException;
 import java.io.File;
 
 /**
- * Python 爬虫（.py）引擎实现：宿主内置兜底与模块 APK 共用同一份
- * 源码（android/shared/python-engine，两个工程都把它加进
- * sourceSets），Python 源码同理在 android/shared/python-spider。
+ * Python 爬虫（.py）引擎实现：写死内置进壳子，源码在
+ * android/shared/python-engine（app sourceSets 直接编进 APK），
+ * Python 源码在 android/shared/python-spider，PC 离线包共用。
  *
  * 新旧兼容在 Python 侧：新版 FongMi .py 五入口与旧版 TVBox .py
  * 老面（init/fetch/regStr 等）由 spider_runner + base.spider 同一
@@ -32,11 +32,8 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
     private static final Object START_LOCK = new Object();
 
     /**
-     * init 传入的 Context，原样保存、不取 getApplicationContext：
-     * 模块形态下它是 createPackageContext 得到的模块包 Context，
-     * Chaquopy 要从模块 assets 解压运行时，换成宿主 Application
-     * 就读不到模块的 spider_runner。调用方应传 application /
-     * package context，不要传 Activity（会随引擎长驻）。
+     * init 传入的宿主 Context，原样保存。调用方应传 application
+     * context，不要传 Activity（会随引擎长驻）。
      */
     private Context context;
 
@@ -115,8 +112,7 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
     }
 
     /**
-     * 首次用时起解释器；已启动（宿主内置兜底先起、或模块先起）
-     * 直接复用——两边同一份 spider_runner，谁先起都一样。
+     * 首次用时起解释器；已启动直接复用（进程级单例）。
      */
     private void ensurePython() throws SpiderRuntimeException {
         if (Python.isStarted()) return;
@@ -139,12 +135,9 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
     }
 
     /**
-     * Chaquopy 从 Context 的 assets 读运行时、往 filesDir 解压。
-     * 模块包 Context 的 assets 是模块的（必须保留），但它的
-     * filesDir 在模块包数据目录下，宿主进程 uid 写不进去；
-     * 探活不可写时套一层 Wrapper：assets/package 仍走模块，
-     * files/cache 改到宿主进程可写的 tmpdir 下。宿主内置兜底
-     * 传的宿主 Context 可写，原样用，不改变现有行为。
+     * Chaquopy 从宿主 assets 读运行时、往 filesDir 解压。
+     * filesDir 探活不可写时（个别电视盒子数据目录异常）套一层
+     * Wrapper，files/cache 改到可写的 tmpdir 下兜底。
      */
     private Context platformContext(Context ctx) {
         try {
@@ -165,7 +158,7 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
         return new WritableDirsContext(ctx, base);
     }
 
-    /** assets 等走被包装的模块 Context，目录改到可写位置。 */
+    /** assets 等走宿主 Context，目录改到可写位置。 */
     private static final class WritableDirsContext extends ContextWrapper {
 
         private final File filesDir;
@@ -185,7 +178,7 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
         public Context getApplicationContext() {
             // AndroidPlatform 可能取 applicationContext 再读
             // assets/filesDir，必须仍落到本 Wrapper，不能回到
-            // 模块包 Application（filesDir 不可写）或宿主（assets 不对）。
+            // filesDir 不可写时走 Wrapper 目录。
             return this;
         }
 

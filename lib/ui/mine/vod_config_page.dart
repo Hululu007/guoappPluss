@@ -11,7 +11,6 @@ import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
-import '../../runtime_modules.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../modules/module_install.dart';
@@ -166,7 +165,6 @@ class _VodConfigPageState extends State<VodConfigPage> {
         });
         return;
       }
-      if (!await _promptRuntimeModules(supported) || !mounted) return;
       final installedBefore = await _repository.modules();
       if (!mounted) return;
       setState(() {
@@ -289,63 +287,6 @@ class _VodConfigPageState extends State<VodConfigPage> {
         });
       }
     }
-  }
-
-  /// 含 Python 站点时提示补装引擎模块；不装用内置引擎兜底。
-  /// 返回 false 表示用户取消载入。
-  Future<bool> _promptRuntimeModules(List<CatvodSite> sites) async {
-    if (!Platform.isAndroid) return true;
-    final needed = <String, String>{
-      if (sites.any((site) => site.isPython))
-        pythonRuntimeModuleId: tr('Python 爬虫引擎'),
-    };
-    final missing = <String, String>{};
-    for (final entry in needed.entries) {
-      final status = await RuntimeModules.status(entry.key);
-      if (!mounted) return false;
-      if (status != null && !status.usable) missing[entry.key] = entry.value;
-    }
-    if (missing.isEmpty) return true;
-    // 点框外不能当作「用内置引擎继续」：第三方爬虫代码的载入
-    // 必须由用户在两个选项里明确选一个。
-    final installModule = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(tr('补装爬虫引擎模块？')),
-        content: Text(
-          tr(
-            '这个接口含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常载入。',
-            [missing.values.join(tr('、'))],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: Text(tr('用内置引擎继续')),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(tr('安装模块')),
-          ),
-        ],
-      ),
-    );
-    if (!mounted) return false;
-    // 系统返回关掉弹窗（null）视为取消载入，不默认用内置引擎继续。
-    if (installModule == null) return false;
-    if (installModule) {
-      for (final id in missing.keys) {
-        try {
-          await RuntimeModules.install(id);
-        } catch (failure) {
-          _show(tr('模块补装失败，用内置引擎继续：{0}', [failure]));
-        }
-        if (!mounted) return false;
-      }
-      _show(tr('已提交系统安装，请在系统确认框完成；站点继续载入'));
-    }
-    return true;
   }
 
   /// 选本地配置文件：填入路径后走与接口地址相同的载入流程，
@@ -502,12 +443,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
                 padding: EdgeInsets.fromLTRB(side, 12, side, 32),
                 children: [
                   Text(
-                    Platform.isAndroid
+                    Platform.isIOS
                         ? tr(
-                            '输入 FongMi 影视接口，站点由内置 Python / JS / Java jar 引擎运行（Java 仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
+                            '输入 FongMi 影视接口，站点由内置 JS 引擎运行（iOS 不支持 Python 爬虫，Java jar 站点已不支持）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
                           )
                         : tr(
-                            '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
+                            '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行（Java jar 站点已不支持）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
                           ),
                     style: theme.textTheme.bodyMedium,
                   ),

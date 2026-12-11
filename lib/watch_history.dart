@@ -21,10 +21,5 @@ enum WatchPeriod {
   }
 }
 
-List<SourceSite> watchedSources(List<WatchEntry> history) => [
-  for (final site in SourceSite.values)
-    if (history.any((entry) => entry.drama.source == site.id)) site,
-];
-
 bool matchesWatchTitle(WatchEntry entry, String query) =>
     matchesTitle(entry.drama.title, query);

@@ -28,11 +28,6 @@ class FollowEntry {
   Set<String> get followedIds => {for (final drama in followedDramas) drama.id};
 }
 
-List<SourceSite> followedSources(List<Drama> dramas) => [
-  for (final site in SourceSite.values)
-    if (dramas.any((drama) => drama.source == site.id)) site,
-];
-
 bool matchesFollowTitle(Drama drama, String query) =>
     matchesTitle(drama.title, query);
 

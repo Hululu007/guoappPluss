@@ -85,9 +85,7 @@ class MainActivity : FlutterActivity() {
     private var updater: UpdaterBridge? = null
     private var followNotifications: FollowNotificationBridge? = null
     private var permissions: PermissionBridge? = null
-    private var voice: VoiceBridge? = null
     private var spiderBridge: SpiderBridge? = null
-    private var runtimeChannel: RuntimeChannel? = null
     private var televisionMode = false
     private var orientationListener: OrientationEventListener? = null
     private var orientationMode = "auto"
@@ -391,8 +389,6 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        voice?.dispose()
-        voice = null
         permissions?.dispose()
         permissions = null
         exoPlayer?.dispose()
@@ -466,19 +462,10 @@ class MainActivity : FlutterActivity() {
             this,
             flutterEngine.dartExecutor.binaryMessenger,
         )
-        voice?.dispose()
-        voice = VoiceBridge(this, flutterEngine.dartExecutor.binaryMessenger)
-        val runtimeManager = RuntimeModuleManager(this)
-        runtimeChannel?.dispose()
-        runtimeChannel = RuntimeChannel(
-            runtimeManager,
-            flutterEngine.dartExecutor.binaryMessenger,
-        )
         spiderBridge?.dispose()
         spiderBridge = SpiderBridge(
             this,
             flutterEngine.dartExecutor.binaryMessenger,
-            runtimeManager,
         )
         exoPlayer?.dispose()
         exoPlayer = ExoPlayerBridge(this, flutterEngine.dartExecutor.binaryMessenger, flutterEngine.renderer)

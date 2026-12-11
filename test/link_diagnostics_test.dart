@@ -21,7 +21,7 @@ void main() {
   group('linkRoutes', () {
     test('github raw expands mirrors and jsdelivr, deduped', () {
       final routes = linkRoutes(
-        'https://raw.githubusercontent.com/har01d5/tvbox/master/spiders_v2.json',
+        'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
       );
       expect(routes.first, contains('raw.githubusercontent.com'));
       expect(routes.any((r) => r.contains('gh-proxy')), isTrue);

@@ -18,14 +18,12 @@ import '../history/history_page.dart';
 import '../mine/vod_config_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
-import '../settings/sync_code_dialog.dart';
 import '../shell/app_shell.dart';
 import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
-import '../xiaozhi/xiaozhi_panel.dart';
 import 'focus_memory.dart';
 import 'squircle.dart';
 import 'v3_header.dart';
@@ -33,7 +31,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
-/// 全幅 Hero 贴顶（站源胶囊 + 设备互联/小智/刷一刷/画质圆形钮
+/// 全幅 Hero 贴顶（站源胶囊 + 刷一刷/排行榜/画质圆形钮
 /// 叠在封面上，搜索在底栏独立圆钮，
 /// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
 /// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
@@ -580,7 +578,6 @@ class V3HomeState extends State<V3Home> {
                                       onSwitchSource: (anchor) =>
                                           pickSource(anchor, widget.store),
                                       // 顶部圆形图标组逐个接真实功能：
-                                      // 设备互联=同步码配对、小智面板、
                                       // 刷一刷=上下滑随机看、排行榜常驻、
                                       // 画质=播放设置（清晰度/解码）。
                                       actions: [
@@ -605,24 +602,6 @@ class V3HomeState extends State<V3Home> {
                                             const SizedBox(width: 5),
                                           ],
                                         V3CircleButton(
-                                          icon: Icons.devices_rounded,
-                                          tooltip: tr('设备互联'),
-                                          onTap: () => showSyncCodeDialog(
-                                            context,
-                                            store: widget.store,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
-                                          icon: Icons.smart_toy_rounded,
-                                          tooltip: tr('小智 · 找剧搭子'),
-                                          onTap: () => showXiaozhiPanel(
-                                            context,
-                                            store: widget.store,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
                                           icon: Icons.shuffle_rounded,
                                           tooltip: tr('刷一刷'),
                                           onTap: () => openPage(
@@ -635,14 +614,14 @@ class V3HomeState extends State<V3Home> {
                                         ),
                                         // 排行榜常驻：原先只靠「热门剧」板块
                                         // 标题进，榜单为空/加载失败时整页
-                                        // （含追剧日历）无入口，与原版不一致。
+                                        // 无入口，与原版不一致。
                                         const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.leaderboard_rounded,
                                           tooltip: tr('排行榜'),
                                           onTap: () => openPage(
                                             context,
-                                            (_) => RankingCalendarPage(
+                                            (_) => RankingsPage(
                                               store: widget.store,
                                             ),
                                           ),
@@ -734,7 +713,7 @@ class V3HomeState extends State<V3Home> {
                             title: tr('热门剧'),
                             onTitleTap: () => openPage(
                               context,
-                              (_) => RankingCalendarPage(store: widget.store),
+                              (_) => RankingsPage(store: widget.store),
                             ),
                             items: rankItems,
                             width: cardWidth,

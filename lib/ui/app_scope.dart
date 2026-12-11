@@ -3,7 +3,6 @@ import 'package:flutter/widgets.dart';
 
 import '../background_playback.dart';
 import '../core_bridge.dart';
-import '../webdav_sync.dart';
 
 enum FormFactor { phone, pad, window, television }
 
@@ -111,7 +110,6 @@ class AppScope extends InheritedWidget {
   const AppScope({
     super.key,
     required this.repository,
-    this.webDavSync,
     this.backgroundPlayback,
     this.formFactor,
     this.systemColorAvailable = false,
@@ -119,7 +117,6 @@ class AppScope extends InheritedWidget {
     required super.child,
   });
   final AppRepository repository;
-  final WebDavSyncController? webDavSync;
   final BackgroundPlaybackController? backgroundPlayback;
   final FormFactor? formFactor;
   final bool systemColorAvailable;
@@ -175,7 +172,6 @@ class AppScope extends InheritedWidget {
   @override
   bool updateShouldNotify(AppScope oldWidget) =>
       repository != oldWidget.repository ||
-      webDavSync != oldWidget.webDavSync ||
       backgroundPlayback != oldWidget.backgroundPlayback ||
       formFactor != oldWidget.formFactor ||
       systemColorAvailable != oldWidget.systemColorAvailable ||

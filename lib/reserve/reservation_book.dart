@@ -9,7 +9,7 @@ import '../models.dart';
 /// 没有自有服务器：预约条目存本机（按用户隔离），预约时同时加入追剧，
 /// 由既有追剧更新检查（FollowUpdater，30 分钟一轮 + 打开追剧页触发）
 /// 发现新集/新季并走本地通知提醒。条目带 updatedAt 与 cancelled，
-/// 同一部剧取最新一次操作，之后接入同步码合并时不会互相打架。
+/// 同一部剧只留最新一次操作。
 class WatchReservation {
   const WatchReservation({
     required this.drama,
@@ -117,7 +117,7 @@ class ReservationBook {
 
   bool isReserved(String dramaId) => find(dramaId)?.cancelled == false;
 
-  /// 整体替换账本（编辑备注/日期、同步合并后落盘用）。
+  /// 整体替换账本（编辑备注/日期后落盘用）。
   Future<void> replaceAll(List<WatchReservation> items) => _save(items);
 
   Future<void> _save(List<WatchReservation> items) => _preferences.setString(
@@ -152,7 +152,7 @@ class ReservationBook {
     return next;
   }
 
-  /// 取消预约：保留墓碑条目（cancelled），供日后多端合并。
+  /// 取消预约：保留取消标记条目（cancelled）。
   /// 不动追剧状态——取消预约不等于取消追剧。
   Future<void> cancel(String dramaId) async {
     final existing = find(dramaId);
@@ -164,21 +164,5 @@ class ReservationBook {
         else
           item,
     ]);
-  }
-
-  /// 合并另一份账本（同步用）：同剧取 updatedAt 更新的一条。
-  static List<WatchReservation> merge(
-    List<WatchReservation> local,
-    List<WatchReservation> remote,
-  ) {
-    final byId = <String, WatchReservation>{};
-    for (final item in [...local, ...remote]) {
-      final current = byId[item.id];
-      if (current == null || item.updatedAt.isAfter(current.updatedAt)) {
-        byId[item.id] = item;
-      }
-    }
-    return byId.values.toList()
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
   }
 }

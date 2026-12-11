@@ -682,3 +682,37 @@ func TestCatvodType4ErrorDegrade(t *testing.T) {
 		t.Fatalf("ext 地址筛选 = %+v, %v", categories, err)
 	}
 }
+
+func TestCatvodType4HomeCacheAndPlayURLDollar(t *testing.T) {
+	ctx := context.Background()
+	// 首页短缓存：连续两次 Categories 只发一次 ac=list 请求。
+	p, host := catvodType4Provider(t, nil,
+		func(HTTPRequest) (int, string) { return 200, type4HomeBody })
+	for range 2 {
+		categories, err := p.Categories(ctx, false)
+		if err != nil || len(categories) != 2 {
+			t.Fatalf("categories = %+v, %v", categories, err)
+		}
+	}
+	if len(host.requests) != 1 {
+		t.Fatalf("首页缓存应只发一次请求，实际 %d 次", len(host.requests))
+	}
+	// playUrl 占位符替换：地址里的 $& 不能被 replace 展开。
+	p, _ = catvodType4Provider(t, map[string]any{
+		"playUrl": "https://jx.example.invalid/?url={url}",
+	}, func(HTTPRequest) (int, string) {
+		return 200, `{"code":1,"list":[{"vod_id":1,"vod_name":"网页剧",` +
+			`"vod_play_from":"云线","vod_play_url":` +
+			`"第1集$https://page.example.invalid/watch/$&x"}]}`
+	})
+	_, chapters, err := p.Detail(ctx, "1")
+	if err != nil || len(chapters) != 1 {
+		t.Fatalf("detail = %+v, %v", chapters, err)
+	}
+	media, err := p.ResolveMedia(ctx, Task{Chapter: chapters[0]})
+	want := "https://jx.example.invalid/?url=" +
+		"https%3A%2F%2Fpage.example.invalid%2Fwatch%2F%24%26x"
+	if err != nil || media.URL != want {
+		t.Fatalf("playUrl $& 媒体 = %+v, want %s, %v", media, want, err)
+	}
+}

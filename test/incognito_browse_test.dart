@@ -64,8 +64,6 @@ void main() {
     () async {
       final files = MemoryFiles();
       final store = await openStore(const {}, null, files);
-      var syncCalls = 0;
-      store.addSyncListener((_) => syncCalls++);
 
       final oldAdult = drama(
         'a0',
@@ -77,7 +75,6 @@ void main() {
       await store.rememberSearch('旧搜索', source: 'adult1');
       await store.toggleFavorite(oldAdult);
       await store.setSource('normal2');
-      syncCalls = 0;
 
       await store.setIncognitoBrowse('adult');
       expect(store.incognitoBrowse, 'adult');
@@ -108,7 +105,6 @@ void main() {
       expect(store.watched(oldAdult.id)?.episode, 2);
       expect(store.favorites.first.title, '已有记录');
       expect(store.recentSearches, ['旧搜索']);
-      expect(syncCalls, 0);
 
       final normalDrama = drama('n1', source: 'normal2', title: '正常剧');
       await store.saveWatch(watching(normalDrama, episode: 3, position: 20));

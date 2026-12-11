@@ -9,26 +9,25 @@ import 'package:flutter/services.dart';
 import 'app_language.dart';
 import 'models.dart';
 import 'python_spider_host.dart';
-import 'secret_vault.dart';
 import 'source_modules.dart';
 import 'web_sniff.dart';
 
-/// 爬虫站点服务（FongMi .py 与 csp_ Java jar）。
+/// Python 爬虫站点服务（FongMi .py）。
 ///
-/// JS（type3）与 type4 站点全端走 Go 核心；.py Python 爬虫安卓经
-/// MethodChannel `com.guoapp/spider` 交 Chaquopy、PC（Windows/
-/// macOS/Linux）交内置离线 Python 子进程宿主、iOS/iPad 同网借力
-/// 安卓/PC 引擎服务（无引擎明确标注跳过）；csp_ Java jar 仅安卓
-/// DexClassLoader。本服务负责下载脚本/jar（jar 按配置 md5 校验）、
-/// 持久化站点记录与五入口分发。
+/// JS（type3）与 type4 站点全端走 Go 核心内置 JS 引擎；.py Python
+/// 爬虫安卓经 MethodChannel `com.guoapp/spider` 交壳内 Chaquopy、
+/// PC（Windows/macOS/Linux）交内置离线 Python 子进程宿主、
+/// iOS/iPad 无 Python 运行时明确标注跳过。Java jar（csp_）爬虫
+/// 已不支持，导入时明确报错跳过。本服务负责下载 .py 脚本、
+/// 持久化站点记录与五入口分发。引擎全部随包内置，不再下载
+/// 运行时模块。
 ///
 /// 通道契约（与安卓侧约定，勿单方改）：
 /// - method `validate`：args 与 `call` 相同（method/args 可空），
 ///   原生侧加载脚本并 init(ext) 成功即返回任意值，失败抛
 ///   PlatformException（message 为可读原因）。
 /// - method `call`：args 为 {kind, siteId, scriptPath,
-///   ext, method, args}（java 另带 api=csp_类名、configUrl），
-///   返回 JSON 字符串（爬虫原始
+///   ext, method, args}，返回 JSON 字符串（爬虫原始
 ///   返回值序列化）；method 取 homeContent/homeVideoContent/
 ///   categoryContent/detailContent/searchContent/playerContent，
 ///   args 分别为 [true]/[]/[tid, pg, true, extendMap]/[[id]]/
@@ -44,13 +43,9 @@ class AndroidSpiderFailure implements Exception {
 const androidSpiderChannelName = 'com.guoapp/spider';
 const androidSpiderTokenPrefix = 'android-spider:';
 const androidSpiderPythonRuntime = 'catvod-python';
-const androidSpiderJavaRuntime = 'catvod-java';
 
 /// 脚本 / 封面大小上限，防配置塞超大文件撑爆存储与内存。
 const androidSpiderScriptMaxBytes = 4 << 20;
-
-/// jar 上限：成品 jar 常带 .so 资产（如 yt-dlp 21MB），给 64MB。
-const androidSpiderJarMaxBytes = 64 << 20;
 const androidSpiderCoverMaxBytes = 8 << 20;
 
 /// 接口导入 UA 轮换表（与 Go 核心 catvodUserAgents 对齐）：饭太硬/摸鱼/
@@ -349,8 +344,8 @@ List<int>? _aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
   return plain.sublist(0, plain.length - padding);
 }
 
-/// 站点种类：'java'（csp_*，安卓 jar 引擎）/ 'python'（.py）/
-/// ''（非安卓爬虫）。与 Go 核心 catvodSiteKind 对齐。
+/// 站点种类：'python'（.py）/ 'java'（csp_*，已不支持，仅用于
+/// 明确报错）/ ''（非 Python 爬虫）。与 Go 核心 catvodSiteKind 对齐。
 String androidSpiderKindOf(Map<String, dynamic> raw) {
   final api = '${raw['api'] ?? ''}'.trim();
   if (api.startsWith('csp_')) return 'java';
@@ -362,33 +357,9 @@ String androidSpiderKindOf(Map<String, dynamic> raw) {
   return '';
 }
 
-/// jar 规格解析（url;md5;hash / url;hash / 纯 url），相对地址按
-/// 配置地址补全。与 Go parseCatvodJarSpec 对齐，Dart 刷新路径用。
-({String url, String md5}) parseJarSpec(String spec, String configUrl) {
-  final parts = spec.split(';');
-  if (parts.isEmpty || parts.first.trim().isEmpty) return (url: '', md5: '');
-  var url = parts.first.trim();
-  if (!url.contains('://')) {
-    final localPath = androidSpiderLocalPath(configUrl);
-    final base = localPath != null
-        ? Uri.file(localPath)
-        : Uri.tryParse(configUrl);
-    if (base != null) {
-      final resolved = base.resolve(url);
-      url = resolved.scheme == 'file'
-          ? resolved.toFilePath()
-          : resolved.toString();
-    }
-  }
-  var md5Value = '';
-  for (final part in parts.skip(1)) {
-    final value = part.trim().toLowerCase();
-    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(value)) md5Value = value;
-  }
-  return (url: url, md5: md5Value);
-}
 
-/// 是否安卓爬虫站点（导入分流用，与平台无关）。
+/// 是否 Python/Java 爬虫站点（导入分流用，与平台无关；
+/// java 分流进来只为明确报错，不安装）。
 bool isAndroidSpiderSite(Map<String, dynamic> raw) =>
     androidSpiderKindOf(raw).isNotEmpty;
 
@@ -711,8 +682,7 @@ DramaDetail spiderDetail(
 
 /// 是否指向不存在的旧本地代理（无端口回环 /proxy）。
 /// Python/JS 爬虫经 getProxyUrl/proxyUrl 起随机端口真代理，
-/// Java jar 引擎在 9978 起本地代理服务（FongMi 约定端口），
-/// 带端口的回环 /proxy 都是活服务，放行播放/封面；
+/// 带端口的回环 /proxy 视为活服务，放行播放/封面；
 /// 只有无端口（默认 80，无服务）才是死地址，明确报错降级。
 bool isRemovedLocalProxyAddress(String address) {
   final uri = Uri.tryParse(address.trim());
@@ -807,8 +777,6 @@ class AndroidSpiderSite {
     this.configUrl = '',
     this.updatedAt = '',
     this.failure = '',
-    this.jarUrl = '',
-    this.jarMd5 = '',
   });
 
   /// 站源 id（catvod-<key>），与 Go 模块 id 同规则。
@@ -816,10 +784,10 @@ class AndroidSpiderSite {
   final String siteKey;
   final String name;
 
-  /// 'python'（.py）或 'java'（csp_ jar）。
+  /// 恒为 'python'（.py）；旧版 java 记录 load 时滤掉。
   final String kind;
 
-  /// .py 地址，或 csp_类名（java）。
+  /// .py 地址。
   final String api;
   final Object? ext;
   final int searchable;
@@ -828,28 +796,21 @@ class AndroidSpiderSite {
   final String playUrl;
   final List<String> categories;
 
-  /// 已下载的 .py / .jar 本地绝对路径。
+  /// 已下载的 .py 本地绝对路径。
   final String scriptPath;
-
-  /// java 站点的 jar 下载地址与配置声明的 md5（刷新/自愈用）。
-  final String jarUrl;
-  final String jarMd5;
   final String configUrl;
   final String updatedAt;
 
   /// 校验失败原因（空=正常，保留字段兼容旧记录）。
   final String failure;
 
-  String get runtime =>
-      kind == 'java' ? androidSpiderJavaRuntime : androidSpiderPythonRuntime;
+  String get runtime => androidSpiderPythonRuntime;
 
   SourceSite get site => SourceSite(
     id,
     name,
     [
-      kind == 'java'
-          ? tr('FongMi Java 爬虫 · {0}', [api])
-          : tr('FongMi Python 爬虫 · {0}', [api]),
+      tr('FongMi Python 爬虫 · {0}', [api]),
       if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
     ].join(' · '),
     group: 'catvod-android',
@@ -866,9 +827,7 @@ class AndroidSpiderSite {
         name: name,
         version: '1.0.0',
         description: [
-          kind == 'java'
-              ? tr('FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。')
-              : tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
+          tr('FongMi Python 爬虫（内置 Python 引擎）。第三方代码可访问网络与本机文件，仅装信任来源。'),
           if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
         ].join(' '),
         error: failure,
@@ -893,8 +852,6 @@ class AndroidSpiderSite {
     String? api,
     String? updatedAt,
     String? failure,
-    String? jarUrl,
-    String? jarMd5,
   }) => AndroidSpiderSite(
     id: id,
     siteKey: siteKey,
@@ -911,8 +868,6 @@ class AndroidSpiderSite {
     configUrl: configUrl ?? this.configUrl,
     updatedAt: updatedAt ?? this.updatedAt,
     failure: failure ?? this.failure,
-    jarUrl: jarUrl ?? this.jarUrl,
-    jarMd5: jarMd5 ?? this.jarMd5,
   );
 
   Map<String, dynamic> toJson() => {
@@ -931,8 +886,6 @@ class AndroidSpiderSite {
     'configUrl': configUrl,
     'updatedAt': updatedAt,
     'failure': failure,
-    'jarUrl': jarUrl,
-    'jarMd5': jarMd5,
   };
 
   factory AndroidSpiderSite.fromJson(Map<String, dynamic> json) =>
@@ -954,8 +907,6 @@ class AndroidSpiderSite {
         configUrl: _text(json['configUrl']),
         updatedAt: _text(json['updatedAt']),
         failure: _text(json['failure']),
-        jarUrl: _text(json['jarUrl']),
-        jarMd5: _text(json['jarMd5']),
       );
 }
 
@@ -964,390 +915,22 @@ class AndroidSpiderService {
     MethodChannel? channel,
     bool? android,
     bool? desktop,
-    bool? appleMobile,
     DesktopPythonSpiderHost? desktopHost,
-    PythonEngineBorrowClient? borrowClient,
-    SecretVault? secretVault,
     Future<List<int>> Function(String url, int maxBytes)? downloader,
     Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
        _android = android ?? Platform.isAndroid,
        _desktop = desktop ?? isDesktopPlatform,
-       _appleMobile = appleMobile ?? isAppleMobilePlatform,
        _desktopHost = desktopHost,
-       _borrowClient = borrowClient,
-       _secretVault = secretVault ?? const SystemSecretVault(),
        _downloader = downloader,
        _sniffer = sniffer;
 
   final MethodChannel _channel;
   final bool _android;
   final bool _desktop;
-  final bool _appleMobile;
   DesktopPythonSpiderHost? _desktopHost;
-  PythonEngineBorrowClient? _borrowClient;
-  final SecretVault _secretVault;
-  String? _supportDirectory;
-
-  /// 借力长 token 在凭据库的键（客户端配对所得 / 服务端已发清单）。
-  static const _borrowTokenVaultKey = 'python-borrow-long-token';
-  static const _engineTokensVaultKey = 'python-engine-issued-tokens';
-
-  String _borrowCode = '';
-  var _borrowRestored = false;
-
-  /// iOS/iPad 借力配对短码设置后注入客户端。短码只用于首次配对
-  /// 换长 token（存凭据库）；启动恢复时若凭据库已有长 token 直接
-  /// 用，运行中改填新短码则作废旧长 token、重新配对；清空短码
-  /// 同时删长 token。凭据库不可用（Linux 无 Secret Service 等）
-  /// 时长 token 只留内存，重启后用短码自动重新配对。
-  set borrowToken(String token) {
-    final code = token.trim();
-    final changed = _borrowRestored && code != _borrowCode;
-    _borrowRestored = true;
-    _borrowCode = code;
-    if (code.isEmpty) {
-      _borrowClient = null;
-      unawaited(_vaultDelete(_borrowTokenVaultKey));
-      return;
-    }
-    unawaited(() async {
-      var longToken = '';
-      if (changed) {
-        await _vaultDelete(_borrowTokenVaultKey);
-      } else {
-        longToken = await _vaultRead(_borrowTokenVaultKey) ?? '';
-      }
-      // 异步期间用户又改了码，以最新一次为准。
-      if (_borrowCode != code) return;
-      _borrowClient = PythonEngineBorrowClient(
-        pairingCode: code,
-        longToken: longToken,
-        onPaired: (issued) =>
-            unawaited(_vaultWrite(_borrowTokenVaultKey, issued)),
-      );
-    }());
-  }
-
-  Future<String?> _vaultRead(String key) async {
-    try {
-      return await _secretVault.read(key).timeout(const Duration(seconds: 5));
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<void> _vaultWrite(String key, String value) async {
-    try {
-      await _secretVault.write(key, value).timeout(const Duration(seconds: 5));
-    } catch (_) {
-      // 凭据库不可用：长 token 只留内存，不明文落 settings。
-    }
-  }
-
-  Future<void> _vaultDelete(String key) async {
-    try {
-      await _secretVault.delete(key).timeout(const Duration(seconds: 5));
-    } catch (_) {}
-  }
-
-  // --- 借力引擎服务端（安卓/PC 供 iOS/iPad 同网借力） ---
-
-  PythonEngineServer? _engineServer;
-  String _engineToken = '';
-  var _engineDevices = <PythonEnginePairedDevice>[];
-  var _enginePairingFrozen = false;
-  DateTime? _enginePairingOpenUntil;
-  Timer? _enginePairingTimer;
-  final _engineRecentCalls = <PythonEngineCallRecord>[];
-
-  /// 最近调用记录回调（设置页持久化展示，机主自查）。
-  void Function(PythonEngineCallRecord record)? onEngineCall;
-
-  /// 配对冻结/窗口截止变化回调（落本机设置，重启恢复剩余）。
-  void Function(bool frozen, DateTime? openUntil)? onEnginePairingFrozenChanged;
-
-  /// 本机能否作借力引擎：安卓走 Chaquopy 通道、PC 走子进程宿主；
-  /// iOS/iPad 无 Python 运行时，只能作借力客户端。
-  bool get canServeEngine => _android || _desktop;
-  bool get engineRunning => _engineServer != null;
-  String get engineToken => _engineToken;
-  int? get enginePort => _engineServer?.port;
-  List<String> get engineAddresses => _engineServer?.addresses ?? const [];
-
-  /// 已配对设备数（已发长 token 数，不暴露 token 本身）。
-  int get enginePairedCount => _engineDevices.length;
-
-  /// 已配对设备列表（最新配对在前，设置页逐台撤销用）。
-  List<PythonEnginePairedDevice> get enginePairedDevices =>
-      List.unmodifiable(_engineDevices);
-
-  /// 短码是否冻结（解冻窗口到期自动冻结，手动解冻再配）。
-  bool get enginePairingFrozen {
-    final server = _engineServer;
-    if (server != null) return server.pairingFrozen;
-    if (!_enginePairingFrozen &&
-        _enginePairingOpenUntil != null &&
-        !_enginePairingOpenUntil!.isAfter(DateTime.now())) {
-      _enginePairingFrozen = true;
-      _enginePairingOpenUntil = null;
-    }
-    return _enginePairingFrozen;
-  }
-
-  /// 配对窗口截止时间；冻结时为 null，设置页显示剩余时间。
-  DateTime? get enginePairingOpenUntil => enginePairingFrozen
-      ? null
-      : _engineServer?.pairingOpenUntil ?? _enginePairingOpenUntil;
-
-  /// 引擎未运行时也把已配对清单从凭据库读出来供设置页展示/撤销。
-  Future<void> loadEnginePairedDevices(String code) async {
-    if (_engineServer != null || code.trim().isEmpty) return;
-    if (_engineToken == code.trim() && _engineDevices.isNotEmpty) return;
-    _engineToken = code.trim();
-    await _loadEngineIssuedTokens(code.trim());
-  }
-
-  /// 手动冻结/解冻短码：解冻开启 5 分钟窗口，窗口内可多次
-  /// 配对，到期自动冻结。引擎未运行时本机计时，下次启动按
-  /// 剩余截止恢复；[openUntil] 给定则按该截止恢复（不重置）。
-  void setEnginePairingFrozen(bool frozen, {DateTime? openUntil}) {
-    final server = _engineServer;
-    if (server != null) {
-      server.setPairingFrozen(frozen, openUntil: openUntil);
-      return;
-    }
-    _enginePairingTimer?.cancel();
-    _enginePairingTimer = null;
-    _enginePairingFrozen = frozen;
-    _enginePairingOpenUntil = frozen
-        ? null
-        : openUntil ?? DateTime.now().add(pythonEnginePairingWindow);
-    if (!frozen) {
-      final delay = _enginePairingOpenUntil!.difference(DateTime.now());
-      if (delay <= Duration.zero) {
-        _enginePairingFrozen = true;
-        _enginePairingOpenUntil = null;
-      } else {
-        _enginePairingTimer = Timer(delay, () {
-          _enginePairingFrozen = true;
-          _enginePairingOpenUntil = null;
-          onEnginePairingFrozenChanged?.call(true, null);
-        });
-      }
-    }
-    onEnginePairingFrozenChanged?.call(
-      _enginePairingFrozen,
-      _enginePairingOpenUntil,
-    );
-  }
-
-  /// 单独撤销一台已配对设备，立即失效并落盘；撤销成功连带
-  /// 冻结短码，防被撤销设备拿短码自动重配绕回（引擎运行时
-  /// 由服务端 revokeDevice 冻结并经回调落盘，未运行时这里补）。
-  Future<bool> revokeEngineDevice(String id) async {
-    final server = _engineServer;
-    if (server != null) return server.revokeDevice(id);
-    final before = _engineDevices.length;
-    _engineDevices = [
-      for (final device in _engineDevices)
-        if (device.id != id) device,
-    ];
-    if (_engineDevices.length == before) return false;
-    await _persistEngineIssuedTokens();
-    _enginePairingTimer?.cancel();
-    _enginePairingTimer = null;
-    _enginePairingFrozen = true;
-    _enginePairingOpenUntil = null;
-    onEnginePairingFrozenChanged?.call(true, null);
-    return true;
-  }
-
-  /// 本次运行最近借力调用（最新在前，最多 20 条）。
-  List<PythonEngineCallRecord> get engineRecentCalls =>
-      List.unmodifiable(_engineRecentCalls);
-
-  /// 开关借力引擎。开启时 token 为空自动生成 6 位配对短码；
-  /// 重复开启且短码不变时不重启。短码只用于首次配对换长 token，
-  /// 已发长 token 清单存凭据库，重启/开关后已配对设备不用重填；
-  /// 换短码即撤销全部已发长 token，旧设备必须用新码重新配对。
-  /// [pairingFrozen]/[pairingOpenUntil] 为本机保存的冻结状态与
-  /// 窗口截止；换码时传 false 解冻（新开一个窗口）。
-  /// 返回当前配对短码（关闭时返回原码）。
-  Future<String> setEngineEnabled(
-    bool enabled, {
-    String token = '',
-    bool? pairingFrozen,
-    DateTime? pairingOpenUntil,
-  }) async {
-    if (pairingFrozen != null) {
-      _enginePairingFrozen = pairingFrozen;
-      _enginePairingOpenUntil = pairingFrozen ? null : pairingOpenUntil;
-    }
-    if (!enabled) {
-      await _engineServer?.close();
-      _engineServer = null;
-      return _engineToken;
-    }
-    if (!canServeEngine) {
-      throw AndroidSpiderFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
-    }
-    final code = token.trim().isEmpty ? newPythonEngineToken() : token.trim();
-    if (_engineServer != null && code == _engineToken) {
-      if (pairingFrozen != null) {
-        // 同码重复开启不重置窗口剩余：按保存的截止恢复。
-        _engineServer!.setPairingFrozen(
-          pairingFrozen,
-          openUntil: pairingFrozen
-              ? null
-              : pairingOpenUntil ?? _engineServer!.pairingOpenUntil,
-        );
-      }
-      return code;
-    }
-    await _engineServer?.close();
-    _engineServer = null;
-    await _loadEngineIssuedTokens(code);
-    if (pairingFrozen == null) {
-      // 升级迁移/首次启动未保存过冻结状态：已有已配对设备就
-      // 默认冻结短码，没有设备才开放首次配对。
-      _enginePairingFrozen = _engineDevices.isNotEmpty;
-      _enginePairingOpenUntil = null;
-      onEnginePairingFrozenChanged?.call(_enginePairingFrozen, null);
-    }
-    // 先记当前短码：配对回调落盘清单时要绑这个码。
-    _engineToken = code;
-    try {
-      _engineServer = await PythonEngineServer.start(
-        pairingCode: code,
-        issuedDevices: _engineDevices,
-        pairingFrozen: _enginePairingFrozen,
-        pairingOpenUntil: _enginePairingOpenUntil,
-        onDevicesChanged: (devices) {
-          _engineDevices = devices;
-          unawaited(_persistEngineIssuedTokens());
-        },
-        onPairingFrozenChanged: (frozen, openUntil) {
-          _enginePairingFrozen = frozen;
-          _enginePairingOpenUntil = openUntil;
-          _enginePairingTimer?.cancel();
-          _enginePairingTimer = null;
-          onEnginePairingFrozenChanged?.call(frozen, openUntil);
-        },
-        onCall: _recordEngineCall,
-        executor: _executeEngineCall,
-        scriptResolver: _resolveEngineScript,
-      );
-    } on PythonSpiderHostFailure catch (failure) {
-      throw AndroidSpiderFailure(failure.message);
-    } catch (_) {
-      throw AndroidSpiderFailure(tr('借力引擎启动失败，请检查局域网后重试'));
-    }
-    return code;
-  }
-
-  /// 从凭据库恢复已配对设备；清单绑定的短码与当前不一致
-  /// （机主换过码）时整表撤销。凭据库不可用时只留内存清单，
-  /// 重启后已配对设备需机主解冻后用短码重新配对。
-  Future<void> _loadEngineIssuedTokens(String code) async {
-    _engineDevices = [];
-    final raw = await _vaultRead(_engineTokensVaultKey);
-    if (raw != null && raw.isNotEmpty) {
-      try {
-        final decoded = jsonDecode(raw);
-        if (decoded is Map && decoded['code'] == code) {
-          final devices = decoded['devices'];
-          if (devices is List) {
-            _engineDevices = [
-              for (final item in devices)
-                if (PythonEnginePairedDevice.fromJson(item) case final d?) d,
-            ];
-          } else {
-            // 旧清单只有 token 数组：迁移成设备记录（无名称/时间，
-            // 设置页按来源未知展示），仍可逐台撤销。
-            final tokens = decoded['tokens'];
-            if (tokens is List) {
-              _engineDevices = [
-                for (final token in tokens.whereType<String>())
-                  if (PythonEnginePairedDevice.fromJson({'token': token})
-                      case final d?)
-                    d,
-              ];
-            }
-          }
-          _engineDevices.sort((a, b) => b.pairedAt.compareTo(a.pairedAt));
-          return;
-        }
-      } catch (_) {}
-    }
-    // 首次启用或换码：旧清单作废，按当前短码重写。
-    await _persistEngineIssuedTokens(code: code);
-  }
-
-  Future<void> _persistEngineIssuedTokens({String? code}) => _vaultWrite(
-    _engineTokensVaultKey,
-    jsonEncode({
-      'code': code ?? _engineToken,
-      'devices': [for (final device in _engineDevices) device.toJson()],
-    }),
-  );
-
-  void _recordEngineCall(String siteKey, String remote, bool ok) {
-    final record = PythonEngineCallRecord(
-      module: _pythonSiteByKey(siteKey)?.name ?? siteKey,
-      siteKey: siteKey,
-      at: DateTime.now(),
-      remote: remote,
-      ok: ok,
-    );
-    _engineRecentCalls.insert(0, record);
-    if (_engineRecentCalls.length > 20) {
-      _engineRecentCalls.removeRange(20, _engineRecentCalls.length);
-    }
-    onEngineCall?.call(record);
-  }
-
-  /// 只按 siteKey 映射本机已装 Python 站点，不按路径拼文件名、
-  /// 不接受请求方给的任何路径/脚本；未装返回 null（服务端回 404）。
-  AndroidSpiderSite? _pythonSiteByKey(String siteKey) => _sites
-      .where((site) => site.kind == 'python' && site.siteKey == siteKey)
-      .firstOrNull;
-
-  Future<String?> _resolveEngineScript(String siteKey) async {
-    final site = _pythonSiteByKey(siteKey);
-    if (site == null) return null;
-    final healed = await _healSiteFile(site);
-    final script = await File(healed.scriptPath).readAsString();
-    return script.isEmpty ? null : script;
-  }
-
-  /// 借力执行：脚本/ext 一律用本机已装站点的记录，请求方只决定
-  /// 调哪个已装模块的哪个入口；validate 只校验不返回内容。
-  Future<String> _executeEngineCall({
-    required String op,
-    required String script,
-    required String ext,
-    required String method,
-    required List<Object?> args,
-    required String siteKey,
-  }) async {
-    final site = _pythonSiteByKey(siteKey);
-    if (site == null) {
-      throw AndroidSpiderFailure(tr('本机未安装该 Python 模块'));
-    }
-    if (op == 'validate') {
-      await _validate(site);
-      return '';
-    }
-    if (op != 'call') {
-      throw AndroidSpiderFailure(tr('借力引擎不支持该操作'));
-    }
-    return jsonEncode(await _call(site, method, args));
-  }
-
-  DesktopPythonSpiderHost get _host => _desktopHost ??= DesktopPythonSpiderHost(
-    supportDirectory: _supportDirectory,
-  );
+  DesktopPythonSpiderHost get _host =>
+      _desktopHost ??= DesktopPythonSpiderHost();
   final Future<List<int>> Function(String url, int maxBytes)? _downloader;
   final Future<String?> Function(String url, Map<String, String> headers)?
   _sniffer;
@@ -1384,7 +967,6 @@ class AndroidSpiderService {
   }
 
   Future<void> load(Directory supportDirectory) async {
-    _supportDirectory = supportDirectory.path;
     _file = File('${supportDirectory.path}/android-spiders.json');
     _directory = Directory('${supportDirectory.path}/android-spiders');
     try {
@@ -1397,15 +979,10 @@ class AndroidSpiderService {
           if (row is Map)
             AndroidSpiderSite.fromJson(Map<String, dynamic>.from(row)),
       ];
-      // 保留 Python 与 Java jar 站点；旧版无 jar 地址的 Java 记录
-      // （jar 引擎删除期遗留）滤掉，落盘并回收其文件，不留死站。
+      // 只保留 Python 站点；旧版 Java jar（csp_）记录已不支持，
+      // load 时滤掉、落盘并回收其 jar 文件，不留死站。
       _sites = loaded
-          .where(
-            (site) =>
-                site.id.isNotEmpty &&
-                (site.kind == 'python' ||
-                    (site.kind == 'java' && site.jarUrl.isNotEmpty)),
-          )
+          .where((site) => site.id.isNotEmpty && site.kind == 'python')
           .toList();
       if (_sites.length != loaded.length) {
         await _save();
@@ -1433,23 +1010,24 @@ class AndroidSpiderService {
   }
 
   /// 导入单个站点（raw 为 Go catvodSites 下发的站点 JSON）：
-  /// 下载 .py（上限 4MB）或 jar（上限 64MB，md5 校验），存
-  /// support/android-spiders/，经通道 validate 校验后暂存，返回
-  /// 带 token 的 SourceModule 待用户确认 install。非安卓直接报错
-  /// 说明跳过。
+  /// 下载 .py（上限 4MB），存 support/android-spiders/，经通道
+  /// validate 校验后暂存，返回带 token 的 SourceModule 待用户
+  /// 确认 install。Java（csp_）与 iOS Python 直接报错说明跳过。
   Future<SourceModule> prepare(Map<String, dynamic> raw) async {
     final kind = androidSpiderKindOf(raw);
+    if (kind == 'java') {
+      throw AndroidSpiderFailure(
+        tr('Java 爬虫（csp_）已不支持，已跳过该站点'),
+      );
+    }
     if (kind.isEmpty) {
-      throw AndroidSpiderFailure(tr('不是 Python/Java 爬虫站点'));
+      throw AndroidSpiderFailure(tr('不是 Python 爬虫站点'));
     }
-    if (kind == 'java' && !_android) {
-      throw AndroidSpiderFailure(tr('Java 爬虫仅安卓支持，本机跳过'));
-    }
-    if (kind == 'python' && !_android && !_desktop && !_appleMobile) {
-      throw AndroidSpiderFailure(tr('Python 爬虫仅安卓支持，本机跳过'));
+    if (kind == 'python' && !_android && !_desktop) {
+      throw AndroidSpiderFailure(tr('本机不支持 Python 爬虫，已跳过该站点'));
     }
     if (kind == 'python' && _desktop && !_host.available) {
-      throw AndroidSpiderFailure(tr('本机缺少 Python 运行时，请在模块中心安装 Python 运行时后重试'));
+      throw AndroidSpiderFailure(tr('本机缺少内置 Python 运行时，请重装应用后重试'));
     }
     final site = await _download(raw);
     await _validate(site);
@@ -1497,7 +1075,6 @@ class AndroidSpiderService {
   }
 
   Future<void> clear() async {
-    await setEngineEnabled(false);
     _sites = const [];
     _pending.clear();
     final file = _file;
@@ -1533,16 +1110,13 @@ class AndroidSpiderService {
     await directory.create(recursive: true);
     final siteKey = _text(raw['key']);
     final id = androidSpiderSiteId(siteKey);
-    final kind = androidSpiderKindOf(raw);
-    final isJava = kind == 'java';
-    // java 站点 api 是 csp_类名，下载地址在 jarUrl（Go 分类透传）；
-    // 刷新路径 raw 由 _rawOf 组装，同样带 jarUrl/jarMd5。
-    final url = isJava ? _text(raw['jarUrl']).trim() : _text(raw['api']).trim();
-    if (isJava && url.isEmpty) {
+    if (androidSpiderKindOf(raw) == 'java') {
+      // 刷新/自愈路径误入同样明确报错，不下载 jar。
       throw AndroidSpiderFailure(
-        tr('Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过'),
+        tr('Java 爬虫（csp_）已不支持，已跳过该站点'),
       );
     }
+    final url = _text(raw['api']).trim();
     final uri = Uri.tryParse(url);
     final localPath = androidSpiderLocalPath(url);
     // file:// 只许来自本地文件配置，远程配置塞 file:// 读本机
@@ -1554,43 +1128,23 @@ class AndroidSpiderService {
             (uri.scheme != 'http' && uri.scheme != 'https') ||
             uri.host.isEmpty)) {
       throw AndroidSpiderFailure(
-        isJava
-            ? tr('Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）')
-            : tr('Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）'),
+        tr('Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）'),
       );
     }
     if (localPath != null && !fromLocalConfig) {
       throw AndroidSpiderFailure(tr('远程接口不能读取本机文件，已拒绝该站点'));
     }
-    final maxBytes = isJava
-        ? androidSpiderJarMaxBytes
-        : androidSpiderScriptMaxBytes;
     final bytes = localPath != null
-        ? await _readLocal(localPath, maxBytes)
-        : await _fetch(url, maxBytes);
-    final jarMd5 = isJava ? _text(raw['jarMd5']).trim().toLowerCase() : '';
-    if (jarMd5.isNotEmpty && md5.convert(bytes).toString() != jarMd5) {
-      throw AndroidSpiderFailure(tr('jar 文件校验失败（md5 不符），已拒绝安装'));
-    }
-    if (!isJava) {
-      final head = String.fromCharCodes(bytes.take(4096));
-      if (head.contains('secspider/') || head.contains('payload.base64:')) {
-        throw AndroidSpiderFailure(
-          tr('该模块为加密形态（secspider），需 alist-tvbox 服务端解密，客户端不能直接安装'),
-        );
-      }
-    }
-    if (isJava && (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4b)) {
-      throw AndroidSpiderFailure(tr('jar 文件无效（不是 zip/dex 包），已拒绝安装'));
+        ? await _readLocal(localPath, androidSpiderScriptMaxBytes)
+        : await _fetch(url, androidSpiderScriptMaxBytes);
+    final head = String.fromCharCodes(bytes.take(4096));
+    if (head.contains('secspider/') || head.contains('payload.base64:')) {
+      throw AndroidSpiderFailure(
+        tr('该模块为加密形态（secspider），需服务端解密，客户端不能直接安装'),
+      );
     }
     final digest = sha256.convert(bytes).toString().substring(0, 32);
-    // jar 按内容命名多站共用同一文件（同一接口几十个 csp_ 站
-    // 共用一个 jar，不重复下载落盘）；.py 按站点命名。
-    final file = File(
-      isJava
-          ? '${directory.path}/jar-$digest.jar'
-          : '${directory.path}/$id-$digest.py',
-    );
+    final file = File('${directory.path}/$id-$digest.py');
     if (!await file.exists() || await file.length() == 0) {
       await file.writeAsBytes(bytes, flush: true);
     }
@@ -1600,7 +1154,7 @@ class AndroidSpiderService {
       id: id,
       siteKey: siteKey,
       name: _text(raw['name']).isEmpty ? siteKey : _text(raw['name']),
-      kind: isJava ? 'java' : 'python',
+      kind: 'python',
       api: _text(raw['api']).trim(),
       ext: _rewriteLocalFileExt(raw['ext'], _text(raw['configUrl'])),
       // FongMi 缺省 searchable/filterable 为 1（与 JS 站点缺省不同）。
@@ -1614,8 +1168,6 @@ class AndroidSpiderService {
       scriptPath: file.path,
       configUrl: _text(raw['configUrl']),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
-      jarUrl: isJava ? url : '',
-      jarMd5: jarMd5,
     );
   }
 
@@ -1730,13 +1282,9 @@ class AndroidSpiderService {
   }) => {
     'kind': site.kind,
     'siteId': site.id,
-    // 配置里的站点 key：Python 侧注入 siteKey（缓存隔离），
-    // Java 侧作代理分发 siteKey。
+    // 配置里的站点 key：Python 侧注入 siteKey（缓存隔离）。
     'siteKey': site.siteKey,
     'scriptPath': site.scriptPath,
-    // java 站点 api 是 csp_类名，原生侧据此定位 Spider 子类。
-    if (site.kind == 'java') 'api': site.api,
-    if (site.kind == 'java') 'configUrl': site.configUrl,
     'ext': spiderExtText(site.ext),
     'method': method,
     'args': args,
@@ -1744,12 +1292,11 @@ class AndroidSpiderService {
 
   Future<void> _validate(AndroidSpiderSite site) async {
     if (site.kind == 'python' && !_android) {
+      if (!_desktop) {
+        throw AndroidSpiderFailure(tr('本机不支持 Python 爬虫，已跳过该站点'));
+      }
       try {
-        if (_desktop) {
-          await _host.validate(site.scriptPath);
-        } else {
-          await _borrowCall(site, 'validate', '', const []);
-        }
+        await _host.validate(site.scriptPath);
       } on PythonSpiderHostFailure catch (failure) {
         throw AndroidSpiderFailure(failure.message);
       }
@@ -1831,32 +1378,6 @@ class AndroidSpiderService {
     }
   }
 
-  /// iOS/iPad 借力：只带 siteKey，同网引擎用其本机已装模块执行。
-  Future<String> _borrowCall(
-    AndroidSpiderSite site,
-    String op,
-    String method,
-    List<Object?> args,
-  ) async {
-    final client = _borrowClient;
-    if (client == null) {
-      throw AndroidSpiderFailure(
-        tr('未发现同网 Python 引擎：请在安卓/PC 糖果开启借力引擎并保持同一局域网，或本机跳过该站点'),
-      );
-    }
-    try {
-      return await client.call(
-        op: op,
-        ext: spiderExtText(site.ext),
-        method: method,
-        args: args,
-        siteKey: site.siteKey,
-      );
-    } on PythonSpiderHostFailure catch (failure) {
-      throw AndroidSpiderFailure(failure.message);
-    }
-  }
-
   Future<Map<String, dynamic>> _callOnce(
     AndroidSpiderSite site,
     String method,
@@ -1864,16 +1385,17 @@ class AndroidSpiderService {
   ) async {
     final String? raw;
     if (site.kind == 'python' && !_android) {
+      if (!_desktop) {
+        throw AndroidSpiderFailure(tr('本机不支持 Python 爬虫，已跳过该站点'));
+      }
       try {
-        raw = _desktop
-            ? await _host.call(
-                site.scriptPath,
-                ext: spiderExtText(site.ext),
-                method: method,
-                args: args,
-                siteKey: site.siteKey,
-              )
-            : await _borrowCall(site, 'call', method, args);
+        raw = await _host.call(
+          site.scriptPath,
+          ext: spiderExtText(site.ext),
+          method: method,
+          args: args,
+          siteKey: site.siteKey,
+        );
       } on PythonSpiderHostFailure catch (failure) {
         throw AndroidSpiderFailure(failure.message);
       }
@@ -2153,15 +1675,6 @@ class AndroidSpiderService {
     if (kind != site.kind) {
       throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
     }
-    if (kind == 'java') {
-      // jar 规格：站点 jar 字段优先，缺失用顶层 spider。
-      final spec = _text(matched['jar']).trim().isNotEmpty
-          ? _text(matched['jar'])
-          : _text(config['spider']);
-      final parsed = parseJarSpec(spec, site.configUrl);
-      matched['jarUrl'] = parsed.url;
-      matched['jarMd5'] = parsed.md5;
-    }
     _resolveRelative(matched, site.configUrl);
     final refreshed = await _download(matched);
     await _validate(refreshed);
@@ -2179,8 +1692,6 @@ class AndroidSpiderService {
     'playUrl': site.playUrl,
     'categories': site.categories,
     'configUrl': site.configUrl,
-    'jarUrl': site.jarUrl,
-    'jarMd5': site.jarMd5,
   };
 
   /// 订阅配置里的相对地址（api/ext）按配置地址补全，
@@ -2196,12 +1707,7 @@ class AndroidSpiderService {
       return base.resolve(value).toString();
     }
 
-    if (androidSpiderKindOf(raw) != 'java') {
-      raw['api'] = resolve(_text(raw['api']).trim());
-    }
-    if (_text(raw['jarUrl']).trim().isNotEmpty) {
-      raw['jarUrl'] = resolve(_text(raw['jarUrl']).trim());
-    }
+    raw['api'] = resolve(_text(raw['api']).trim());
     final ext = raw['ext'];
     if (ext is String && isRelativeSpiderExtPath(ext)) {
       final resolved = base.resolve(ext.trim());

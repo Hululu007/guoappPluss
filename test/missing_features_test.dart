@@ -94,7 +94,7 @@ void main() {
   });
 
   group('reservations', () {
-    test('reserve, cancel keeps tombstone, merge takes newer', () async {
+    test('reserve and cancel keeps cancelled marker', () async {
       SharedPreferences.setMockInitialValues({});
       final preferences = await SharedPreferences.getInstance();
       final book = ReservationBook(preferences, profileId: 'default');
@@ -108,13 +108,6 @@ void main() {
       expect(book.active, isEmpty);
       expect(book.all.single.cancelled, isTrue);
 
-      final older = WatchReservation(
-        drama: drama,
-        createdAt: DateTime(2026, 1, 1),
-        updatedAt: DateTime(2026, 1, 1),
-      );
-      final merged = ReservationBook.merge(book.all, [older]);
-      expect(merged.single.cancelled, isTrue);
     });
   });
 
