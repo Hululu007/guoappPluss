@@ -49,11 +49,21 @@ class _VodConfigPageState extends State<VodConfigPage> {
   AppRepository get _repository => AppScope.of(context).repository;
   bool get _canManage => _store.profile.admin && !_store.locked && !_busy;
 
+  /// 历史接口不列本地资源默认地址：它由「本地资源」按钮载入，
+  /// 配置输入框保持空白、不显示这个地址。
+  List<String> get _visibleHistory => [
+    for (final address in _store.catvodImportHistory)
+      if (address != localConfigUrl) address,
+  ];
+
   @override
   void initState() {
     super.initState();
-    _history = _store.catvodImportHistory;
-    _controller.text = _store.vodConfigAddress.isNotEmpty
+    _history = _visibleHistory;
+    // 当前接口是本地资源时输入框保持空白，不显示本机默认地址。
+    _controller.text = _store.vodConfigAddress == localConfigUrl
+        ? ''
+        : _store.vodConfigAddress.isNotEmpty
         ? _store.vodConfigAddress
         : (_history.isEmpty ? '' : _history.first);
     _controller.addListener(_onInputChanged);
@@ -131,8 +141,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// 载入接口：装新接口全部可运行站点，移除旧接口的站点。
-  Future<void> _apply({LocalResourceScan? local}) async {
-    final input = _controller.text.trim();
+  Future<void> _apply({
+    LocalResourceScan? local,
+    String? inputOverride,
+  }) async {
+    final input = (inputOverride ?? _controller.text).trim();
     if (input.isEmpty || _busy) return;
     setState(() {
       _busy = true;
@@ -252,10 +265,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
         } catch (_) {}
       }
       // 取消时不切换当前接口（旧站保留、地址不变），只记历史方便重试。
-      if (isUrl || isLocalFile) await _store.addCatvodImportHistory(input);
+      if ((isUrl || isLocalFile) && input != localConfigUrl) {
+        await _store.addCatvodImportHistory(input);
+      }
       if (!mounted) return;
       setState(() {
-        _history = _store.catvodImportHistory;
+        _history = _visibleHistory;
         _unsupported = [
           for (final site in sites)
             if (!site.supported) site,
@@ -309,10 +324,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
   /// 与载入 FongMi 接口同口径。
   Future<void> _loadLocalResources() async {
     if (!_canManage) return;
-    _controller.value = const TextEditingValue(
-      text: localConfigUrl,
-      selection: TextSelection.collapsed(offset: localConfigUrl.length),
-    );
+    // 默认地址只用于载入，不填进配置输入框，输入框保持空白。
+    _controller.clear();
     setState(() {
       _busy = true;
       _error = '';
@@ -343,7 +356,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       );
       return;
     }
-    await _apply(local: scan);
+    await _apply(local: scan, inputOverride: localConfigUrl);
   }
 
   /// 本地资源列表管理：删掉爬虫文件后重新扫描；当前接口是
@@ -539,8 +552,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   onPressed: _canManage
                       ? () {
                           // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
-                          _controller.text = _store.vodConfigAddress;
-                          _apply();
+                          // 本地资源不把默认地址填进输入框，保持空白。
+                          if (_store.vodConfigAddress == localConfigUrl) {
+                            _loadLocalResources();
+                          } else {
+                            _controller.text = _store.vodConfigAddress;
+                            _apply();
+                          }
                         }
                       : null,
                 ),
@@ -714,7 +732,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                                           if (mounted) {
                                             setState(
                                               () => _history =
-                                                  _store.catvodImportHistory,
+                                                  _visibleHistory,
                                             );
                                           }
                                         },
