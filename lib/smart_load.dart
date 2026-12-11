@@ -29,8 +29,9 @@ const _skipDirectories = {
   '__pycache__',
 };
 
-/// 不扫描的文件：包标记、基类与智能加载自身。
-const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py'};
+/// 不扫描的文件：包标记、基类、智能加载自身与已删除的
+/// CatVod index.js 形态接口文件。
+const _skipFiles = {'__init__.py', '智能加载.py', 'smart_load.py', 'index.js'};
 
 class SmartLoadSite {
   const SmartLoadSite({
@@ -92,7 +93,7 @@ class SmartLoadSite {
 bool _isSpiderFileName(String name) {
   final lower = name.toLowerCase();
   return (lower.endsWith('.py') || lower.endsWith('.js')) &&
-      !_skipFiles.contains(name);
+      !_skipFiles.contains(name.toLowerCase());
 }
 
 /// 内容嗅探：依赖模块（crypto_core.py、lib 工具 js）不生成站点。

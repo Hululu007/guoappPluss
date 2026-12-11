@@ -16,6 +16,7 @@ import '../../core_bridge.dart';
 import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../python_spider_host.dart';
 import '../../smart_load.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
@@ -180,6 +181,11 @@ class _ModulesPageState extends State<ModulesPage>
       if (archivePath != null && archivePath.isNotEmpty) {
         smartRoot = archivePath;
         smartSites = scanSmartLoadDirectory(Directory(archivePath));
+        // 扫描到就落智能接口.json，与页签文案一致；写不了
+        // 不拦安装（站点 api 已是绝对 file://）。
+        if (smartSites.isNotEmpty) {
+          await writeSmartLoadConfig(Directory(archivePath), smartSites);
+        }
       }
       if (!mounted) return;
       setState(() {
@@ -353,9 +359,17 @@ class _ModulesPageState extends State<ModulesPage>
       if (size == null || size > 128 * 1024 * 1024) {
         throw AppFailure(tr('安装包过大或无法读取'));
       }
+      // 无路径时按原文件名扩展名落缓存，单个 .py/.js 也能
+      // 走智能加载分支，不被误当 zip。
+      final pickedName = file.name.toLowerCase();
+      final pickedExt = pickedName.endsWith('.py')
+          ? '.py'
+          : pickedName.endsWith('.js')
+          ? '.js'
+          : '.zip';
       location = path_lib.join(
         (await getApplicationCacheDirectory()).path,
-        'module-picked.zip',
+        'module-picked$pickedExt',
       );
       await File(location).writeAsBytes(await file.readAsBytes());
     }
@@ -793,20 +807,22 @@ class _ModulesPageState extends State<ModulesPage>
     final modules = _modules;
     int count(bool Function(SourceModule) test) =>
         modules?.where(test).length ?? 0;
-    final pythonBundled =
-        Platform.isAndroid ||
-        Platform.isWindows ||
-        Platform.isMacOS ||
-        Platform.isLinux;
+    // PC 探活随包 python-runtime 是否真在，缺包如实标缺失，
+    // 不按平台写死「已内置」。
+    final pythonStatus = Platform.isAndroid
+        ? _RuntimeStatus.bundled
+        : isDesktopPlatform
+        ? (locatePythonRuntime() != null
+              ? _RuntimeStatus.bundled
+              : _RuntimeStatus.missing)
+        : _RuntimeStatus.notOnPlatform;
     final runtimes = <_RuntimeInfo>[
       _RuntimeInfo(
         name: tr('Python 爬虫引擎'),
         icon: Icons.terminal_rounded,
         color: const Color(0xFF0A84FF),
         purpose: tr('运行配置里的 .py 爬虫，新旧版脚本同一引擎'),
-        status: pythonBundled
-            ? _RuntimeStatus.bundled
-            : _RuntimeStatus.notOnPlatform,
+        status: pythonStatus,
         sites: count((m) => m.runtime == 'catvod-python'),
       ),
       _RuntimeInfo(
@@ -853,6 +869,7 @@ class _ModulesPageState extends State<ModulesPage>
       ],
     ),
     _RuntimeStatus.notOnPlatform => Text(tr('本平台未包含')),
+    _RuntimeStatus.missing => Text(tr('运行时缺失，请重装应用')),
   };
 
   Future<void> _runtimeDetails(_RuntimeInfo runtime) => showDialog<void>(
@@ -868,6 +885,9 @@ class _ModulesPageState extends State<ModulesPage>
             ),
             _RuntimeStatus.notOnPlatform => tr(
               'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。',
+            ),
+            _RuntimeStatus.missing => tr(
+              '随应用内置的 Python 运行时不在包里，Python 站点无法运行；请重装应用恢复，JS 爬虫与 type4 接口站不受影响。',
             ),
           },
         ].join('\n\n'),
@@ -1907,7 +1927,7 @@ class _ModulesPageState extends State<ModulesPage>
   );
 }
 
-enum _RuntimeStatus { bundled, notOnPlatform }
+enum _RuntimeStatus { bundled, notOnPlatform, missing }
 
 class _RuntimeInfo {
   const _RuntimeInfo({

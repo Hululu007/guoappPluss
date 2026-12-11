@@ -94,18 +94,6 @@ const englishTexts = <String, String>{
   'Python 爬虫执行失败': 'Python spider execution failed',
   'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
   '本机未安装该 Python 模块': 'Python module not installed on this device',
-  '已开启但未运行，请关掉再打开重试': 'Enabled but not running; turn it off and on again',
-  '开启后同网 iOS/iPad 可借本机 Python 运行时跑爬虫站，只执行本机已装模块':
-      'When on, iOS/iPad on this network can borrow this Python runtime for spider sites; only modules installed here run',
-  '在 iOS/iPad 糖果设置里填这个码；本机地址 {0}':
-      'Enter this code in Candy settings on iOS/iPad; this device: {0}',
-  '撤销这台设备？': 'Revoke this device?',
-  '已撤销该设备': 'Device revoked',
-  '· 最近 {0}': ' · last seen {0}',
-  '来源 {0}': 'from {0}',
-  '来源未知': 'source unknown',
-  '{0} 台': '{0}',
-  '{0} · 来源 {1}': '{0} · from {1}',
   '成功': 'OK',
   '6 位配对码': '6-digit pairing code',
   '留空清除': 'Leave empty to clear',
@@ -146,6 +134,9 @@ const englishTexts = <String, String>{
   '已装 {0} 个站点在用': '{0} installed sites use it',
   '已内置': 'Built in',
   '本平台未包含': 'Not on this platform',
+  '运行时缺失，请重装应用': 'Runtime missing; reinstall the app',
+  '随应用内置的 Python 运行时不在包里，Python 站点无法运行；请重装应用恢复，JS 爬虫与 type4 接口站不受影响。':
+      'The bundled Python runtime is missing from this package, so Python sites cannot run. Reinstall the app to restore it; JS spiders and type4 sites are unaffected.',
   '一键导出全部': 'Export all',
   '重装': 'Reinstall',
   '已安装 {0}': 'Installed {0}',

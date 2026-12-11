@@ -16,8 +16,6 @@ import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../history/history_page.dart';
 import '../mine/vod_config_page.dart';
-import '../settings/settings_page.dart';
-import '../settings/settings_sections.dart';
 import '../shell/app_shell.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
@@ -30,7 +28,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
-/// 全幅 Hero 贴顶（站源胶囊 + 刷一刷/画质圆形钮
+/// 全幅 Hero 贴顶（站源胶囊 + 刷一刷圆形钮
 /// 叠在封面上，搜索在底栏独立圆钮，
 /// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
 /// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
@@ -551,8 +549,7 @@ class V3HomeState extends State<V3Home> {
                                       onSwitchSource: (anchor) =>
                                           pickSource(anchor, widget.store),
                                       // 顶部圆形图标组逐个接真实功能：
-                                      // 刷一刷=上下滑随机看、
-                                      // 画质=播放设置（清晰度/解码）。
+                                      // 刷一刷=上下滑随机看。
                                       actions: [
                                         // 模糊封面钮不能只在发现页有：
                                         // V3 首页封面同样会被模糊，首页
@@ -582,19 +579,6 @@ class V3HomeState extends State<V3Home> {
                                             (_) => SwipeFeedPage(
                                               store: widget.store,
                                               seed: [...hero, ...recommendAll],
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
-                                          icon: Icons.auto_awesome_rounded,
-                                          tooltip: tr('播放设置'),
-                                          onTap: () => openPage(
-                                            context,
-                                            (_) => SettingsPage(
-                                              store: widget.store,
-                                              initialGroup:
-                                                  SettingsGroup.playback,
                                             ),
                                           ),
                                         ),

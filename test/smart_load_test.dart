@@ -32,6 +32,9 @@ void main() {
         '    def homeContent(self, filter): return {}\n');
     write('智能加载.py', 'class Spider:\n'
         '    def homeContent(self, filter): return {}\n');
+    // CatVod index.js 形态已删除：同名文件不生成站点。
+    write('js/index.js', 'export default class Spider {\n'
+        '  async homeContent() { return {}; }\n}\n');
     return root;
   }
 

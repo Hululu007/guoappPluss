@@ -269,6 +269,47 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '渲染 impeller skia 没画面 黑屏',
     group: SettingsGroup.playback,
   ),
+  (
+    title: tr('在主页显示模糊封面按钮'),
+    keywords: '模糊封面 眼睛 按钮 主页',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('模糊所有界面的封面'),
+    keywords: '模糊封面 全部界面 隐私',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('开屏自动模糊封面'),
+    keywords: '开屏 自动 模糊封面',
+    group: SettingsGroup.appearance,
+  ),
+  (title: tr('启用老板键'), keywords: '老板键 开关 快捷键', group: SettingsGroup.bindings),
+  (
+    title: tr('小窗贴边隐藏'),
+    keywords: '小窗 贴边 隐藏 边缘',
+    group: SettingsGroup.bindings,
+  ),
+  (
+    title: tr('贴边自动暂停'),
+    keywords: '贴边 自动暂停 小窗',
+    group: SettingsGroup.bindings,
+  ),
+  (
+    title: tr('字号'),
+    keywords: '弹幕 字号 大小 透明度 描边 阴影 滚动速度',
+    group: SettingsGroup.danmaku,
+  ),
+  (
+    title: tr('链接诊断'),
+    keywords: '链接诊断 坏链 仓库 接口 测速',
+    group: SettingsGroup.about,
+  ),
+  (
+    title: tr('崩溃记录'),
+    keywords: '崩溃 闪退 记录 日志',
+    group: SettingsGroup.about,
+  ),
 ];
 
 typedef OpenSubpage = void Function(String title, WidgetBuilder body);
