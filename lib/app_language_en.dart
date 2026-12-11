@@ -148,8 +148,11 @@ const englishTexts = <String, String>{
   '覆盖': 'Overwrite',
   '当前设备没有系统文件管理器': 'No system file manager on this device',
   '添加失败：{0}': 'Add failed: {0}',
-  '已添加 {0} 个{1}爬虫到 Candy/{2}，点「本地资源」载入':
-      'Added {0}{1}spider(s) to Candy/{2}; tap Local resources to load',
+  '选择 Python 爬虫文件（可多选）': 'Select Python spider files (multiple)',
+  '选择 JS 爬虫文件（可多选）': 'Select JS spider files (multiple)',
+  '所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个':
+      'No .{0} spider files in the selection; skipped {1}',
+  '已跳过 {0} 个非 .{1} 文件': 'Skipped {0} non-.{1} file(s)',
   '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
       'No spider files yet: tap Add Python spider or Add JS spider above to add files, or put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
   '删除本地爬虫？': 'Delete local spider?',

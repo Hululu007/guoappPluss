@@ -409,16 +409,20 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// APP 内管理 py/js：选文件导入到 Candy/py 或 Candy/js，
-  /// 同名先确认覆盖；导入后刷新列表，当前接口是本地资源时
-  /// 直接热加载同步站点，否则提示点「本地资源」载入。
+  /// 可多选；不按扩展名过滤选择器——部分安卓文件管理器按
+  /// MIME 过滤会把 .py/.js 藏掉大半（整夹只剩几个），改为
+  /// 全文件可选、回来按扩展名筛，非对应扩展名报失败跳过。
+  /// 同名先确认覆盖；导入后自动载入本地资源（新爬虫立即
+  /// 成为站点，不再停在「未载入」等手动点）。
   Future<void> _addLocalFiles({required bool isPython}) async {
     if (!_canManage) return;
     final extension = isPython ? 'py' : 'js';
     final List<PlatformFile> picked;
     try {
       picked = await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: [extension],
+        dialogTitle: tr(
+          isPython ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
+        ),
       );
     } on PlatformException catch (error) {
       _show(
@@ -432,9 +436,20 @@ class _VodConfigPageState extends State<VodConfigPage> {
       return;
     }
     if (picked.isEmpty || !mounted) return;
+    final matching = [
+      for (final file in picked)
+        if (file.name.toLowerCase().endsWith('.$extension')) file,
+    ];
+    final skipped = picked.length - matching.length;
+    if (matching.isEmpty) {
+      _show(
+        tr('所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个', [extension, skipped]),
+      );
+      return;
+    }
     final rootPath = await localResourceRootPath();
     final existing = [
-      for (final file in picked)
+      for (final file in matching)
         if (File('$rootPath/$extension/${file.name}').existsSync()) file.name,
     ];
     if (existing.isNotEmpty && mounted) {
@@ -460,7 +475,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
     var added = 0;
     final failures = <String>[];
-    for (final file in picked) {
+    for (final file in matching) {
       try {
         await writeLocalResourceFile(
           rootPath: rootPath,
@@ -474,18 +489,28 @@ class _VodConfigPageState extends State<VodConfigPage> {
       }
     }
     await _reloadLocalScan();
-    if (added > 0 && isLocalConfigUrl(_store.vodConfigAddress)) {
+    if (added > 0) {
+      // 自动载入：不管当前接口是不是本地资源，添加完直接
+      // 切换载入，站点立刻可用，不停在「未载入」。
+      if (skipped > 0 || failures.isNotEmpty) {
+        _show(
+          [
+            if (skipped > 0)
+              tr('已跳过 {0} 个非 .{1} 文件', [skipped, extension]),
+            if (failures.isNotEmpty)
+              tr('{0} 个失败：{1}', [
+                failures.length,
+                failures.take(3).join(tr('；')),
+              ]),
+          ].join(tr('，')),
+        );
+      }
       await _loadLocalResources();
       return;
     }
     _show(
       [
-        if (added > 0)
-          tr('已添加 {0} 个{1}爬虫到 Candy/{2}，点「本地资源」载入', [
-            added,
-            isPython ? ' Python ' : ' JS ',
-            extension,
-          ]),
+        if (skipped > 0) tr('已跳过 {0} 个非 .{1} 文件', [skipped, extension]),
         if (failures.isNotEmpty)
           tr('{0} 个失败：{1}', [failures.length, failures.take(3).join(tr('；'))]),
       ].join(tr('，')),
