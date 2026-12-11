@@ -26,6 +26,7 @@ import inspect
 import json
 import os
 import sys
+import tempfile
 import threading
 import traceback
 
@@ -311,6 +312,36 @@ def _create_instance(key, script_path, ext, site_key):
         return key, instance
 
 
+def _ensure_writable_env(cache_dir):
+    """TMPDIR/HOME 兜底：加载器类脚本把主体脚本缓存到
+    tempfile.gettempdir()、设备身份落 expanduser 下；安卓
+    Chaquopy 若未设 TMPDIR/HOME，gettempdir 回退 /tmp 不可写，
+    主体下载/身份落盘每次失败（FongMi 正常、糖果详情空）。
+    探活不可写时指向脚本旁 .spider-cache 下的稳定目录，
+    身份与主体缓存跨重启保留。"""
+    try:
+        tmp = tempfile.gettempdir()
+        probe = os.path.join(tmp, ".candy-write-probe")
+        with open(probe, "w") as handle:
+            handle.write("ok")
+        os.remove(probe)
+    except Exception:
+        try:
+            fallback = os.path.join(cache_dir, "tmp")
+            os.makedirs(fallback, exist_ok=True)
+            tempfile.tempdir = fallback
+            os.environ["TMPDIR"] = fallback
+        except Exception:
+            pass
+    home = os.environ.get("HOME") or ""
+    if not home or not os.path.isdir(home):
+        try:
+            os.makedirs(cache_dir, exist_ok=True)
+            os.environ["HOME"] = cache_dir
+        except Exception:
+            pass
+
+
 def _inject_host_attrs(instance, script_path, site_key):
     """init 前注入宿主面：siteKey（缓存隔离）与缓存目录
     （脚本目录旁 .spider-cache/，与脚本同在 App files 下可写）。"""
@@ -322,6 +353,7 @@ def _inject_host_attrs(instance, script_path, site_key):
     try:
         script_dir = os.path.dirname(os.path.abspath(script_path))
         instance._cache_dir = os.path.join(script_dir, ".spider-cache")
+        _ensure_writable_env(instance._cache_dir)
         # loadModule 靠脚本目录找同目录依赖模块。
         instance._script_path = os.path.abspath(script_path)
         instance._script_dir = script_dir

@@ -123,11 +123,13 @@ class _LocalStore:
         return self._spider.getCache(key, default)
 
     def set(self, key, value):
+        # FongMi 语义：set/delete 返回 None，异常向外传。
         self._spider.setCache(key, value)
-        return value
+        return None
 
     def delete(self, key):
-        return self._spider.delCache(key)
+        self._spider.delCache(key)
+        return None
 
     # 别名：个别脚本写 del/remove/clear。
     remove = delete
@@ -1693,45 +1695,95 @@ class Spider:
         return value
 
     def _net_req(self, url, options=None, session=None):
+        # FongMi 语义对齐（师兄/F佬红果真机差异根源）：
+        # - postType 缺省为 json（不是表单）：data dict 默认按
+        #   JSON 正文发送，旧实现走 requests data= 表单编码，
+        #   带签名的 JSON 接口（红果详情）正文全错、回空。
+        # - JSON 序列化紧凑 + UTF-8 原文（ensure_ascii=False、
+        #   separators 无空格），与 FongMi 宿主一致；requests
+        #   json= 的空格分隔+\\uXXXX 转义会让脚本按自身序列化
+        #   算的签名（Gorgon 等）对不上正文。
+        # - data 已是 str/bytes（脚本预序列化并签名）原样发送，
+        #   不再 json.dumps 二次编码成带引号字符串。
+        # - cookie 缺省不带：不把站点 session 里历次响应攒的
+        #   Cookie 自动塞进签名请求（FongMi 需 cookie:True 才
+        #   带入并更新）；net.session() 隔离会话仍自动带。
         options = dict(options or {})
         method = str(options.get("method") or
                      ("POST" if "data" in options or "body" in options
                       else "GET")).upper()
         timeout = options.get("callTimeout") or options.get("timeout")
+        headers = self._merged_headers(
+            options.get("headers") or options.get("header")) or {}
         kwargs = {
             "params": {k: v for k, v in (options.get("params") or {}).items() if v is not None} or None,
-            "headers": self._merged_headers(
-                options.get("headers") or options.get("header")),
             "timeout": (float(timeout) / 1000.0) if timeout
                        else DEFAULT_TIMEOUT,
             "allow_redirects": options.get("redirect", 1) not in (0, False, "0"),
             "verify": options.get("verify", False),
         }
+
+        def set_content_type(value):
+            if not any(k.lower() == "content-type" for k in headers):
+                headers["Content-Type"] = value
+
+        if "data" in options and method not in ("GET", "HEAD"):
+            data = options["data"]
+            post_type = str(options.get("postType") or "json").lower()
+            if post_type == "json":
+                if isinstance(data, (str, bytes, bytearray)):
+                    kwargs["data"] = bytes(data) if isinstance(
+                        data, bytearray) else data
+                elif data is not None:
+                    kwargs["data"] = json.dumps(
+                        data, ensure_ascii=False,
+                        separators=(",", ":")).encode("utf-8")
+                set_content_type("application/json; charset=utf-8")
+            elif post_type in ("form", "urlencoded"):
+                kwargs["data"] = data
+                set_content_type("application/x-www-form-urlencoded")
+            elif post_type in ("form-data", "multipart"):
+                fields = data if isinstance(data, dict) else {}
+                kwargs["files"] = {
+                    str(k): (None, "" if v is None else str(v).strip())
+                    for k, v in fields.items()}
+            else:
+                kwargs["data"] = data
+        elif "body" in options and method not in ("GET", "HEAD"):
+            body = options["body"]
+            if isinstance(body, list):
+                # 原始 bytes 以 0~255 或有号 -128~127 整数数组传。
+                kwargs["data"] = bytes(int(b) & 0xFF for b in body)
+            else:
+                kwargs["data"] = body
+        kwargs["headers"] = headers or None
         cookie = options.get("cookie")
+        use_session_cookies = session is not None or cookie is True
         if isinstance(cookie, dict):
             kwargs["cookies"] = cookie
         elif isinstance(cookie, str) and "=" in cookie:
             kwargs["cookies"] = _normalize_cookies(cookie)
-        if "data" in options:
-            post_type = str(options.get("postType") or "").lower()
-            if post_type == "json":
-                kwargs["json"] = options["data"]
-            elif post_type in ("form", "urlencoded") and isinstance(
-                    options["data"], dict):
-                kwargs["data"] = options["data"]
-                headers = dict(kwargs.get("headers") or {})
-                if not any(k.lower() == "content-type" for k in headers):
-                    headers["Content-Type"] = \
-                        "application/x-www-form-urlencoded"
-                kwargs["headers"] = headers
-            else:
-                kwargs["data"] = options["data"]
-        elif "body" in options:
-            body = options["body"]
-            kwargs["data"] = bytes(body) if isinstance(body, list) else body
         try:
-            response = (session or self.session).request(
-                method, url, **kwargs)
+            sess = session or self.session
+            if use_session_cookies or "cookies" in kwargs:
+                response = sess.request(method, url, **kwargs)
+            else:
+                # 绕开 Session 的 Cookie 合并：PreparedRequest
+                # 直接 prepare 只带显式 headers，不攒不带 Cookie，
+                # 但仍走 session 的连接池与 verify 设置。
+                import requests as _requests
+                prepared = _requests.PreparedRequest()
+                prepared.prepare(
+                    method=method, url=url,
+                    headers=kwargs.get("headers"),
+                    params=kwargs.get("params"),
+                    data=kwargs.get("data"),
+                    files=kwargs.get("files"))
+                response = sess.send(
+                    prepared,
+                    timeout=kwargs["timeout"],
+                    allow_redirects=kwargs["allow_redirects"],
+                    verify=kwargs["verify"])
         except Exception as exc:
             return _NetResult(code=0, content="", headers={},
                               error=str(exc))
@@ -1799,9 +1851,13 @@ class Spider:
         _CACHE_MEMORY[path] = dict(data)
         try:
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            tmp = path + ".tmp"
+            tmp = "%s.%d.%d.tmp" % (path, os.getpid(),
+                                    threading.get_ident())
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, ensure_ascii=False)
+                handle.flush()
+                # 设备身份等落盘后进程被杀也不能丢：fsync 再替换。
+                os.fsync(handle.fileno())
             os.replace(tmp, path)
         except Exception:
             pass  # 落盘失败靠进程内兜底，不中断爬虫

@@ -2,6 +2,12 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.7+201
+
+- Python 宿主对齐 FongMi（师兄影视/F佬红果在 FongMi 能播、糖果不行）：net.req 的 postType 缺省改回 json（此前缺省表单编码，签名 JSON 接口正文全错回空）；JSON 正文紧凑 UTF-8 原文序列化（不再空格分隔+unicode 转义，脚本签名与正文一致）；预序列化字符串/bytes 正文原样发送不二次编码；补 form-data；body 有号字节数组容忍。
+- net.req Cookie 语义对齐：缺省不自动带站点 session 攒的 Cookie（不污染签名请求），cookie:true 才带入并更新，net.session() 隔离会话仍自动带。
+- 持久化：local.set/delete 按 FongMi 返回 None；缓存落盘 fsync+唯一临时文件，设备身份落盘后进程被杀不丢；TMPDIR/HOME 不可写时兜底到脚本旁稳定目录，加载器主体脚本缓存与身份跨重启保留。
+
 ## 2.5.6+200
 
 - Python 兼容修复（py.json 253 站逐个实测定位）：脚本自带 def header() 不再被基类 dict 遮挡；self.html() 补 lxml xpath 面；内置 ujson/cachetools 依赖垫片；api 缺点号的脚本路径（如 ./py/xxx[图]py）自动补全识别。
