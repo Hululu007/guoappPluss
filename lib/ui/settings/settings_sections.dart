@@ -34,6 +34,7 @@ import '../widgets/group_card.dart';
 import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'diagnostics_view.dart';
+import 'mihomo_settings.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
@@ -138,6 +139,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.storage,
   ),
   (title: tr('代理地址'), keywords: '代理 proxy 连接方式 网络', group: SettingsGroup.proxy),
+  (
+    title: tr('代理内核 mihomo'),
+    keywords: 'mihomo clash 内核 订阅 节点 测速 代理 proxy',
+    group: SettingsGroup.proxy,
+  ),
   (
     title: tr('老板键'),
     keywords: '老板键 键位 快捷键 小窗贴边',
@@ -368,6 +374,7 @@ Map<String, String> get _proxyModes => {
   'auto': tr('自动'),
   'direct': tr('直连'),
   'manual': tr('手动代理'),
+  'mihomo': tr('mihomo 内核'),
 };
 Map<String, String> get _sourceProxyModes => {
   'follow': tr('跟随全局'),
@@ -1074,6 +1081,7 @@ class SettingsSection extends StatelessWidget {
                     'auto' when settings!.systemProxyStatus.isNotEmpty =>
                       settings.systemProxyStatus,
                     'auto' => tr('使用系统静态代理；未配置时使用环境变量或直连'),
+                    'mihomo' => tr('全部请求走 mihomo 内核；内核未开启时请求会失败'),
                     _ => null,
                   },
             options: _proxyModes,
@@ -1095,6 +1103,19 @@ class SettingsSection extends StatelessWidget {
               enabled: editable,
               onTap: () => _editProxy(context, settings),
             ),
+        ],
+      ),
+      SettingsCard(
+        children: [
+          SettingsTile(
+            title: tr('代理内核 mihomo'),
+            subtitle: tr('下载内核、订阅、选节点、测速；开启后选了「mihomo 内核」的站源与模块走内核'),
+            icon: Icons.hub_rounded,
+            onTap: () => open(
+              tr('代理内核 mihomo'),
+              (_) => MihomoSettingsView(store: store, editor: editor),
+            ),
+          ),
         ],
       ),
       if (settings != null) ..._sourceProxies(context, settings, editable),

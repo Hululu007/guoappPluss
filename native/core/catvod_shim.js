@@ -1134,7 +1134,7 @@ function __cvWsCloseAll() {
   for (const socket of Array.from(__cvWsSockets)) socket.close();
 }
 
-function __cvMakeNet(jar) {
+function __cvMakeNet(jar, isSession) {
   const cache = new Map();
   const netSockets = new Set();
   const net = {
@@ -1146,7 +1146,7 @@ function __cvMakeNet(jar) {
     setCookie(url, cookie) { return jar.set(url, cookie); },
     removeCookie(url, name) { return jar.remove(url, name); },
     clearCookies(url) { return jar.clear(url); },
-    session() { return __cvMakeNet(__cvCookieJar()); },
+    session() { return __cvMakeNet(__cvCookieJar(), true); },
     fetch(url, options) { return __cvFetch(url, options); },
     get(url, options) { return net.req(url, Object.assign({}, options || {}, {method: "GET"})); },
     post(url, body, options) {
@@ -1192,12 +1192,22 @@ function __cvMakeNet(jar) {
           if (!hasHeader("content-type")) headers["Content-Type"] = packed.contentType;
         } else {
           body = JSON.stringify(body);
-          if (!hasHeader("content-type")) headers["Content-Type"] = "application/json";
+          if (!hasHeader("content-type")) headers["Content-Type"] = "application/json; charset=utf-8";
         }
       }
       {
-        const owned = jar.header(target);
-        if (owned && !hasHeader("cookie")) headers["Cookie"] = owned;
+        // 协议头对齐 FongMi（与 Python 侧同口径）：共享 jar 的
+        // Cookie 缺省不带，cookie:true 才带入，免得历次响应攒的
+        // Cookie 污染签名请求；net.session() 隔离会话自动带。
+        // opts.cookie 为字符串时按显式 Cookie 头发送。
+        if (!hasHeader("cookie")) {
+          if (typeof opts.cookie === "string" && opts.cookie) {
+            headers["Cookie"] = opts.cookie;
+          } else if (isSession || opts.cookie === true) {
+            const owned = jar.header(target);
+            if (owned) headers["Cookie"] = owned;
+          }
+        }
       }
       const request = {
         method: __cvStr(opts.method || (body !== undefined && body !== null ? "POST" : "GET")),

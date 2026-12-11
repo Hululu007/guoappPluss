@@ -2,6 +2,13 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.16+210
+
+- 设置「网络与代理」新增代理内核 mihomo：下载内核（MetaCubeX/mihomo 官方发布，按本机架构，GitHub 直连失败自动走加速镜像）、订阅地址（Clash UA 拉取，仅存本机）、本地配置（粘贴 YAML）、开启/停止、选节点、测速、状态与运行日志、自启开关；端口被占自动顺延，配置热重载。
+- 与手动代理形成闭环：全局连接方式与站源单独代理都新增「mihomo 内核」选项，内核页可直接开关指定走内核的站源（与站源代理同一份设置）；选中后站源请求、模块、播放流与下载经内核端口出去，内核未开启时触发一次懒启动并明确报错，不悄悄直连。
+- py/js 协议头与旧版兼容对齐 FongMi：JS net.req 的共享 Cookie 改为 cookie:true 才带入（session 会话仍自动带，与 Python 侧同口径，不再污染签名请求），JSON 正文 Content-Type 补 charset=utf-8；Python 头归一化大小写不敏感去重、值为 None 表示删除默认头（老脚本摘 Referer 写法）、多行文本/列表对形态容忍。
+- 全端：安卓/Windows/macOS/Linux 由 Go 核心下载并子进程运行内核（安卓执行下载的二进制可能被系统拦截，失败原因在状态与日志明示）；iOS 沙盒禁止运行下载的内核，页面明确标注不支持、请改用手动代理。
+
 ## 2.5.15+209
 
 - Candy 目录分三文件夹：/storage/emulated/0/Download/Candy 下 modules 放压缩模块包、py 放 Python 爬虫、js 放 JS 爬虫，启动/刷新时自动创建（安装后首次启动即建好）；本地资源扫描、APP 内添加/删除 py/js 同步改到 Candy/py、Candy/js，旧版 modules/py、modules/js 里的爬虫自动迁移（同名不覆盖）。其它平台为应用文档目录 Candy 下同名三文件夹。

@@ -18,6 +18,7 @@ import 'ranking_models.dart';
 import 'cover_decoder.dart';
 import 'catalog_updates.dart';
 import 'download_collections.dart';
+import 'mihomo.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'android_spiders.dart';
@@ -214,6 +215,15 @@ abstract class AppRepository {
   Future<ResourceSettings> saveResourceSettings(
     ResourceSettings settings,
   ) async => throw AppFailure(tr('当前环境不支持资源设置'));
+
+  Future<MihomoStatus> mihomoStatus() async => const MihomoStatus();
+  Future<MihomoStatus> mihomoAction(
+    String action, {
+    Map<String, dynamic> input = const {},
+  }) async => throw AppFailure(tr('当前环境不支持代理内核'));
+  Future<List<MihomoGroup>> mihomoGroups() async => const [];
+  Future<Map<String, int>> mihomoDelay(String group) async => const {};
+  Future<String> mihomoLocalConfig() async => '';
   final catalogUpdates = CatalogUpdates();
   final _downloadListeners = <VoidCallback>[];
   void addDownloadListener(VoidCallback listener) =>
@@ -465,6 +475,49 @@ class NativeRepository extends AppRepository {
         'settings': settings.toJson(),
       }),
     );
+  }
+
+  @override
+  Future<MihomoStatus> mihomoStatus() async {
+    _adminPermission();
+    return MihomoStatus.fromJson(await _call({'action': 'mihomoStatus'}));
+  }
+
+  @override
+  Future<MihomoStatus> mihomoAction(
+    String action, {
+    Map<String, dynamic> input = const {},
+  }) async {
+    _adminPermission();
+    return MihomoStatus.fromJson(await _call({'action': action, ...input}));
+  }
+
+  @override
+  Future<List<MihomoGroup>> mihomoGroups() async {
+    _adminPermission();
+    final data = await _call({'action': 'mihomoGroups'});
+    return [
+      for (final item in data['items'] as List? ?? const [])
+        if (item is Map)
+          MihomoGroup.fromJson(Map<String, dynamic>.from(item)),
+    ];
+  }
+
+  @override
+  Future<Map<String, int>> mihomoDelay(String group) async {
+    _adminPermission();
+    final data = await _call({'action': 'mihomoDelay', 'source': group});
+    return {
+      for (final entry in (data['delays'] as Map? ?? const {}).entries)
+        if (entry.key is String) entry.key as String: intValue(entry.value),
+    };
+  }
+
+  @override
+  Future<String> mihomoLocalConfig() async {
+    _adminPermission();
+    final data = await _call({'action': 'mihomoLocalConfig'});
+    return data['text'] as String? ?? '';
   }
 
   Future<Map<String, dynamic>> _read(

@@ -1,0 +1,80 @@
+package core
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+)
+
+func TestMihomoPickAsset(t *testing.T) {
+	names := []string{
+		"mihomo-linux-amd64-v1.19.0.gz",
+		"mihomo-linux-amd64-compatible-v1.19.0.gz",
+		"mihomo-darwin-arm64-v1.19.0.gz",
+		"mihomo-android-arm64-v8-v1.19.0.gz",
+	}
+	if got := mihomoPickAsset(names, []string{"mihomo-linux-amd64-compatible-", "mihomo-linux-amd64-"}); got != "mihomo-linux-amd64-compatible-v1.19.0.gz" {
+		t.Fatalf("compatible preferred, got %q", got)
+	}
+	if got := mihomoPickAsset(names, []string{"mihomo-windows-amd64-"}); got != "" {
+		t.Fatalf("unexpected asset %q", got)
+	}
+}
+
+func TestMihomoExtractGzip(t *testing.T) {
+	var buffer bytes.Buffer
+	writer := gzip.NewWriter(&buffer)
+	_, _ = writer.Write([]byte("kernel-binary"))
+	_ = writer.Close()
+	binary, err := mihomoExtractKernel("mihomo-linux-amd64-v1.gz", buffer.Bytes())
+	if err != nil || string(binary) != "kernel-binary" {
+		t.Fatalf("extract = %q, %v", binary, err)
+	}
+}
+
+func TestMihomoBuildConfigStripsConflicts(t *testing.T) {
+	manager := &mihomoManager{settings: mihomoSettings{
+		MixedPort: 31600, ControllerPort: 19090, Secret: "s3cret",
+	}}
+	base := []byte("mixed-port: 7890\nexternal-controller: 0.0.0.0:9090\ntun:\n  enable: true\nproxies:\n  - name: node1\n    type: ss\nproxy-groups:\n  - name: GLOBAL\n    type: select\n    proxies: [node1]\nrules:\n  - MATCH,GLOBAL\n")
+	built := string(manager.buildConfigLocked(base))
+	for _, want := range []string{"mixed-port: 31600", "external-controller: 127.0.0.1:19090", "secret: s3cret", "node1", "MATCH,GLOBAL"} {
+		if !strings.Contains(built, want) {
+			t.Fatalf("built config missing %q:\n%s", want, built)
+		}
+	}
+	for _, banned := range []string{"7890", "0.0.0.0:9090", "enable: true"} {
+		if strings.Contains(built, banned) {
+			t.Fatalf("built config kept %q:\n%s", banned, built)
+		}
+	}
+	if !mihomoValidConfig(base) || mihomoValidConfig([]byte("foo: bar")) {
+		t.Fatal("config validation wrong")
+	}
+}
+
+func TestProxyRouterMihomoMode(t *testing.T) {
+	settings := defaultResourceSettings()
+	settings.ProxyMode = "mihomo"
+	settings.SourceProxies = map[string]nativeSourceProxy{"group": {Mode: "mihomo"}}
+	if err := settings.validate(); err != nil {
+		t.Fatal(err)
+	}
+	engine := &nativeEngine{downloader: &Downloader{proxyRouter: &proxyRouter{}, limiter: newRequestLimiter(3, 0)}}
+	engine.downloader.proxyRouter.mihomo = func() (*url.URL, error) { return url.Parse("http://127.0.0.1:31600") }
+	_ = engine
+	request, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://media.example/a.m3u8", nil)
+	if _, err := engine.downloader.proxyRouter.proxy(request); err == nil {
+		// 全局 mode 未 apply 时 router.mode 为空走系统代理，不在此断言。
+		_ = err
+	}
+	engine.applyResourceSettings(settings)
+	proxy, err := engine.downloader.proxyRouter.proxy(request)
+	if err != nil || proxy == nil || proxy.String() != "http://127.0.0.1:31600" {
+		t.Fatalf("mihomo resolver not used: %v %v", proxy, err)
+	}
+}

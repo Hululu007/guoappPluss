@@ -64,7 +64,7 @@ func (settings nativeResourceSettings) validate() error {
 }
 
 func validateProxy(mode, address string) error {
-	if mode != "auto" && mode != "direct" && mode != "manual" {
+	if mode != "auto" && mode != "direct" && mode != "manual" && mode != "mihomo" {
 		return errors.New("代理模式无效")
 	}
 	if mode == "manual" || address != "" {
@@ -107,6 +107,7 @@ func proxyGroup(source string) string {
 }
 
 type proxyRouter struct {
+	mihomo         func() (*url.URL, error)
 	mu             sync.RWMutex
 	mode           string
 	manual         *url.URL
@@ -137,6 +138,14 @@ func (router *proxyRouter) proxy(request *http.Request) (*url.URL, error) {
 		return nil, nil
 	case "manual":
 		return manual, nil
+	case "mihomo":
+		router.mu.RLock()
+		resolve := router.mihomo
+		router.mu.RUnlock()
+		if resolve == nil {
+			return nil, errors.New("mihomo 内核未就绪")
+		}
+		return resolve()
 	}
 	return router.resolveSystem(request)
 }

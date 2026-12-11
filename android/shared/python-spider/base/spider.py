@@ -222,9 +222,31 @@ def _normalize_cookies(cookies):
 
 
 def _normalize_headers(headers):
+    """协议头归一化（新旧版同口径）：键大小写不敏感去重、
+    后写覆盖先写；值为 None 表示删除该头（requests 约定，
+    老脚本用 {"Referer": None} 摘掉默认头），不发 "None"
+    字符串。非 dict 形态（列表对/多行文本）同样容忍。"""
     if not headers:
         return headers
-    return {str(k): str(v) for k, v in dict(headers).items()}
+    if isinstance(headers, str):
+        pairs = []
+        for line in headers.splitlines():
+            if ":" in line:
+                key, _, value = line.partition(":")
+                pairs.append((key.strip(), value.strip()))
+        headers = pairs
+    items = headers.items() if isinstance(headers, dict) else headers
+    normalized = {}
+    for key, value in items:
+        name = str(key).strip()
+        if not name:
+            continue
+        for existing in list(normalized):
+            if existing.lower() == name.lower():
+                del normalized[existing]
+        if value is not None:
+            normalized[name] = str(value)
+    return normalized
 
 
 class _NetResult(dict):
@@ -1326,10 +1348,16 @@ class Spider:
             base = None
         if isinstance(base, dict):
             merged.update(_normalize_headers(base) or {})
-        explicit = _normalize_headers(headers) if headers else None
-        if explicit:
+        if headers:
+            # 显式头覆盖默认头（大小写不敏感）；值为 None 的
+            # 显式头表示删除默认头，不只是不覆盖。
+            raw = headers if isinstance(headers, dict) else {}
+            deleted = {str(k).lower() for k, v in raw.items()
+                       if v is None}
+            explicit = _normalize_headers(headers) or {}
+            overridden = {k.lower() for k in explicit} | deleted
             for key in list(merged):
-                if key.lower() in {k.lower() for k in explicit}:
+                if key.lower() in overridden:
                     del merged[key]
             merged.update(explicit)
         return merged or None

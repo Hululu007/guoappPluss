@@ -113,6 +113,7 @@ type nativeInput struct {
 	Token           string                  `json:"token"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
+	Mihomo          mihomoSettings          `json:"mihomo"`
 }
 
 type nativeCatalogResult struct {
@@ -200,6 +201,8 @@ type nativeEngine struct {
 	playbackCancel        context.CancelFunc
 	sourceCatalogMu       sync.Mutex
 	sourceCatalogs        map[string]chan struct{}
+	mihomoOnce            sync.Once
+	mihomoManager         *mihomoManager
 }
 
 var nativeState struct {
@@ -317,8 +320,10 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	if filepath.IsAbs(downloads) {
 		engine.defaultDownloads = filepath.Clean(downloads)
 	}
+	router.mihomo = engine.mihomo().proxyURL
 	d.loadModules()
 	engine.loadResourceSettings()
+	engine.mihomoAutoStart()
 	engine.covers = newNativeCoverCache(cache, d)
 	var initGroup sync.WaitGroup
 	initGroup.Add(3)
@@ -459,7 +464,9 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	}
 	duration := 60 * time.Second
-	if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
+	if input.Action == "mihomoDownload" {
+		duration = 5 * time.Minute
+	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute
 	} else if input.Action == "cacheDownloadDanmaku" {
 		duration = 2 * time.Minute
@@ -498,6 +505,56 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.resourceSettings(), nil
 	case "saveResourceSettings":
 		return engine.saveResourceSettings(input.Settings)
+	case "mihomoStatus":
+		return engine.mihomo().status(ctx), nil
+	case "mihomoDownload":
+		if err := engine.mihomo().downloadKernel(ctx); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoDeleteKernel":
+		if err := engine.mihomo().deleteKernel(); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoSaveSettings":
+		if err := engine.mihomo().saveSettings(input.Mihomo); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoUpdateSubscription":
+		if err := engine.mihomo().updateSubscription(ctx); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoLocalConfig":
+		return map[string]any{"text": engine.mihomo().localConfigText()}, nil
+	case "mihomoSaveLocalConfig":
+		if err := engine.mihomo().saveLocalConfig(ctx, input.Message); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoStart":
+		if err := engine.mihomo().start(ctx); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoStop":
+		if err := engine.mihomo().stop(); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoGroups":
+		groups, err := engine.mihomo().groups(ctx)
+		return map[string]any{"items": groups}, err
+	case "mihomoSelect":
+		if err := engine.mihomo().selectNode(ctx, input.Source, input.Query); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoDelay":
+		delays, err := engine.mihomo().delayTest(ctx, input.Source)
+		return map[string]any{"delays": delays}, err
 	case "controlDownloadBatch":
 		return engine.downloads.controlBatch(ctx, input.JobIDs, input.Command)
 	case "preload":
