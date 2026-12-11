@@ -27,6 +27,6 @@ plugins {
     id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
 }
 
-# JS/Python 引擎写死内置进 :app（shared/js-engine、shared/python-engine），
-# 不再有可下载的运行时模块 APK 工程；:runtime-api 只是壳内引擎接口库。
+// JS/Python 引擎写死内置进 :app（shared/js-engine、shared/python-engine），
+// 不再有可下载的运行时模块 APK 工程；:runtime-api 只是壳内引擎接口库。
 include(":app", ":runtime-api")
