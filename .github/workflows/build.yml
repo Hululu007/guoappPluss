@@ -12,12 +12,19 @@ on:
         options:
           - release
           - pre-release
+      platforms:
+        description: '构建平台'
+        type: choice
+        default: all
+        options:
+          - all
+          - android-mobile
 
 permissions:
   contents: read
 
 concurrency:
-  group: app-build-${{ github.event_name == 'schedule' && 'pre-release' || inputs.release_type || 'release' }}-${{ github.ref }}
+  group: app-build-${{ github.event_name == 'schedule' && 'pre-release' || inputs.release_type || 'release' }}-${{ inputs.platforms || 'all' }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'schedule' || inputs.release_type == 'pre-release' }}
 
 env:
@@ -48,6 +55,7 @@ jobs:
       short_sha: ${{ steps.plan.outputs.short_sha }}
       build_date: ${{ steps.plan.outputs.build_date }}
       ios_build_number: ${{ steps.plan.outputs.ios_build_number }}
+      platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       - uses: actions/checkout@v4
       - id: plan
@@ -55,6 +63,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
+          INPUT_PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
           # 只允许定时与手动触发走发布路径：若日后误加 push/pull_request
@@ -79,9 +88,16 @@ jobs:
           short_sha=$(git rev-parse --short=7 HEAD)
           if [ "$EVENT_NAME" = "schedule" ]; then
             release_type="pre-release"
+            platforms="all"
           else
             release_type="${INPUT_RELEASE_TYPE:-release}"
+            platforms="${INPUT_PLATFORMS:-all}"
           fi
+          case "$platforms" in
+            all|android-mobile) ;;
+            *) echo "不支持的 platforms：$platforms" >&2; exit 1 ;;
+          esac
+          echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
           if [ "$release_type" = "pre-release" ]; then
             if [ "$EVENT_NAME" = "schedule" ]; then
               last_sha=$(gh release view app-pre-release --json body --jq '.body' 2>/dev/null | sed -n 's/.*<!-- pre-release-sha:\([0-9a-f]\{40\}\) -->.*/\1/p' | head -n1 || true)
@@ -263,7 +279,12 @@ jobs:
           fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-      - run: python scripts/build_android.py
+      - run: |
+          if [ "${{ needs.prepare.outputs.platforms }}" = "android-mobile" ]; then
+            python scripts/build_android.py --device mobile
+          else
+            python scripts/build_android.py
+          fi
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -315,7 +336,7 @@ jobs:
 
   windows:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -353,7 +374,7 @@ jobs:
 
   ios:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -402,7 +423,7 @@ jobs:
 
   macos:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -450,7 +471,7 @@ jobs:
 
   linux:
     needs: prepare
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms == 'all'
     runs-on: ubuntu-22.04
     timeout-minutes: 45
     env:
@@ -502,10 +523,11 @@ jobs:
       ${{ !cancelled()
       && needs.prepare.outputs.should_build == 'true'
       && needs.android.result == 'success'
-      && needs.windows.result == 'success'
-      && needs.ios.result == 'success'
-      && needs.macos.result == 'success'
-      && needs.linux.result == 'success' }}
+      && (needs.prepare.outputs.platforms == 'android-mobile'
+        || (needs.windows.result == 'success'
+          && needs.ios.result == 'success'
+          && needs.macos.result == 'success'
+          && needs.linux.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -521,14 +543,23 @@ jobs:
           merge-multiple: true
       # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
       # 发布前再核对五平台标志性产物齐全，避免脚本少产文件时发半套包。
-      - name: 校验五平台产物齐全
+      - name: 校验产物齐全
+        env:
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
         run: |
           set -euo pipefail
           ls -l release
           missing=0
-          for pattern in '*-arm64-v8a.apk' '*-windows-x64-setup.exe' \
-              '*-ios-unsigned.ipa' '*-macos-universal.dmg' \
-              '*-linux-x86_64.AppImage'; do
+          if [ "$PLATFORMS" = "android-mobile" ]; then
+            patterns=('*-arm64-v8a.apk' '*-armeabi-v7a.apk' '*-x86_64.apk')
+            if compgen -G 'release/*-tv-*.apk' >/dev/null; then
+              echo "::error::仅安卓手机版不应包含电视包。"
+              missing=1
+            fi
+          else
+            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-ios-unsigned.ipa' '*-macos-universal.dmg' '*-linux-x86_64.AppImage')
+          fi
+          for pattern in "${patterns[@]}"; do
             if ! compgen -G "release/$pattern" >/dev/null; then
               echo "::error::缺少产物 $pattern，拒绝发布半套包。"
               missing=1
@@ -542,9 +573,24 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           SHA: ${{ needs.prepare.outputs.sha }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
           SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
+          if [ "$PLATFORMS" = "android-mobile" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次仅发布安卓手机版。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 手机：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备
+          - *-x86_64.apk：适用于模拟器
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          else
           cat > notes.md <<EOF
           版本 ${VERSION}。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
 
@@ -571,6 +617,7 @@ jobs:
 
           Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
           EOF
+          fi
           changes="$(awk -v heading="## ${VERSION}" '
             $0 == heading { found = 1; next }
             found && /^## / { exit }
@@ -582,13 +629,15 @@ jobs:
             { printf '更新内容：\n\n%s\n\n' "$changes"; cat notes.md; } > notes.tmp
             mv notes.tmp notes.md
           fi
-          python scripts/altstore_source.py \
-            --channel stable \
-            --ipa release \
-            --tag "$TAG" \
-            --repository "$GITHUB_REPOSITORY" \
-            --output release/altstore.json \
-            --notes-file changes.md
+          if compgen -G 'release/*-ios-unsigned.ipa' >/dev/null; then
+            python scripts/altstore_source.py \
+              --channel stable \
+              --ipa release \
+              --tag "$TAG" \
+              --repository "$GITHUB_REPOSITORY" \
+              --output release/altstore.json \
+              --notes-file changes.md
+          fi
           gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
       - name: 同步下载页与更新清单
         if: needs.prepare.outputs.release_type == 'release'
