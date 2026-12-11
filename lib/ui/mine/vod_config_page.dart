@@ -26,8 +26,12 @@ import '../widgets/group_card.dart';
 /// 由内置 Python / JS 引擎运行；下面是这个接口对应的站点，
 /// 只能启用/禁止。换接口后旧接口的站点消失、不保留。
 class VodConfigPage extends StatefulWidget {
-  const VodConfigPage({super.key, required this.store});
+  const VodConfigPage({super.key, required this.store, this.embedded = false});
   final LocalStore store;
+
+  /// 内嵌在模块页「影视配置」页签时为 true：不套第二层
+  /// AppBar（页签标题已标明），刷新接口按钮挪进按钮行。
+  final bool embedded;
 
   @override
   State<VodConfigPage> createState() => _VodConfigPageState();
@@ -322,6 +326,17 @@ class _VodConfigPageState extends State<VodConfigPage> {
   /// 生成配置再载入（刷新+载入一步，热加载：新放的爬虫
   /// 进来、删掉的消失），不再另设长按/刷新按钮。载入提示
   /// 报 Python/JS 个数，与载入 FongMi 接口同口径。
+  /// 刷新已保存的当前接口（不是输入框里未载入的改动）；
+  /// 本地资源不把默认地址填进输入框，保持空白。
+  void _refreshInterface() {
+    if (isLocalConfigUrl(_store.vodConfigAddress)) {
+      _loadLocalResources();
+    } else {
+      _controller.text = _store.vodConfigAddress;
+      _apply();
+    }
+  }
+
   Future<void> _loadLocalResources() async {
     if (!_canManage) return;
     // 默认地址只用于载入，不填进配置输入框，输入框保持空白。
@@ -723,29 +738,20 @@ class _VodConfigPageState extends State<VodConfigPage> {
       child: ListenableBuilder(
         listenable: _store,
         builder: (context, _) => Scaffold(
-          appBar: AppBar(
-            title: Text(tr('影视配置')),
-            actions: [
-              if (_store.vodConfigAddress.isNotEmpty)
-                IconButton(
-                  tooltip: tr('刷新接口'),
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: _canManage
-                      ? () {
-                          // 刷新的是已保存的当前接口，不是输入框里未载入的改动。
-                          // 本地资源不把默认地址填进输入框，保持空白。
-                          if (isLocalConfigUrl(_store.vodConfigAddress)) {
-                            _loadLocalResources();
-                          } else {
-                            _controller.text = _store.vodConfigAddress;
-                            _apply();
-                          }
-                        }
-                      : null,
+          appBar: widget.embedded
+              ? null
+              : AppBar(
+                  title: Text(tr('影视配置')),
+                  actions: [
+                    if (_store.vodConfigAddress.isNotEmpty)
+                      IconButton(
+                        tooltip: tr('刷新接口'),
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: _canManage ? _refreshInterface : null,
+                      ),
+                    const SizedBox(width: 8),
+                  ],
                 ),
-              const SizedBox(width: 8),
-            ],
-          ),
           body: LayoutBuilder(
             builder: (_, constraints) {
               final side = ((constraints.maxWidth - 720) / 2).clamp(
@@ -810,6 +816,16 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           label: Text(tr('本地资源')),
                         ),
                       ),
+                      if (widget.embedded &&
+                          _store.vodConfigAddress.isNotEmpty)
+                        FocusRing(
+                          radius: 20,
+                          child: OutlinedButton.icon(
+                            onPressed: _canManage ? _refreshInterface : null,
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(tr('刷新接口')),
+                          ),
+                        ),
                       if (sites != null && sites.isNotEmpty)
                         FocusRing(
                           radius: 20,

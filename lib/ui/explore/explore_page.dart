@@ -219,7 +219,7 @@ class ExplorePageState extends State<ExplorePage> {
                       ? StatusView(
                           title: tr('还没有安装站源'),
                           message: widget.store.profile.admin
-                              ? tr('站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。')
+                              ? tr('站源以模块的形式提供，请在 模块 › 影视配置 载入接口，或在模块页安装。')
                               : tr('请联系管理员安装站源模块。'),
                           icon: Icons.extension_off_rounded,
                           // 与 V3 首页空态一致：管理员可直接去管理站源，
@@ -238,7 +238,7 @@ class ExplorePageState extends State<ExplorePage> {
                       : StatusView(
                           title: tr('暂无可用站源'),
                           message: tr(
-                            '请在 我的 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。',
+                            '请在 模块 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。',
                           ),
                           icon: Icons.public_off_rounded,
                           action: widget.store.profile.admin

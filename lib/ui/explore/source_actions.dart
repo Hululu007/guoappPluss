@@ -6,7 +6,6 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
-import '../mine/vod_config_page.dart';
 import '../modules/modules_page.dart';
 import '../search/search_page.dart';
 import '../shell/app_shell.dart';
@@ -62,24 +61,16 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
     // 文件夹标签常显：全部 / 模块 / Python / JS，与 Candy
     // 三文件夹对应，某一夹为空也显示，不整排消失。
     fixedGroups: store.profile.admin ? sourceFolderGroups : const [],
-    // 恢复模块管理入口：左上角站源弹窗原来进模块管理；
-    // 影视配置（接口/本地 py/js 管理）并列保留，两处不重复。
-    actions: store.profile.admin
-        ? [
-            (
-              label: tr('模块管理'),
-              icon: Icons.extension_rounded,
-              onPressed: () =>
-                  openPage<void>(anchor, (_) => ModulesPage(store: store)),
-            ),
-            (
-              label: tr('影视配置'),
-              icon: Icons.tune_rounded,
-              onPressed: () =>
-                  openPage<void>(anchor, (_) => VodConfigPage(store: store)),
-            ),
-          ]
-        : const [],
+    // 左上角弹窗恢复原样：底部只有一个「打开模块」跳模块页；
+    // 影视配置在模块页「热加载」页签之后，不在弹窗里并列。
+    action: store.profile.admin
+        ? (
+            label: tr('打开模块'),
+            icon: Icons.extension_rounded,
+            onPressed: () =>
+                openPage<void>(anchor, (_) => ModulesPage(store: store)),
+          )
+        : null,
   );
   if (value == null || value == store.source) return;
   try {

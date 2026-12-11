@@ -18,6 +18,7 @@ import '../../models.dart';
 import '../../python_spider_host.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
+import '../mine/vod_config_page.dart';
 import '../settings/settings_rows.dart';
 import 'link_diagnostics_view.dart';
 import '../shell/app_shell.dart';
@@ -61,7 +62,7 @@ Map<String, String> _missingSources(
 /// 不再下载）；已安装页签集中管已装的
 /// 站源模块（禁用/卸载）。播放引擎（MPV/ExoPlayer）随应用内置、
 /// 不单独列；Node/QuickJS 与 JS 引擎重复，BD-J/Thunder 未集成，
-/// 都不列占位行。FongMi 接口站点不在这里管：「我的 › 影视配置」
+/// 都不列占位行。FongMi 接口站点不在这里管：「模块 › 影视配置」
 /// 输入接口、启禁站点，与这里的站源模块互不冲突。
 List<String> get _tabLabels => [
   tr('运行时'),
@@ -69,6 +70,7 @@ List<String> get _tabLabels => [
   tr('在线仓库'),
   tr('内置'),
   tr('热加载'),
+  tr('影视配置'),
 ];
 
 class _ModulesPageState extends State<ModulesPage>
@@ -158,7 +160,8 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _tabChanged() {
     if (!_tabs.indexIsChanging) setState(() {});
-    if (_tabs.index == _tabLabels.length - 1) _scanArchives();
+    // 热加载页签（影视配置之前）进页自动扫描 .zip 包。
+    if (_tabs.index == _tabLabels.length - 2) _scanArchives();
   }
 
   Future<void> _scanArchives() async {
@@ -792,7 +795,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「我的 › 影视配置」里管。',
+          '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「模块 › 影视配置」里管。',
         ),
       ),
       if (_error case final error?) _Note(error),
@@ -836,7 +839,7 @@ class _ModulesPageState extends State<ModulesPage>
           runtime.purpose,
           switch (runtime.status) {
             _RuntimeStatus.bundled => tr(
-              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。',
+              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「模块 › 影视配置」里禁止。',
             ),
             _RuntimeStatus.notOnPlatform => tr(
               'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。',
@@ -869,7 +872,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。',
+          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 影视配置」里管，不在这里。',
         ),
       ),
       if (installed.isNotEmpty)
@@ -1164,7 +1167,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
+          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
         ),
       ),
       GroupCard(
@@ -1560,6 +1563,7 @@ class _ModulesPageState extends State<ModulesPage>
             _catalogTab(bundled: false),
             _catalogTab(bundled: true),
             _hotLoadTab(),
+            VodConfigPage(store: _store, embedded: true),
           ],
         ),
       ),
@@ -1571,7 +1575,8 @@ class _ModulesPageState extends State<ModulesPage>
     1 => _installedTab(),
     2 => _catalogTab(bundled: false),
     3 => _catalogTab(bundled: true),
-    _ => _hotLoadTab(),
+    4 => _hotLoadTab(),
+    _ => VodConfigPage(store: _store, embedded: true),
   };
 
   void _select(int index) => _tabs.index = index;

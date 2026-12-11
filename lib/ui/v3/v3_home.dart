@@ -375,7 +375,7 @@ class V3HomeState extends State<V3Home> {
               title: tr('还没有站源'),
               message: SourceSite.values.isEmpty
                   ? tr('先添加一个站源模块，再回来发现好剧')
-                  : tr('站源都关掉了，在 我的 › 影视配置 或 模块 › 已安装 开启一个再回来'),
+                  : tr('站源都关掉了，在 模块 › 影视配置 或 模块 › 已安装 开启一个再回来'),
               icon: Icons.extension_outlined,
               action: widget.store.profile.admin ? tr('管理站源') : null,
               autofocus: true,

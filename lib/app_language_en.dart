@@ -49,8 +49,8 @@ const englishTexts = <String, String>{
       'This is a FongMi Python spider (built-in engine): third-party code with network and file access. Only install trusted sources.',
   '运行 JS 爬虫与 type4 接口站，全平台内置':
       'Runs JS spiders and type4 API sites; built in on all platforms',
-  '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「我的 › 影视配置」里管。':
-      'Spider engines (Python and JS) are built into the app; no separate download needed. Java jar (csp_) sites are no longer supported. Manage configs and sites in Me › Video config.',
+  '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「模块 › 影视配置」里管。':
+      'Spider engines (Python and JS) are built into the app; no separate download needed. Java jar (csp_) sites are no longer supported. Manage configs and sites in Modules › Video config.',
   'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。':
       'iOS does not include the Python engine; Python sites are marked as skipped. Use JS spiders and type4 API sites on this platform.',
   'Python / JS / type4 引擎已内置，状态见模块中心':
@@ -116,8 +116,8 @@ const englishTexts = <String, String>{
   '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。':
       'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '运行时': 'Runtimes',
-  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。':
-      'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
+  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 影视配置」里管，不在这里。':
+      'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Modules › Video config, not here.',
   '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
       'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
   '内置站源': 'Bundled source',
@@ -770,11 +770,11 @@ const englishTexts = <String, String>{
   '发现': 'Discover',
   '还没有安装站源': 'No sources installed yet',
   '站源以模块的形式提供，请在 我的 › 模块 安装。':
-      'Sources are provided as modules. Install them in Mine › Modules.',
+      'Sources are provided as modules. Install them in Modules › Modules.',
   '请联系管理员安装站源模块。': 'Ask the admin to install source modules.',
   '暂无可用站源': 'No sources available',
   '请在 我的 › 模块 中开启站源，或联系管理员开放权限。':
-      'Enable a source in Mine › Modules, or ask the admin for access.',
+      'Enable a source in Modules › Modules, or ask the admin for access.',
   '显示封面': 'Show covers',
   '模糊封面': 'Blur covers',
   '刷新': 'Refresh',
@@ -832,6 +832,7 @@ const englishTexts = <String, String>{
   '条观看记录': 'watch records',
   '模块': 'Modules',
   '模块管理': 'Module management',
+  '打开模块': 'Open modules',
   '这个文件夹里还没有站源': 'No sources in this folder yet',
   '设置': 'Settings',
   '我的': 'Mine',
@@ -1645,10 +1646,10 @@ const englishTexts = <String, String>{
       'Reservations aren\'t saved in incognito mode; turn it off first',
   '不可安装': 'Not installable',
   '无权限': 'No access',
-  '站源都关掉了，在 我的 › 影视配置 或 模块 › 已安装 开启一个再回来':
-      'All sources are off. Enable one in Me › Video config or Modules › Installed.',
-  '请在 我的 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。':
-      'Enable a site in Me › Video config or Modules › Installed, or ask an admin for access.',
+  '站源都关掉了，在 模块 › 影视配置 或 模块 › 已安装 开启一个再回来':
+      'All sources are off. Enable one in Modules › Video config or Modules › Installed.',
+  '请在 模块 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。':
+      'Enable a site in Modules › Video config or Modules › Installed, or ask an admin for access.',
   '已预约「{0}」，更新后会提醒你': 'Reserved “{0}”; we will remind you on updates',
   '看完了，正在为你挑同类好剧': 'Finished — finding a similar show for you',
   '看完了，为你接着播同类剧': 'Finished — up next, a similar show',
@@ -1720,7 +1721,6 @@ const englishTexts = <String, String>{
       'Only the .zip files in the folder are deleted; installed modules are unaffected.\n{0}',
   '已删除 {0} 个模块包': 'Deleted {0} module packages',
   '影视配置': 'Video config',
-  '输入接口 · 站点启禁': 'Enter interface · enable/disable sites',
   'Python / JS 运行时引擎': 'Python / JS runtime engines',
   '这个接口没有站点，已保留当前接口': 'This interface has no sites; current interface kept',
   '这个接口没有本机可运行的站点，已保留当前接口':
@@ -1745,7 +1745,7 @@ const englishTexts = <String, String>{
   '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
   '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。':
       'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then tap Local resources to refresh and load.',
-  '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
+  '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
       'Only .zip module packages in the folder below are scanned here. Put Python/JS spiders in the py and js folders beside them and load them via Mine > Video config > Local resources. Installed sites live in the app internal folder and do not appear here.',
   '拿不到本地文件路径，请把配置放到本机存储后重试':
       'Could not get the local file path; put the config in local storage and retry',
@@ -1765,16 +1765,16 @@ const englishTexts = <String, String>{
   '站点（{0} 个）': 'Sites ({0})',
   '还没有站点，输入接口后点「载入接口」。':
       'No sites yet. Enter an interface and tap Load interface.',
-  '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。':
-      'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Me › Video config.',
-  '站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。':
-      'Sources come as modules. Load an interface in Me › Video config, or install from Modules.',
-  '请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。':
-      'Enable a site in Me › Video config, or ask an admin for access.',
-  '站源都关掉了，在 我的 › 影视配置 开启一个再回来':
-      'All sources are off. Enable one in Me › Video config.',
-  '有 {0} {1}来自未安装的站源，在 我的 › 影视配置 载入接口后恢复显示':
-      '{0} {1} come from uninstalled sources; load the interface in Me › Video config to restore them',
+  '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「模块 › 影视配置」里禁止。':
+      'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Modules › Video config.',
+  '站源以模块的形式提供，请在 模块 › 影视配置 载入接口，或在模块页安装。':
+      'Sources come as modules. Load an interface in Modules › Video config, or install from Modules.',
+  '请在 模块 › 影视配置 中开启站点，或联系管理员开放权限。':
+      'Enable a site in Modules › Video config, or ask an admin for access.',
+  '站源都关掉了，在 模块 › 影视配置 开启一个再回来':
+      'All sources are off. Enable one in Modules › Video config.',
+  '有 {0} {1}来自未安装的站源，在 模块 › 影视配置 载入接口后恢复显示':
+      '{0} {1} come from uninstalled sources; load the interface in Modules › Video config to restore them',
   '当前环境不支持载入影视接口': 'Loading video interfaces is not supported here',
   '启用老板键': 'Enable boss key',
   '已关闭，可用下方开关重新开启': 'Off — turn it back on with the switch below',

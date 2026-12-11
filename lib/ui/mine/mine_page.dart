@@ -17,7 +17,6 @@ import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
 import '../history/history_page.dart';
 import '../modules/modules_page.dart';
-import 'vod_config_page.dart';
 import '../music/music_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
@@ -82,8 +81,6 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
-  void _openVodConfig(BuildContext context) =>
-      openPage<void>(context, (_) => VodConfigPage(store: store));
 
   Future<void> _openSettings(BuildContext context, [SettingsGroup? group]) =>
       openPage<void>(
@@ -107,8 +104,8 @@ class MinePage extends StatelessWidget {
       openPage<void>(context, (_) => RemotePage(store: store));
 
   /// 入口分组（短剧之家「我的」）：我的 / 娱乐 / 设置，玻璃分组卡 +
-  /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。听歌在娱乐组，
-  /// 影视配置在上层（输入接口、站点启禁）。
+  /// 彩色圆图标 + 行分隔；经典模式保持单卡列表。听歌在娱乐组；
+  /// 影视配置不在这里，统一在模块页「影视配置」页签。
   Widget _entries(BuildContext context) {
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计/本机用户）→
@@ -154,17 +151,6 @@ class MinePage extends StatelessWidget {
               v3: _v3,
               trailing: store.profile.admin ? tr('管理员') : tr('普通用户'),
               onTap: () => openUsers(context, store),
-            ),
-          if (store.profile.admin)
-            _Entry(
-              icon: Icons.settings_input_antenna_rounded,
-              title: tr('影视配置'),
-              color: const Color(0xFF0EA5E9),
-              v3: _v3,
-              trailing: store.vodConfigAddress.isEmpty
-                  ? null
-                  : Uri.tryParse(store.vodConfigAddress)?.host,
-              onTap: () => _openVodConfig(context),
             ),
           if (store.profile.admin)
             ValueListenableBuilder<int>(
@@ -486,17 +472,6 @@ class MinePage extends StatelessWidget {
                         onTap: () => openUsers(context, store),
                       ),
                     ),
-                    if (store.profile.admin)
-                      Expanded(
-                        child: _TelevisionEntry(
-                          icon: Icons.settings_input_antenna_rounded,
-                          v3: _v3,
-                          color: const Color(0xFF0EA5E9),
-                          title: tr('影视配置'),
-                          subtitle: tr('输入接口 · 站点启禁'),
-                          onTap: () => _openVodConfig(context),
-                        ),
-                      ),
                     if (store.profile.admin)
                       Expanded(
                         child: _TelevisionEntry(

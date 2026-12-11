@@ -374,5 +374,5 @@ String? missingSourceHint(Map<String, int> counts, String unit) {
   final total = counts.values.fold(0, (sum, count) => sum + count);
   return total == 0
       ? null
-      : tr('有 {0} {1}来自未安装的站源，在 我的 › 影视配置 载入接口后恢复显示', [total, unit]);
+      : tr('有 {0} {1}来自未安装的站源，在 模块 › 影视配置 载入接口后恢复显示', [total, unit]);
 }
