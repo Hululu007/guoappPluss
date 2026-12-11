@@ -425,8 +425,8 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 19,
-                            fontWeight: FontWeight.w700,
+                            fontSize: 20,
+                            fontWeight: FontWeight.w800,
                             color: V3.textPrimary,
                           ),
                         ),

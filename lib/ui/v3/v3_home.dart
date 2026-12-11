@@ -1143,8 +1143,8 @@ class _HeroCard extends StatelessWidget {
                               error.isEmpty ? tr('这里还没有剧') : tr('暂时无法加载'),
                               textAlign: TextAlign.center,
                               style: const TextStyle(
-                                fontSize: 19,
-                                fontWeight: FontWeight.w700,
+                                fontSize: 17,
+                                fontWeight: FontWeight.w600,
                                 color: Colors.white,
                               ),
                             ),
@@ -1424,7 +1424,7 @@ class _HeroPage extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontSize: 13.5,
+                        fontSize: 13,
                         fontWeight: FontWeight.w600,
                         color: Colors.white,
                       ),
@@ -1439,7 +1439,7 @@ class _HeroPage extends StatelessWidget {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
-                    fontSize: 14.5,
+                    fontSize: 14,
                     height: 1.5,
                     color: Colors.white.withValues(alpha: 0.88),
                     shadows: const [
