@@ -59,6 +59,12 @@ _EXTRA_METHODS = (
 _instances = {}
 _locks = {}
 _guard = threading.Lock()
+# 脚本类缓存：validate 与首次 call 共用同一份已执行顶层的类。
+# 加载器形态脚本顶层会联网下载主脚本，每次 exec 都重下是导入
+# 超时/识别失败的主因之一；按路径+mtime+大小缓存，文件变了重载。
+_classes = {}
+_load_lock = threading.Lock()
+_create_lock = threading.Lock()
 
 
 class SpiderError(Exception):
@@ -73,7 +79,38 @@ def _fail(action, exc):
 
 
 def _load_class(script_path):
-    """编译并执行脚本模块，返回其中的 Spider 子类（不实例化）。"""
+    """编译并执行脚本模块，返回其中的 Spider 子类（不实例化）。
+
+    串行加载：exec 期间要改 sys.path 并注册模块，批量导入并发
+    执行会互相串扰（平名 import 拿到别站的同名依赖）。
+    结果按路径+mtime+大小缓存，validate 后首次 call 不再
+    重复执行顶层（加载器脚本不再二次联网下载主脚本）。
+    """
+    try:
+        stat = os.stat(script_path)
+        stamp = (os.path.abspath(script_path), int(stat.st_mtime),
+                 stat.st_size)
+    except OSError:
+        stamp = None
+    if stamp is not None:
+        with _guard:
+            cached = _classes.get(stamp)
+        if cached is not None:
+            return cached
+    with _load_lock:
+        if stamp is not None:
+            with _guard:
+                cached = _classes.get(stamp)
+            if cached is not None:
+                return cached
+        clazz = _load_class_locked(script_path)
+        if stamp is not None:
+            with _guard:
+                _classes[stamp] = clazz
+        return clazz
+
+
+def _load_class_locked(script_path):
     if not os.path.isfile(script_path):
         raise SpiderError("Python 脚本不存在：%s" % script_path)
     try:
@@ -228,6 +265,16 @@ def _instance(script_path, ext, site_key=""):
     with _guard:
         if key in _instances:
             return key, _instances[key]
+    # 同站并发首调（推荐+分类同时进）只 init 一次：设备注册类
+    # 脚本 init 有副作用，并发双 init 会互相覆盖 token/缓存。
+    with _create_lock:
+        with _guard:
+            if key in _instances:
+                return key, _instances[key]
+        return _create_instance(key, script_path, ext, site_key)
+
+
+def _create_instance(key, script_path, ext, site_key):
     clazz = _load_class(script_path)
     try:
         instance = _construct(clazz, ext or "")
@@ -543,6 +590,7 @@ def _result_json(result, method=""):
             return json.dumps(result, ensure_ascii=False)
         return result if result.strip() else "{}"
     if isinstance(result, (dict, list)):
+        result = _normalize_result(result, method)
         try:
             return json.dumps(result, ensure_ascii=False)
         except (TypeError, ValueError):
@@ -558,12 +606,57 @@ def _result_json(result, method=""):
     return "{}"
 
 
+def _join_lines(value):
+    """vod_play_from/url 的数组形态 -> $$$ 连接字符串。"""
+    if isinstance(value, (list, tuple)):
+        return "$$$".join(str(item) for item in value)
+    return value
+
+
+def _normalize_result(result, method):
+    """入口返回形态归一（FongMi/webhtv 脚本常见变体）：
+
+    - detail: vod_play_from/vod_play_url 数组 -> $$$ 字符串；
+      vod_id 数字保留（宿主转文本）。
+    - home: class[].type_id 数字 -> 字符串（筛选 filters 的
+      key 同步转字符串，否则宿主按字符串 id 查不到筛选组）。
+    - player: url 数组 [名称,地址,...] / [地址] 原样保留，
+      宿主侧拆解；parse 字符串数字转 int。
+    """
+    if not isinstance(result, dict):
+        return result
+    try:
+        if method == "detailContent":
+            for vod in result.get("list") or []:
+                if isinstance(vod, dict):
+                    for field in ("vod_play_from", "vod_play_url"):
+                        if field in vod:
+                            vod[field] = _join_lines(vod[field])
+        elif method == "homeContent":
+            for row in result.get("class") or []:
+                if isinstance(row, dict) and "type_id" in row:
+                    row["type_id"] = str(row["type_id"])
+            filters = result.get("filters")
+            if isinstance(filters, dict):
+                result["filters"] = {
+                    str(key): value for key, value in filters.items()
+                }
+        elif method == "playerContent":
+            parse = result.get("parse")
+            if isinstance(parse, str) and parse.strip().isdigit():
+                result["parse"] = int(parse.strip())
+    except Exception:
+        pass
+    return result
+
+
 def dispose():
     """释放已 init 实例缓存并逐个 destroy()（解释器本身不关）。"""
     with _guard:
         instances = list(_instances.values())
         _instances.clear()
         _locks.clear()
+        _classes.clear()
     for instance in instances:
         destroy = getattr(instance, "destroy", None)
         if destroy is None:

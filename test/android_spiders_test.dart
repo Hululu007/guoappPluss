@@ -241,6 +241,52 @@ void main() {
       );
     });
 
+    test('形态容忍：播放 url 数组、详情线路数组、字段别名', () {
+      // playerContent url 数组 [名称, 地址] 取地址元素。
+      expect(
+        spiderPlaybackTarget({
+          'parse': 0,
+          'url': ['高清', 'https://cdn.example.com/a.m3u8'],
+        }).address,
+        'https://cdn.example.com/a.m3u8',
+      );
+      expect(
+        spiderPlaybackTarget({
+          'parse': 0,
+          'url': ['https://cdn.example.com/b.mp4'],
+        }).address,
+        'https://cdn.example.com/b.mp4',
+      );
+      // detail vod_play_from/url 数组形态。
+      final detail = spiderDetail('s', 'v1', {
+        'list': [
+          {
+            'vod_id': 'v1',
+            'vod_name': '剧',
+            'vod_play_from': ['线1', '线2'],
+            'vod_play_url': [r'第1集$e1', r'第1集$e9'],
+          },
+        ],
+      });
+      expect(detail.playLines, hasLength(2));
+      expect(detail.playLines[1].name, '线2');
+      // 列表字段别名与分类别名。
+      final page = spiderPageResult('s', {
+        'list': [
+          {'id': 7, 'name': '别名剧', 'pic': 'https://x/y.jpg'},
+        ],
+      }, 1);
+      expect(page.items.single.sourceId, '7');
+      expect(page.items.single.title, '别名剧');
+      final categories = spiderCategories({
+        'class': [
+          {'id': 1, 'name': '电影'},
+        ],
+      });
+      expect(categories.single.id, '1');
+      expect(categories.single.name, '电影');
+    });
+
     test('playerContent：parse=1 非直链标嗅探、header 透传、values 形态', () {
       expect(
         () => spiderPlayback({'parse': 1, 'url': 'https://x.com/watch/1'}),
@@ -700,7 +746,7 @@ void main() {
       expect(service.installed.length, 1);
     });
 
-    test('Python validate 失败明确报错跳过', () async {
+    test('Python validate 失败标记安装不拒装', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
             const MethodChannel(androidSpiderChannelName),
@@ -714,17 +760,11 @@ void main() {
               return jsonEncode({'list': []});
             },
           );
-      await expectLater(
-        service.prepare(pythonRaw()),
-        throwsA(
-          isA<AndroidSpiderFailure>().having(
-            (failure) => failure.message,
-            'message',
-            contains('语法错误'),
-          ),
-        ),
-      );
-      expect(service.installed, isEmpty);
+      // 校验失败不拒装：标记原因先装上，点开时真加载重试。
+      final module = await service.prepare(pythonRaw());
+      expect(module.error, contains('语法错误'));
+      expect(await service.install(module.token), 'catvod-demo');
+      expect(service.installed.single.failure, contains('语法错误'));
     });
 
     test('旧版 Java 站点记录 load 时滤掉并清理 jar 文件', () async {

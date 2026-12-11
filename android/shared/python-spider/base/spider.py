@@ -191,6 +191,12 @@ class SpiderResponse(str):
     def json(self, **kwargs):
         return json.loads(str(self), **kwargs)
 
+    def iter_content(self, chunk_size=8192):
+        if self._response is not None:
+            yield from self._response.iter_content(chunk_size)
+        else:
+            yield self.content
+
     def raise_for_status(self):
         if self._response is not None:
             return self._response.raise_for_status()
@@ -630,6 +636,14 @@ class _NetSession:
         import requests
         self._spider = spider
         self._session = requests.Session()
+        # 站源证书过期/自签很常见，FongMi OkHttp 侧同样宽容；
+        # 不关校验整站 SSL 报错。脚本显式传 verify 时以脚本为准。
+        self._session.verify = False
+        try:
+            import urllib3
+            urllib3.disable_warnings()
+        except Exception:
+            pass
         self._session.headers.update({"User-Agent": DEFAULT_UA})
         self._closed = False
 
@@ -1258,6 +1272,12 @@ class Spider:
             import requests
 
             self._session = requests.Session()
+            self._session.verify = False
+            try:
+                import urllib3
+                urllib3.disable_warnings()
+            except Exception:
+                pass
             self._session.headers.update({"User-Agent": DEFAULT_UA})
         return self._session
 
@@ -1312,6 +1332,7 @@ class Spider:
         if isinstance(headers, (int, float)) and not isinstance(
                 headers, bool):
             timeout, headers = headers, None
+        kwargs.setdefault("verify", False)
         response = self.session.get(
             url,
             params=params,
@@ -1347,6 +1368,7 @@ class Spider:
             timeout, headers = headers, None
         if json is None and "json" in kwargs:
             json = kwargs.pop("json")
+        kwargs.setdefault("verify", False)
         response = self.session.post(
             url,
             data=data,
@@ -1652,11 +1674,26 @@ class Spider:
                 options.get("headers") or options.get("header")),
             "timeout": (float(timeout) / 1000.0) if timeout
                        else DEFAULT_TIMEOUT,
-            "allow_redirects": options.get("redirect", 1) not in (0, False),
+            "allow_redirects": options.get("redirect", 1) not in (0, False, "0"),
+            "verify": options.get("verify", False),
         }
+        cookie = options.get("cookie")
+        if isinstance(cookie, dict):
+            kwargs["cookies"] = cookie
+        elif isinstance(cookie, str) and "=" in cookie:
+            kwargs["cookies"] = _normalize_cookies(cookie)
         if "data" in options:
-            if options.get("postType") == "json":
+            post_type = str(options.get("postType") or "").lower()
+            if post_type == "json":
                 kwargs["json"] = options["data"]
+            elif post_type in ("form", "urlencoded") and isinstance(
+                    options["data"], dict):
+                kwargs["data"] = options["data"]
+                headers = dict(kwargs.get("headers") or {})
+                if not any(k.lower() == "content-type" for k in headers):
+                    headers["Content-Type"] = \
+                        "application/x-www-form-urlencoded"
+                kwargs["headers"] = headers
             else:
                 kwargs["data"] = options["data"]
         elif "body" in options:
@@ -1837,6 +1874,16 @@ class Spider:
         if isinstance(text, str):
             text = text.encode("utf-8")
         return hashlib.md5(text or b"").hexdigest()
+
+    # 旧脚本常见别名（webhtv/TVBox 模板）。
+    get_md5 = md5
+    getMd5 = md5
+
+    @staticmethod
+    def sha1(text):
+        if isinstance(text, str):
+            text = text.encode("utf-8")
+        return hashlib.sha1(text or b"").hexdigest()
 
     @staticmethod
     def b64encode(text):

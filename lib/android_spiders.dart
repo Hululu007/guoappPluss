@@ -512,13 +512,14 @@ String _stripHtml(String text) =>
 /// vod → Drama，仿 catvod_shim.js __cvDrama：
 /// id 为 `<source>:<vod_id>`，字段逐项对应。
 Drama spiderDrama(String source, Map<String, dynamic> vod) {
-  final sourceId = _text(vod['vod_id']);
+  // 字段别名容忍：部分脚本用 id/name/pic/title/cover 形态。
+  final sourceId = _text(vod['vod_id'] ?? vod['id']);
   return Drama(
     id: '$source:$sourceId',
     source: source,
     sourceId: sourceId,
-    title: _stripHtml(_text(vod['vod_name'])),
-    cover: _text(vod['vod_pic']),
+    title: _stripHtml(_text(vod['vod_name'] ?? vod['name'] ?? vod['title'])),
+    cover: _text(vod['vod_pic'] ?? vod['pic'] ?? vod['cover']),
     badge: _text(vod['vod_remarks']),
     category: _text(vod['vod_class']).isNotEmpty
         ? _text(vod['vod_class'])
@@ -565,8 +566,8 @@ List<CatalogCategory> spiderCategories(Map<String, dynamic> result) {
   for (final row in classes) {
     if (row is! Map) continue;
     final item = Map<String, dynamic>.from(row);
-    final id = _text(item['type_id']);
-    final name = _text(item['type_name']);
+    final id = _text(item['type_id'] ?? item['id'] ?? item['tid']);
+    final name = _text(item['type_name'] ?? item['name']);
     if (id.isEmpty || name.isEmpty) continue;
     final groups = allFilters[id] is List ? allFilters[id] as List : const [];
     final filters = <CategoryFilter>[];
@@ -622,8 +623,11 @@ DramaDetail spiderDetail(
       episodes: drama.episodes,
     );
   }
-  final flags = _text(vod['vod_play_from']).split(r'$$$');
-  final rawLines = _text(vod['vod_play_url']).split(r'$$$');
+  String linesText(Object? value) => value is List
+      ? value.map(_text).join(r'$$$')
+      : _text(value);
+  final flags = linesText(vod['vod_play_from']).split(r'$$$');
+  final rawLines = linesText(vod['vod_play_url']).split(r'$$$');
   final lines = <PlayLine>[];
   for (var i = 0; i < rawLines.length; i++) {
     if (rawLines[i].trim().isEmpty) continue;
@@ -699,7 +703,25 @@ bool isRemovedLocalProxyAddress(String address) {
 /// （Referer/Cookie/User-Agent/Origin 及其余键）。
 ({String address, Map<String, String> headers, bool needsSniff})
 spiderPlaybackTarget(Map<String, dynamic> result) {
-  var url = result['url'];
+  var url = result['url'] ?? result['playUrl'] ?? result['data'];
+  // 数组形态：[地址] 或 [名称, 地址, 名称, 地址...]（FongMi 多线路
+  // 写法），取第一个像地址的元素；元素也可能是 {v}/{url} 对象。
+  if (url is List) {
+    Object? chosen;
+    for (final item in url) {
+      final text = item is Map ? _text(item['v'] ?? item['url']) : _text(item);
+      if (text.startsWith('http://') ||
+          text.startsWith('https://') ||
+          text.startsWith('magnet:') ||
+          text.contains('.m3u8') ||
+          text.contains('.mp4')) {
+        chosen = item;
+        break;
+      }
+    }
+    url = chosen ?? (url.isEmpty ? '' : url.last);
+    if (url is Map) url = url['v'] ?? url['url'] ?? '';
+  }
   if (url is Map) {
     final values = url['values'] is List ? url['values'] as List : const [];
     final position = intValue(url['position']);
@@ -1029,8 +1051,16 @@ class AndroidSpiderService {
     if (kind == 'python' && _desktop && !_host.available) {
       throw AndroidSpiderFailure(tr('本机缺少内置 Python 运行时，请重装应用后重试'));
     }
-    final site = await _download(raw);
-    await _validate(site);
+    var site = await _download(raw);
+    try {
+      await _validate(site);
+    } on AndroidSpiderFailure catch (failure) {
+      // 校验失败不拒装：加载器脚本顶层联网、依赖缺失、超时都可能
+      // 只是当下环境问题，FongMi 也是先装站、打开时才加载。
+      // 标记 failure 展示原因，用户点开时再真加载重试，
+      // 成功调用后 _call 会清掉标记。
+      site = site.copyWith(failure: failure.message);
+    }
     final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
     _pending[token] = site;
     final existing = _sites.any((item) => item.id == site.id);
@@ -1431,10 +1461,30 @@ class AndroidSpiderService {
     return const {};
   }
 
+  final _firstCategoryCache = <String, String>{};
+
+  Future<String> _firstCategoryId(AndroidSpiderSite site) async {
+    final cached = _firstCategoryCache[site.id];
+    if (cached != null) return cached;
+    try {
+      final result = await _call(site, 'homeContent', [true]);
+      final categories = spiderCategories(result);
+      final first = categories.isEmpty ? '' : categories.first.id;
+      if (first.isNotEmpty) _firstCategoryCache[site.id] = first;
+      return first;
+    } catch (_) {
+      return '';
+    }
+  }
+
   Future<List<CatalogCategory>> categories(String source) async {
     final site = siteForSource(source);
     final result = await _call(site, 'homeContent', [true]);
-    return [CatalogCategory.all, ...spiderCategories(result)];
+    final categories = spiderCategories(result);
+    if (categories.isNotEmpty) {
+      _firstCategoryCache[site.id] = categories.first.id;
+    }
+    return [CatalogCategory.all, ...categories];
   }
 
   /// 目录：query 非空走 searchContent，否则 categoryContent；
@@ -1456,13 +1506,29 @@ class AndroidSpiderService {
       return spiderPageResult(source, result, pg);
     }
     final decoded = decodeSpiderCategory(category);
+    var tid = decoded.tid;
+    if (tid.isEmpty && decoded.extend.isEmpty) {
+      // 「全部」分类 tid 为空：多数 .py 脚本对空 tid 直接回空列表
+      // （FongMi 无全部、默认首分类）。先解析首分类再查，
+      // 解析不到时回退推荐链，避免整站看起来没数据。
+      tid = await _firstCategoryId(site);
+      if (tid.isEmpty) {
+        return recommendations(source, more: pg > 1);
+      }
+    }
     final result = await _call(site, 'categoryContent', [
-      decoded.tid,
+      tid,
       '$pg',
       true,
       decoded.extend,
     ]);
-    return spiderPageResult(source, result, pg);
+    final page = spiderPageResult(source, result, pg);
+    if (page.items.isEmpty && decoded.tid.isEmpty && pg == 1) {
+      // 首分类当下为空（上游限流等）：推荐链再试 homeVideo/其余分类。
+      final fallback = await recommendations(source);
+      if (fallback.items.isNotEmpty) return fallback;
+    }
+    return page;
   }
 
   /// 推荐：优先 homeVideoContent，无可用列表时回退 homeContent 的

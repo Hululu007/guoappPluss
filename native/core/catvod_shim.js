@@ -2333,7 +2333,7 @@ function __catvodAdapt(SpiderClass, extend) {
       const allFilters = __cvObj(result) && __cvObj(result.filters) ? result.filters : {};
       const categories = classes
         .map(function (item) {
-          const id = __cvStr(item.type_id);
+          const id = __cvStr(item.type_id ?? item.id ?? item.tid);
           const groups = Array.isArray(allFilters[id]) ? allFilters[id] : [];
           const filters = groups.map(function (group) {
             return {
@@ -2344,7 +2344,7 @@ function __catvodAdapt(SpiderClass, extend) {
               }).filter((v) => v.name),
             };
           }).filter((g) => g.key && g.values.length > 0);
-          return {id, name: __cvStr(item.type_name), filters};
+          return {id, name: __cvStr(item.type_name ?? item.name), filters};
         })
         .filter((item) => item.id && item.name);
       categoryIds = new Set(categories.map((item) => item.id));
@@ -2361,6 +2361,17 @@ function __catvodAdapt(SpiderClass, extend) {
           extend = JSON.parse(host.utf8Decode(host.base64Decode(encoded)));
         } catch (_) { extend = {}; }
         tid = tid.slice(0, at);
+      }
+      if (!tid) {
+        // 「全部」tid 为空：多数爬虫对空 tid 回空列表，解析首分类。
+        try {
+          const home = await spider.homeContent(true);
+          const classes = __cvObj(home) && Array.isArray(home.class) ? home.class : [];
+          for (const item of classes) {
+            const id = __cvStr(item.type_id ?? item.id ?? item.tid);
+            if (id) { tid = id; break; }
+          }
+        } catch (_) {}
       }
       await navigate("categoryContent", [tid, String(pg), true, extend]);
       const result = await spider.categoryContent(tid, String(pg), true, extend);
