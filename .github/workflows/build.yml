@@ -182,9 +182,6 @@ jobs:
       - run: dart format --output=none --set-exit-if-changed lib test
         timeout-minutes: 3
         continue-on-error: true
-      - run: dart analyze --fatal-infos lib test
-        timeout-minutes: 8
-        continue-on-error: true
       # 测试当前不阻塞出包（开发优先、集中验证暂缓），结果仍会显示在运行详情里。
       # --timeout 把单个挂死测试的默认 10 分钟压到 90 秒，步骤超时再兜底，
       # 避免 checks job 被超时取消后 release 被跳过（2.3.0 首跑即因此未发布）。
@@ -194,6 +191,24 @@ jobs:
       - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
         timeout-minutes: 12
         continue-on-error: true
+
+  analyze:
+    # 阻塞出包：Dart 编译/分析错误必须在发版前拦住（此前 analyze
+    # 在 checks 里 continue-on-error，编译错误靠 android job 才暴露）。
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - *setup-flutter
+      - *cache-pub
+      - run: flutter pub get
+        timeout-minutes: 5
+      - run: dart analyze --fatal-infos lib test
+        timeout-minutes: 8
 
   checks-go:
     needs: prepare
@@ -513,7 +528,7 @@ jobs:
     # checks/checks-go 按设计不阻塞出包，故不进 needs：此前 release
     # 要等 checks 串行跑完（最长 50 分钟）才开始，五平台早已构建完
     # 也发不出去。checks 仍并行跑，结果在运行详情里可见。
-    needs: [prepare, android, windows, ios, macos, linux]
+    needs: [prepare, analyze, android, windows, ios, macos, linux]
     # checks 按设计不阻塞出包（各步 continue-on-error），所以只要求
     # 五个平台 job 成功；checks 失败或被超时取消不连带跳过 release。
     # !cancelled() 保证整轮被手动/并发取消时不误发布。
@@ -522,6 +537,7 @@ jobs:
     if: >-
       ${{ !cancelled()
       && needs.prepare.outputs.should_build == 'true'
+      && needs.analyze.result == 'success'
       && needs.android.result == 'success'
       && (needs.prepare.outputs.platforms == 'android-mobile'
         || (needs.windows.result == 'success'
