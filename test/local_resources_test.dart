@@ -22,10 +22,7 @@ void main() {
     write('py/丁站.js', 'export default class Spider { async homeContent() {} }');
     write('戊站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
     // modules/ 是压缩模块目录，里面的脚本不算本地资源。
-    write(
-      'modules/己站.py',
-      'class Spider:\n    def homeContent(self, f): pass\n',
-    );
+    write('modules/己站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
 
     final sites = scanLocalResourceSites(root);
     expect(sites.map((site) => site.name), ['甲站', '乙站']);
@@ -42,34 +39,40 @@ void main() {
     expect(localConfigUrl, 'http://127.0.0.1:9979/local/config.json');
   });
 
-  test('writeLocalResourceFile imports into Candy/py and Candy/js', () async {
-    final root = await Directory.systemTemp.createTemp('local-import');
-    addTearDown(() => root.delete(recursive: true));
-    final py = await writeLocalResourceFile(
-      rootPath: root.path,
-      isPython: true,
-      fileName: '下载/甲站.py',
-      bytes: 'class Spider: pass'.codeUnits,
-    );
-    expect(py.path, '${root.path}/py/甲站.py');
-    final js = await writeLocalResourceFile(
-      rootPath: root.path,
-      isPython: false,
-      fileName: '乙站.JS',
-      bytes: 'export default {}'.codeUnits,
-    );
-    expect(js.path, '${root.path}/js/乙站.JS');
-    expect(scanLocalResourceSites(root).map((site) => site.name), ['甲站', '乙站']);
-    await expectLater(
-      writeLocalResourceFile(
+  test(
+    'writeLocalResourceFile imports into Candy/py and Candy/js',
+    () async {
+      final root = await Directory.systemTemp.createTemp('local-import');
+      addTearDown(() => root.delete(recursive: true));
+      final py = await writeLocalResourceFile(
         rootPath: root.path,
         isPython: true,
-        fileName: '丙站.js',
-        bytes: const [],
-      ),
-      throwsFormatException,
-    );
-  });
+        fileName: '下载/甲站.py',
+        bytes: 'class Spider: pass'.codeUnits,
+      );
+      expect(py.path, '${root.path}/py/甲站.py');
+      final js = await writeLocalResourceFile(
+        rootPath: root.path,
+        isPython: false,
+        fileName: '乙站.JS',
+        bytes: 'export default {}'.codeUnits,
+      );
+      expect(js.path, '${root.path}/js/乙站.JS');
+      expect(scanLocalResourceSites(root).map((site) => site.name), [
+        '甲站',
+        '乙站',
+      ]);
+      await expectLater(
+        writeLocalResourceFile(
+          rootPath: root.path,
+          isPython: true,
+          fileName: '丙站.js',
+          bytes: const [],
+        ),
+        throwsFormatException,
+      );
+    },
+  );
 
   test('legacy modules/py|js migrate to Candy/py|js', () async {
     final root = await Directory.systemTemp.createTemp('local-migrate');
@@ -116,7 +119,10 @@ void main() {
 
   test('isLocalConfigUrl recognizes fallback ports only', () {
     expect(isLocalConfigUrl(localConfigUrl), isTrue);
-    expect(isLocalConfigUrl('http://127.0.0.1:9983/local/config.json'), isTrue);
+    expect(
+      isLocalConfigUrl('http://127.0.0.1:9983/local/config.json'),
+      isTrue,
+    );
     expect(isLocalConfigUrl('http://127.0.0.1:9979/other.json'), isFalse);
     expect(isLocalConfigUrl('https://example.com/local/config.json'), isFalse);
     expect(isLocalConfigUrl(''), isFalse);

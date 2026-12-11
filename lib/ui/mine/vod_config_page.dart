@@ -349,10 +349,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     if (scan.sites.isEmpty) {
       _show(
-        tr(
-          '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
-          [scan.rootPath],
-        ),
+        tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+          scan.rootPath,
+        ]),
       );
       return;
     }
@@ -403,10 +402,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
     } catch (_) {}
     await _reload();
     _show(
-      tr(
-        '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
-        [scan?.rootPath ?? ''],
-      ),
+      tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+        scan?.rootPath ?? '',
+      ]),
     );
   }
 
