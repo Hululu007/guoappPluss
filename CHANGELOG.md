@@ -2,6 +2,10 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.10+204
+
+- 首页排行榜加回来：恢复 2.5.1 删除的排行榜全链——双主题首页与电视左栏入口、发现页榜单分类胶囊、V3 首页榜单「热门剧」带与海报名次角标、排行榜页面及 Go 核心榜单接口/缓存；2.5.2 删掉的首页右上星形播放设置钮不恢复。
+
 ## 2.5.9+203
 
 - 唐三红果（type4）黑屏修复：播放接口 ?play=&flag= 返回 parse=0 + 无扩展名签名 mp4 + header UA（com.phoenix.read）+ drm clearkey，此前 type4 适配器丢弃 drm/format、把显式 parse=0 改判 parse=1 走网页嗅探，catvod shim 也不转密钥，加密 mp4 无密钥黑屏 0:00。现尊重显式 parse=0、先试 FongMi 标准 play= 形态、drm/format 原样透传，shim 把 clearkey 内容密钥转 cencKey 走流代理解密，播放头 UA 全量透传到流代理与播放计划；不再合成 api 站源 Referer（实测红果 CDN 加该 Referer 直接 403、UA 单独 206）。

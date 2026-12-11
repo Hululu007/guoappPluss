@@ -45,6 +45,7 @@ class DramaCover extends StatelessWidget {
     required this.drama,
     this.radius = V3.radiusPoster,
     this.details = true,
+    this.rank,
     this.showScore = false,
     this.exploreBlur = false,
     this.decodeWidth = CoverImage.defaultDecodeWidth,
@@ -54,6 +55,7 @@ class DramaCover extends StatelessWidget {
   final bool details;
   final bool exploreBlur;
   final bool showScore;
+  final int? rank;
   final int decodeWidth;
   static const imagesDisabled = bool.fromEnvironment('DISABLE_REMOTE_IMAGES');
 
@@ -152,8 +154,51 @@ class DramaCover extends StatelessWidget {
               ),
             ),
           if (details && drama.vip)
-            const Positioned(left: 8, top: 8, child: VipBadge()),
+            Positioned(
+              left: rank == null ? 8 : null,
+              right: rank == null ? null : 8,
+              top: 8,
+              child: const VipBadge(),
+            ),
+          if (rank case final rank?)
+            Positioned(left: 0, top: 0, child: RankBadge(rank: rank)),
         ],
+      ),
+    );
+  }
+}
+
+class RankBadge extends StatelessWidget {
+  const RankBadge({super.key, required this.rank});
+  final int rank;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final top = rank <= 3;
+    return Container(
+      constraints: const BoxConstraints(minWidth: 28),
+      height: 26,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: !top
+            ? V3.circleButton
+            : theme.brightness == Brightness.dark
+            ? V3.pillWhite
+            : theme.colorScheme.primary,
+        borderRadius: const BorderRadius.only(bottomRight: Radius.circular(10)),
+      ),
+      child: Text(
+        '$rank',
+        style: TextStyle(
+          color: top && theme.brightness == Brightness.dark
+              ? V3.onPillWhite
+              : Colors.white,
+          fontSize: top ? 15 : 13,
+          fontWeight: FontWeight.w800,
+          height: 1,
+        ),
       ),
     );
   }

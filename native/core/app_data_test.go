@@ -71,7 +71,7 @@ func TestDeleteAllDataRemovesEverything(t *testing.T) {
 	external := filepath.Join(base, "external", "zhenguojian-downloads")
 	engine := testDataEngine(t, filepath.Join(base, "data"), filepath.Join(base, "cache"), external)
 	writeDataFile(t, filepath.Join(engine.directory, "modules", "demo", "module.json"))
-	writeDataFile(t, filepath.Join(engine.cacheDirectory, "catalogs.json"))
+	writeDataFile(t, filepath.Join(engine.cacheDirectory, "rankings.json"))
 	writeDataFile(t, filepath.Join(external, "index.json"))
 
 	leftover, err := engine.deleteAllData()

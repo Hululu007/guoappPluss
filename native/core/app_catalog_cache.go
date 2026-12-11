@@ -572,10 +572,7 @@ func moveLegacyNativeCache(directory, cache string) {
 	if filepath.Clean(directory) == filepath.Clean(cache) {
 		return
 	}
-	// 排行榜已下线：旧榜单缓存直接删，不再迁移。
-	_ = os.Remove(filepath.Join(directory, "rankings.json"))
-	_ = os.Remove(filepath.Join(cache, "rankings.json"))
-	for _, name := range []string{"catalogs.json", "covers-v1"} {
+	for _, name := range []string{"catalogs.json", "rankings.json", "covers-v1"} {
 		legacy := filepath.Join(directory, name)
 		if _, err := os.Lstat(legacy); os.IsNotExist(err) {
 			continue

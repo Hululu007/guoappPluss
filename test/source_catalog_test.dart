@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/ranking_models.dart';
 import 'package:duanju_app/source_catalog.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -22,6 +23,10 @@ class _EarlyFailureRepository extends FakeRepository {
   @override
   Future<CatalogPage> cached(String source, {String category = ''}) =>
       cachedCompleter.future;
+
+  @override
+  Future<List<RankingBoard>> rankingBoards() =>
+      Future<List<RankingBoard>>.error(StateError('boards failed'));
 
   @override
   Future<List<CatalogCategory>> categories(String source, {bool force = false}) =>

@@ -268,6 +268,7 @@ Map<String, String> get moduleCapabilityNames => {
   'recommendations': tr('推荐'),
   'danmaku': tr('弹幕'),
   'devices': tr('设备注册'),
+  'rankings': tr('榜单'),
   'seasons': tr('分季'),
   'cover': tr('封面'),
   'metadata': tr('补充信息'),

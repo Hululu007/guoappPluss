@@ -7,9 +7,13 @@ import 'core_bridge.dart';
 import 'drama_feed.dart';
 import 'local_store.dart';
 import 'models.dart';
+import 'ranking_models.dart';
 import 'source_catalog.dart';
 
 const recommendTab = CatalogCategory('app:recommend', '推荐');
+
+CatalogCategory rankingTab(RankingBoard board) =>
+    CatalogCategory('app:rank:${board.id}', board.name);
 
 class _ExploreSignal extends ChangeNotifier {
   void emit() => notifyListeners();
@@ -30,6 +34,7 @@ class ExploreFeed extends ChangeNotifier {
   DramaFeed? _feed;
   final _feeds = <String, DramaFeed>{};
   final _filterSelection = <String, Map<String, String>>{};
+  final _rankings = <String, Map<String, int>>{};
   Object? _storeSignature;
   List<CatalogCategory>? _tabsCache;
   int _tabsRevision = -1;
@@ -81,10 +86,12 @@ class ExploreFeed extends ChangeNotifier {
     return _tabsCache = [
       if (catalog.recommends) recommendTab,
       all,
+      for (final board in catalog.boards) rankingTab(board),
       ...genres,
     ];
   }
 
+  int? rankOf(Drama drama) => rankIn(_tab, drama);
   WatchEntry? get resume => resumeIn(_tab);
   Drama? get featured => featuredIn(_tab);
   List<Drama> get featureds => featuredsIn(_tab);
@@ -128,6 +135,8 @@ class ExploreFeed extends ChangeNotifier {
 
   DramaFeed feedOf(CatalogCategory tab) =>
       _feeds[_feedKey(tab)] ?? _create(tab);
+
+  int? rankIn(CatalogCategory tab, Drama drama) => _rankings[tab.id]?[drama.id];
 
   WatchEntry? resumeIn(CatalogCategory tab) {
     if (!store.exploreBanner) return null;
@@ -225,12 +234,21 @@ class ExploreFeed extends ChangeNotifier {
 
   DramaFeed _create(CatalogCategory tab) {
     final catalog = _catalog!;
+    final board = catalog.boards
+        .where((board) => rankingTab(board).id == tab.id)
+        .firstOrNull;
+    final ranks = _rankings[tab.id] = <String, int>{};
     final feedKey = _feedKey(tab);
     final feed = _feeds[feedKey] = tab.id == recommendTab.id
         ? DramaFeed(
             cumulative: true,
             load: (page, force) =>
                 _saved(catalog.recommendations(more: page > 1, force: force)),
+          )
+        : board != null
+        ? DramaFeed(
+            load: (page, force) =>
+                _saved(_ranking(catalog, board, ranks, page, force)),
           )
         : DramaFeed(
             cached: () => catalog.cached(
@@ -283,6 +301,24 @@ class ExploreFeed extends ChangeNotifier {
     }
   }
 
+  Future<CatalogPage> _ranking(
+    SourceCatalog catalog,
+    RankingBoard board,
+    Map<String, int> ranks,
+    int page,
+    bool force,
+  ) async {
+    final result = await catalog.ranking(board, page: page, force: force);
+    for (final item in result.items) {
+      ranks[item.drama.id] = item.rank;
+    }
+    return CatalogPage(
+      [for (final item in result.items) item.drama],
+      hasMore: result.hasMore,
+      warning: result.warning,
+      page: result.page,
+    );
+  }
 
   Future<CatalogPage> _saved(Future<CatalogPage> request) async {
     final page = await request;
@@ -317,6 +353,7 @@ class ExploreFeed extends ChangeNotifier {
     }
     _feeds.clear();
     _filterSelection.clear();
+    _rankings.clear();
     _feed = null;
   }
 

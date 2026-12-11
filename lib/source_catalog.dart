@@ -1,5 +1,6 @@
 import 'core_bridge.dart';
 import 'models.dart';
+import 'ranking_models.dart';
 
 final _spacePattern = RegExp(r'\s+');
 
@@ -21,6 +22,7 @@ class SourceCatalog {
   final AppRepository repository;
   final SourceSite source;
   List<CatalogCategory> _remote = const [];
+  List<RankingBoard> _boards = const [];
   final _library = <String, Drama>{};
   int _revision = 0;
 
@@ -29,6 +31,8 @@ class SourceCatalog {
 
   int get revision => _revision;
   bool get recommends => source.recommends;
+
+  List<RankingBoard> get boards => _boards;
 
   List<CatalogCategory> get categories {
     final names = <String>{};
@@ -62,6 +66,10 @@ class SourceCatalog {
     final cached = repository
         .cached(source.id)
         .then<CatalogPage?>((page) => page, onError: (_) => null);
+    final boards = repository.rankingBoards().then<List<RankingBoard>?>(
+      (list) => list,
+      onError: (_) => null,
+    );
     final remote = repository
         .categories(source.id, force: force)
         .then<
@@ -73,6 +81,14 @@ class SourceCatalog {
         );
     final cachedPage = await cached;
     if (cachedPage != null) remember(cachedPage.items);
+    final boardList = await boards;
+    if (boardList != null) {
+      _boards = [
+        for (final board in boardList)
+          if (board.source == source.id) board,
+      ];
+      _revision++;
+    }
     final remoteResult = await remote;
     if (remoteResult.error != null) {
       Error.throwWithStackTrace(remoteResult.error!, remoteResult.stack!);
@@ -80,6 +96,12 @@ class SourceCatalog {
     _remote = remoteResult.value!;
     _revision++;
   }
+
+  Future<RankingPage> ranking(
+    RankingBoard board, {
+    int page = 1,
+    bool force = false,
+  }) => repository.rankings(board, page: page, force: force);
 
   void remember(Iterable<Drama> items) {
     var changed = false;

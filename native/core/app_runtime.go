@@ -29,6 +29,7 @@ type Config struct {
 }
 
 type Downloader struct {
+	rankings           rankingCache
 	cfg                Config
 	client             *http.Client
 	reserveMu          sync.Mutex
@@ -82,6 +83,7 @@ type nativeInput struct {
 	PlaybackSession string                  `json:"playbackSession"`
 	StartMS         int64                   `json:"startMs"`
 	DurationMS      int64                   `json:"durationMs"`
+	Board           string                  `json:"board"`
 	Entries         []nativeDownloadEpisode `json:"entries"`
 	JobID           string                  `json:"jobId"`
 	Command         string                  `json:"command"`
@@ -319,7 +321,11 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	engine.loadResourceSettings()
 	engine.covers = newNativeCoverCache(cache, d)
 	var initGroup sync.WaitGroup
-	initGroup.Add(2)
+	initGroup.Add(3)
+	go func() {
+		defer initGroup.Done()
+		d.loadRankingCache()
+	}()
 	go func() {
 		defer initGroup.Done()
 		engine.loadCatalogCache()
@@ -541,6 +547,16 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return engine.sourceDevices(ctx, nativeActionSource(input), input.Command == "register")
 	case "soraniAccount", "sourceAccount":
 		return engine.sourceAccount(ctx, nativeActionSource(input), input.Command, input.Account)
+	case "rankingBoards":
+		boards := []RankingBoard{}
+		for _, board := range allRankingBoards() {
+			if nativeSourceAvailable(board.Source) {
+				boards = append(boards, board)
+			}
+		}
+		return map[string]any{"items": boards}, nil
+	case "rankings":
+		return engine.nativeRanking(ctx, input)
 	case "suggestions":
 		items, err := engine.suggestions(ctx, nativeActionSource(input), input.Query)
 		return map[string]any{"items": items}, err

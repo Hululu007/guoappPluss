@@ -6,6 +6,7 @@ import 'package:duanju_app/local_files.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/ranking_models.dart';
 import 'package:duanju_app/resource_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
@@ -159,9 +160,11 @@ class FakeRepository extends AppRepository {
     drama('r3', title: '推荐剧三'),
   ];
   List<String> suggestionList = const [];
+  List<RankingBoard> boardList = const [];
   final cachedPages = <String, CatalogPage>{};
   final catalogRequests = <String>[];
   final catalogLanes = <String>[];
+  final rankingRequests = <String>[];
   final recommendRequests = <({bool more, bool force})>[];
   String failure = '';
   List<DownloadJob>? jobs;
@@ -238,6 +241,29 @@ class FakeRepository extends AppRepository {
   }) async {
     recommendRequests.add((more: more, force: force));
     return CatalogPage(recommended);
+  }
+
+  @override
+  Future<List<RankingBoard>> rankingBoards() async => boardList;
+
+  @override
+  Future<RankingPage> rankings(
+    RankingBoard board, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    rankingRequests.add('${board.id}|$page${force ? '!' : ''}');
+    return RankingPage(
+      items: [
+        for (var rank = page * 2 - 1; rank <= page * 2; rank++)
+          RankingItem(
+            rank,
+            drama('${board.id}-$rank', title: '${board.id}第$rank名'),
+          ),
+      ],
+      page: page,
+      hasMore: page < 2,
+    );
   }
 
   @override

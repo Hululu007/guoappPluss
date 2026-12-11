@@ -146,6 +146,7 @@ class DramaTile extends StatelessWidget {
     required this.drama,
     required this.onTap,
     this.subtitle,
+    this.rank,
     this.onMore,
     this.focusNode,
     this.autofocus = false,
@@ -159,6 +160,7 @@ class DramaTile extends StatelessWidget {
   final bool exploreBlur;
   final bool watched;
   final String? subtitle;
+  final int? rank;
   final VoidCallback? onMore;
   final FocusNode? focusNode;
   final bool autofocus;
@@ -216,10 +218,12 @@ class DramaTile extends StatelessWidget {
     cover: DramaCover(
       drama: drama,
       radius: _coverRadius,
+      rank: rank,
       showScore: showScore,
       exploreBlur: exploreBlur,
     ),
     label: [
+      if (rank != null) tr('第{0}名', [rank]),
       drama.title,
       if (watched) tr('已看过'),
       tr('{0}集', [drama.episodes]),

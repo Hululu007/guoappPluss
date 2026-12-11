@@ -25,7 +25,7 @@ class V3SourceHeader extends StatelessWidget {
   final String sourceName;
   final void Function(BuildContext anchor) onSwitchSource;
 
-  /// 圆形图标组左侧的附加按钮：首页传换一换/画质，
+  /// 圆形图标组左侧的附加按钮：首页传换一换/榜单/画质，
   /// 发现页传封面模糊/刷新。每个都必须接真实功能，不放摆设。
   final List<Widget> actions;
 

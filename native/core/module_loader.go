@@ -37,11 +37,18 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"recommendations": {reflect.TypeFor[Recommender]()},
 	"danmaku":         {reflect.TypeFor[DanmakuProvider]()},
 	"devices":         {reflect.TypeFor[DeviceProvider]()},
+	"rankings":        {reflect.TypeFor[Ranker]()},
 	"seasons":         {reflect.TypeFor[SeasonProvider]()},
 	"cover":           {reflect.TypeFor[CoverResolver]()},
 	"metadata":        {reflect.TypeFor[MetadataEnricher]()},
 	"catalogState":    {reflect.TypeFor[CatalogStateful]()},
 	"mediaAuth":       {reflect.TypeFor[MediaAuthorizer]()},
+}
+
+type ModuleRanking struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
 }
 
 type ModuleManifest struct {
@@ -70,6 +77,7 @@ type ModuleManifest struct {
 	ContinuousFeed     bool     `json:"continuousFeed"`
 	BrowserFingerprint bool     `json:"browserFingerprint"`
 
+	Rankings       []ModuleRanking `json:"rankings"`
 	MediaAuthPaths []string        `json:"mediaAuthPaths"`
 
 	Catvod *ModuleCatvod `json:"catvod,omitempty"`
@@ -189,11 +197,6 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 	}
 	capabilities := map[reflect.Type]bool{}
 	for _, name := range manifest.Capabilities {
-		if name == "rankings" {
-			// 排行榜已下线：旧模块的 rankings 声明容忍忽略，
-			// 清单里的 rankings 字段随 JSON 解析自然丢弃。
-			continue
-		}
 		types, known := moduleCapabilityTypes[name]
 		if !known {
 			return manifest, nil, fmt.Errorf("未知的模块能力 %q", name)
@@ -209,6 +212,13 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 		if !strings.HasPrefix(path, "/") {
 			return manifest, nil, errors.New("mediaAuthPaths 的每一项须以 / 开头")
 		}
+	}
+	rankings := map[string]bool{}
+	for _, ranking := range manifest.Rankings {
+		if strings.TrimSpace(ranking.ID) == "" || strings.TrimSpace(ranking.Name) == "" || rankings[ranking.ID] {
+			return manifest, nil, errors.New("榜单缺少标识、名称或标识重复")
+		}
+		rankings[ranking.ID] = true
 	}
 	return manifest, capabilities, nil
 }
@@ -234,11 +244,16 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 }
 
 func (module *jsModule) descriptor() SourceDescriptor {
+	var rankings []RankingBoard
+	for _, ranking := range module.manifest.Rankings {
+		rankings = append(rankings, RankingBoard{ID: ranking.ID, Source: module.manifest.ID, Name: ranking.Name, Description: ranking.Description})
+	}
 	var matchesHost func(string) bool
 	if module.manifest.DynamicHosts != nil {
 		matchesHost = module.allowsDynamicHost
 	}
 	return SourceDescriptor{
+		Rankings:          rankings,
 		ID:                module.manifest.ID,
 		Name:              module.manifest.Name,
 		Description:       module.manifest.Description,
