@@ -322,9 +322,6 @@ module.exports = {
   danmaku(series, video, start, duration) {
     return { episodeId: video, items: [{ id: "1", text: series, timeMs: start }], startMs: start, nextMs: duration, total: 1 };
   },
-  rankingPage(board, page) {
-    return { items: [{ rank: page, drama: { id: host.dramaId(board), title: board } }], hasMore: false };
-  },
 };`)
 	module, err := readModule(directory)
 	if err != nil {
@@ -364,14 +361,8 @@ module.exports = {
 	if page, err := danmaku.Danmaku(ctx, series, video, 5, 9); !valid || err != nil || page.Items[0].Text != "s" || page.NextMS != 9 {
 		t.Fatalf("danmaku = %+v, %v", page, err)
 	}
-	boards := module.descriptor().Rankings
-	if len(boards) != 1 || boards[0].Source != "utiltest" || boards[0].Name != "热榜" {
-		t.Fatalf("boards = %+v", boards)
-	}
-	ranker, _ := providerAs[Ranker](p)
-	if page, err := ranker.RankingPage(ctx, boards[0], 3); err != nil || page.Items[0].Rank != 3 || page.Items[0].Drama.Title != "util-hot" {
-		t.Fatalf("ranking = %+v, %v", page, err)
-	}
+	// 清单仍声明已下线的 rankings 能力与榜单：须容忍忽略，
+	// 上面 readModule 不报错即为通过。
 	if _, ok := providerAs[Suggester](p); ok {
 		t.Fatal("undeclared suggestions capability is exposed")
 	}

@@ -8,7 +8,7 @@ import 'models.dart';
 /// TMDB 每周趋势（借鉴 WeBox 首页板块）。
 ///
 /// 只用用户自己填的 TMDB API key 拉公开趋势数据：没填 key、key 无效
-/// 或拉取失败时返回空，首页降级为现有榜单（今日热门），不造假数据。
+/// 或拉取失败时返回空，首页只显示今日热门板块，不造假数据。
 /// 趋势条目不是站源内容，点击跳当前站源按片名搜索。
 class TmdbTrend {
   const TmdbTrend({
@@ -153,7 +153,7 @@ class TmdbService {
     ].take(20).toList();
   }
 
-  /// 拉每周趋势。key 为空直接返回空（首页降级现有榜单）；
+  /// 拉每周趋势。key 为空直接返回空（首页只显示今日热门板块）；
   /// 支持 v3 api_key 与 v4 读访问令牌（eyJ 开头走 Bearer）。
   Future<List<TmdbTrend>> trendingWeek(
     String apiKey, {

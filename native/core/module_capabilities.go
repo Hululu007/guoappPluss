@@ -78,11 +78,6 @@ func (p *jsProvider) Devices(ctx context.Context, register bool) (bool, error) {
 	return ready, p.call(ctx, "devices", &ready, register)
 }
 
-func (p *jsProvider) RankingPage(ctx context.Context, board RankingBoard, page int) (RankingPage, error) {
-	var result RankingPage
-	return result, p.call(ctx, "rankingPage", &result, board.ID, page)
-}
-
 func (p *jsProvider) Seasons(ctx context.Context, sourceID string) ([]Season, error) {
 	var found []jsSeason
 	if err := p.call(ctx, "seasons", &found, sourceID); err != nil || len(found) == 0 {

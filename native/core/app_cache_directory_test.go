@@ -28,7 +28,7 @@ func TestMoveLegacyNativeCache(t *testing.T) {
 
 	moveLegacyNativeCache(directory, cache)
 
-	for name, want := range map[string]string{"catalogs.json": "legacy", "covers-v1/a.img": "cover", "rankings.json": "current"} {
+	for name, want := range map[string]string{"catalogs.json": "legacy", "covers-v1/a.img": "cover"} {
 		if body, err := os.ReadFile(filepath.Join(cache, name)); err != nil || string(body) != want {
 			t.Fatalf("%s = %q, %v; want %q", name, body, err, want)
 		}
@@ -37,6 +37,10 @@ func TestMoveLegacyNativeCache(t *testing.T) {
 		if _, err := os.Lstat(filepath.Join(directory, name)); !os.IsNotExist(err) {
 			t.Fatalf("%s 仍留在数据目录: %v", name, err)
 		}
+	}
+	// 排行榜已下线：旧榜单缓存连缓存目录里的一并删。
+	if _, err := os.Lstat(filepath.Join(cache, "rankings.json")); !os.IsNotExist(err) {
+		t.Fatal("旧榜单缓存仍留在缓存目录")
 	}
 	if _, err := os.Stat(filepath.Join(directory, "resource-settings.json")); err != nil {
 		t.Fatal(err)

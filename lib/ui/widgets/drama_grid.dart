@@ -166,7 +166,6 @@ class DramaSliverGrid extends StatefulWidget {
     required this.items,
     required this.onOpen,
     this.onMore,
-    this.rankOf,
     this.watchedOf,
     this.autofocus = false,
     this.entered,
@@ -177,7 +176,6 @@ class DramaSliverGrid extends StatefulWidget {
   final List<Drama> items;
   final ValueChanged<Drama> onOpen;
   final ValueChanged<Drama>? onMore;
-  final int? Function(Drama drama)? rankOf;
   final bool Function(Drama drama)? watchedOf;
   final bool autofocus;
   final Set<Object>? entered;
@@ -207,7 +205,6 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
             wrapGridRow(index, _columns.value, widget.items.length, event),
         child: DramaTile(
           drama: drama,
-          rank: widget.rankOf?.call(drama),
           watched: widget.watchedOf?.call(drama) ?? false,
           autofocus: widget.autofocus && index == 0,
           showScore: widget.showScore,

@@ -49,11 +49,6 @@ func nativeAuthorizeInput(input nativeInput) error {
 		if !nativeSourceAvailable(nativeActionSource(input)) {
 			return errNativeBuildSource
 		}
-	case "rankings":
-		board, found := findRankingBoard(input.Board)
-		if !found || !nativeSourceAvailable(board.Source) {
-			return errNativeBuildSource
-		}
 	case "catalog", "cached", "categories":
 		if !nativeSourceAvailable(input.Source) {
 			return errNativeBuildSource

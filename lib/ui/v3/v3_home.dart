@@ -19,7 +19,6 @@ import '../mine/vod_config_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
 import '../shell/app_shell.dart';
-import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
@@ -31,7 +30,7 @@ import 'v3_tokens.dart';
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
-/// 全幅 Hero 贴顶（站源胶囊 + 刷一刷/排行榜/画质圆形钮
+/// 全幅 Hero 贴顶（站源胶囊 + 刷一刷/画质圆形钮
 /// 叠在封面上，搜索在底栏独立圆钮，
 /// 居中大标题 + 题材·集数 + 简介两行 + 白色指示器，点按进详情）→
 /// 热门剧 → 分类板块 → 分类胶囊 → 为你推荐 → 继续观看 → 追剧速递；
@@ -53,10 +52,7 @@ class V3HomeState extends State<V3Home> {
   );
   final _scroll = ScrollController();
   final _pager = PageController();
-  CatalogCategory? _rankTab;
-  DramaFeed? _rankFeed;
-
-  /// TMDB 每周趋势（填了 key 才有；空=降级现有榜单，不显示假数据）。
+  /// TMDB 每周趋势（填了 key 才有；空则不显示，不造假数据）。
   final _tmdbService = TmdbService();
   List<TmdbTrend> _tmdbTrends = const [];
   String? _tmdbKeyLoaded;
@@ -135,7 +131,7 @@ class V3HomeState extends State<V3Home> {
   }
 
   /// key 变化/下拉刷新时拉趋势；失败或无 key 清空板块，
-  /// 首页只剩现有榜单（今日热门）降级呈现。
+  /// 首页只剩今日热门板块降级呈现。
   Future<void> _loadTmdb(String key, {bool force = false}) async {
     _tmdbKeyLoaded = key;
     if (key.isEmpty) {
@@ -232,34 +228,19 @@ class V3HomeState extends State<V3Home> {
     _heroFocusCount = math.max(0, _heroFocusCount + (focused ? 1 : -1));
   }
 
-  void _ensureRank(ExploreFeed explore) {
-    final rank = explore.tabs.where((tab) => tab.id.startsWith('app:rank:'));
-    final tab = rank.firstOrNull;
-    if (tab == null) {
-      _rankTab = null;
-      _rankFeed = null;
-      return;
-    }
-    if (_rankTab?.id != tab.id) {
-      _rankTab = tab;
-      _rankFeed = explore.feedOf(tab);
-    }
-  }
-
-  /// 首页分类入口：全部 + 榜单 + 题材（推荐已在首页呈现）。
+  /// 首页分类入口：全部 + 题材（推荐已在首页呈现）。
   List<CatalogCategory> get _categoryTabs =>
       _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
 
-  /// 分类板块：热门（无榜单时）→ 漫剧 → 真人剧 → AI 剧等大分类，
+  /// 分类板块：热门 → 漫剧 → 真人剧 → AI 剧等大分类，
   /// 只显示站源实际存在的；大分类不足时用靠前的题材分类补齐到 3 个。
-  List<_HomeSection> _homeSections({required bool hasRank}) {
+  List<_HomeSection> _homeSections() {
     final tabs = _explore.tabs;
     final used = <String>{recommendTab.id, CatalogCategory.all.id};
-    if (_rankTab != null) used.add(_rankTab!.id);
     String norm(String name) => name.replaceAll(' ', '');
     CatalogCategory? pick(bool Function(CatalogCategory tab) test) {
       for (final tab in tabs) {
-        if (used.contains(tab.id) || tab.id.startsWith('app:rank:')) continue;
+        if (used.contains(tab.id)) continue;
         if (test(tab)) {
           used.add(tab.id);
           return tab;
@@ -269,12 +250,10 @@ class V3HomeState extends State<V3Home> {
     }
 
     final sections = <_HomeSection>[];
-    if (!hasRank) {
-      final hot = pick(
-        (tab) => tab.name.contains('热门') || tab.name.contains('热播'),
-      );
-      if (hot != null) sections.add(_HomeSection(hot, tr('热门剧')));
-    }
+    final hot = pick(
+      (tab) => tab.name.contains('热门') || tab.name.contains('热播'),
+    );
+    if (hot != null) sections.add(_HomeSection(hot, tr('热门剧')));
     for (final name in const ['漫剧', '真人剧', 'AI剧', 'AI漫剧', 'AI短剧', '短剧']) {
       if (sections.length >= 4) break;
       final tab = pick((tab) => norm(tab.name) == name);
@@ -395,7 +374,6 @@ class V3HomeState extends State<V3Home> {
             }
           });
         }
-        _ensureRank(_explore);
         final recommendTab = _explore.tabs.contains(recommendTabConst)
             ? recommendTabConst
             : _explore.tabs.firstOrNull;
@@ -404,12 +382,9 @@ class V3HomeState extends State<V3Home> {
             : _explore.feedOf(recommendTab);
         final favorites = widget.store.favorites.take(12).toList();
         final history = widget.store.history.take(12).toList();
-        final rankItems = (_rankFeed?.items ?? const <Drama>[])
-            .take(12)
-            .toList();
-        final sections = _homeSections(hasRank: _rankTab != null);
+        final sections = _homeSections();
         _scheduleSections(source.id, sections);
-        // 同一剧在榜单与多个板块重复出现时 Hero 只留一页，
+        // 同一剧在多个板块重复出现时 Hero 只留一页，
         // 轮播不重复翻同一张封面（推荐 feed 同样去重）。
         final heroSeen = <String>{};
         bool heroFresh(Drama drama) =>
@@ -422,11 +397,10 @@ class V3HomeState extends State<V3Home> {
         final heroFromFeed = hero.isNotEmpty;
         if (hero.isEmpty) {
           // 推荐为空/失败但分类板块已有内容（如贝乐虎 home 只给
-          // 分类）：用同站榜单/板块条目兜底 Hero，不让上半屏
+          // 分类）：用同站板块条目兜底 Hero，不让上半屏
           // 空白转圈，下方板块却已经出内容。
           hero =
               [
-                    ...rankItems,
                     for (final section in sections)
                       ...(_sectionFeeds[section.tab.id]?.items ??
                           const <Drama>[]),
@@ -437,11 +411,10 @@ class V3HomeState extends State<V3Home> {
                   .take(ExploreFeed.featuredCount)
                   .toList();
         }
-        // 板块/榜单还在路上时 Hero 空着是「加载中」不是「没有剧」，
+        // 板块还在路上时 Hero 空着是「加载中」不是「没有剧」，
         // 不先闪一帧空状态+重试再被兜底内容顶掉。
         final heroPending =
             _sectionQueue.isNotEmpty ||
-            (_rankFeed?.loading ?? false) ||
             sections.any(
               (section) => _sectionFeeds[section.tab.id]?.loading ?? false,
             );
@@ -578,7 +551,7 @@ class V3HomeState extends State<V3Home> {
                                       onSwitchSource: (anchor) =>
                                           pickSource(anchor, widget.store),
                                       // 顶部圆形图标组逐个接真实功能：
-                                      // 刷一刷=上下滑随机看、排行榜常驻、
+                                      // 刷一刷=上下滑随机看、
                                       // 画质=播放设置（清晰度/解码）。
                                       actions: [
                                         // 模糊封面钮不能只在发现页有：
@@ -609,20 +582,6 @@ class V3HomeState extends State<V3Home> {
                                             (_) => SwipeFeedPage(
                                               store: widget.store,
                                               seed: [...hero, ...recommendAll],
-                                            ),
-                                          ),
-                                        ),
-                                        // 排行榜常驻：原先只靠「热门剧」板块
-                                        // 标题进，榜单为空/加载失败时整页
-                                        // 无入口，与原版不一致。
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
-                                          icon: Icons.leaderboard_rounded,
-                                          tooltip: tr('排行榜'),
-                                          onTap: () => openPage(
-                                            context,
-                                            (_) => RankingsPage(
-                                              store: widget.store,
                                             ),
                                           ),
                                         ),
@@ -702,27 +661,6 @@ class V3HomeState extends State<V3Home> {
                                 _open(entry.drama, autoplay: true),
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('继续观看'), drama),
-                          ),
-                        ),
-                      ),
-                    if (rankItems.isNotEmpty && _rankTab != null)
-                      SliverToBoxAdapter(
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
-                          child: _Rail(
-                            title: tr('热门剧'),
-                            onTitleTap: () => openPage(
-                              context,
-                              (_) => RankingsPage(store: widget.store),
-                            ),
-                            items: rankItems,
-                            width: cardWidth,
-                            inset: inset,
-                            landscape: form == FormFactor.television,
-                            onCardFocus: (drama) =>
-                                _cardFocused(tr('热门剧'), drama),
-                            onOpen: _open,
-                            scoreOf: _tmdbScoreOf,
                           ),
                         ),
                       ),
@@ -947,7 +885,7 @@ const recommendTabConst = recommendTab;
 String _categoryLabel(CatalogCategory tab) =>
     tab.id == CatalogCategory.all.id ? tr(tab.name) : tab.name;
 
-/// 分类入口行：全部/榜单/题材 chips 横滑，点击进发现页对应分类。
+/// 分类入口行：全部/题材 chips 横滑，点击进发现页对应分类。
 class _CategoryRow extends StatelessWidget {
   const _CategoryRow({
     required this.tabs,
@@ -1834,7 +1772,7 @@ class _RailHeader extends StatelessWidget {
   }
 }
 
-/// 海报横滑带；榜单带名次角标，卡片点击进详情。
+/// 海报横滑带，卡片点击进详情。
 /// 电视端 [landscape] 时改 16:9 横版卡，其余形态保持竖版海报卡。
 class _Rail extends StatefulWidget {
   const _Rail({
@@ -1847,10 +1785,8 @@ class _Rail extends StatefulWidget {
     this.actionIcon,
     this.onAction,
     this.onTitleTap,
-    this.rankOf,
     this.scoreOf,
     this.landscape = false,
-    this.bigRank = false,
     this.onCardFocus,
   });
   final String title;
@@ -1863,14 +1799,10 @@ class _Rail extends StatefulWidget {
   final IconData? actionIcon;
   final VoidCallback? onAction;
   final VoidCallback? onTitleTap;
-  final int? Function(Drama drama)? rankOf;
 
   /// TMDB 评分徽章来源（按片名匹配趋势，命中才显示）。
   final String? Function(Drama drama)? scoreOf;
   final bool landscape;
-
-  /// 热门行大数字排名（手机/平板/窗口）：描边大数字压在海报左下。
-  final bool bigRank;
 
   @override
   State<_Rail> createState() => _RailState();
@@ -1931,7 +1863,6 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
-                    rank: widget.rankOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: TvFocusMemory.nodeFor(title, items[i].id),
                     onFocusChanged: (focused) {
@@ -1942,10 +1873,6 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
-                    rank: widget.bigRank ? null : widget.rankOf?.call(items[i]),
-                    bigRank: widget.bigRank
-                        ? widget.rankOf?.call(items[i])
-                        : null,
                     onTap: () => widget.onOpen(items[i]),
                   ),
           ),
@@ -2075,7 +2002,6 @@ class _LandscapeCard extends StatelessWidget {
     required this.drama,
     required this.width,
     required this.onTap,
-    this.rank,
     this.subtitle,
     this.progress,
     this.focusNode,
@@ -2085,7 +2011,6 @@ class _LandscapeCard extends StatelessWidget {
   final Drama drama;
   final double width;
   final VoidCallback onTap;
-  final int? rank;
   final String? subtitle;
   final double? progress;
   final FocusNode? focusNode;
@@ -2134,30 +2059,6 @@ class _LandscapeCard extends StatelessWidget {
                 ),
               ),
             ),
-            if (rank case final rank?)
-              Positioned(
-                left: 10,
-                top: 10,
-                child: V3Glass(
-                  radius: 9,
-                  color: V3.circleButton,
-                  blur: 0,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 9,
-                      vertical: 3,
-                    ),
-                    child: Text(
-                      '$rank',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: Colors.white,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
             if (progress != null)
               Positioned(
                 right: 10,
@@ -2275,8 +2176,6 @@ class _PosterCard extends StatelessWidget {
     required this.drama,
     required this.width,
     required this.onTap,
-    this.rank,
-    this.bigRank,
     this.subtitle,
     this.progress,
     this.tmdbScore,
@@ -2284,10 +2183,6 @@ class _PosterCard extends StatelessWidget {
   final Drama drama;
   final double width;
   final VoidCallback onTap;
-  final int? rank;
-
-  /// 大数字排名：描边数字压海报左下，卡片整体加宽容纳数字。
-  final int? bigRank;
   final String? subtitle;
   final double? progress;
 
@@ -2305,7 +2200,7 @@ class _PosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: bigRank != null ? width + 36 : width,
+    width: width,
     // 整卡可点（含标题/副标题），此前只有封面能点，点字没反应。
     child: V3Pressable(
       onTap: onTap,
@@ -2313,13 +2208,13 @@ class _PosterCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-            width: bigRank != null ? width + 36 : width,
+            width: width,
             height: width * 1.5,
             child: Stack(
               fit: StackFit.expand,
               children: [
                 Positioned(
-                  left: bigRank != null ? 36 : 0,
+                  left: 0,
                   top: 0,
                   width: width,
                   height: width * 1.5,
@@ -2330,27 +2225,6 @@ class _PosterCard extends StatelessWidget {
                     exploreBlur: true,
                   ),
                 ),
-                if (bigRank case final bigRank?)
-                  Positioned(
-                    left: 0,
-                    bottom: -6,
-                    child: Text(
-                      '$bigRank',
-                      style: TextStyle(
-                        fontSize: 88,
-                        height: 1,
-                        fontWeight: FontWeight.w900,
-                        letterSpacing: -4,
-                        foreground: Paint()
-                          ..style = PaintingStyle.stroke
-                          ..strokeWidth = 2.5
-                          ..color = Colors.white,
-                        shadows: const [
-                          Shadow(color: Color(0x66000000), blurRadius: 8),
-                        ],
-                      ),
-                    ),
-                  ),
                 if (progress != null)
                   Positioned(
                     left: 0,
@@ -2362,30 +2236,6 @@ class _PosterCard extends StatelessWidget {
                       color: Colors.white,
                       backgroundColor: Colors.white.withValues(alpha: 0.24),
                       stopIndicatorColor: Colors.transparent,
-                    ),
-                  ),
-                if (rank case final rank?)
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: V3Glass(
-                      radius: 9,
-                      color: V3.circleButton,
-                      blur: 0,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 3,
-                        ),
-                        child: Text(
-                          '$rank',
-                          style: const TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
                     ),
                   ),
                 if (tmdbScore != null || drama.score.isNotEmpty)
@@ -2432,7 +2282,7 @@ class _PosterCard extends StatelessWidget {
           ),
           const SizedBox(height: V3.coverCaptionGap),
           Padding(
-            padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
+            padding: EdgeInsets.zero,
             child: Text(
               drama.title,
               maxLines: 2,
@@ -2448,7 +2298,7 @@ class _PosterCard extends StatelessWidget {
           if (_sub.isNotEmpty) ...[
             const SizedBox(height: V3.cardTitleSubGap),
             Padding(
-              padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
+              padding: EdgeInsets.zero,
               child: Text(
                 _sub,
                 maxLines: 1,

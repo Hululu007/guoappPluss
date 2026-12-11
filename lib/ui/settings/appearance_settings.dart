@@ -346,7 +346,7 @@ extension _TmdbKeyEdit on AppearanceSettings {
             onSubmitted: (value) => Navigator.pop(dialogContext, value),
             decoration: InputDecoration(
               hintText: tr('粘贴 TMDB API key 或读访问令牌'),
-              helperText: tr('在 themoviedb.org 免费申请；清空后首页恢复现有榜单'),
+              helperText: tr('在 themoviedb.org 免费申请；清空后首页不显示每周趋势'),
               helperMaxLines: 2,
             ),
           ),

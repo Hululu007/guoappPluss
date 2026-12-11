@@ -2189,8 +2189,9 @@ List<(String, String, int, bool, bool)> _moduleFacts(
       tr('提供的功能'),
       [
         tr('目录、详情和播放'),
+        // 旧模块声明的 rankings 能力已下线，不再展示。
         for (final name in module.capabilities)
-          moduleCapabilityNames[name] ?? name,
+          if (name != 'rankings') moduleCapabilityNames[name] ?? name,
       ].join(tr('、')),
       2,
       false,

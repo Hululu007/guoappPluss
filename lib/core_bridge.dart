@@ -14,7 +14,6 @@ import 'models.dart';
 import 'danmaku_models.dart';
 import 'background_downloads.dart';
 import 'local_store.dart';
-import 'ranking_models.dart';
 import 'cover_decoder.dart';
 import 'catalog_updates.dart';
 import 'download_collections.dart';
@@ -267,12 +266,6 @@ abstract class AppRepository {
     bool more = false,
     bool force = false,
   }) async => throw AppFailure(tr('当前环境不支持推荐'));
-  Future<List<RankingBoard>> rankingBoards() async => const [];
-  Future<RankingPage> rankings(
-    RankingBoard board, {
-    int page = 1,
-    bool force = false,
-  }) async => throw AppFailure(tr('当前环境不支持榜单'));
   Future<List<CatalogCategory>> categories(
     String source, {
     bool force = false,
@@ -676,41 +669,6 @@ class NativeRepository extends AppRepository {
   @override
   bool get supportsSourceManagement => true;
 
-  @override
-  Future<List<RankingBoard>> rankingBoards() async {
-    if (access != null && !access!.locked && !access!.canBrowse) {
-      return const [];
-    }
-    final result = await _call({'action': 'rankingBoards'});
-    return [
-          for (final row in result['items'] as List? ?? [])
-            RankingBoard.fromJson(Map<String, dynamic>.from(row as Map)),
-        ]
-        .where(
-          (board) =>
-              SourceSite.isAvailable(board.source) &&
-              (access?.allowsSource(board.source) ?? true),
-        )
-        .toList();
-  }
-
-  @override
-  Future<RankingPage> rankings(
-    RankingBoard board, {
-    int page = 1,
-    bool force = false,
-  }) async {
-    _authorize(board.source, browse: true);
-    final result = await _call({
-      'action': 'rankings',
-      'board': board.id,
-      'page': page,
-      'force': force,
-    });
-    _ingestCoverPaths(result['coverPaths']);
-    return RankingPage.fromJson(result);
-  }
-
   void _authorize(String source, {bool download = false, bool browse = false}) {
     if (!SourceSite.isAvailable(source)) {
       throw AppFailure(tr('当前版本不包含此站源'));
@@ -1087,8 +1045,6 @@ class NativeRepository extends AppRepository {
     'categories',
     'suggestions',
     'recommendations',
-    'rankings',
-    'rankingBoards',
     'metadata',
     'danmaku',
     'preload',

@@ -123,17 +123,4 @@ func (engine *nativeEngine) clearIncognitoMemory() {
 	if engine.covers != nil {
 		engine.covers.clearMemory()
 	}
-	if engine.downloader != nil {
-		engine.downloader.clearIncognitoRankings()
-	}
-}
-
-func (d *Downloader) clearIncognitoRankings() {
-	cache := &d.rankings
-	cache.mu.Lock()
-	defer cache.mu.Unlock()
-	for key := range cache.incognito {
-		delete(cache.pages, key)
-	}
-	clear(cache.incognito)
 }

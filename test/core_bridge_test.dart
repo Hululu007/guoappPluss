@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_profiles.dart';
 import 'package:duanju_app/models.dart';
-import 'package:duanju_app/ranking_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
@@ -145,8 +144,6 @@ void main() {
       'activeProfile': 'child',
     });
     final repository = NativeRepository()..access = store;
-    expect(await repository.rankingBoards(), isEmpty);
-    const board = RankingBoard(id: 'hot', source: 'hongguo', name: '热播榜');
     for (final request in [
       () => repository.catalog('hongguo'),
       () => repository.catalog('hongguo', query: '测试'),
@@ -154,7 +151,6 @@ void main() {
       () => repository.categories('hongguo'),
       () => repository.recommendations('hongguo', '全部'),
       () => repository.suggestions('hongguo', '测试'),
-      () => repository.rankings(board),
     ]) {
       await expectLater(request(), _failure('当前用户没有此操作权限'));
     }

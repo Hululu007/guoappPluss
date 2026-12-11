@@ -74,18 +74,6 @@ func (engine *nativeEngine) clearCache() error {
 	if catalogVersion > engine.catalogWrittenVersion {
 		engine.catalogWrittenVersion = catalogVersion
 	}
-	if engine.downloader != nil {
-		rankings := &engine.downloader.rankings
-		rankings.mu.Lock()
-		rankings.version++
-		rankingVersion := rankings.version
-		rankings.mu.Unlock()
-		rankings.writeMu.Lock()
-		defer rankings.writeMu.Unlock()
-		if rankingVersion > rankings.writtenVersion {
-			rankings.writtenVersion = rankingVersion
-		}
-	}
 	engine.covers.clear()
 	if leftover := nativeClearDirectory(engine.cacheDirectory); len(leftover) > 0 {
 		return errors.New("部分缓存正在使用，未能全部清理")
@@ -106,18 +94,6 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 		engine.catalogWrittenVersion = catalogVersion
 	}
 	engine.providerStatesSaved = nil
-	if engine.downloader != nil {
-		rankings := &engine.downloader.rankings
-		rankings.mu.Lock()
-		rankings.version++
-		rankingVersion := rankings.version
-		rankings.mu.Unlock()
-		rankings.writeMu.Lock()
-		defer rankings.writeMu.Unlock()
-		if rankingVersion > rankings.writtenVersion {
-			rankings.writtenVersion = rankingVersion
-		}
-	}
 	manager.mu.Lock()
 	if manager.moving {
 		manager.mu.Unlock()

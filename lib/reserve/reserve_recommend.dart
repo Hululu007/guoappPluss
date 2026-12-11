@@ -17,7 +17,7 @@ abstract final class ReserveRecommend {
   /// 从候选池挑同类同风格：与当前剧共享标签越多个越靠前，
   /// 同分类再加成，长期口味分（[TasteProfile.score]）
   /// 决定同档次里谁更对他胃口。池子原顺序作最后 tie-break
-  /// （站源推荐/榜单的热度顺序不丢）。
+  /// （站源推荐的热度顺序不丢）。
   static List<Drama> pick({
     required Drama current,
     required Iterable<Drama> pool,
@@ -75,7 +75,7 @@ abstract final class ReserveRecommend {
   }
 
   /// 拉候选池并排序：站源推荐 + 爱看题材/当前剧标签定向
-  /// 聚合搜索 + 同站同分类目录 + 榜单兜底，多路并行、单路
+  /// 聚合搜索 + 同站同分类目录，多路并行、单路
   /// 失败不拖垮整体。无痕模式不读历史/搜索记录，只按当前
   /// 剧同类挑。
   static Future<({List<Drama> candidates, TasteProfile taste})> fetch({
@@ -142,24 +142,6 @@ abstract final class ReserveRecommend {
             addAll(progress.groups.map((group) => group.first).take(8));
           } catch (_) {}
         }(),
-      // 榜单兜底：推荐/搜索都薄时靠热度榜补池。
-      () async {
-        try {
-          final boards = await repository.rankingBoards().timeout(
-            const Duration(seconds: 8),
-          );
-          for (final board in boards) {
-            if (!store.allowsSource(board.source)) continue;
-            try {
-              final page = await repository
-                  .rankings(board)
-                  .timeout(const Duration(seconds: 8));
-              addAll(page.items.map((item) => item.drama).take(20));
-              break;
-            } catch (_) {}
-          }
-        } catch (_) {}
-      }(),
     ]).timeout(const Duration(seconds: 12), onTimeout: () => const []);
 
     final candidates = pick(

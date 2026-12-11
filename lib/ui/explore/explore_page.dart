@@ -12,7 +12,6 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../shell/app_shell.dart';
-import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
@@ -331,17 +330,6 @@ class ExplorePageState extends State<ExplorePage> {
                                     ),
                                 const SizedBox(width: 5),
                                 BarButton(
-                                  icon: Icons.leaderboard_rounded,
-                                  tooltip: tr('排行榜'),
-                                  onPressed: () => openPage(
-                                    context,
-                                    (_) => RankingsPage(
-                                      store: widget.store,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(width: 5),
-                                BarButton(
                                   icon: Icons.shuffle_rounded,
                                   tooltip: tr('刷一刷'),
                                   onPressed: () => openPage(
@@ -391,15 +379,6 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                             ],
                             actions: [
-                              BarButton(
-                                icon: Icons.leaderboard_rounded,
-                                tooltip: tr('排行榜'),
-                                onPressed: () => openPage(
-                                  context,
-                                  (_) =>
-                                      RankingsPage(store: widget.store),
-                                ),
-                              ),
                               BarButton(
                                 icon: Icons.shuffle_rounded,
                                 tooltip: tr('刷一刷'),
@@ -782,7 +761,6 @@ class ExplorePageState extends State<ExplorePage> {
           padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
           sliver: DramaSliverGrid(
             items: items,
-            rankOf: (drama) => explore.rankIn(tab, drama),
             watchedOf: (drama) => widget.store.watched(drama.id) != null,
             autofocus:
                 television && hero == null && ShellForeground.of(context),

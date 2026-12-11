@@ -33,7 +33,6 @@ type SourceDescriptor struct {
 	ContinuousFeed     bool
 	BrowserFingerprint bool
 	ValidCategory      func(category string) bool
-	Rankings           []RankingBoard
 }
 
 type Provider interface {
@@ -142,10 +141,6 @@ type DeviceProvider interface {
 
 type AccountProvider interface {
 	Account(ctx context.Context, command string, payload json.RawMessage) (any, error)
-}
-
-type Ranker interface {
-	RankingPage(ctx context.Context, board RankingBoard, page int) (RankingPage, error)
 }
 
 type CoverResolver interface {
