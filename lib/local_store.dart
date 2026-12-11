@@ -9,6 +9,7 @@ import 'catalog_sort.dart' show normalizedSearchText;
 import 'diary_service.dart';
 import 'download_preferences.dart';
 import 'follow_state.dart';
+import 'legacy_secret_cleanup.dart';
 import 'local_files.dart';
 import 'local_profiles.dart';
 import 'local_snapshot.dart';
@@ -309,6 +310,7 @@ class LocalStore extends ChangeNotifier {
     await files
         .scrubBackup(_settingsFile, const ['pythonEngine', 'pythonBorrowToken'])
         .catchError((Object _) {});
+    await cleanupLegacySecretVault();
     await preferences.remove('webdav.config');
     await preferences.remove('webdav.lastSyncAt');
     await _loadUser();
