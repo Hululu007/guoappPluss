@@ -116,9 +116,9 @@ abstract final class V3 {
   static const cardSubLineHeight = 1.28;
   static const coverCaptionGap = 8.0;
   static const cardTitleSubGap = 2.0;
-  static const headerCircleSize = 40.0;
-  static const fontChip = 13.0;
-  static const fontChipTv = 15.0;
+  static const headerCircleSize = 36.0;
+  static const fontChip = 12.0;
+  static const fontChipTv = 14.0;
   static const fontCaption = 12.0;
 
   // ---- 板块间距 ----
@@ -128,13 +128,30 @@ abstract final class V3 {
   static const sectionGap = 26.0;
 
   // ---- 胶囊 Chip（片源/清晰度/分类）----
-  // 分类胶囊以首页 _CategoryRow 为准：内边距 15/8、间距 9。
-  static const chipPaddingH = 15.0;
-  static const chipPaddingV = 8.0;
-  static const chipGap = 9.0;
-  static const chipPaddingHTv = 18.0;
-  static const chipPaddingVTv = 9.0;
-  static const chipGapTv = 12.0;
+  // 全站唯一胶囊尺寸（2026-12-12 整体调小一档）：首页分类、排行榜、
+  // 分类页、站源弹窗、最近观看、追剧、线路、筛选全部同高同字号，
+  // 不再各写一套。手机高 30 / 字 12 / 内边距 13/6 / 间距 8，
+  // TV 高 34 / 字 14 / 内边距 16/7 / 间距 10。
+  static const chipHeight = 30.0;
+  static const chipHeightTv = 34.0;
+  static const chipRowHeight = 34.0;
+  static const chipRowHeightTv = 38.0;
+  static const chipPaddingH = 13.0;
+  static const chipPaddingV = 6.0;
+  static const chipGap = 8.0;
+  static const chipPaddingHTv = 16.0;
+  static const chipPaddingVTv = 7.0;
+  static const chipGapTv = 10.0;
+
+  // ---- 按钮（与胶囊同批调小一档）----
+  // 主胶囊高 46 / 字 15；中按钮（Filled/Outlined/Text）高 40 / 字 14；
+  // 小胶囊即上面的 chip 尺寸。顶栏圆钮直径见 headerCircleSize（36）。
+  static const buttonHeight = 46.0;
+  static const fontButton = 15.0;
+  static const buttonPaddingH = 20.0;
+  static const mediumButtonHeight = 40.0;
+  static const fontMediumButton = 14.0;
+  static const mediumButtonPaddingH = 18.0;
 
   /// TV/PC 观看距离远，字号整体放大一档。
   static double textScale(FormFactor form) => switch (form) {

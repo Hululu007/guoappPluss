@@ -96,9 +96,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     final form = AppScope.formFactorOf(context);
     final colors = Theme.of(context).colorScheme;
     final (height, fontSize, padding, fade) = switch (form) {
-      FormFactor.phone => (48.0, 15.0, 12.0, 32.0),
-      FormFactor.pad || FormFactor.window => (48.0, 14.0, 14.0, 40.0),
-      FormFactor.television => (44.0, 16.0, 16.0, 48.0),
+      FormFactor.phone => (40.0, 14.0, 12.0, 32.0),
+      FormFactor.pad || FormFactor.window => (40.0, 14.0, 14.0, 40.0),
+      FormFactor.television => (42.0, 15.0, 16.0, 48.0),
     };
     _keys.removeWhere(
       (value, _) => !widget.options.any((option) => option.value == value),
@@ -240,9 +240,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       (value, _) => !widget.options.any((option) => option.value == value),
     );
     final television = AppScope.formFactorOf(context) == FormFactor.television;
-    // 与首页分类行同高同距：手机 38 / TV 42，胶囊间距走令牌。
+    // 与首页分类行同高同距，胶囊间距走令牌。
     return SizedBox(
-      height: television ? 42 : 38,
+      height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
       child: Row(
         children: [
           Expanded(
@@ -286,8 +286,8 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                 builder: (anchor) => BarButton(
                   icon: Icons.grid_view_rounded,
                   tooltip: tr('全部分类'),
-                  // 分类行高 38/42，钮收进行高内不溢出。
-                  size: television ? 40 : 36,
+                  // 分类行高 34/38，钮收进行高内不溢出。
+                  size: television ? 36 : 32,
                   onPressed: () => onShowAll(anchor),
                 ),
               ),

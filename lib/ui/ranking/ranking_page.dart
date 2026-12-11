@@ -237,10 +237,10 @@ class _RankingsPageState extends State<RankingsPage> {
       children: [
         if (_boards.isNotEmpty)
           SizedBox(
-            height: 56,
+            height: V3.chipRowHeight + 16,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(inset, 14, inset, 4),
+              padding: EdgeInsets.fromLTRB(inset, 12, inset, 4),
               itemCount: _boards.length,
               separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
               itemBuilder: (context, i) => _BoardChip(
@@ -314,12 +314,12 @@ class _CircleButton extends StatelessWidget {
         autofocus: autofocus,
         onTap: onTap,
         child: SizedBox(
-          width: 44,
-          height: 44,
+          width: V3.headerCircleSize,
+          height: V3.headerCircleSize,
           child: Icon(
             icon,
             color: onTap == null ? V3.textSecondary : V3.textPrimary,
-            size: 21,
+            size: 18,
           ),
         ),
       ),
@@ -345,10 +345,9 @@ class _BoardChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(V3.radiusPill),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(
-          horizontal: V3.chipPaddingH,
-          vertical: V3.chipPaddingV,
-        ),
+        height: V3.chipHeight,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(V3.radiusPill),
           border: Border.all(

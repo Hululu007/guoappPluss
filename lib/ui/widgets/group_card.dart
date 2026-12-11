@@ -158,10 +158,11 @@ ThemeData glassOverlayTheme(BuildContext context) {
     ),
     shape: const WidgetStatePropertyAll(stadium),
     padding: const WidgetStatePropertyAll(
-      EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      EdgeInsets.symmetric(horizontal: V3.mediumButtonPaddingH),
     ),
+    minimumSize: const WidgetStatePropertyAll(Size(0, V3.mediumButtonHeight)),
     textStyle: const WidgetStatePropertyAll(
-      TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      TextStyle(fontSize: V3.fontMediumButton, fontWeight: FontWeight.w600),
     ),
   );
   OutlineInputBorder inputBorder(Color color, [double width = 1]) =>
@@ -180,10 +181,13 @@ ThemeData glassOverlayTheme(BuildContext context) {
         ),
         shape: const WidgetStatePropertyAll(stadium),
         padding: const WidgetStatePropertyAll(
-          EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          EdgeInsets.symmetric(horizontal: V3.mediumButtonPaddingH),
+        ),
+        minimumSize: const WidgetStatePropertyAll(
+          Size(0, V3.mediumButtonHeight),
         ),
         textStyle: const WidgetStatePropertyAll(
-          TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          TextStyle(fontSize: V3.fontMediumButton, fontWeight: FontWeight.w600),
         ),
       ),
     ),
@@ -206,9 +210,18 @@ ThemeData glassOverlayTheme(BuildContext context) {
         ),
         side: WidgetStatePropertyAll(BorderSide(color: glassBorder)),
         shape: const WidgetStatePropertyAll(stadium),
-        textStyle: const WidgetStatePropertyAll(
-          TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(
+            horizontal: V3.chipPaddingH,
+            vertical: V3.chipPaddingV,
+          ),
         ),
+        minimumSize: const WidgetStatePropertyAll(Size(0, V3.chipHeight)),
+        textStyle: const WidgetStatePropertyAll(
+          TextStyle(fontSize: V3.fontChip, fontWeight: FontWeight.w600),
+        ),
+        visualDensity: VisualDensity.compact,
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
       ),
     ),
     switchTheme: SwitchThemeData(
@@ -235,10 +248,15 @@ ThemeData glassOverlayTheme(BuildContext context) {
     chipTheme: theme.chipTheme.copyWith(
       backgroundColor: glassFill,
       selectedColor: pillBg,
-      labelStyle: TextStyle(color: secondaryText, fontWeight: FontWeight.w600),
+      labelStyle: TextStyle(
+        color: secondaryText,
+        fontSize: V3.fontChip,
+        fontWeight: FontWeight.w600,
+      ),
       secondaryLabelStyle: TextStyle(
         color: pillFg,
-        fontWeight: FontWeight.w700,
+        fontSize: V3.fontChip,
+        fontWeight: FontWeight.w600,
       ),
       side: BorderSide(color: glassBorder),
       shape: stadium,
@@ -277,13 +295,13 @@ ThemeData glassOverlayTheme(BuildContext context) {
       iconColor: secondaryText,
       textColor: primaryText,
       titleTextStyle: TextStyle(
-        fontSize: 16,
+        fontSize: 15,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.3,
         color: primaryText,
       ),
       subtitleTextStyle: TextStyle(
-        fontSize: 13,
+        fontSize: 12,
         height: 1.45,
         color: tertiaryText,
       ),
@@ -302,7 +320,7 @@ ThemeData glassOverlayTheme(BuildContext context) {
         color: primaryText,
       ),
       contentTextStyle: TextStyle(
-        fontSize: 15,
+        fontSize: 14,
         height: 1.55,
         color: secondaryText,
       ),

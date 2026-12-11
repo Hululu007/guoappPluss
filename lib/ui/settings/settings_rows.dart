@@ -204,8 +204,8 @@ class ValueTile<T> extends StatelessWidget {
       trailing: label == null
           ? null
           : Container(
-              height: 40,
-              padding: const EdgeInsets.fromLTRB(16, 0, 12, 0),
+              height: 34,
+              padding: const EdgeInsets.fromLTRB(14, 0, 10, 0),
               decoration: BoxDecoration(
                 color: dark ? V3.glassCard : skin.chipFill,
                 border: Border.all(
@@ -220,7 +220,7 @@ class ValueTile<T> extends StatelessWidget {
                   Text(
                     label,
                     style: TextStyle(
-                      fontSize: 14,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: (dark ? V3.textPrimary : skin.primaryText)
                           .withValues(alpha: enabled ? 1 : 0.38),
@@ -228,7 +228,7 @@ class ValueTile<T> extends StatelessWidget {
                   ),
                   Icon(
                     Icons.expand_more_rounded,
-                    size: 18,
+                    size: 16,
                     color: (dark ? V3.textSecondary : skin.secondaryText)
                         .withValues(alpha: enabled ? 1 : 0.38),
                   ),
@@ -240,8 +240,8 @@ class ValueTile<T> extends StatelessWidget {
 }
 
 /// 站点紧凑胶囊：站点多时不再一站一行，Wrap 网格排布，
-/// 选中白底黑字带勾，未选玻璃底；点按由调用方处理
-/// （开关切换或弹出选项）。字号与首页胶囊一致（13 w600）。
+/// 选中白底黑字，未选玻璃底；点按由调用方处理
+/// （开关切换或弹出选项）。与首页胶囊同尺寸（高 30 / 字 12 w600）。
 class SiteCapsule extends StatelessWidget {
   const SiteCapsule({
     super.key,
@@ -289,19 +289,17 @@ class SiteCapsule extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            height: 36,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+            height: V3.chipHeight,
+            padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
             alignment: Alignment.center,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               spacing: 4,
               children: [
-                if (selected)
-                  Icon(Icons.check_rounded, size: 14, color: foreground),
                 Text(
                   label,
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: V3.fontChip,
                     fontWeight: FontWeight.w600,
                     color: foreground.withValues(alpha: enabled ? 1 : 0.38),
                   ),
@@ -310,7 +308,7 @@ class SiteCapsule extends StatelessWidget {
                   Text(
                     detail,
                     style: TextStyle(
-                      fontSize: 12,
+                      fontSize: 11,
                       fontWeight: FontWeight.w600,
                       color: foreground.withValues(alpha: enabled ? 0.65 : 0.3),
                     ),

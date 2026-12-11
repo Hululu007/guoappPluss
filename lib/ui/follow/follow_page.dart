@@ -420,14 +420,16 @@ class _FollowPageState extends State<FollowPage> {
       child: InkWell(
         onTap: onTap,
         splashColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        child: Container(
+          height: V3.chipHeight,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
           child: Text(
             label,
             maxLines: 1,
             style: TextStyle(
-              fontSize: 14,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
+              fontSize: V3.fontChip,
+              fontWeight: FontWeight.w600,
               color: selected ? V3.onPillWhite : V3.textSecondary,
             ),
           ),
@@ -521,7 +523,7 @@ class _FollowPageState extends State<FollowPage> {
                   TextSpan(
                     text: '  ·  ${view.follows.length}',
                     style: const TextStyle(
-                      fontSize: 17,
+                      fontSize: 15,
                       fontWeight: FontWeight.w600,
                       color: V3.textTertiary,
                     ),
@@ -737,7 +739,7 @@ class _FollowPageState extends State<FollowPage> {
               _v3Header(view),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _search(height: 42),
+                child: _search(height: 40),
               ),
               _textTabs(),
               _strip(),

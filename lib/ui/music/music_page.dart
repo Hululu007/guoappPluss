@@ -108,6 +108,14 @@ class _MusicPageState extends State<MusicPage>
             PageHeader(title: tr('听歌')),
             TabBar(
               controller: _tabs,
+              labelStyle: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+              ),
+              unselectedLabelStyle: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w500,
+              ),
               labelColor: V3.textPrimary,
               unselectedLabelColor: V3.textTertiary,
               indicatorColor: V3.accentSolid,

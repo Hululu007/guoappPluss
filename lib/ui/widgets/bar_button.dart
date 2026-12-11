@@ -36,7 +36,7 @@ class BarButton extends StatelessWidget {
         child: IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
-          icon: Icon(icon, size: size * 0.52),
+          icon: Icon(icon, size: size * 0.5),
           style: IconButton.styleFrom(
             fixedSize: Size.square(size),
             minimumSize: Size.square(size),

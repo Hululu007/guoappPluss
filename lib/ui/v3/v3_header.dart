@@ -177,7 +177,7 @@ class V3CircleButton extends StatelessWidget {
         child: SizedBox(
           width: size,
           height: size,
-          child: Icon(icon, size: size * 0.52, color: Colors.white),
+          child: Icon(icon, size: size * 0.5, color: Colors.white),
         ),
       ),
     );

@@ -5,7 +5,7 @@ import 'v3_tokens.dart';
 
 /// 胶囊 Chip（借鉴 ArcaneTV FocusPill / DetailsInlineSourceChip 的
 /// 状态分层思路）：选中态与焦点态是两件事——
-/// 选中 = 白底黑字 + 对勾（短剧之家胶囊）；焦点（遥控停留）= 白描边 + 放大。
+/// 选中 = 白底黑字（不对勾，选中不改变胶囊宽度）；焦点 = 白描边 + 放大。
 /// 片源、清晰度、分类等单选胶囊统一走这里。
 class V3Chip extends StatelessWidget {
   const V3Chip({
@@ -15,7 +15,7 @@ class V3Chip extends StatelessWidget {
     this.focused = false,
     this.onTap,
     this.television = false,
-    this.showCheck = true,
+    this.showCheck = false,
   });
 
   final String label;
@@ -36,9 +36,10 @@ class V3Chip extends StatelessWidget {
       child: AnimatedContainer(
         duration: V3.short,
         curve: V3.ease,
+        height: television ? V3.chipHeightTv : V3.chipHeight,
+        alignment: Alignment.center,
         padding: EdgeInsets.symmetric(
           horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
-          vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
         ),
         decoration: ShapeDecoration(
           color: selected
@@ -61,7 +62,7 @@ class V3Chip extends StatelessWidget {
             if (selected && showCheck) ...[
               Icon(
                 Icons.check_rounded,
-                size: television ? 16 : 14,
+                size: television ? 15 : 13,
                 color: V3.onPillWhite,
               ),
               const SizedBox(width: 4),

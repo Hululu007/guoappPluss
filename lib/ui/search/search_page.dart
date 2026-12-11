@@ -686,8 +686,8 @@ class _SearchPageState extends State<SearchPage> {
           curve: Motion.enter,
           alignment: Alignment.topLeft,
           child: Wrap(
-            spacing: 9,
-            runSpacing: 9,
+            spacing: 8,
+            runSpacing: 8,
             children: [
               for (final query in recent)
                 FocusRing(

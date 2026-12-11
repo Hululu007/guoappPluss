@@ -1542,9 +1542,9 @@ class _ModulesPageState extends State<ModulesPage>
       controller: _tabs,
       isScrollable: true,
       tabAlignment: TabAlignment.start,
-      labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      labelStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
       unselectedLabelStyle: const TextStyle(
-        fontSize: 15,
+        fontSize: 14,
         fontWeight: FontWeight.w500,
       ),
       tabs: [for (final label in _tabLabels) Tab(text: label)],

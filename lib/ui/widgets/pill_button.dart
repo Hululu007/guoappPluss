@@ -35,7 +35,8 @@ class PillButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final PillStyle style;
 
-  /// 36 高的小胶囊，用于筛选/分段；默认 52 高。
+  /// 小胶囊与分类胶囊同尺寸（高 30 / 字 12），用于筛选/分段；
+  /// 默认主胶囊高 46 / 字 15。
   final bool dense;
   final bool expand;
   final bool autofocus;
@@ -44,7 +45,7 @@ class PillButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
-    final height = dense ? 36.0 : 52.0;
+    final height = dense ? V3.chipHeight : V3.buttonHeight;
     final brightness = dark ? Brightness.dark : Brightness.light;
     final (
       Color background,
@@ -101,14 +102,16 @@ class PillButton extends StatelessWidget {
           borderRadius: radius,
           child: Container(
             height: height,
-            padding: EdgeInsets.symmetric(horizontal: dense ? 16 : 22),
+            padding: EdgeInsets.symmetric(
+              horizontal: dense ? V3.chipPaddingH : V3.buttonPaddingH,
+            ),
             alignment: Alignment.center,
             child: Row(
               mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
-              spacing: 8,
+              spacing: dense ? 6 : 8,
               children: [
-                if (icon != null) Icon(icon, size: dense ? 16 : 18, color: fg),
+                if (icon != null) Icon(icon, size: dense ? 14 : 17, color: fg),
                 Flexible(
                   child: Text(
                     label,
@@ -116,8 +119,8 @@ class PillButton extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: dense ? 14 : 16,
-                      fontWeight: FontWeight.w700,
+                      fontSize: dense ? V3.fontChip : V3.fontButton,
+                      fontWeight: dense ? FontWeight.w600 : FontWeight.w700,
                       letterSpacing: -0.2,
                       color: fg,
                     ),
@@ -135,14 +138,14 @@ class PillButton extends StatelessWidget {
 }
 
 /// 圆形图标按钮：深色黑 40% 圆底 + 白图标（顶部圆形图标组形态），
-/// 浅色米黄玻璃圆底。直径默认 48，[onTap] 接真实动作。
+/// 浅色米黄玻璃圆底。直径默认与首页顶栏圆钮一致（36），[onTap] 接真实动作。
 class CircleAction extends StatelessWidget {
   const CircleAction({
     super.key,
     required this.icon,
     this.onTap,
     this.badge,
-    this.size = 48,
+    this.size = V3.headerCircleSize,
   });
 
   final IconData icon;
@@ -173,7 +176,7 @@ class CircleAction extends StatelessWidget {
               children: [
                 Icon(
                   icon,
-                  size: 20,
+                  size: size * 0.5,
                   color: dark ? V3.textPrimary : skin.primaryText,
                 ),
                 if (badge != null)
@@ -240,9 +243,10 @@ class GlassChip extends StatelessWidget {
     final chip = AnimatedContainer(
       duration: V3.short,
       curve: V3.ease,
+      height: television ? V3.chipHeightTv : V3.chipHeight,
+      alignment: Alignment.center,
       padding: EdgeInsets.symmetric(
         horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
-        vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
       ),
       decoration: BoxDecoration(
         color: bg,
@@ -257,7 +261,7 @@ class GlassChip extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (selected && showCheck) ...[
-            Icon(Icons.check_rounded, size: television ? 16 : 14, color: fg),
+            Icon(Icons.check_rounded, size: television ? 15 : 13, color: fg),
             const SizedBox(width: 4),
           ],
           Text(

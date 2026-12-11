@@ -209,7 +209,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final television = form == FormFactor.television;
-    final spacing = television ? 12.0 : 8.0;
+    final spacing = television ? V3.chipGapTv : V3.chipGap;
     final header = Row(
       children: [
         Expanded(
@@ -254,8 +254,8 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
           if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
             SizedBox(height: television ? 16 : 10),
             Wrap(
-              spacing: 9,
-              runSpacing: 9,
+              spacing: V3.chipGap,
+              runSpacing: V3.chipGap,
               children: [
                 for (final group in [null, ...groups])
                   FocusRing(
@@ -287,12 +287,12 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                   mainAxisSpacing: spacing,
                   crossAxisSpacing: spacing,
                   mainAxisExtent: switch ((form, twoLine)) {
-                    (FormFactor.phone, false) => 44,
-                    (FormFactor.phone, true) => 58,
-                    (FormFactor.pad || FormFactor.window, false) => 36,
-                    (FormFactor.pad || FormFactor.window, true) => 50,
-                    (FormFactor.television, false) => 48,
-                    (FormFactor.television, true) => 64,
+                    (FormFactor.phone, false) => 36,
+                    (FormFactor.phone, true) => 50,
+                    (FormFactor.pad || FormFactor.window, false) => 34,
+                    (FormFactor.pad || FormFactor.window, true) => 48,
+                    (FormFactor.television, false) => 42,
+                    (FormFactor.television, true) => 56,
                   },
                 ),
                 itemBuilder: (context, index) => _ChoiceCell<T>(
@@ -317,8 +317,8 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Wrap(
-                spacing: 9,
-                runSpacing: 9,
+                spacing: V3.chipGap,
+                runSpacing: V3.chipGap,
                 children: [
                   for (final entry in [?action, ...widget.actions])
                     FocusRing(
@@ -393,7 +393,7 @@ class _ChoiceCell<T> extends StatelessWidget {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: form == FormFactor.television ? 15 : 14,
+                        fontSize: form == FormFactor.television ? 14 : 13,
                         fontWeight: selected
                             ? FontWeight.w600
                             : FontWeight.w600,

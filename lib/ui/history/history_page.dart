@@ -318,11 +318,11 @@ class _HistoryPageState extends State<HistoryPage> {
               onTap: () => AppShellState.of(context)?.selectTab(AppTab.explore),
               splashColor: Colors.transparent,
               child: const SizedBox(
-                width: 40,
-                height: 40,
+                width: V3.headerCircleSize,
+                height: V3.headerCircleSize,
                 child: Icon(
                   Icons.arrow_back_ios_new_rounded,
-                  size: 20,
+                  size: 18,
                   color: Colors.white,
                 ),
               ),
@@ -366,21 +366,23 @@ class _HistoryPageState extends State<HistoryPage> {
       child: InkWell(
         onTap: onTap,
         splashColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+        child: Container(
+          height: V3.chipHeight,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
                 icon,
-                size: 17,
+                size: 15,
                 color: onTap == null ? V3.textTertiary : V3.textSecondary,
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: 5),
               Text(
                 label,
                 style: TextStyle(
-                  fontSize: 14,
+                  fontSize: V3.fontChip,
                   fontWeight: FontWeight.w600,
                   color: onTap == null ? V3.textTertiary : Colors.white,
                 ),
@@ -394,7 +396,7 @@ class _HistoryPageState extends State<HistoryPage> {
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
       child: Row(
-        spacing: 10,
+        spacing: V3.chipGap,
         children: [
           chip(
             Icons.delete_outline_rounded,
@@ -547,7 +549,7 @@ class _HistoryPageState extends State<HistoryPage> {
               _v3Header(view),
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _search(height: 42),
+                child: _search(height: 40),
               ),
               _chips(view),
               if (view.shown.isNotEmpty)

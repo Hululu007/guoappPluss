@@ -986,7 +986,7 @@ class _CategoryRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    height: television ? 42 : 38,
+    height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
     child: ListView.separated(
       scrollDirection: Axis.horizontal,
       // 电视焦点放大与光晕不被横滑视口裁掉。
@@ -1008,10 +1008,11 @@ class _CategoryRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(999),
                 border: Border.all(color: V3.glassCardBorder),
               ),
-              child: Padding(
+              child: Container(
+                height: television ? V3.chipHeightTv : V3.chipHeight,
+                alignment: Alignment.center,
                 padding: EdgeInsets.symmetric(
                   horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
-                  vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
                 ),
                 child: Text(
                   _categoryLabel(tab),
@@ -1456,9 +1457,9 @@ class _HeroPage extends StatelessWidget {
                     icon: Icons.play_arrow_rounded,
                     label: tr('立即播放'),
                     onTap: onPlay,
-                    height: 52,
-                    fontSize: 16,
-                    iconSize: 22,
+                    height: V3.buttonHeight,
+                    fontSize: V3.fontButton,
+                    iconSize: 20,
                     focusRadius: V3.radiusButton,
                     revealOnly: true,
                   ),
@@ -1593,9 +1594,9 @@ class _HeroPage extends StatelessWidget {
                     icon: Icons.play_arrow_rounded,
                     label: tr('立即播放'),
                     onTap: onPlay,
-                    height: 52,
-                    fontSize: 17,
-                    iconSize: 23,
+                    height: V3.buttonHeight,
+                    fontSize: V3.fontButton,
+                    iconSize: 20,
                     autofocus: autofocusPlay,
                     onFocusChanged: onFocusChanged,
                     focusRadius: V3.radiusButton,
@@ -2501,8 +2502,8 @@ class _GradientPill extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.onTap,
-    this.height = 44,
-    this.fontSize = 15,
+    this.height = V3.buttonHeight,
+    this.fontSize = V3.fontButton,
     this.iconSize = 20,
     this.autofocus = false,
     this.onFocusChanged,
@@ -2535,7 +2536,7 @@ class _GradientPill extends StatelessWidget {
       child: SizedBox(
         height: height,
         child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: height > 44 ? 28 : 22),
+          padding: const EdgeInsets.symmetric(horizontal: V3.buttonPaddingH),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2582,18 +2583,18 @@ class _GlassPill extends StatelessWidget {
       borderColor: V3.glassCardBorder,
       blur: 0,
       child: SizedBox(
-        height: 52,
+        height: V3.buttonHeight,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 26),
+          padding: const EdgeInsets.symmetric(horizontal: V3.buttonPaddingH),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(icon, size: 21, color: Colors.white),
+              Icon(icon, size: 19, color: Colors.white),
               const SizedBox(width: 7),
               Text(
                 label,
                 style: const TextStyle(
-                  fontSize: 17,
+                  fontSize: V3.fontButton,
                   fontWeight: FontWeight.w600,
                   color: Colors.white,
                 ),

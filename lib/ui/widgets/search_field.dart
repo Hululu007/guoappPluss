@@ -39,7 +39,7 @@ class SearchField extends StatelessWidget {
       hintText: hint,
       hintStyle: TextStyle(
         color: dark ? V3.textTertiary : skin.tertiaryText,
-        fontSize: dark ? 15 : 14,
+        fontSize: 14,
       ),
       isDense: true,
       filled: true,
@@ -48,7 +48,7 @@ class SearchField extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       prefixIcon: Icon(
         Icons.search_rounded,
-        size: 21,
+        size: 19,
         color: dark ? V3.textSecondary : skin.secondaryText,
       ),
       border: OutlineInputBorder(
@@ -96,7 +96,7 @@ class SearchField extends StatelessWidget {
               onChanged: onChanged,
               onSubmitted: onSubmitted,
               textInputAction: TextInputAction.search,
-              style: const TextStyle(fontSize: 15),
+              style: const TextStyle(fontSize: 14),
               decoration: decoration,
             ),
     );

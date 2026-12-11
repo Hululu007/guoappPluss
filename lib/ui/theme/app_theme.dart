@@ -137,6 +137,9 @@ abstract final class AppTheme {
     final radius = BorderRadius.circular(AppSkin.radiusCard);
     final theme = ThemeData(
       useMaterial3: true,
+      // 按钮/胶囊整体调小一档：去掉 Material 48 最小触摸高，
+      // ChoiceChip 与首页胶囊同高，按钮按主题档位走。
+      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       brightness: brightness,
       colorScheme: scheme,
       fontFamilyFallback: cjkFontFallback,
@@ -232,17 +235,55 @@ abstract final class AppTheme {
       // 形状与尺寸保留 Material 现有形态；列表小按钮不挂实时模糊，
       // 真模糊只在浮层/顶栏/播放器少量按钮（GlassBackdrop）。
       // 文字按钮保持透明底（行内动作），只统一前景与焦点反馈。
+      // 中按钮统一一档：高 40 / 字 14 w600 / 内边距 18，
+      // Filled/Outlined/Text 同尺寸，对话框成对按钮不再一大一小。
       filledButtonTheme: FilledButtonThemeData(
-        style: glassButtonStyle(brightness: brightness, primary: true),
+        style: glassButtonStyle(
+          brightness: brightness,
+          primary: true,
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(
+            horizontal: V3.mediumButtonPaddingH,
+          ),
+          minimumSize: const Size(0, V3.mediumButtonHeight),
+          textStyle: const TextStyle(
+            fontSize: V3.fontMediumButton,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: glassButtonStyle(brightness: brightness),
+        style: glassButtonStyle(
+          brightness: brightness,
+          shape: const StadiumBorder(),
+          padding: const EdgeInsets.symmetric(
+            horizontal: V3.mediumButtonPaddingH,
+          ),
+          minimumSize: const Size(0, V3.mediumButtonHeight),
+          textStyle: const TextStyle(
+            fontSize: V3.fontMediumButton,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
       iconButtonTheme: IconButtonThemeData(
         style: glassButtonStyle(brightness: brightness),
       ),
       textButtonTheme: TextButtonThemeData(
         style: ButtonStyle(
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(horizontal: V3.mediumButtonPaddingH),
+          ),
+          minimumSize: const WidgetStatePropertyAll(
+            Size(0, V3.mediumButtonHeight),
+          ),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(
+              fontSize: V3.fontMediumButton,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
           foregroundColor: WidgetStatePropertyAll(skin.primaryText),
           overlayColor: WidgetStateProperty.resolveWith(
             (states) => skin.primaryText.withValues(
@@ -263,11 +304,16 @@ abstract final class AppTheme {
           horizontal: V3.chipPaddingH,
           vertical: V3.chipPaddingV,
         ),
+        // 去掉 Material 默认 labelPadding 与 48 最小触摸高，
+        // ChoiceChip 与首页 GlassChip 同高同宽，不再大一圈。
+        labelPadding: EdgeInsets.zero,
         secondaryLabelStyle: TextStyle(
           color: GlassButtonTokens.primaryForeground(brightness),
+          fontSize: V3.fontChip,
           fontWeight: FontWeight.w600,
         ),
         side: GlassButtonTokens.side(brightness),
+        shape: const StadiumBorder(),
         showCheckmark: false,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -287,6 +333,19 @@ abstract final class AppTheme {
                 ? GlassButtonTokens.focusedSide(brightness)
                 : GlassButtonTokens.side(brightness),
           ),
+          shape: const WidgetStatePropertyAll(StadiumBorder()),
+          padding: const WidgetStatePropertyAll(
+            EdgeInsets.symmetric(
+              horizontal: V3.chipPaddingH,
+              vertical: V3.chipPaddingV,
+            ),
+          ),
+          minimumSize: const WidgetStatePropertyAll(Size(0, V3.chipHeight)),
+          textStyle: const WidgetStatePropertyAll(
+            TextStyle(fontSize: V3.fontChip, fontWeight: FontWeight.w600),
+          ),
+          visualDensity: VisualDensity.compact,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
         ),
       ),
       iconTheme: IconThemeData(color: skin.primaryText, size: 22),
@@ -402,9 +461,14 @@ abstract final class AppTheme {
         fontWeight: FontWeight.w700,
         letterSpacing: -0.6,
       ),
+      headlineSmall: base.headlineSmall?.copyWith(
+        fontSize: 20,
+        fontWeight: FontWeight.w800,
+        letterSpacing: -0.6,
+      ),
       titleLarge: base.titleLarge?.copyWith(
         fontSize: 20,
-        fontWeight: FontWeight.w700,
+        fontWeight: FontWeight.w800,
         letterSpacing: -0.6,
       ),
       titleMedium: base.titleMedium?.copyWith(
@@ -424,11 +488,16 @@ abstract final class AppTheme {
         color: skin.secondaryText,
       ),
       labelLarge: base.labelLarge?.copyWith(
-        fontSize: 13,
+        fontSize: V3.fontChip,
         fontWeight: FontWeight.w600,
       ),
       labelMedium: base.labelMedium?.copyWith(
         fontSize: 12,
+        color: skin.tertiaryText,
+      ),
+      labelSmall: base.labelSmall?.copyWith(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
         color: skin.tertiaryText,
       ),
     );
@@ -442,12 +511,24 @@ abstract final class AppTheme {
             ? colors.onSurface.withValues(alpha: 0.12)
             : null,
       ),
-      minimumSize: const WidgetStatePropertyAll(Size(52, 48)),
+      minimumSize: const WidgetStatePropertyAll(Size(48, 44)),
     );
     // TV 只叠加焦点反馈与最小尺寸，合并而非覆盖按钮毛玻璃主题。
     ButtonStyle merged(ButtonStyle? base) =>
         base == null ? button : base.merge(button);
     return theme.copyWith(
+      chipTheme: theme.chipTheme.copyWith(
+        labelStyle: theme.chipTheme.labelStyle?.copyWith(
+          fontSize: V3.fontChipTv,
+        ),
+        secondaryLabelStyle: theme.chipTheme.secondaryLabelStyle?.copyWith(
+          fontSize: V3.fontChipTv,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: V3.chipPaddingHTv,
+          vertical: V3.chipPaddingVTv,
+        ),
+      ),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       focusColor: colors.primary.withValues(alpha: 0.16),
       iconButtonTheme: IconButtonThemeData(
