@@ -239,6 +239,130 @@ class ValueTile<T> extends StatelessWidget {
   }
 }
 
+/// 站点紧凑胶囊：站点多时不再一站一行，Wrap 网格排布，
+/// 选中白底黑字带勾，未选玻璃底；点按由调用方处理
+/// （开关切换或弹出选项）。字号与首页胶囊一致（13 w600）。
+class SiteCapsule extends StatelessWidget {
+  const SiteCapsule({
+    super.key,
+    required this.label,
+    this.detail,
+    required this.selected,
+    required this.onTap,
+  });
+  final String label;
+
+  /// 选中态的附加说明（如代理方式），跟在站名后小字显示。
+  final String? detail;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = glassDarkOf(context);
+    final skin = appSkinOf(context);
+    final enabled = onTap != null;
+    final foreground = selected
+        ? V3.onPillWhite
+        : dark
+        ? V3.textPrimary
+        : skin.primaryText;
+    return FocusRing(
+      radius: 999,
+      child: Material(
+        color: selected
+            ? V3.pillWhite
+            : dark
+            ? V3.glassCard
+            : skin.chipFill,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: BorderSide(
+            color: selected
+                ? Colors.transparent
+                : dark
+                ? V3.glassCardBorder
+                : skin.border,
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: 36,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            alignment: Alignment.center,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 4,
+              children: [
+                if (selected)
+                  Icon(Icons.check_rounded, size: 14, color: foreground),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: foreground.withValues(alpha: enabled ? 1 : 0.38),
+                  ),
+                ),
+                if (detail case final detail?)
+                  Text(
+                    detail,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: foreground.withValues(alpha: enabled ? 0.65 : 0.3),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 站点胶囊网格卡：顶部一行小字汇总（已选数/总数与操作提示），
+/// 下面 Wrap 紧凑排布，几十上百个站也不用逐行划。
+class SiteCapsuleCard extends StatelessWidget {
+  const SiteCapsuleCard({
+    super.key,
+    required this.summary,
+    required this.children,
+  });
+  final String summary;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = glassDarkOf(context);
+    final skin = appSkinOf(context);
+    return SettingsCard(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              Text(
+                summary,
+                style: TextStyle(
+                  fontSize: 12,
+                  color: dark ? V3.textTertiary : skin.tertiaryText,
+                ),
+              ),
+              Wrap(spacing: 8, runSpacing: 8, children: children),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class SettingsGroupItem extends StatelessWidget {
   const SettingsGroupItem({
     super.key,

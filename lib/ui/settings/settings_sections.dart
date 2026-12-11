@@ -1101,38 +1101,60 @@ class SettingsSection extends StatelessWidget {
     if (groups.isEmpty) return const [];
     return [
       _Note(tr('站源单独设置后，该站源的请求、播放与下载优先使用这里的方式')),
-      SettingsCard(
+      // 站点多时一站一行要划很久：改紧凑胶囊网格，点胶囊选方式，
+      // 已单独设置的白底并标出方式，跟随全局的保持玻璃底。
+      SiteCapsuleCard(
+        summary: tr('已单独设置 {0} / {1} 个站源，点胶囊选择连接方式', [
+          groups.keys.where(settings.sourceProxies.containsKey).length,
+          groups.length,
+        ]),
         children: [
-          for (final MapEntry(key: group, value: name) in groups.entries) ...[
-            ValueTile<String>(
-              title: name,
-              options: _sourceProxyModes,
-              value: settings.sourceProxies[group]?.mode ?? 'follow',
-              onChanged: editable
-                  ? (value) => switch (value) {
-                      'manual' => _editSourceProxy(context, settings, group),
-                      'follow' => _saveResource(
-                        context,
-                        settings.withSourceProxy(group, null),
-                      ),
-                      _ => _saveResource(
-                        context,
-                        settings.withSourceProxy(group, SourceProxy(value)),
-                      ),
-                    }
+          for (final MapEntry(key: group, value: name) in groups.entries)
+            SiteCapsule(
+              label: name,
+              detail: switch (settings.sourceProxies[group]?.mode) {
+                null || 'follow' => null,
+                final mode => _sourceProxyModes[mode],
+              },
+              selected:
+                  settings.sourceProxies[group] != null &&
+                  settings.sourceProxies[group]?.mode != 'follow',
+              onTap: editable
+                  ? () => _chooseSourceProxy(context, settings, group, name)
                   : null,
             ),
-            if (settings.sourceProxies[group]?.mode == 'manual')
-              SettingsTile(
-                title: tr('{0} · 代理地址', [name]),
-                value: tr('已设置'),
-                enabled: editable,
-                onTap: () => _editSourceProxy(context, settings, group),
-              ),
-          ],
         ],
       ),
     ];
+  }
+
+  Future<void> _chooseSourceProxy(
+    BuildContext context,
+    ResourceSettings settings,
+    String group,
+    String name,
+  ) async {
+    final current = settings.sourceProxies[group]?.mode ?? 'follow';
+    final selection = await showOptionDialog<String>(
+      context,
+      title: name,
+      options: _sourceProxyModes,
+      selected: current,
+    );
+    if (selection == null || !context.mounted) return;
+    // 手动代理即使选的是当前项也打开地址框，方便改地址
+    // （原来单独一行「代理地址」已并入胶囊点按）。
+    if (selection == 'manual') {
+      await _editSourceProxy(context, settings, group);
+    } else if (selection != current) {
+      await _saveResource(
+        context,
+        settings.withSourceProxy(
+          group,
+          selection == 'follow' ? null : SourceProxy(selection),
+        ),
+      );
+    }
   }
 
   Future<void> _editSourceProxy(

@@ -1227,6 +1227,10 @@ const englishTexts = <String, String>{
   '直连': 'Direct',
   '手动代理': 'Manual proxy',
   '跟随全局': 'Follow global',
+  '已指定 {0} / {1} 个站源，点胶囊开关是否走内核':
+      '{0} of {1} sources routed through the core; tap a capsule to toggle',
+  '已单独设置 {0} / {1} 个站源，点胶囊选择连接方式':
+      '{0} of {1} sources set individually; tap a capsule to choose its connection method',
   'ExoPlayer（默认）': 'ExoPlayer (default)',
   'mpv（兼容）': 'mpv (compatible)',
   '默认（硬解优先）': 'Default (hardware first)',
@@ -1369,7 +1373,6 @@ const englishTexts = <String, String>{
   '已设置': 'Set',
   '站源单独设置后，该站源的请求、播放与下载优先使用这里的方式':
       'When set per source, that source\'s requests, playback and downloads use this mode first',
-  '{0} · 代理地址': '{0} · Proxy address',
   '启动时检查更新': 'Check for updates on launch',
   '应用或已安装站源有新版本时启动提示，可忽略指定版本':
       'Notifies on launch when the app or installed sources have updates; specific versions can be ignored',

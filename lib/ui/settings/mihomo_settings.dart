@@ -344,19 +344,30 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
-        SettingsCard(
+        // 站点多时一站一行要划很久：改紧凑胶囊网格，点按开关。
+        SiteCapsuleCard(
+          summary: tr('已指定 {0} / {1} 个站源，点胶囊开关是否走内核', [
+            groups.keys
+                .where(
+                  (group) => settings.sourceProxies[group]?.mode == 'mihomo',
+                )
+                .length,
+            groups.length,
+          ]),
           children: [
             for (final MapEntry(key: group, value: name) in groups.entries)
-              SwitchTile(
-                title: name,
-                value: settings.sourceProxies[group]?.mode == 'mihomo',
-                onChanged: _admin && !widget.editor.saving
-                    ? (value) => saveSetting(
+              SiteCapsule(
+                label: name,
+                selected: settings.sourceProxies[group]?.mode == 'mihomo',
+                onTap: _admin && !widget.editor.saving
+                    ? () => saveSetting(
                         context,
                         () => widget.editor.save(
                           settings.withSourceProxy(
                             group,
-                            value ? const SourceProxy('mihomo') : null,
+                            settings.sourceProxies[group]?.mode == 'mihomo'
+                                ? null
+                                : const SourceProxy('mihomo'),
                           ),
                         ),
                       )
