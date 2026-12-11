@@ -258,6 +258,10 @@ Future<List<SmartLoadSite>> extractSmartLoadZip(
   if (spiderEntries.isEmpty) return const [];
   // 解全部文件而非只解爬虫：依赖模块、ext 配置文件与爬虫
   // 同目录，loadModule/相对 ext 靠它们。总量上限由读 zip 层把关。
+  // 同名 zip 重装先清旧解包：新版删掉的爬虫不再残留被扫出。
+  if (await destination.exists()) {
+    await destination.delete(recursive: true);
+  }
   await destination.create(recursive: true);
   for (final entry in files.entries) {
     final relative = entry.key.replaceAll('\\', '/');

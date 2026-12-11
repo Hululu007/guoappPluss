@@ -12,6 +12,7 @@ import '../../core_bridge.dart';
 import '../../crash_reporter.dart';
 import '../../download_preferences.dart';
 import '../../follow_notifications.dart';
+import '../../boss_key.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
@@ -309,6 +310,53 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     title: tr('崩溃记录'),
     keywords: '崩溃 闪退 记录 日志',
     group: SettingsGroup.about,
+  ),
+  (
+    title: tr('竖屏自动隐藏播控'),
+    keywords: '竖屏 播控 自动隐藏 状态栏',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('状态栏跟随播控隐藏'),
+    keywords: '状态栏 播控 隐藏',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('横屏底部进度线'),
+    keywords: '横屏 进度线 底部',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('退出播放页后继续播放'),
+    keywords: '退出播放 后台 继续播放',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('离开应用时自动小窗'),
+    keywords: '离开应用 自动小窗 画中画',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('小窗置顶'), keywords: '小窗 置顶', group: SettingsGroup.playback),
+  (
+    title: tr('自动导出后删除 App 内副本'),
+    keywords: '下载 导出 删除副本 自动',
+    group: SettingsGroup.download,
+  ),
+  (
+    title: tr('手动导出后删除 App 内副本'),
+    keywords: '下载 导出 删除副本 手动',
+    group: SettingsGroup.download,
+  ),
+  (title: tr('无痕浏览'), keywords: '无痕 隐私 不记录', group: SettingsGroup.users),
+  (
+    title: tr('启动时需要登录'),
+    keywords: '启动 登录 密码 用户',
+    group: SettingsGroup.users,
+  ),
+  (
+    title: tr('锁定当前用户'),
+    keywords: '锁定 用户 密码',
+    group: SettingsGroup.users,
   ),
 ];
 
@@ -1194,6 +1242,7 @@ class SettingsSection extends StatelessWidget {
           throw StateError(tr('无法读取网络与下载设置'));
         }
         await store.resetAllSettings();
+        await setBossKey(null);
         await editor.save(const ResourceSettings());
         await setWindowOnTop(false);
         await setMiniWindowOnTop(true);

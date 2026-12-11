@@ -95,7 +95,7 @@ def main():
     run([flutter, 'build', 'macos', '--release', '--no-pub',
          *app.flutter_arguments], env)
     # PC Python 爬虫内置离线运行时，放 .app/Contents/Resources/。
-    # universal 包暂按构建机架构带一份，另一架构 Mac 需模块中心补装。
+    # universal 包暂按构建机架构带一份 Python 运行时，另一架构 Mac 的 Python 站点暂不可用（JS/type4 不受影响）。
     import platform as _platform
     _runtime_arch = 'macos-arm64' if _platform.machine() == 'arm64' else 'macos-x64'
     run([sys.executable, root / 'scripts' / 'build_python_runtime.py',

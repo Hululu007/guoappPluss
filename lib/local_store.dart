@@ -1215,6 +1215,10 @@ class LocalStore extends ChangeNotifier {
         'miniWindow',
         'windowOnTop',
         'miniWindowOnTop',
+        'moduleIndexUrl',
+        'showLoginModules',
+        'bossKey',
+        'bossKeyEnabled',
       ]) {
         await preferences.remove(key);
       }
