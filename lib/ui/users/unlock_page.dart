@@ -144,9 +144,9 @@ class _UnlockPageState extends State<UnlockPage> {
 }
 
 final _buttonStyle = ButtonStyle(
-  minimumSize: const WidgetStatePropertyAll(Size.fromHeight(48)),
+  minimumSize: const WidgetStatePropertyAll(Size.fromHeight(46)),
   textStyle: const WidgetStatePropertyAll(
-    TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+    TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
   ),
 );
 

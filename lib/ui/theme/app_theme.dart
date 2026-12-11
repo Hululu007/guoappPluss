@@ -267,7 +267,12 @@ abstract final class AppTheme {
         ),
       ),
       iconButtonTheme: IconButtonThemeData(
-        style: glassButtonStyle(brightness: brightness),
+        style: glassButtonStyle(
+          brightness: brightness,
+          shape: const CircleBorder(),
+          padding: const EdgeInsets.all(8),
+          minimumSize: const Size.square(V3.headerCircleSize),
+        ).copyWith(iconSize: const WidgetStatePropertyAll(20)),
       ),
       textButtonTheme: TextButtonThemeData(
         style: ButtonStyle(

@@ -682,9 +682,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
-            width: 46,
-            height: 46,
-            child: Icon(icon, color: color, size: 24),
+            width: 40,
+            height: 40,
+            child: Icon(icon, color: color, size: 22),
           ),
         ),
       ),

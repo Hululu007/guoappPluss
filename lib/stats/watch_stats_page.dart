@@ -277,7 +277,7 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   Widget _segmented(BuildContext context) {
     final dark = glassDarkOf(context);
     return Container(
-      height: 40,
+      height: 36,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: dark
@@ -308,10 +308,8 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                       child: Text(
                         tr(period.label),
                         style: TextStyle(
-                          fontSize: 15,
-                          fontWeight: period == _period
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
                           color: period == _period
                               ? (dark ? Colors.white : Colors.black)
                               : (dark ? V3.textTertiary : null),
@@ -895,8 +893,9 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                                 color: future
                                     ? Colors.transparent
                                     : seconds > 0
-                                    ? const Color(0xFF5B8DEF)
-                                          .withValues(alpha: level)
+                                    ? const Color(
+                                        0xFF5B8DEF,
+                                      ).withValues(alpha: level)
                                     : colors.surfaceContainerHighest,
                                 borderRadius: BorderRadius.circular(3),
                               ),

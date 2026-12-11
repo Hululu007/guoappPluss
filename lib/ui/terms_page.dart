@@ -183,7 +183,7 @@ class _TermsPageState extends State<TermsPage> {
                     child: FilledButton(
                       style: const ButtonStyle(
                         minimumSize: WidgetStatePropertyAll(
-                          Size.fromHeight(48),
+                          Size.fromHeight(46),
                         ),
                       ),
                       onPressed: !_reading && _allChecked && !_busy

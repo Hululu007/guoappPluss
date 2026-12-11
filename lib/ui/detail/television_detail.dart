@@ -921,9 +921,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         colors: [Colors.white, Colors.white, Colors.transparent],
       ).createShader(bounds),
       child: _tabStrip(
-        height: 36,
+        height: V3.chipRowHeightTv,
         lead: _inset - 12,
-        spacing: 6,
+        spacing: V3.chipGapTv,
         children: [
           for (final (index, season) in _details.seasons.indexed)
             Builder(
@@ -936,9 +936,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   scale: 1.06,
                   color: selected ? V3.pillWhite : V3.glassCard,
                   focusBorder: selected ? V3.onPillWhite : Colors.white,
-                  radius: 17,
-                  height: 34,
-                  padding: 14,
+                  radius: 999,
+                  height: V3.chipHeightTv,
+                  padding: V3.chipPaddingHTv,
                   onTap: () => _tap(_Row.seasons, index),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -947,8 +947,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       Text(
                         season.label,
                         style: _text(
-                          16,
-                          20,
+                          V3.fontChipTv,
+                          18,
                           selected
                               ? V3.onPillWhite
                               : Colors.white.withValues(alpha: .75),
@@ -976,13 +976,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   Widget _lineTabs() {
     final focusedRow = _focused(_Row.lines);
     return _tabStrip(
-      height: 32,
+      height: V3.chipRowHeightTv,
       lead: _inset - 10,
-      spacing: 6,
+      spacing: V3.chipGapTv,
       children: [
         Padding(
           padding: const EdgeInsets.only(right: 4),
-          child: Text(tr('线路'), style: _text(15, 32, V3.textTertiary)),
+          child: Text(tr('线路'), style: _text(14, 34, V3.textTertiary)),
         ),
         for (final (index, line) in _details.playLines.indexed)
           Builder(
@@ -995,14 +995,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 scale: 1.06,
                 color: selected ? V3.pillWhite : V3.glassCard,
                 focusBorder: selected ? V3.onPillWhite : Colors.white,
-                radius: 16,
-                height: 32,
-                padding: 14,
+                radius: 999,
+                height: V3.chipHeightTv,
+                padding: V3.chipPaddingHTv,
                 onTap: () => _tap(_Row.lines, index),
                 child: Text(
                   line.name,
                   style: _text(
-                    14,
+                    V3.fontChipTv,
                     18,
                     selected
                         ? V3.onPillWhite
@@ -1019,7 +1019,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   Widget _rangeTabs() {
     final focusedRow = _focused(_Row.ranges);
-    final wide = _episodes.length > 200;
     final first = _start + _top * _columns;
     final last = math.min(_start + (_top + 2) * _columns, _end) - 1;
     final hint = _text(12, 16, V3.textTertiary);
@@ -1031,9 +1030,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       children: [
         Expanded(
           child: _tabStrip(
-            height: 28,
+            height: V3.chipRowHeightTv,
             lead: _inset - 10,
-            spacing: 4,
+            spacing: V3.chipGapTv,
             trail: 12,
             children: [
               for (var range = 0; range < _rangeCount; range++)
@@ -1050,15 +1049,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       scale: 1.06,
                       color: selected ? V3.pillWhite : V3.glassCard,
                       focusBorder: selected ? V3.onPillWhite : Colors.white,
-                      radius: 14,
-                      height: 28,
-                      padding: wide ? 9 : 12,
+                      radius: 999,
+                      height: V3.chipHeightTv,
+                      padding: V3.chipPaddingHTv,
                       onTap: () => _tap(_Row.ranges, range),
                       child: Text(
                         '${_episodes[start].number}-${_episodes[end].number}',
                         style: _text(
-                          13,
-                          16,
+                          V3.fontChipTv,
+                          18,
                           selected
                               ? V3.onPillWhite
                               : Colors.white.withValues(alpha: .75),

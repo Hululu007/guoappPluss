@@ -539,7 +539,7 @@ class ExplorePageState extends State<ExplorePage> {
         children: [
           for (final group in tab.filters)
             SizedBox(
-              height: television ? 44 : 38,
+              height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
@@ -549,7 +549,9 @@ class ExplorePageState extends State<ExplorePage> {
                   ),
                   for (final value in group.values)
                     Padding(
-                      padding: const EdgeInsets.only(right: 8),
+                      padding: EdgeInsets.only(
+                        right: television ? V3.chipGapTv : V3.chipGap,
+                      ),
                       child: Center(child: chip(group, value)),
                     ),
                 ],

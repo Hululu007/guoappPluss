@@ -477,11 +477,11 @@ class SectionHeader extends StatelessWidget {
                   backgroundColor: dark ? V3.glassCard : skin.chipFill,
                   shape: const StadiumBorder(),
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
+                    horizontal: V3.chipPaddingH,
                   ),
+                  minimumSize: const Size(0, V3.chipHeight),
                   textStyle: const TextStyle(
-                    fontSize: 13,
+                    fontSize: V3.fontChip,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

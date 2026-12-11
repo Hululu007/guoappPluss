@@ -614,7 +614,7 @@ class _DownloadsPageState extends State<DownloadsPage>
   }) {
     if (view.sources.length < 2) return null;
     Widget chip(String id, String label) => FocusRing(
-      radius: 8,
+      radius: 999,
       child: ChoiceChip(
         key: ValueKey('download-source-$id'),
         label: Text(label),
@@ -636,7 +636,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     }
     return Padding(
       padding: EdgeInsets.fromLTRB(inset, 8, inset, 4),
-      child: Wrap(spacing: 9, runSpacing: 9, children: chips),
+      child: Wrap(spacing: 8, runSpacing: 8, children: chips),
     );
   }
 

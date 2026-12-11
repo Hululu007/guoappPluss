@@ -2638,10 +2638,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                   ),
                 ),
                 child: SizedBox.square(
-                  dimension: 28,
+                  dimension: V3.headerCircleSize,
                   child: Icon(
                     Icons.bolt_rounded,
-                    size: 19,
+                    size: 18,
                     color: preload
                         ? V3.rating
                         : Colors.white.withValues(alpha: .45),
@@ -2666,10 +2666,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               customBorder: const CircleBorder(),
               onTap: _ready ? _download : null,
               child: SizedBox.square(
-                dimension: 46,
+                dimension: 40,
                 child: Icon(
                   Icons.download_rounded,
-                  size: 20,
+                  size: 19,
                   color: _ready
                       ? Colors.white
                       : Colors.white.withValues(alpha: .4),

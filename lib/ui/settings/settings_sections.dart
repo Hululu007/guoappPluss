@@ -1735,7 +1735,7 @@ class _PrefHeader extends StatelessWidget {
   }
 }
 
-/// 播放偏好 chips：高 36、圆角 12、间距 9；选中白底黑字，未选玻璃。
+/// 播放偏好 chips：与全站胶囊同档（高 30 / 字 12）；选中白底黑字。
 class _PrefChips<T> extends StatelessWidget {
   const _PrefChips({
     required this.options,
@@ -1750,12 +1750,12 @@ class _PrefChips<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
     return Wrap(
-      spacing: 9,
-      runSpacing: 9,
+      spacing: V3.chipGap,
+      runSpacing: V3.chipGap,
       children: [
         for (final option in options.entries)
           FocusRing(
-            radius: 12,
+            radius: 999,
             child: Material(
               color: option.key == value
                   ? V3.pillWhite
@@ -1763,7 +1763,7 @@ class _PrefChips<T> extends StatelessWidget {
                   ? V3.glassCard
                   : Colors.black.withValues(alpha: 0.05),
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(999),
                 side: BorderSide(
                   color: option.key == value
                       ? Colors.transparent
@@ -1776,13 +1776,15 @@ class _PrefChips<T> extends StatelessWidget {
               child: InkWell(
                 onTap: () => onChanged(option.key),
                 child: Container(
-                  height: 36,
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  height: V3.chipHeight,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: V3.chipPaddingH,
+                  ),
                   alignment: Alignment.center,
                   child: Text(
                     option.value,
                     style: TextStyle(
-                      fontSize: 15,
+                      fontSize: V3.fontChip,
                       fontWeight: FontWeight.w600,
                       color: option.key == value
                           ? V3.onPillWhite

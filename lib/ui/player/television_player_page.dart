@@ -1541,8 +1541,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     Expanded(
                       child: _hasLines
                           ? Wrap(
-                              spacing: 9,
-                              runSpacing: 9,
+                              spacing: V3.chipGapTv,
+                              runSpacing: V3.chipGapTv,
                               children: [
                                 for (final (index, line)
                                     in _session.detail.playLines.indexed)
@@ -1608,11 +1608,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       });
     }
     return SizedBox(
-      height: 38,
+      height: V3.chipRowHeightTv,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         itemCount: _groupCount,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
+        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGapTv),
         itemBuilder: (context, group) => KeyedSubtree(
           key: _groupKey(group),
           child: _panelChip(
@@ -1645,7 +1645,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       duration: V3.short,
       curve: V3.ease,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+        height: V3.chipHeightTv,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingHTv),
         decoration: BoxDecoration(
           color: selected ? V3.pillWhite : V3.glassCard,
           borderRadius: BorderRadius.circular(999),
@@ -1662,10 +1664,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          spacing: 4,
           children: [
-            if (selected)
-              const Icon(Icons.check_rounded, size: 16, color: V3.onPillWhite),
             Text(
               text,
               style: TextStyle(
