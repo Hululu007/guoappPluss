@@ -132,12 +132,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _toggle(SourceModule site, bool value) {
+  Future<void> _toggle(String siteId, bool value) {
     final repository = _repository;
     return saveSetting(context, () async {
-      await _store.setSourceEnabled(site.id, value);
+      await _store.setSourceEnabled(siteId, value);
       if (!value && repository.supportsDownloads) {
-        await repository.controlDownloads('pauseSource', id: site.id);
+        await repository.controlDownloads('pauseSource', id: siteId);
       }
       if (mounted) setState(() {});
     });
@@ -544,11 +544,18 @@ class _VodConfigPageState extends State<VodConfigPage> {
     );
   }
 
+  /// 本地爬虫行与模块管理行同形：删除（描边图标钮）+ 启用开关
+  /// 并排在一行，不再本地列表只删、下面站点区再重复列一遍开关。
   Widget _localSiteRow(SmartLoadSite site) {
-    final installed = (_sites ?? const <SourceModule>[]).any(
-      (module) => module.id == androidSpiderSiteId(site.key),
-    );
-    final enabled = _store.sourceEnabled(androidSpiderSiteId(site.key));
+    final siteId = androidSpiderSiteId(site.key);
+    SourceModule? installed;
+    for (final module in _sites ?? const <SourceModule>[]) {
+      if (module.id == siteId) {
+        installed = module;
+        break;
+      }
+    }
+    final enabled = _store.sourceEnabled(siteId);
     return SettingsTile(
       icon: site.isPython ? Icons.terminal_rounded : Icons.javascript_rounded,
       iconColor: site.isPython
@@ -557,21 +564,35 @@ class _VodConfigPageState extends State<VodConfigPage> {
       title: site.name,
       subtitle: [
         site.relativePath,
-        if (!installed)
+        if (installed == null)
           tr('未载入')
-        else if (enabled)
-          tr('已载入 · 已启用')
-        else
-          tr('已载入 · 已禁止'),
+        else if (installed.error.isNotEmpty)
+          tr('校验失败：{0}', [installed.error])
+        else if (!enabled)
+          tr('已禁用'),
       ].join(' · '),
-      trailing: IconButton(
-        tooltip: tr('删除'),
-        icon: const Icon(Icons.delete_outline_rounded),
-        onPressed: _canManage ? () => _deleteLocalSite(site) : null,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          FocusRing(
+            radius: 20,
+            child: IconButton.outlined(
+              visualDensity: VisualDensity.compact,
+              tooltip: tr('删除'),
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+              onPressed: _canManage ? () => _deleteLocalSite(site) : null,
+            ),
+          ),
+          Switch(
+            value: enabled,
+            onChanged: _canManage && SourceSite.isAvailable(siteId)
+                ? (value) => _toggle(siteId, value)
+                : null,
+          ),
+        ],
       ),
     );
   }
-
   Future<void> _clear() async {
     final sites = _sites ?? const <SourceModule>[];
     final accepted = await showDialog<bool>(
@@ -648,7 +669,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
           : _siteKind(site),
       value: enabled,
       onChanged: _canManage && SourceSite.isAvailable(site.id)
-          ? (value) => _toggle(site, value)
+          ? (value) => _toggle(site.id, value)
           : null,
     );
   }
@@ -657,6 +678,35 @@ class _VodConfigPageState extends State<VodConfigPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final sites = _sites;
+    // 当前接口是本地资源时，站点已在上方本地资源列表里带删除+
+    // 开关列全，下面站点区不再重复列同一批；只留本地列表没有的
+    // 站点与不支持站点（如残留/异常），全重复则整区隐藏。
+    final localActive = isLocalConfigUrl(_store.vodConfigAddress);
+    final localSiteIds = {
+      for (final site in _localScan?.sites ?? const <SmartLoadSite>[])
+        androidSpiderSiteId(site.key),
+    };
+    final localSiteKeys = {
+      for (final site in _localScan?.sites ?? const <SmartLoadSite>[])
+        site.key,
+    };
+    final visibleSites = sites == null || !localActive
+        ? sites
+        : [
+            for (final site in sites)
+              if (!localSiteIds.contains(site.id)) site,
+          ];
+    final visibleUnsupported = !localActive
+        ? _unsupported
+        : [
+            for (final site in _unsupported)
+              if (!localSiteKeys.contains(site.key)) site,
+          ];
+    final showSitesSection =
+        sites == null ||
+        sites.isEmpty ||
+        (visibleSites?.isNotEmpty ?? false) ||
+        visibleUnsupported.isNotEmpty;
     // 载入中拦截返回：中途离开会让安装在后台继续、结果无处提示；
     // 要停先点「停止载入」。
     return PopScope(
@@ -900,34 +950,39 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       ],
                     ),
                   ],
-                  const SizedBox(height: 24),
-                  Text(
-                    sites == null ? tr('站点') : tr('站点（{0} 个）', [sites.length]),
-                    style: theme.textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  if (sites == null)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  else if (sites.isEmpty && _unsupported.isEmpty)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 16),
-                      child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
-                    )
-                  else
-                    GroupCard(
-                      children: [
-                        for (final site in sites) _siteRow(site),
-                        for (final site in _unsupported)
-                          SettingsTile(
-                            icon: Icons.block_rounded,
-                            title: site.name,
-                            subtitle: site.reason,
-                          ),
-                      ],
+                  if (showSitesSection) ...[
+                    const SizedBox(height: 24),
+                    Text(
+                      visibleSites == null
+                          ? tr('站点')
+                          : tr('站点（{0} 个）', [visibleSites.length]),
+                      style: theme.textTheme.titleSmall,
                     ),
+                    const SizedBox(height: 8),
+                    if (visibleSites == null)
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 24),
+                        child: Center(child: CircularProgressIndicator()),
+                      )
+                    else if (visibleSites.isEmpty &&
+                        visibleUnsupported.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                        child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
+                      )
+                    else
+                      GroupCard(
+                        children: [
+                          for (final site in visibleSites) _siteRow(site),
+                          for (final site in visibleUnsupported)
+                            SettingsTile(
+                              icon: Icons.block_rounded,
+                              title: site.name,
+                              subtitle: site.reason,
+                            ),
+                        ],
+                      ),
+                  ],
                 ],
               );
             },

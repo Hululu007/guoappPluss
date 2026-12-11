@@ -167,8 +167,6 @@ const englishTexts = <String, String>{
   '删除失败：{0}': 'Delete failed: {0}',
   '已删除 {0}': 'Deleted {0}',
   '未载入': 'Not loaded',
-  '已载入 · 已启用': 'Loaded · enabled',
-  '已载入 · 已禁止': 'Loaded · disabled',
   '从地址下载 .zip 站源包安装':
       'Download and install a .zip source package from an address',
   '运行配置里的 .py 爬虫': 'Runs .py spiders from configs',
