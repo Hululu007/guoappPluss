@@ -65,7 +65,6 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   @override
   void dispose() {
     _editor?.dispose();
-    _search.dispose();
     super.dispose();
   }
 

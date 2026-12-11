@@ -118,7 +118,7 @@ class MinePage extends StatelessWidget {
     // V3 分组对齐参考图「设置」页：我的（我的下载/观看统计/本机用户）→
     // 播放（播放偏好/弹幕）→ 娱乐 → 设置。模块/预约等糖果
     // 独有入口保留在组内，手机与宽屏都有行入口。
-    final groups = <(String, List<_Entry>)>[
+    final groups = <(String, List<Widget>)>[
       (
         tr('我的'),
         [
