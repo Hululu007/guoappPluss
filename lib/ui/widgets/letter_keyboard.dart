@@ -22,6 +22,78 @@ Future<String?> showLetterKeyboard(
 
 const _rows = ['ABCDEF', 'GHIJKL', 'MNOPQR', 'STUVWX', 'YZ1234', '567890'];
 
+
+/// 字母键盘面板（TV 搜索页左栏内嵌，与弹窗同一套键位）：
+/// 遥控方向键在键间移动、确认键输入；退格/清空/确定在底行。
+/// FongMi TV 搜索同布局：左键盘、右结果，输入即联想。
+class LetterKeyboardPanel extends StatelessWidget {
+  const LetterKeyboardPanel({
+    super.key,
+    required this.text,
+    required this.onChanged,
+    required this.onSubmit,
+    this.autofocus = false,
+  });
+  final String text;
+  final ValueChanged<String> onChanged;
+  final ValueChanged<String> onSubmit;
+  final bool autofocus;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    spacing: 8,
+    children: [
+      for (final (row, keys) in _rows.indexed)
+        Expanded(
+          child: Row(
+            spacing: 8,
+            children: [
+              for (final (column, key) in keys.split('').indexed)
+                Expanded(
+                  child: _Key(
+                    autofocus: autofocus && row == 0 && column == 0,
+                    onPressed: () => onChanged(text + key),
+                    child: Text(
+                      key,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      Expanded(
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: _Key(
+                onPressed: () => onChanged(
+                  text.isEmpty ? text : text.substring(0, text.length - 1),
+                ),
+                child: const Icon(Icons.backspace_outlined, size: 20),
+              ),
+            ),
+            Expanded(
+              child: _Key(onPressed: () => onChanged(''), child: Text(tr('清空'))),
+            ),
+            Expanded(
+              child: _Key(
+                filled: true,
+                onPressed: () => onSubmit(text.trim()),
+                child: Text(tr('确定')),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
 class _LetterKeyboard extends StatefulWidget {
   const _LetterKeyboard({required this.text, required this.matches});
   final String text;
@@ -126,57 +198,11 @@ class _LetterKeyboardState extends State<_LetterKeyboard> {
     );
   }
 
-  Widget _keyboard() => Column(
-    spacing: 8,
-    children: [
-      for (final (row, keys) in _rows.indexed)
-        Expanded(
-          child: Row(
-            spacing: 8,
-            children: [
-              for (final (column, key) in keys.split('').indexed)
-                Expanded(
-                  child: _Key(
-                    autofocus: row == 0 && column == 0,
-                    onPressed: () => _edit(_text + key),
-                    child: Text(
-                      key,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      Expanded(
-        child: Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: _Key(
-                onPressed: () => _edit(
-                  _text.isEmpty ? _text : _text.substring(0, _text.length - 1),
-                ),
-                child: const Icon(Icons.backspace_outlined, size: 20),
-              ),
-            ),
-            Expanded(
-              child: _Key(onPressed: () => _edit(''), child: Text(tr('清空'))),
-            ),
-            Expanded(
-              child: _Key(
-                filled: true,
-                onPressed: () => Navigator.pop(context, _text.trim()),
-                child: Text(tr('确定')),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
+  Widget _keyboard() => LetterKeyboardPanel(
+    text: _text,
+    autofocus: true,
+    onChanged: _edit,
+    onSubmit: (text) => Navigator.pop(context, text),
   );
 
   Widget _results(ThemeData theme) => FadeSwitcher(

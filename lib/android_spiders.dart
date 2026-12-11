@@ -1640,13 +1640,13 @@ class AndroidSpiderService {
       true,
       decoded.extend,
     ]);
-    final page = spiderPageResult(source, result, pg);
-    if (page.items.isEmpty && decoded.tid.isEmpty && pg == 1) {
+    final catalogPage = spiderPageResult(source, result, pg);
+    if (catalogPage.items.isEmpty && decoded.tid.isEmpty && pg == 1) {
       // 首分类当下为空（上游限流等）：推荐链再试 homeVideo/其余分类。
       final fallback = await recommendations(source);
       if (fallback.items.isNotEmpty) return fallback;
     }
-    return page;
+    return catalogPage;
   }
 
   /// 推荐：优先 homeVideoContent，无可用列表时回退 homeContent 的

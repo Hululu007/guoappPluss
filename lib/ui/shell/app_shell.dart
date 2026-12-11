@@ -759,26 +759,40 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         AppScope.sidebarRoomyOf(context) &&
         (!v3Window || AppScope.ultraWideOf(context));
     final expanded = roomy && widget.store.sideBarExpanded;
+    // PC 界面精简：侧栏三态（展开/图标栏/完全隐藏），空间留给
+    // 内容。菜单钮或 Ctrl+B 循环切换；隐藏后鼠标移到左缘或
+    // Ctrl+B 找回。窄窗不展开文字栏，但仍可隐藏。
+    final hidden = widget.store.sideBarHidden;
+    void cycleSidebar() {
+      if (hidden) {
+        widget.store.setSideBarHidden(false);
+        widget.store.setSideBarExpanded(false);
+      } else if (expanded) {
+        widget.store.setSideBarExpanded(false);
+      } else {
+        widget.store.setSideBarHidden(true);
+      }
+    }
+
     final bodyContent = Column(
       children: [
         Expanded(child: pages),
         DockedPlaybackBar(store: widget.store, bottomInset: true),
       ],
     );
-    return Scaffold(
+    final scaffold = Scaffold(
       body: Row(
         children: [
-          _SideBar(
-            v3: _v3Ui,
-            tabs: _tabs,
-            selected: _tab,
-            expanded: expanded,
-            badged: _badged,
-            onSelect: _tap,
-            onToggle: roomy
-                ? () => widget.store.setSideBarExpanded(!expanded)
-                : null,
-          ),
+          if (!hidden)
+            _SideBar(
+              v3: _v3Ui,
+              tabs: _tabs,
+              selected: _tab,
+              expanded: expanded,
+              badged: _badged,
+              onSelect: _tap,
+              onToggle: cycleSidebar,
+            ),
           Expanded(
             child: RepaintBoundary(
               child: Builder(
@@ -795,6 +809,54 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ],
       ),
     );
+    // PC 快捷键：Ctrl+B 侧栏三态、Ctrl+K/Ctrl+F 搜索、
+    // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+            cycleSidebar,
+        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+            _openSearchShortcut,
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+            _openSearchShortcut,
+        for (final (index, tab) in _tabs.indexed)
+          SingleActivator(
+            [
+              LogicalKeyboardKey.digit1,
+              LogicalKeyboardKey.digit2,
+              LogicalKeyboardKey.digit3,
+              LogicalKeyboardKey.digit4,
+            ][index],
+            control: true,
+          ): () => _tap(tab),
+      },
+      child: Focus(
+        autofocus: true,
+        child: hidden
+            ? Stack(
+                children: [
+                  scaffold,
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    width: 10,
+                    child: MouseRegion(
+                      onEnter: (_) => widget.store.setSideBarHidden(false),
+                      child: const SizedBox.expand(),
+                    ),
+                  ),
+                ],
+              )
+            : scaffold,
+      ),
+    );
+  }
+
+  void _openSearchShortcut() {
+    final store = widget.store;
+    if (!store.canBrowse || store.source.isEmpty) return;
+    openSearch(context, store, SourceSite.byId(store.source));
   }
 }
 
@@ -1021,7 +1083,7 @@ class _SideBarState extends State<_SideBar> {
                           : Center(
                               child: BarButton(
                                 icon: Icons.menu_rounded,
-                                tooltip: expanded ? tr('收起侧栏') : tr('展开侧栏'),
+                                tooltip: expanded ? tr('收起侧栏（Ctrl+B）') : tr('隐藏侧栏（Ctrl+B）'),
                                 onPressed: onToggle,
                               ),
                             ),

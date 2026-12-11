@@ -51,7 +51,7 @@ const _movedFlags = {
 const _movedTexts = {'themeColor', 'ignoredUpdate'};
 const _backupFlagDefaults = {
   'followSystemColor': true,
-  'televisionKeyboard': false,
+  'televisionKeyboard': true,
   'historyTab': true,
   'exploreBanner': true,
   'pureBlack': false,
@@ -787,6 +787,9 @@ class LocalStore extends ChangeNotifier {
       ThemeColor.byName(_settings['themeColor']) ?? ThemeColor.orange;
   bool get sideBarExpanded => preferences.getBool('sideBarExpanded') ?? true;
 
+  /// PC 侧栏完全隐藏（空间全给内容，Ctrl+B 或左缘悬停找回）。
+  bool get sideBarHidden => preferences.getBool('sideBarHidden') ?? false;
+
   /// 上次选的播放线路（按剧记忆）。
   String? playLineOf(String dramaId) =>
       preferences.getString('playLine.$dramaId');
@@ -1114,6 +1117,10 @@ class LocalStore extends ChangeNotifier {
       _setting('themeColor', value.name);
   Future<void> setSideBarExpanded(bool value) => _queue(() async {
     await preferences.setBool('sideBarExpanded', value);
+    _notify();
+  });
+  Future<void> setSideBarHidden(bool value) => _queue(() async {
+    await preferences.setBool('sideBarHidden', value);
     _notify();
   });
   Future<void> setPlayerWide(bool value) => _queue(() async {

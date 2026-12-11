@@ -19,6 +19,7 @@ import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/follow_button.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/letter_keyboard.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/search_field.dart';
 import '../widgets/source_switch_sheet.dart';
@@ -162,7 +163,10 @@ class _SearchPageState extends State<SearchPage> {
           : tr('在 {0} 中搜索', [widget.source.name]),
       controller: _controller,
       focusNode: _focus,
-      autofocus: widget.query.isEmpty,
+      autofocus:
+          widget.query.isEmpty &&
+          !(AppScope.of(context).television &&
+              widget.store.televisionKeyboard),
       onChanged: _changed,
       onSubmitted: _submit,
       letterKeyboard: widget.store.televisionKeyboard,
@@ -171,21 +175,56 @@ class _SearchPageState extends State<SearchPage> {
           : null,
     );
     if (AppScope.of(context).television) {
-      return Scaffold(
-        body: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                televisionInset,
-                27,
-                televisionInset,
-                0,
-              ),
-              child: field,
+      // TV 横版参考 FongMi：左字母键盘、右输入框与联想/历史/
+      // 结果，遥控方向键在键盘与结果间移动，输入即联想、确定
+      // 搜索。关掉「搜索用字母键盘」时退回整宽输入框+系统输入法。
+      final keyboard = widget.store.televisionKeyboard;
+      final content = Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              keyboard ? 0 : televisionInset,
+              27,
+              televisionInset,
+              0,
             ),
-            Expanded(child: FadeSwitcher(child: _body(context))),
-          ],
-        ),
+            child: field,
+          ),
+          Expanded(child: FadeSwitcher(child: _body(context))),
+        ],
+      );
+      return Scaffold(
+        body: keyboard
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      televisionInset,
+                      27,
+                      20,
+                      27,
+                    ),
+                    child: SizedBox(
+                      width: 360,
+                      child: ListenableBuilder(
+                        listenable: _controller,
+                        builder: (context, _) => LetterKeyboardPanel(
+                          text: _controller.text,
+                          autofocus: widget.query.isEmpty,
+                          onChanged: (text) {
+                            _controller.text = text;
+                            _changed(text);
+                          },
+                          onSubmit: _submit,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Expanded(child: content),
+                ],
+              )
+            : content,
       );
     }
     return Scaffold(
