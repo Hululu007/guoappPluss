@@ -362,7 +362,8 @@ public class JarSpiderEngine implements JarSpiderRuntime {
         proxyServer = server;
         proxyRunning = true;
         Proxy.setPort(server.getLocalPort());
-        Thread thread = new Thread(() -> acceptLoop(server), "guoapp-jar-proxy-accept");
+        ServerSocket listening = server;
+        Thread thread = new Thread(() -> acceptLoop(listening), "guoapp-jar-proxy-accept");
         thread.setDaemon(true);
         thread.start();
     }
