@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -17,7 +16,6 @@ import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../python_spider_host.dart';
-import '../../smart_load.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
@@ -83,8 +81,6 @@ class _ModulesPageState extends State<ModulesPage>
   String? _indexError;
   bool _busy = false;
   List<ModuleArchiveFile>? _archives;
-  List<SmartLoadSite> _smartSites = const [];
-  String _smartRoot = '';
   String? _archiveError;
   String _archiveAccess = 'media';
   ModuleDirectories? _directories;
@@ -173,25 +169,10 @@ class _ModulesPageState extends State<ModulesPage>
       try {
         directories = await moduleDirectories();
       } catch (_) {}
-      // 智能加载：同一目录里的本地包 py/js 爬虫一并扫描生成站点。
-      var smartSites = const <SmartLoadSite>[];
-      var smartRoot = '';
-      final archivePath = directories?.archivePath;
-      if (archivePath != null && archivePath.isNotEmpty) {
-        smartRoot = archivePath;
-        smartSites = scanSmartLoadDirectory(Directory(archivePath));
-        // 扫描到就落智能接口.json，与页签文案一致；写不了
-        // 不拦安装（站点 api 已是绝对 file://）。
-        if (smartSites.isNotEmpty) {
-          await writeSmartLoadConfig(Directory(archivePath), smartSites);
-        }
-      }
       if (!mounted) return;
       setState(() {
         _archiveAccess = access;
         _archives = files;
-        _smartSites = smartSites;
-        _smartRoot = smartRoot;
         _archiveSelected.removeWhere(
           (location) => !files.any((file) => file.location == location),
         );
@@ -342,7 +323,7 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['zip', 'py', 'js'],
+        allowedExtensions: ['zip'],
       );
     } on PlatformException catch (error) {
       if (error.code == 'explorer_not_found') {
@@ -357,42 +338,14 @@ class _ModulesPageState extends State<ModulesPage>
       if (size == null || size > 128 * 1024 * 1024) {
         throw AppFailure(tr('安装包过大或无法读取'));
       }
-      // 无路径时按原文件名扩展名落缓存，单个 .py/.js 也能
-      // 走智能加载分支，不被误当 zip。
-      final pickedName = file.name.toLowerCase();
-      final pickedExt = pickedName.endsWith('.py')
-          ? '.py'
-          : pickedName.endsWith('.js')
-          ? '.js'
-          : '.zip';
       location = path_lib.join(
         (await getApplicationCacheDirectory()).path,
-        'module-picked$pickedExt',
+        'module-picked.zip',
       );
       await File(location).writeAsBytes(await file.readAsBytes());
     }
     final String resolvedLocation = location;
-    final lower = resolvedLocation.toLowerCase();
-    if (lower.endsWith('.py') || lower.endsWith('.js')) {
-      // 单个爬虫文件：以所在目录为包根智能生成一个站点。
-      final root = File(resolvedLocation).parent;
-      final scanned = scanSmartLoadDirectory(root);
-      final sites = scanned
-          .where((site) => site.path == File(resolvedLocation).absolute.path)
-          .toList();
-      if (sites.isEmpty) {
-        throw AppFailure(tr('这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）'));
-      }
-      _smartRoot = root.absolute.path;
-      // 接口文件写全量扫描结果，只安装选中的这一个。
-      _smartSites = scanned;
-      await _installSmartSites(sites);
-      return;
-    }
     final bytes = await File(resolvedLocation).readAsBytes();
-    if (await _installSmartZip(bytes, path_lib.basename(resolvedLocation)) >= 0) {
-      return;
-    }
     if (parseModuleBundle(bytes) != null) {
       final count = await installModuleArchiveBytes(
         _repository,
@@ -1208,7 +1161,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里只扫描下面这一个目录：.zip 模块包、本地包文件夹（py/js 爬虫）放进去，进这个页签会自动扫描；本地包会智能生成站点并落一份智能接口.json，可单个安装也可全部安装。已安装的站点在应用内部目录里，不会出现在这里。',
+          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
         ),
       ),
       GroupCard(
@@ -1216,7 +1169,7 @@ class _ModulesPageState extends State<ModulesPage>
           SettingsTile(
             icon: Icons.folder_open_rounded,
             title: tr('选择本地文件'),
-            subtitle: tr('安装 .zip 站源包 / 本地包，或单个 .py/.js 爬虫'),
+            subtitle: tr('安装 .zip 站源包'),
             enabled: enabled,
             onTap: enabled ? _installFile : null,
           ),
@@ -1329,138 +1282,7 @@ class _ModulesPageState extends State<ModulesPage>
           ],
         ),
       ],
-      if (_smartSites.isNotEmpty) ...[
-        _Note(
-          tr('智能加载：扫描到 {0} 个本地爬虫，已生成站点接口（智能接口.json）。爬虫是第三方代码，仅安装信任来源。', [
-            _smartSites.length,
-          ]),
-        ),
-        SettingsCard(
-          children: [
-            SettingsTile(
-              icon: Icons.auto_awesome_rounded,
-              title: tr('全部安装智能加载站点'),
-              subtitle: tr('共 {0} 个，装完自动启用', [_smartSites.length]),
-              enabled: enabled,
-              onTap: enabled ? () => _installSmartSites(_smartSites) : null,
-            ),
-            for (final site in _smartSites)
-              SettingsTile(
-                icon: site.isPython
-                    ? Icons.terminal_rounded
-                    : Icons.javascript_rounded,
-                title: site.name,
-                subtitle: [
-                  site.relativePath,
-                  if (site.isPython && Platform.isIOS)
-                    tr('iOS 不支持 Python 爬虫，已跳过'),
-                ].join(' · '),
-                enabled: enabled && !(site.isPython && Platform.isIOS),
-                trailing: IconButton(
-                  icon: const Icon(Icons.system_update_alt_rounded),
-                  tooltip: tr('安装'),
-                  onPressed: enabled && !(site.isPython && Platform.isIOS)
-                      ? () => _installSmartSites([site])
-                      : null,
-                ),
-                onTap: enabled && !(site.isPython && Platform.isIOS)
-                    ? () => _installSmartSites([site])
-                    : null,
-              ),
-          ],
-        ),
-      ],
     ]);
-  }
-
-  /// 智能加载安装：先落智能接口.json，再逐个安装生成站点。
-  Future<int> _installSmartSites(List<SmartLoadSite> sites) async {
-    final runnable = [
-      for (final site in sites)
-        if (!(site.isPython && Platform.isIOS)) site,
-    ];
-    if (runnable.isEmpty) return 0;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (dialog) => AlertDialog(
-        title: Text(tr('安装这 {0} 个智能加载站点？', [runnable.length])),
-        content: Text(
-          tr('本地爬虫会逐个校验并安装启用，可访问网络与本机文件，仅安装信任来源。\n{0}', [
-            runnable.map((site) => site.name).take(20).join('\n'),
-          ]),
-        ),
-        actions: [
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(dialog, false),
-              child: Text(tr('取消')),
-            ),
-          ),
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              onPressed: () => Navigator.pop(dialog, true),
-              child: Text(tr('安装')),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (accepted != true) return 0;
-    final epoch = _store.profileEpoch;
-    var installed = 0;
-    Future<void> work() async {
-      await writeSmartLoadConfig(Directory(_smartRoot), _smartSites);
-      final result = await installSmartLoadSites(
-        _repository,
-        _store,
-        runnable,
-        rootPath: _smartRoot,
-        canContinue: () => !_store.locked && _store.profileEpoch == epoch,
-      );
-      _show(
-        [
-          tr('智能加载已安装 {0} 个站点', [result.succeeded]),
-          if (result.failures.isNotEmpty)
-            tr('{0} 个失败：{1}', [
-              result.failures.length,
-              result.failures.take(5).join(tr('；')),
-            ]),
-        ].join(tr('，')),
-      );
-      installed = result.succeeded;
-      await _scanArchives();
-    }
-
-    // 已在 _run 里（zip/单文件入口）时直接执行，避免忙碌守卫吞掉。
-    if (_busy) {
-      await work();
-      await _refresh();
-    } else {
-      await _run(work);
-    }
-    return installed;
-  }
-
-  /// 本地包 zip（无 manifest、含 py/js 爬虫）：解到应用目录后
-  /// 智能生成站点安装。不是本地包返回 -1，走普通模块包链。
-  Future<int> _installSmartZip(Uint8List bytes, String name) async {
-    final files = readZipFiles(bytes);
-    if (files == null) return -1;
-    final stem = name.toLowerCase().endsWith('.zip')
-        ? name.substring(0, name.length - 4)
-        : name;
-    final support = await getApplicationSupportDirectory();
-    final destination = Directory(
-      path_lib.join(support.path, 'smart-load', stem),
-    );
-    final sites = await extractSmartLoadZip(files, destination);
-    if (sites.isEmpty) return -1;
-    _smartRoot = destination.absolute.path;
-    _smartSites = sites;
-    return _installSmartSites(sites);
   }
 
   Future<void> _copyPath(String path) async {
@@ -1599,7 +1421,6 @@ class _ModulesPageState extends State<ModulesPage>
       await _scanArchives();
       return;
     }
-    if (await _installSmartZip(bytes, file.name) >= 0) return;
     final module = await _prepareArchive(file);
     await _install(module);
   });
@@ -1668,11 +1489,6 @@ class _ModulesPageState extends State<ModulesPage>
               name: file.name,
               canContinue: () => !_store.locked && _store.profileEpoch == epoch,
             );
-            continue;
-          }
-          final smartCount = await _installSmartZip(bytes, file.name);
-          if (smartCount >= 0) {
-            succeeded += smartCount;
             continue;
           }
           final warning = await applyModuleInstall(

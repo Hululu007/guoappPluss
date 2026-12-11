@@ -1,16 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../android_spiders.dart';
 import '../../app_language.dart';
 import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
+import '../../local_resources.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../smart_load.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../modules/module_install.dart';
@@ -36,6 +36,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   List<SourceModule>? _sites;
   List<CatvodSite> _unsupported = const [];
   List<String> _history = const [];
+  LocalResourceScan? _localScan;
   String _error = '';
   var _busy = false;
   var _installing = false;
@@ -57,6 +58,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         : (_history.isEmpty ? '' : _history.first);
     _controller.addListener(_onInputChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _reloadLocalScan();
       await _reload();
       // 订阅站点静默刷新（Go 侧 24 小时节流），有更新再刷列表。
       if (_store.profile.admin && !_store.locked) {
@@ -104,6 +106,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
   }
 
+  Future<void> _reloadLocalScan() async {
+    try {
+      final scan = await scanLocalResources();
+      if (mounted) setState(() => _localScan = scan);
+    } catch (_) {}
+  }
+
   void _show(String message) {
     if (!mounted || message.isEmpty) return;
     ScaffoldMessenger.of(context)
@@ -122,7 +131,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// 载入接口：装新接口全部可运行站点，移除旧接口的站点。
-  Future<void> _apply() async {
+  Future<void> _apply({LocalResourceScan? local}) async {
     final input = _controller.text.trim();
     if (input.isEmpty || _busy) return;
     setState(() {
@@ -255,6 +264,11 @@ class _VodConfigPageState extends State<VodConfigPage> {
       await _reload();
       _show(
         [
+          if (local != null)
+            tr('本地资源：Python 爬虫 {0} 个，JS 爬虫 {1} 个', [
+              local.pythonCount,
+              local.jsCount,
+            ]),
           tr('已载入 {0} 个站点', [succeeded]),
           if (removed > 0) tr('旧接口 {0} 个站点已消失', [removed]),
           if (cancelled)
@@ -289,29 +303,129 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
   }
 
-  /// 选本地配置文件：填入路径后走与接口地址相同的载入流程，
-  /// 配置里的相对路径按文件所在目录解析。
-  Future<void> _pickLocalFile() async {
+  /// 本地资源：点按默认载入本机配置地址；长按重新扫描
+  /// modules/py 与 modules/js 两目录生成配置再载入（热加载：
+  /// 新放的爬虫进来、删掉的消失）。载入提示报 Python/JS 个数，
+  /// 与载入 FongMi 接口同口径。
+  Future<void> _loadLocalResources() async {
     if (!_canManage) return;
+    _controller.value = const TextEditingValue(
+      text: localConfigUrl,
+      selection: TextSelection.collapsed(offset: localConfigUrl.length),
+    );
+    setState(() {
+      _busy = true;
+      _error = '';
+    });
+    LocalResourceScan scan;
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: ['json', 'txt'],
-      );
-      if (file == null || !mounted) return;
-      final path = file.path;
-      if (path == null || path.isEmpty) {
-        _show(tr('拿不到本地文件路径，请把配置放到本机存储后重试'));
-        return;
+      scan = await refreshLocalResources();
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = tr('本地资源服务启动失败：{0}', [failure]);
+        });
       }
-      _controller.value = TextEditingValue(
-        text: path,
-        selection: TextSelection.collapsed(offset: path.length),
-      );
-      await _apply();
-    } on PlatformException {
-      _show(tr('当前设备没有系统文件管理器，请改用接口地址或粘贴 JSON'));
+      return;
     }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _localScan = scan;
+    });
+    if (scan.sites.isEmpty) {
+      _show(
+        tr(
+          '本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
+          [scan.rootPath],
+        ),
+      );
+      return;
+    }
+    await _apply(local: scan);
+  }
+
+  /// 本地资源列表管理：删掉爬虫文件后重新扫描；当前接口是
+  /// 本地资源时同步站点（删掉的站消失），删空则卸载对应站点。
+  Future<void> _deleteLocalSite(SmartLoadSite site) async {
+    if (!_canManage) return;
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('删除本地爬虫？')),
+        content: Text(
+          tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath]),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(tr('删除')),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    try {
+      await File(site.path).delete();
+    } catch (failure) {
+      _show(tr('删除失败：{0}', [failure]));
+      return;
+    }
+    await _reloadLocalScan();
+    if (_store.vodConfigAddress != localConfigUrl) {
+      _show(tr('已删除 {0}', [site.name]));
+      return;
+    }
+    final scan = _localScan;
+    if (scan != null && scan.sites.isNotEmpty) {
+      await _loadLocalResources();
+      return;
+    }
+    try {
+      await _repository.uninstallModule(androidSpiderSiteId(site.key));
+    } catch (_) {}
+    await _reload();
+    _show(
+      tr('本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+        scan?.rootPath ?? '',
+      ]),
+    );
+  }
+
+  Widget _localSiteRow(SmartLoadSite site) {
+    final installed = (_sites ?? const <SourceModule>[]).any(
+      (module) => module.id == androidSpiderSiteId(site.key),
+    );
+    final enabled = _store.sourceEnabled(androidSpiderSiteId(site.key));
+    return SettingsTile(
+      icon: site.isPython
+          ? Icons.terminal_rounded
+          : Icons.javascript_rounded,
+      iconColor: site.isPython
+          ? const Color(0xFF0A84FF)
+          : const Color(0xFFFFD60A),
+      title: site.name,
+      subtitle: [
+        site.relativePath,
+        if (!installed)
+          tr('未载入')
+        else if (enabled)
+          tr('已载入 · 已启用')
+        else
+          tr('已载入 · 已禁止'),
+      ].join(' · '),
+      trailing: IconButton(
+        tooltip: tr('删除'),
+        icon: const Icon(Icons.delete_outline_rounded),
+        onPressed: _canManage ? () => _deleteLocalSite(site) : null,
+      ),
+    );
   }
 
   Future<void> _clear() async {
@@ -492,9 +606,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       FocusRing(
                         radius: 20,
                         child: OutlinedButton.icon(
-                          onPressed: _canManage ? _pickLocalFile : null,
+                          onPressed: _canManage ? _loadLocalResources : null,
+                          onLongPress: _canManage
+                              ? _loadLocalResources
+                              : null,
                           icon: const Icon(Icons.folder_open_rounded, size: 18),
-                          label: Text(tr('选本地文件')),
+                          label: Text(tr('本地资源')),
                         ),
                       ),
                       if (sites != null && sites.isNotEmpty)
@@ -533,6 +650,42 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       style: TextStyle(color: theme.colorScheme.error),
                     ),
                   ],
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          _localScan == null
+                              ? tr('本地资源')
+                              : tr('本地资源（Python {0} · JS {1}）', [
+                                  _localScan!.pythonCount,
+                                  _localScan!.jsCount,
+                                ]),
+                          style: theme.textTheme.titleSmall,
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: tr('刷新本地资源'),
+                        icon: const Icon(Icons.refresh_rounded),
+                        onPressed: _canManage ? _loadLocalResources : null,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_localScan == null || _localScan!.sites.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        tr('把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。'),
+                      ),
+                    )
+                  else
+                    GroupCard(
+                      children: [
+                        for (final site in _localScan!.sites)
+                          _localSiteRow(site),
+                      ],
+                    ),
                   if (_history.isNotEmpty) ...[
                     const SizedBox(height: 20),
                     Text(tr('历史接口'), style: theme.textTheme.titleSmall),

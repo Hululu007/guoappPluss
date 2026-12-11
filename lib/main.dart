@@ -17,6 +17,7 @@ import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
+import 'local_resources.dart';
 import 'link_diagnostics.dart';
 import 'local_store.dart';
 import 'mini_edge_snap.dart';
@@ -253,6 +254,9 @@ class _AppBootstrapState extends State<AppBootstrap>
           AppPermissions.requestOnStartupOnce(television: device.television),
         );
         // 重装后热加载目录里的包自动装回，不用手动导入。
+        // 本地资源热加载：启动扫描 modules/py、modules/js 生成
+        // 配置，当前接口是本地资源时站点同步到最新。
+        unawaited(refreshLocalResourcesOnStartup(repository, local));
         unawaited(
           restoreHotloadModules(
             repository,

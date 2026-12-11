@@ -1,0 +1,39 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:duanju_app/local_resources.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('local resources only scan modules/py and modules/js', () async {
+    final root = await Directory.systemTemp.createTemp('local-resources');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative, String content) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+    }
+
+    write('py/甲站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
+    write('py/helper.py', 'def decrypt(data): return data\n');
+    write('js/乙站.js', 'export default class Spider { async homeContent() {} }');
+    // 放错目录/根目录散放的不算本地资源。
+    write('js/丙站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
+    write('py/丁站.js', 'export default class Spider { async homeContent() {} }');
+    write('戊站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
+
+    final sites = scanLocalResourceSites(root);
+    expect(sites.map((site) => site.name), ['甲站', '乙站']);
+    final scan = LocalResourceScan(rootPath: root.path, sites: sites);
+    expect(scan.pythonCount, 1);
+    expect(scan.jsCount, 1);
+
+    final config =
+        jsonDecode(localResourceConfigJson(sites)) as Map<String, dynamic>;
+    final entries = config['sites'] as List<dynamic>;
+    expect(entries, hasLength(2));
+    expect((entries[0] as Map)['api'], './py/甲站.py');
+    expect((entries[1] as Map)['api'], './js/乙站.js');
+    expect(localConfigUrl, 'http://127.0.0.1:9979/local/config.json');
+  });
+}

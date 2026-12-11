@@ -125,6 +125,18 @@ const englishTexts = <String, String>{
   '内置站点都已安装。': 'All bundled sites are installed.',
   '仓库里的站点都已安装。': 'All repository sites are installed.',
   '安装 .zip 站源包': 'Install a .zip source package',
+  '本地资源（Python {0} · JS {1}）': 'Local resources (Python {0} · JS {1})',
+  '刷新本地资源': 'Refresh local resources',
+  '把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。':
+      'Put Python spiders in modules/py and JS spiders in modules/js, tap Local resources to load, long-press to refresh.',
+  '删除本地爬虫？': 'Delete local spider?',
+  '文件 {0} 会被删除，对应站点随之消失。':
+      'File {0} will be deleted and its site will disappear.',
+  '删除失败：{0}': 'Delete failed: {0}',
+  '已删除 {0}': 'Deleted {0}',
+  '未载入': 'Not loaded',
+  '已载入 · 已启用': 'Loaded · enabled',
+  '已载入 · 已禁止': 'Loaded · disabled',
   '从地址下载 .zip 站源包安装':
       'Download and install a .zip source package from an address',
   '运行配置里的 .py 爬虫': 'Runs .py spiders from configs',
@@ -1695,6 +1707,15 @@ const englishTexts = <String, String>{
   'https://…/config.json、本地文件路径或粘贴 JSON':
       'https://…/config.json, a local file path, or paste JSON',
   '选本地文件': 'Pick local file',
+  '本地资源': 'Local resources',
+  '本地资源：Python 爬虫 {0} 个，JS 爬虫 {1} 个':
+      'Local resources: {0} Python spiders, {1} JS spiders',
+  '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
+  '本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。':
+      'Local resources: 0 Python spiders, 0 JS spiders. Put spiders in {0}/py and {0}/js, then long-press Local resources to refresh.',
+  '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
+      'Only .zip module packages in the folder below are scanned here. Put Python/JS spiders in the py and js folders beside them and load them via Mine > Video config > Local resources. Installed sites live in the app internal folder and do not appear here.',
+  '安装 .zip 站源包': 'Install a .zip source package',
   '拿不到本地文件路径，请把配置放到本机存储后重试':
       'Could not get the local file path; put the config in local storage and retry',
   '当前设备没有系统文件管理器，请改用接口地址或粘贴 JSON':
