@@ -55,6 +55,23 @@ void main() {
     expect(isPrivateIpv4('169.254.1.1'), isFalse);
   });
 
+  test('isPrivateIpv6 / isLanAddress identifies IPv6 LAN ranges', () {
+    expect(isPrivateIpv6('::1'), isTrue);
+    expect(isPrivateIpv6('fd00::1'), isTrue);
+    expect(isPrivateIpv6('fd12:3456::abcd'), isTrue);
+    expect(isPrivateIpv6('fe80::1'), isTrue);
+    expect(isPrivateIpv6('fe80::1%en0'), isTrue);
+    expect(isPrivateIpv6('febf::1'), isTrue);
+    expect(isPrivateIpv6('fec0::1'), isFalse);
+    expect(isPrivateIpv6('2001:db8::1'), isFalse);
+    expect(isPrivateIpv6('::'), isFalse);
+    expect(isPrivateIpv6('::ffff:192.168.1.20'), isTrue);
+    expect(isPrivateIpv6('::ffff:8.8.8.8'), isFalse);
+    expect(isLanAddress('127.0.0.1'), isTrue);
+    expect(isLanAddress('fd00::2'), isTrue);
+    expect(isLanAddress('8.8.8.8'), isFalse);
+  });
+
   test('code unlocks upload page, rejects bad code/origin/url', () async {
     final temp = await Directory.systemTemp.createTemp('lan_module_test_');
     final server = await LanModuleServer.start(
@@ -136,10 +153,7 @@ void main() {
       base.resolve('url'),
       contentType: 'text/plain; charset=utf-8',
       bytes: utf8.encode('https://example.com/mod.zip'),
-      headers: {
-        ...auth,
-        HttpHeaders.originHeader: 'http://${base.authority}',
-      },
+      headers: {...auth, HttpHeaders.originHeader: 'http://${base.authority}'},
     );
     expect(okUrl.status, HttpStatus.ok);
     final payload = await server.received;

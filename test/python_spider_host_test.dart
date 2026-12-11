@@ -3,7 +3,18 @@ import 'dart:io';
 
 import 'package:duanju_app/android_spiders.dart';
 import 'package:duanju_app/python_spider_host.dart';
+import 'package:duanju_app/secret_vault.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+class _FakeVault implements SecretVault {
+  final values = <String, String>{};
+  @override
+  Future<String?> read(String key) async => values[key];
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+  @override
+  Future<void> delete(String key) async => values.remove(key);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -86,7 +97,7 @@ class Spider(BaseSpider):
     setUpAll(() => HttpOverrides.global = null);
     test('服务端 token 校验 + 客户端调用', () async {
       final server = await PythonEngineServer.start(
-        token: '123456',
+        pairingCode: '123456',
         executor:
             ({
               required op,
@@ -101,7 +112,7 @@ class Spider(BaseSpider):
             siteKey == 'demo' ? '# local module' : null,
       );
       addTearDown(server.close);
-      final client = PythonEngineBorrowClient(token: '123456');
+      final client = PythonEngineBorrowClient(pairingCode: '123456');
       // 直接注入已发现 peer 的等价路径：手动 endpoint 调用走 discover
       // 太慢，这里验证服务端 HTTP 契约本身。
       final http = HttpClient();
@@ -138,31 +149,52 @@ class Spider(BaseSpider):
         return (response.statusCode, decoded as Map);
       }
 
+      Future<(int, Map)> pair(String code) async {
+        final request = await http.postUrl(
+          Uri.parse('http://127.0.0.1:${server.port}/v1/python/pair'),
+        );
+        request.headers.contentType = ContentType.json;
+        request.write(jsonEncode({'code': code}));
+        final response = await request.close();
+        final decoded = jsonDecode(await utf8.decoder.bind(response).join());
+        return (response.statusCode, decoded as Map);
+      }
+
+      // 短码本身不能调用，错码配对拒绝，正确短码换长 token。
+      final (shortStatus, _) = await post('123456');
+      expect(shortStatus, 401);
+      expect((await pair('000000')).$1, 401);
+      final (pairStatus, pairBody) = await pair('123456');
+      expect(pairStatus, 200);
+      final longToken = pairBody['token'] as String;
+      expect(longToken, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(server.pairedCount, 1);
+
       final (badStatus, _) = await post('000000');
       expect(badStatus, 401);
-      final (unsignedStatus, _) = await post('123456', sign: false);
+      final (unsignedStatus, _) = await post(longToken, sign: false);
       expect(unsignedStatus, 401);
       final (scriptStatus, _) = await post(
-        '123456',
+        longToken,
         payload: {'op': 'call', 'siteKey': 'demo', 'script': 'evil()'},
       );
       expect(scriptStatus, 400);
       final (missingStatus, _) = await post(
-        '123456',
+        longToken,
         payload: {'op': 'call', 'siteKey': 'nope'},
       );
       expect(missingStatus, 404);
-      final (okStatus, body) = await post('123456');
+      final (okStatus, body) = await post(longToken);
       expect(okStatus, 200);
       expect(body['ok'], isTrue);
       expect(body['result'], contains('# local module'));
-      expect(client.token, '123456');
+      expect(client.paired, isFalse);
     });
 
     test('无配对码不起服务；配对码 6 位数字', () async {
       await expectLater(
         PythonEngineServer.start(
-          token: '',
+          pairingCode: '',
           executor:
               ({
                 required op,
@@ -202,6 +234,7 @@ class Spider(BaseSpider):
         desktop: true,
         appleMobile: false,
         desktopHost: host,
+        secretVault: _FakeVault(),
         downloader: (url, maxBytes) async => utf8.encode(
           'from base.spider import Spider as BaseSpider\n'
           'class Spider(BaseSpider):\n'
@@ -226,6 +259,18 @@ class Spider(BaseSpider):
 
       final http = HttpClient();
       addTearDown(() => http.close(force: true));
+      // 短码配对换长 token 后才能调用。
+      final pairRequest = await http.postUrl(
+        Uri.parse('http://127.0.0.1:${service.enginePort}/v1/python/pair'),
+      );
+      pairRequest.headers.contentType = ContentType.json;
+      pairRequest.write(jsonEncode({'code': '654321'}));
+      final pairResponse = await pairRequest.close();
+      final pairBody =
+          jsonDecode(await utf8.decoder.bind(pairResponse).join()) as Map;
+      expect(pairResponse.statusCode, 200);
+      final longToken = pairBody['token'] as String;
+      expect(service.enginePairedCount, 1);
       var nonceSeq = 0;
       Future<(int, Map)> post(String siteKey) async {
         final request = await http.postUrl(
@@ -239,12 +284,12 @@ class Spider(BaseSpider):
         });
         final ts = DateTime.now().millisecondsSinceEpoch.toString();
         final nonce = 'e${nonceSeq++}';
-        request.headers.set('x-candy-token', '654321');
+        request.headers.set('x-candy-token', longToken);
         request.headers.set('x-candy-ts', ts);
         request.headers.set('x-candy-nonce', nonce);
         request.headers.set(
           'x-candy-sig',
-          pythonEngineSignature('654321', ts, nonce, body),
+          pythonEngineSignature(longToken, ts, nonce, body),
         );
         request.headers.contentType = ContentType.json;
         request.write(body);
@@ -256,6 +301,10 @@ class Spider(BaseSpider):
       final (okStatus, okBody) = await post('demo');
       expect(okStatus, 200);
       expect(okBody['result'], contains('电影'));
+      expect(service.engineRecentCalls, isNotEmpty);
+      expect(service.engineRecentCalls.first.module, '演示站');
+      expect(service.engineRecentCalls.first.remote, isNotEmpty);
+      expect(service.engineRecentCalls.first.ok, isTrue);
       // 未装模块与路径型 siteKey 都不映射，不按路径拼文件名。
       expect((await post('nope')).$1, 404);
       expect((await post('../../etc/passwd')).$1, 404);

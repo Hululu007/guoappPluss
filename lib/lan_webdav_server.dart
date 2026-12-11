@@ -42,10 +42,7 @@ class LanWebDavServer {
     InternetAddress? bindAddress,
   }) async {
     final addresses = await (resolveAddresses ?? localLanAddresses)();
-    final server = await HttpServer.bind(
-      bindAddress ?? InternetAddress.anyIPv4,
-      0,
-    );
+    final server = await bindLanHttpServer(bindAddress: bindAddress);
     return LanWebDavServer._(server, addresses, initial);
   }
 
@@ -113,11 +110,7 @@ class LanWebDavServer {
 
   Future<void> _handleUnlock(HttpRequest request) async {
     if (!lanOriginOk(request)) {
-      await _respond(
-        request,
-        HttpStatus.forbidden,
-        tr('请求来源无效，请从扫码打开的页面操作'),
-      );
+      await _respond(request, HttpStatus.forbidden, tr('请求来源无效，请从扫码打开的页面操作'));
       return;
     }
     final bytes = await _readLimited(
@@ -136,11 +129,7 @@ class LanWebDavServer {
           headers: _gate.applyCookie,
         );
       case LanUnlockResult.locked:
-        await _respond(
-          request,
-          HttpStatus.tooManyRequests,
-          tr('尝试次数过多，请稍后再试'),
-        );
+        await _respond(request, HttpStatus.tooManyRequests, tr('尝试次数过多，请稍后再试'));
       case LanUnlockResult.badCode:
         await _respond(
           request,

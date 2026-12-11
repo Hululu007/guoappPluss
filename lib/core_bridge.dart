@@ -21,6 +21,7 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'android_spiders.dart';
+import 'python_spider_host.dart' show PythonEngineCallRecord;
 import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
@@ -208,6 +209,8 @@ abstract class AppRepository {
   bool get pythonEngineRunning => false;
   int? get pythonEnginePort => null;
   List<String> get pythonEngineAddresses => const [];
+  int get pythonEnginePairedCount => 0;
+  List<PythonEngineCallRecord> get pythonEngineRecentCalls => const [];
   Future<String> setPythonEngineEnabled(
     bool enabled, {
     String token = '',
@@ -438,7 +441,13 @@ class NativeRepository extends AppRepository {
   static final _coverPaths = <String, String>{};
   static final _memoryCovers = <String, Uint8List>{};
   static final _coverInflight = <String, Future<CoverAsset>>{};
-  NativeRepository({this.background = false});
+  NativeRepository({this.background = false}) {
+    // 借力最近调用落本机设置，设置页自查（模块/时间/来源 IP）。
+    _androidSpiders.onEngineCall = (record) {
+      final store = access;
+      if (store != null) unawaited(store.addPythonEngineCall(record));
+    };
+  }
   final bool background;
   LocalStore? access;
 
@@ -453,6 +462,11 @@ class NativeRepository extends AppRepository {
   int? get pythonEnginePort => _androidSpiders.enginePort;
   @override
   List<String> get pythonEngineAddresses => _androidSpiders.engineAddresses;
+  @override
+  int get pythonEnginePairedCount => _androidSpiders.enginePairedCount;
+  @override
+  List<PythonEngineCallRecord> get pythonEngineRecentCalls =>
+      _androidSpiders.engineRecentCalls;
   @override
   Future<String> setPythonEngineEnabled(
     bool enabled, {

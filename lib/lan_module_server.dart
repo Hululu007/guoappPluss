@@ -40,11 +40,83 @@ bool isPrivateIpv4(String address) {
   return false;
 }
 
-/// 局域网服务统一入口校验：只接受私网/回环来源。服务绑 anyIPv4，
+/// IPv6 私网/回环：::1、fd00::/8（ULA）、fe80::/10（链路本地），
+/// 以及双栈监听下 IPv4 映射形态 ::ffff:a.b.c.d（按内嵌 IPv4 判）。
+bool isPrivateIpv6(String address) {
+  var host = address.trim().toLowerCase();
+  final zone = host.indexOf('%');
+  if (zone >= 0) host = host.substring(0, zone);
+  if (host.startsWith('[') && host.endsWith(']')) {
+    host = host.substring(1, host.length - 1);
+  }
+  if (!host.contains(':')) return false;
+  // IPv4 映射/兼容尾巴：::ffff:192.168.1.2
+  final lastColon = host.lastIndexOf(':');
+  final tail = host.substring(lastColon + 1);
+  if (tail.contains('.')) {
+    if (!isPrivateIpv4(tail) && tail != '127.0.0.1') return false;
+    final head = host.substring(0, lastColon);
+    return head == '::ffff' || head == '::' || head.isEmpty;
+  }
+  final groups = _expandIpv6(host);
+  if (groups == null) return false;
+  final first = groups[0];
+  if (groups.every((g) => g == 0)) return false; // :: 未指定
+  if (first == 0 && groups.sublist(1, 7).every((g) => g == 0)) {
+    return groups[7] == 1; // ::1 回环
+  }
+  if (first & 0xff00 == 0xfd00) return true; // fd00::/8 ULA
+  if (first & 0xffc0 == 0xfe80) return true; // fe80::/10 链路本地
+  return false;
+}
+
+List<int>? _expandIpv6(String host) {
+  final halves = host.split('::');
+  if (halves.length > 2) return null;
+  List<int>? parseSide(String side) {
+    if (side.isEmpty) return const [];
+    final values = <int>[];
+    for (final part in side.split(':')) {
+      if (part.isEmpty || part.length > 4) return null;
+      final value = int.tryParse(part, radix: 16);
+      if (value == null) return null;
+      values.add(value);
+    }
+    return values;
+  }
+
+  if (halves.length == 1) {
+    final groups = parseSide(host);
+    return groups != null && groups.length == 8 ? groups : null;
+  }
+  final head = parseSide(halves[0]);
+  final tail = parseSide(halves[1]);
+  if (head == null || tail == null) return null;
+  final missing = 8 - head.length - tail.length;
+  if (missing < 1) return null;
+  return [...head, ...List.filled(missing, 0), ...tail];
+}
+
+/// 地址是否局域网/回环来源（IPv4 私网 + IPv6 私网/回环）。
+bool isLanAddress(String address) =>
+    isPrivateIpv4(address) || address == '127.0.0.1' || isPrivateIpv6(address);
+
+/// 局域网服务统一入口校验：只接受私网/回环来源。服务双栈监听，
 /// 设备有公网地址或端口被转发时不能只靠验证码兜底。
 bool isLanRemote(HttpRequest request) {
   final remote = request.connectionInfo?.remoteAddress.address ?? '';
-  return isPrivateIpv4(remote) || remote == '127.0.0.1';
+  return isLanAddress(remote);
+}
+
+/// 局域网 HTTP 服务监听：优先双栈（IPv6-only 网络的对端也能连，
+/// IPv4 对端以 ::ffff: 映射形态进来），平台不支持时回落 IPv4。
+Future<HttpServer> bindLanHttpServer({InternetAddress? bindAddress}) async {
+  if (bindAddress != null) return HttpServer.bind(bindAddress, 0);
+  try {
+    return await HttpServer.bind(InternetAddress.anyIPv6, 0, v6Only: false);
+  } catch (_) {
+    return HttpServer.bind(InternetAddress.anyIPv4, 0);
+  }
 }
 
 /// 令牌定长常量时间比较（长度不同直接不等）。
@@ -85,10 +157,7 @@ enum LanUnlockResult { ok, badCode, locked }
 /// 失败按来源分桶计数、5 次锁 60 秒，防局域网内批量猜码。
 class LanAccessGate {
   LanAccessGate(this.cookieName)
-    : code = List.generate(
-        6,
-        (_) => Random.secure().nextInt(10),
-      ).join(),
+    : code = List.generate(6, (_) => Random.secure().nextInt(10)).join(),
       _session = List.generate(
         24,
         (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
@@ -107,10 +176,7 @@ class LanAccessGate {
     for (final part in header.split(';')) {
       final pair = part.trim();
       if (pair.startsWith('$cookieName=')) {
-        return lanTokenMatches(
-          pair.substring(cookieName.length + 1),
-          _session,
-        );
+        return lanTokenMatches(pair.substring(cookieName.length + 1), _session);
       }
     }
     return false;
@@ -258,10 +324,7 @@ class LanModuleServer {
     InternetAddress? bindAddress,
   }) async {
     final addresses = await (resolveAddresses ?? localLanAddresses)();
-    final server = await HttpServer.bind(
-      bindAddress ?? InternetAddress.anyIPv4,
-      0,
-    );
+    final server = await bindLanHttpServer(bindAddress: bindAddress);
     return LanModuleServer._(server, addresses, cacheDirectory);
   }
 
@@ -333,11 +396,7 @@ class LanModuleServer {
 
   Future<void> _handleUnlock(HttpRequest request) async {
     if (!lanOriginOk(request)) {
-      await _respond(
-        request,
-        HttpStatus.forbidden,
-        tr('请求来源无效，请从扫码打开的页面操作'),
-      );
+      await _respond(request, HttpStatus.forbidden, tr('请求来源无效，请从扫码打开的页面操作'));
       return;
     }
     final bytes = await _readLimited(
@@ -356,11 +415,7 @@ class LanModuleServer {
           headers: _gate.applyCookie,
         );
       case LanUnlockResult.locked:
-        await _respond(
-          request,
-          HttpStatus.tooManyRequests,
-          tr('尝试次数过多，请稍后再试'),
-        );
+        await _respond(request, HttpStatus.tooManyRequests, tr('尝试次数过多，请稍后再试'));
       case LanUnlockResult.badCode:
         await _respond(
           request,

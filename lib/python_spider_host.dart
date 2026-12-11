@@ -7,7 +7,12 @@ import 'package:crypto/crypto.dart' show Hmac, sha256;
 
 import 'app_language.dart';
 import 'lan_module_server.dart'
-    show isLanRemote, isPrivateIpv4, lanTokenMatches, localLanAddresses;
+    show
+        bindLanHttpServer,
+        isLanRemote,
+        isPrivateIpv4,
+        lanTokenMatches,
+        localLanAddresses;
 
 /// PC Python 爬虫子进程宿主 + iOS/iPad 同网借力引擎协议。
 ///
@@ -22,8 +27,10 @@ import 'lan_module_server.dart'
 /// 无可用引擎时明确报错标注，不静默失败。
 ///
 /// 安全：.py 是任意代码。PC 子进程以当前用户权限运行；借力服务
-/// 只在局域网监听、带配对 token + HMAC 签名（ts/nonce 防重放），
-/// 请求只带 siteKey，脚本一律从服务端本机已装模块取，
+/// 只在局域网监听。6 位配对短码只在首次配对时用一次，换取
+/// 256 位长 token（两端收进系统凭据库），后续调用只认长 token
+/// + HMAC 签名（ts/nonce 防重放）；机主换配对码即撤销全部已发
+/// 长 token。请求只带 siteKey，脚本一律从服务端本机已装模块取，
 /// 不接受请求正文下发脚本。
 
 class PythonSpiderHostFailure implements Exception {
@@ -348,16 +355,67 @@ String pythonEngineSignature(
   utf8.encode(token),
 ).convert(utf8.encode('$ts.$nonce.$body')).toString();
 
-/// 引擎服务端骨架：局域网 HTTP + UDP 信标。token 为配对码，
-/// 请求头 x-candy-token 常量时间校验 + x-candy-ts/nonce/sig
-/// 签名防重放 + 按来源失败限速；无 token 不起服务。
+/// 借力最近调用记录（设置页自查用）：模块、时间、来源 IP、成败。
+class PythonEngineCallRecord {
+  const PythonEngineCallRecord({
+    required this.module,
+    required this.siteKey,
+    required this.at,
+    required this.remote,
+    required this.ok,
+  });
+
+  final String module;
+  final String siteKey;
+  final DateTime at;
+  final String remote;
+  final bool ok;
+
+  Map<String, Object?> toJson() => {
+    'module': module,
+    'siteKey': siteKey,
+    'at': at.millisecondsSinceEpoch,
+    'remote': remote,
+    'ok': ok,
+  };
+
+  static PythonEngineCallRecord? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final at = value['at'];
+    if (at is! int) return null;
+    return PythonEngineCallRecord(
+      module: value['module']?.toString() ?? '',
+      siteKey: value['siteKey']?.toString() ?? '',
+      at: DateTime.fromMillisecondsSinceEpoch(at),
+      remote: value['remote']?.toString() ?? '',
+      ok: value['ok'] == true,
+    );
+  }
+}
+
+/// 引擎服务端：局域网 HTTP + UDP 信标。6 位配对短码只用于
+/// POST /v1/python/pair 首次配对换长 token；/call 与 /ping 只认
+/// 已发长 token（请求头 x-candy-token 常量时间校验 +
+/// x-candy-ts/nonce/sig 签名防重放 + 按来源失败限速）。
+/// 无配对码不起服务；非局域网来源回 403，限速回 429，不混淆。
 class PythonEngineServer {
-  PythonEngineServer._(this._server, this._token, this.addresses, this._name);
+  PythonEngineServer._(
+    this._server,
+    this._pairingCode,
+    this._issuedTokens,
+    this.addresses,
+    this._name, {
+    this._onTokenIssued,
+    this._onCall,
+  });
 
   final HttpServer _server;
-  final String _token;
+  final String _pairingCode;
+  final Set<String> _issuedTokens;
   final List<String> addresses;
   final String _name;
+  final void Function(String token)? _onTokenIssued;
+  final void Function(String siteKey, String remote, bool ok)? _onCall;
   RawDatagramSocket? _beaconSocket;
   var _closed = false;
   final _seenNonces = <String, DateTime>{};
@@ -365,23 +423,32 @@ class PythonEngineServer {
 
   int get port => _server.port;
 
+  /// 已发长 token 数量（设置页展示已配对设备数，不暴露 token 本身）。
+  int get pairedCount => _issuedTokens.length;
+
   static Future<PythonEngineServer> start({
-    required String token,
+    required String pairingCode,
     required PythonEngineExecutor executor,
     required PythonEngineScriptResolver scriptResolver,
+    Set<String> issuedTokens = const {},
+    void Function(String token)? onTokenIssued,
+    void Function(String siteKey, String remote, bool ok)? onCall,
     String? name,
   }) async {
-    if (token.trim().isEmpty) {
+    if (pairingCode.trim().isEmpty) {
       throw PythonSpiderHostFailure(tr('借力引擎需要配对码，未启动'));
     }
     final addresses = await localLanAddresses();
-    final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+    final server = await bindLanHttpServer();
     final host = Platform.localHostname.trim();
     final engine = PythonEngineServer._(
       server,
-      token,
+      pairingCode.trim(),
+      {...issuedTokens},
       addresses,
       name ?? (host.isEmpty ? tr('糖果设备') : host),
+      onTokenIssued: onTokenIssued,
+      onCall: onCall,
     );
     server.listen(
       (request) => engine._handle(request, executor, scriptResolver),
@@ -432,6 +499,15 @@ class PythonEngineServer {
     }
   }
 
+  bool _isIssuedToken(String presented) {
+    var matched = false;
+    for (final token in _issuedTokens) {
+      // 全部比完不提前退出，耗时不随命中位置变化。
+      if (lanTokenMatches(presented, token)) matched = true;
+    }
+    return matched;
+  }
+
   Future<void> _handle(
     HttpRequest request,
     PythonEngineExecutor executor,
@@ -455,14 +531,41 @@ class PythonEngineServer {
     void noteFailure() => (_failures[remote] ??= []).add(DateTime.now());
 
     try {
-      if (!isLanRemote(request) || rateLimited()) {
+      if (!isLanRemote(request)) {
+        await reply(403, {'ok': false, 'error': 'lan only'});
+        return;
+      }
+      if (rateLimited()) {
         await reply(429, {'ok': false, 'error': 'rate limited'});
         return;
       }
-      if (!lanTokenMatches(
-        request.headers.value('x-candy-token') ?? '',
-        _token,
-      )) {
+      // 首次配对：短码换长 token。短码本身不能调用。
+      if (request.uri.path == '/v1/python/pair' && request.method == 'POST') {
+        final text = await utf8.decoder.bind(request).join();
+        if (text.length > 4096) {
+          await reply(413, {'ok': false, 'error': 'too large'});
+          return;
+        }
+        final decoded = _tryJson(text);
+        final code = decoded is Map ? decoded['code']?.toString() ?? '' : '';
+        if (!lanTokenMatches(code.trim(), _pairingCode)) {
+          noteFailure();
+          await reply(401, {'ok': false, 'error': 'bad pairing code'});
+          return;
+        }
+        final token = newPythonEngineLongToken();
+        _issuedTokens.add(token);
+        _onTokenIssued?.call(token);
+        await reply(200, {
+          'ok': true,
+          'token': token,
+          'name': _name,
+          'platform': Platform.operatingSystem,
+        });
+        return;
+      }
+      final presented = request.headers.value('x-candy-token') ?? '';
+      if (!_isIssuedToken(presented)) {
         noteFailure();
         await reply(401, {'ok': false, 'error': 'unauthorized'});
         return;
@@ -498,7 +601,7 @@ class PythonEngineServer {
           _seenNonces.containsKey(nonce) ||
           !lanTokenMatches(
             sig,
-            pythonEngineSignature(_token, ts, nonce, text),
+            pythonEngineSignature(presented, ts, nonce, text),
           )) {
         noteFailure();
         await reply(401, {'ok': false, 'error': 'bad signature'});
@@ -520,23 +623,30 @@ class PythonEngineServer {
       final siteKey = decoded['siteKey']?.toString() ?? '';
       final script = siteKey.isEmpty ? null : await scriptResolver(siteKey);
       if (script == null || script.isEmpty) {
+        _onCall?.call(siteKey, remote, false);
         await reply(404, {
           'ok': false,
           'error': 'module not installed on engine device',
         });
         return;
       }
-      final result = await executor(
-        op: decoded['op']?.toString() ?? 'call',
-        script: script,
-        ext: decoded['ext']?.toString() ?? '',
-        method: decoded['method']?.toString() ?? '',
-        args: decoded['args'] is List
-            ? List<Object?>.from(decoded['args'] as List)
-            : const [],
-        siteKey: siteKey,
-      );
-      await reply(200, {'ok': true, 'result': result});
+      try {
+        final result = await executor(
+          op: decoded['op']?.toString() ?? 'call',
+          script: script,
+          ext: decoded['ext']?.toString() ?? '',
+          method: decoded['method']?.toString() ?? '',
+          args: decoded['args'] is List
+              ? List<Object?>.from(decoded['args'] as List)
+              : const [],
+          siteKey: siteKey,
+        );
+        _onCall?.call(siteKey, remote, true);
+        await reply(200, {'ok': true, 'result': result});
+      } catch (error) {
+        _onCall?.call(siteKey, remote, false);
+        rethrow;
+      }
     } catch (error) {
       try {
         await reply(500, {'ok': false, 'error': error.toString()});
@@ -551,12 +661,26 @@ class PythonEngineServer {
   }
 }
 
-/// 借力客户端：发现同网引擎并调用。token 与服务端配对码一致。
+/// 借力客户端：发现同网引擎并调用。首次用 6 位配对短码换长
+/// token（[onPaired] 回调负责收进凭据库），之后只用长 token；
+/// 长 token 被撤销（机主换码）时自动用短码重新配对一次，
+/// 短码也失效才报错提示重新配对。
 class PythonEngineBorrowClient {
-  PythonEngineBorrowClient({required this.token});
+  PythonEngineBorrowClient({
+    required this.pairingCode,
+    String longToken = '',
+    this.onPaired,
+  }) : _longToken = longToken.trim();
 
-  final String token;
+  /// 机主在引擎设备上显示的 6 位短码，只用于配对换 token。
+  final String pairingCode;
+  String _longToken;
+
+  /// 配对/重新配对拿到新长 token 时回调（持久化到凭据库）。
+  final void Function(String token)? onPaired;
   PythonEnginePeer? _peer;
+
+  bool get paired => _longToken.isNotEmpty;
 
   /// UDP 监听信标收集引擎，超时返回已发现列表（可能为空）。
   Future<List<PythonEnginePeer>> discover({
@@ -614,6 +738,75 @@ class PythonEngineBorrowClient {
     return _peer = peers.first;
   }
 
+  /// 短码换长 token。配对码不对抛可读失败，不静默。
+  Future<void> _pair(PythonEnginePeer peer) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final request = await client.postUrl(
+        Uri.parse('${peer.endpoint}/v1/python/pair'),
+      );
+      request.headers.contentType = ContentType.json;
+      request.write(jsonEncode({'code': pairingCode}));
+      final response = await request.close().timeout(
+        const Duration(seconds: 15),
+      );
+      final text = await utf8.decoder.bind(response).join();
+      final decoded = _tryJson(text);
+      final token = decoded is Map ? decoded['token']?.toString() ?? '' : '';
+      if (response.statusCode == 200 && token.isNotEmpty) {
+        _longToken = token;
+        onPaired?.call(token);
+        return;
+      }
+      if (response.statusCode == 401) {
+        throw PythonSpiderHostFailure(tr('借力引擎配对码不正确，请重新配对'));
+      }
+      throw PythonSpiderHostFailure(tr('借力引擎调用失败，请检查同网设备'));
+    } on PythonSpiderHostFailure {
+      rethrow;
+    } on TimeoutException {
+      _peer = null;
+      throw PythonSpiderHostFailure(tr('借力引擎调用超时，请检查同网设备'));
+    } catch (_) {
+      _peer = null;
+      throw PythonSpiderHostFailure(tr('无法连接借力引擎，请确认同网设备在线'));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  Future<(int, Object?)> _callOnce(PythonEnginePeer peer, String body) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final request = await client.postUrl(
+        Uri.parse('${peer.endpoint}/v1/python/call'),
+      );
+      final ts = DateTime.now().millisecondsSinceEpoch.toString();
+      final nonce = List.generate(
+        16,
+        (_) => Random.secure().nextInt(16).toRadixString(16),
+      ).join();
+      request.headers.set('x-candy-token', _longToken);
+      request.headers.set('x-candy-ts', ts);
+      request.headers.set('x-candy-nonce', nonce);
+      request.headers.set(
+        'x-candy-sig',
+        pythonEngineSignature(_longToken, ts, nonce, body),
+      );
+      request.headers.contentType = ContentType.json;
+      request.write(body);
+      final response = await request.close().timeout(
+        const Duration(seconds: 75),
+      );
+      final text = await utf8.decoder.bind(response).join();
+      return (response.statusCode, _tryJson(text));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<String> call({
     required String op,
     required String ext,
@@ -622,42 +815,27 @@ class PythonEngineBorrowClient {
     String siteKey = '',
   }) async {
     final peer = await _requirePeer();
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
+    if (_longToken.isEmpty) await _pair(peer);
+    final body = jsonEncode({
+      'op': op,
+      'ext': ext,
+      'method': method,
+      'args': args,
+      'siteKey': siteKey,
+    });
     try {
-      final request = await client.postUrl(
-        Uri.parse('${peer.endpoint}/v1/python/call'),
-      );
-      final body = jsonEncode({
-        'op': op,
-        'ext': ext,
-        'method': method,
-        'args': args,
-        'siteKey': siteKey,
-      });
-      final ts = DateTime.now().millisecondsSinceEpoch.toString();
-      final nonce = List.generate(
-        16,
-        (_) => Random.secure().nextInt(16).toRadixString(16),
-      ).join();
-      request.headers.set('x-candy-token', token);
-      request.headers.set('x-candy-ts', ts);
-      request.headers.set('x-candy-nonce', nonce);
-      request.headers.set(
-        'x-candy-sig',
-        pythonEngineSignature(token, ts, nonce, body),
-      );
-      request.headers.contentType = ContentType.json;
-      request.write(body);
-      final response = await request.close().timeout(
-        const Duration(seconds: 75),
-      );
-      final text = await utf8.decoder.bind(response).join();
-      final decoded = _tryJson(text);
+      var (status, decoded) = await _callOnce(peer, body);
+      if (status == 401 && pairingCode.isNotEmpty) {
+        // 长 token 已被撤销（机主换过配对码）：用当前短码重新
+        // 配对一次再重试，短码也对不上时 _pair 直接报错。
+        _longToken = '';
+        await _pair(peer);
+        (status, decoded) = await _callOnce(peer, body);
+      }
       if (decoded is Map && decoded['ok'] == true) {
         return decoded['result']?.toString() ?? '';
       }
-      if (response.statusCode == 401) {
+      if (status == 401) {
         throw PythonSpiderHostFailure(tr('借力引擎配对码不正确，请重新配对'));
       }
       throw PythonSpiderHostFailure(
@@ -673,14 +851,22 @@ class PythonEngineBorrowClient {
     } catch (_) {
       _peer = null;
       throw PythonSpiderHostFailure(tr('无法连接借力引擎，请确认同网设备在线'));
-    } finally {
-      client.close(force: true);
     }
   }
 }
 
-/// 生成配对码（服务端展示、借力端输入），6 位数字与同步码同习惯。
+/// 生成配对短码（服务端展示、借力端输入），6 位数字与同步码同习惯。
+/// 短码只用于首次配对换长 token，不能直接调用。
 String newPythonEngineToken() {
   final random = Random.secure();
   return List.generate(6, (_) => random.nextInt(10)).join();
+}
+
+/// 配对换取的长 token：256 位随机，两端收进系统凭据库。
+String newPythonEngineLongToken() {
+  final random = Random.secure();
+  return List.generate(
+    32,
+    (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ).join();
 }

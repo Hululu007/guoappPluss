@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'app_language.dart';
 import 'models.dart';
 import 'python_spider_host.dart';
+import 'secret_vault.dart';
 import 'source_modules.dart';
 import 'web_sniff.dart';
 
@@ -966,6 +967,7 @@ class AndroidSpiderService {
     bool? appleMobile,
     DesktopPythonSpiderHost? desktopHost,
     PythonEngineBorrowClient? borrowClient,
+    SecretVault? secretVault,
     Future<List<int>> Function(String url, int maxBytes)? downloader,
     Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
@@ -974,6 +976,7 @@ class AndroidSpiderService {
        _appleMobile = appleMobile ?? isAppleMobilePlatform,
        _desktopHost = desktopHost,
        _borrowClient = borrowClient,
+       _secretVault = secretVault ?? const SystemSecretVault(),
        _downloader = downloader,
        _sniffer = sniffer;
 
@@ -983,19 +986,80 @@ class AndroidSpiderService {
   final bool _appleMobile;
   DesktopPythonSpiderHost? _desktopHost;
   PythonEngineBorrowClient? _borrowClient;
+  final SecretVault _secretVault;
   String? _supportDirectory;
 
-  /// iOS/iPad 借力配对码设置后注入客户端（设置页/配对流程调用）。
+  /// 借力长 token 在凭据库的键（客户端配对所得 / 服务端已发清单）。
+  static const _borrowTokenVaultKey = 'python-borrow-long-token';
+  static const _engineTokensVaultKey = 'python-engine-issued-tokens';
+
+  String _borrowCode = '';
+  var _borrowRestored = false;
+
+  /// iOS/iPad 借力配对短码设置后注入客户端。短码只用于首次配对
+  /// 换长 token（存凭据库）；启动恢复时若凭据库已有长 token 直接
+  /// 用，运行中改填新短码则作废旧长 token、重新配对；清空短码
+  /// 同时删长 token。凭据库不可用（Linux 无 Secret Service 等）
+  /// 时长 token 只留内存，重启后用短码自动重新配对。
   set borrowToken(String token) {
-    _borrowClient = token.trim().isEmpty
-        ? null
-        : PythonEngineBorrowClient(token: token.trim());
+    final code = token.trim();
+    final changed = _borrowRestored && code != _borrowCode;
+    _borrowRestored = true;
+    _borrowCode = code;
+    if (code.isEmpty) {
+      _borrowClient = null;
+      unawaited(_vaultDelete(_borrowTokenVaultKey));
+      return;
+    }
+    unawaited(() async {
+      var longToken = '';
+      if (changed) {
+        await _vaultDelete(_borrowTokenVaultKey);
+      } else {
+        longToken = await _vaultRead(_borrowTokenVaultKey) ?? '';
+      }
+      // 异步期间用户又改了码，以最新一次为准。
+      if (_borrowCode != code) return;
+      _borrowClient = PythonEngineBorrowClient(
+        pairingCode: code,
+        longToken: longToken,
+        onPaired: (issued) =>
+            unawaited(_vaultWrite(_borrowTokenVaultKey, issued)),
+      );
+    }());
+  }
+
+  Future<String?> _vaultRead(String key) async {
+    try {
+      return await _secretVault.read(key).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _vaultWrite(String key, String value) async {
+    try {
+      await _secretVault.write(key, value).timeout(const Duration(seconds: 5));
+    } catch (_) {
+      // 凭据库不可用：长 token 只留内存，不明文落 settings。
+    }
+  }
+
+  Future<void> _vaultDelete(String key) async {
+    try {
+      await _secretVault.delete(key).timeout(const Duration(seconds: 5));
+    } catch (_) {}
   }
 
   // --- 借力引擎服务端（安卓/PC 供 iOS/iPad 同网借力） ---
 
   PythonEngineServer? _engineServer;
   String _engineToken = '';
+  final _engineIssuedTokens = <String>{};
+  final _engineRecentCalls = <PythonEngineCallRecord>[];
+
+  /// 最近调用记录回调（设置页持久化展示，机主自查）。
+  void Function(PythonEngineCallRecord record)? onEngineCall;
 
   /// 本机能否作借力引擎：安卓走 Chaquopy 通道、PC 走子进程宿主；
   /// iOS/iPad 无 Python 运行时，只能作借力客户端。
@@ -1005,9 +1069,18 @@ class AndroidSpiderService {
   int? get enginePort => _engineServer?.port;
   List<String> get engineAddresses => _engineServer?.addresses ?? const [];
 
-  /// 开关借力引擎。开启时 token 为空自动生成 6 位配对码；
-  /// 重复开启且配对码不变时不重启（换码才重启使旧码失效）。
-  /// 返回当前配对码（关闭时返回原码，供设置页继续展示）。
+  /// 已配对设备数（已发长 token 数，不暴露 token 本身）。
+  int get enginePairedCount => _engineIssuedTokens.length;
+
+  /// 本次运行最近借力调用（最新在前，最多 20 条）。
+  List<PythonEngineCallRecord> get engineRecentCalls =>
+      List.unmodifiable(_engineRecentCalls);
+
+  /// 开关借力引擎。开启时 token 为空自动生成 6 位配对短码；
+  /// 重复开启且短码不变时不重启。短码只用于首次配对换长 token，
+  /// 已发长 token 清单存凭据库，重启/开关后已配对设备不用重填；
+  /// 换短码即撤销全部已发长 token，旧设备必须用新码重新配对。
+  /// 返回当前配对短码（关闭时返回原码，供设置页继续展示）。
   Future<String> setEngineEnabled(bool enabled, {String token = ''}) async {
     if (!enabled) {
       await _engineServer?.close();
@@ -1021,9 +1094,18 @@ class AndroidSpiderService {
     if (_engineServer != null && code == _engineToken) return code;
     await _engineServer?.close();
     _engineServer = null;
+    await _loadEngineIssuedTokens(code);
+    // 先记当前短码：配对回调落盘清单时要绑这个码。
+    _engineToken = code;
     try {
       _engineServer = await PythonEngineServer.start(
-        token: code,
+        pairingCode: code,
+        issuedTokens: _engineIssuedTokens,
+        onTokenIssued: (issued) {
+          _engineIssuedTokens.add(issued);
+          unawaited(_persistEngineIssuedTokens());
+        },
+        onCall: _recordEngineCall,
         executor: _executeEngineCall,
         scriptResolver: _resolveEngineScript,
       );
@@ -1032,8 +1114,54 @@ class AndroidSpiderService {
     } catch (_) {
       throw AndroidSpiderFailure(tr('借力引擎启动失败，请检查局域网后重试'));
     }
-    _engineToken = code;
     return code;
+  }
+
+  /// 从凭据库恢复已发长 token；清单绑定的短码与当前不一致
+  /// （机主换过码）时整表撤销。凭据库不可用时只留内存清单，
+  /// 重启后已配对设备用短码自动重新配对。
+  Future<void> _loadEngineIssuedTokens(String code) async {
+    _engineIssuedTokens.clear();
+    final raw = await _vaultRead(_engineTokensVaultKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded['code'] == code) {
+          final tokens = decoded['tokens'];
+          if (tokens is List) {
+            _engineIssuedTokens.addAll(
+              tokens.whereType<String>().where((t) => t.isNotEmpty),
+            );
+          }
+          return;
+        }
+      } catch (_) {}
+    }
+    // 首次启用或换码：旧清单作废，按当前短码重写。
+    await _persistEngineIssuedTokens(code: code);
+  }
+
+  Future<void> _persistEngineIssuedTokens({String? code}) => _vaultWrite(
+    _engineTokensVaultKey,
+    jsonEncode({
+      'code': code ?? _engineToken,
+      'tokens': _engineIssuedTokens.toList(),
+    }),
+  );
+
+  void _recordEngineCall(String siteKey, String remote, bool ok) {
+    final record = PythonEngineCallRecord(
+      module: _pythonSiteByKey(siteKey)?.name ?? siteKey,
+      siteKey: siteKey,
+      at: DateTime.now(),
+      remote: remote,
+      ok: ok,
+    );
+    _engineRecentCalls.insert(0, record);
+    if (_engineRecentCalls.length > 20) {
+      _engineRecentCalls.removeRange(20, _engineRecentCalls.length);
+    }
+    onEngineCall?.call(record);
   }
 
   /// 只按 siteKey 映射本机已装 Python 站点，不按路径拼文件名、

@@ -11,8 +11,9 @@ import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 
 /// 借力引擎：安卓/PC 本机作 Python 引擎，iOS/iPad 同网借力跑
-/// Python 爬虫站。服务端只执行本机已装模块（按 siteKey 映射），
-/// 配对码 + 签名校验；开关与配对码存本机，不进备份。
+/// Python 爬虫站。服务端只执行本机已装模块（按 siteKey 映射）；
+/// 6 位短码只在首次配对时换长 token（存系统凭据库），换码撤销
+/// 全部已配对设备。开关与短码存本机，不进备份。
 /// iOS/iPad 本机无 Python 运行时，这里只填同网引擎的配对码。
 class PythonEngineCard extends StatefulWidget {
   const PythonEngineCard({super.key, required this.store});
@@ -97,7 +98,7 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
             title: tr('借力引擎配对码'),
             subtitle: admin
                 ? tr(
-                    '本机没有 Python 运行时：填同网安卓/PC 糖果「借力引擎」显示的 6 位配对码，Python 爬虫站借那台设备运行',
+                    '本机没有 Python 运行时：填同网安卓/PC 糖果「借力引擎」显示的 6 位配对码，首次借力时自动换长 token 保存，Python 爬虫站借那台设备运行',
                   )
                 : tr('需要管理员'),
             enabled: admin,
@@ -145,7 +146,7 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           subtitle: !admin
               ? tr('需要管理员')
               : enabled && running
-              ? tr('运行中：同网 iOS/iPad 输入配对码后，可借本机已装的 Python 模块播放')
+              ? tr('运行中：同网 iOS/iPad 输入配对码配对后，可借本机已装的 Python 模块播放')
               : enabled
               ? tr('已开启但未运行，请关掉再打开重试')
               : tr('开启后同网 iOS/iPad 可借本机 Python 运行时跑爬虫站，只执行本机已装模块'),
@@ -173,10 +174,17 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
         if (admin && enabled)
           SettingsTile(
             title: tr('换一个配对码'),
-            subtitle: tr('换码后旧码立即失效，同网设备要重新填'),
+            subtitle: tr('换码后旧码与已配对设备立即失效，同网设备要重新填新码配对'),
             enabled: !_busy,
             onTap: _regenerate,
           ),
+        if (admin && enabled)
+          SettingsTile(
+            title: tr('已配对设备'),
+            subtitle: tr('配对短码只在首次配对时使用，之后凭长 token 调用'),
+            value: tr('{0} 台', [repository.pythonEnginePairedCount]),
+          ),
+        if (admin) ..._recentCallTiles(context),
         if (Platform.isAndroid)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -187,5 +195,45 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           ),
       ],
     );
+  }
+
+  /// 最近借力调用（模块 / 时间 / 来源 IP）：持久化记录与本次运行
+  /// 内存记录合并去重，最新在前，最多展示 5 条。
+  List<Widget> _recentCallTiles(BuildContext context) {
+    final repository = AppScope.of(context).repository;
+    final seen = <String>{};
+    final records = [
+      ...repository.pythonEngineRecentCalls,
+      ...widget.store.pythonEngineRecentCalls,
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    final shown = [
+      for (final record in records)
+        if (seen.add(
+          '${record.at.millisecondsSinceEpoch}|${record.siteKey}|${record.remote}',
+        ))
+          record,
+    ].take(5).toList();
+    if (shown.isEmpty) {
+      return [
+        SettingsTile(
+          title: tr('最近借力调用'),
+          subtitle: tr('暂无记录，同网设备借力后这里显示模块、时间与来源 IP'),
+        ),
+      ];
+    }
+    String two(int value) => value.toString().padLeft(2, '0');
+    return [
+      SettingsTile(title: tr('最近借力调用')),
+      for (final record in shown)
+        SettingsTile(
+          title: record.module.isEmpty ? record.siteKey : record.module,
+          subtitle: tr('{0} · 来源 {1}', [
+            '${record.at.month}-${record.at.day} '
+                '${two(record.at.hour)}:${two(record.at.minute)}:${two(record.at.second)}',
+            record.remote,
+          ]),
+          value: record.ok ? tr('成功') : tr('失败'),
+        ),
+    ];
   }
 }

@@ -13,6 +13,7 @@ import 'local_profiles.dart';
 import 'local_snapshot.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
+import 'python_spider_host.dart' show PythonEngineCallRecord;
 import 'stats/watch_log.dart';
 import 'sync_code.dart' show SyncCodeConfig;
 import 'theme_color.dart';
@@ -907,6 +908,17 @@ class LocalStore extends ChangeNotifier {
     _ => '',
   };
 
+  /// 借力引擎最近调用（模块/时间/来源 IP，最新在前，最多 20 条）：
+  /// 设备级自查记录，不进备份/WebDAV，重置设置保留。
+  List<PythonEngineCallRecord> get pythonEngineRecentCalls {
+    final raw = _settings['pythonEngineRecentCalls'];
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (PythonEngineCallRecord.fromJson(item) case final record?) record,
+    ];
+  }
+
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -1234,6 +1246,15 @@ class LocalStore extends ChangeNotifier {
       );
   Future<void> setPythonBorrowToken(String value) =>
       _setting('pythonBorrowToken', value.trim());
+  Future<void> addPythonEngineCall(PythonEngineCallRecord record) => _queue(
+    () => _saveSettings({
+      ..._settings,
+      'pythonEngineRecentCalls': [
+        record.toJson(),
+        for (final item in pythonEngineRecentCalls.take(19)) item.toJson(),
+      ],
+    }),
+  );
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
@@ -1282,6 +1303,7 @@ class LocalStore extends ChangeNotifier {
         'pythonEngineEnabled',
         'pythonEngineToken',
         'pythonBorrowToken',
+        'pythonEngineRecentCalls',
       };
       final global = {
         for (final entry in _settings.entries)
