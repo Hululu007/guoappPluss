@@ -705,6 +705,11 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
+                            bigRank: form != FormFactor.television,
+                            rankOf: (drama) {
+                              final index = rankItems.indexOf(drama);
+                              return index < 0 ? null : index + 1;
+                            },
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('热门剧'), drama),
                             onOpen: _open,
@@ -1962,8 +1967,10 @@ class _Rail extends StatefulWidget {
     this.actionIcon,
     this.onAction,
     this.onTitleTap,
+    this.rankOf,
     this.scoreOf,
     this.landscape = false,
+    this.bigRank = false,
     this.onCardFocus,
   });
   final String title;
@@ -1976,11 +1983,14 @@ class _Rail extends StatefulWidget {
   final IconData? actionIcon;
   final VoidCallback? onAction;
   final VoidCallback? onTitleTap;
+  final int? Function(Drama drama)? rankOf;
 
   /// TMDB 评分徽章来源（按片名匹配趋势，命中才显示）。
   final String? Function(Drama drama)? scoreOf;
   final bool landscape;
 
+  /// 热门行大数字排名（手机/平板/窗口）：描边大数字压在海报左下。
+  final bool bigRank;
 
   @override
   State<_Rail> createState() => _RailState();
@@ -2041,6 +2051,7 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
+                    rank: widget.rankOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: TvFocusMemory.nodeFor(title, items[i].id),
                     onFocusChanged: (focused) {
@@ -2051,6 +2062,10 @@ class _RailState extends State<_Rail> {
                     drama: items[i],
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
+                    rank: widget.bigRank ? null : widget.rankOf?.call(items[i]),
+                    bigRank: widget.bigRank
+                        ? widget.rankOf?.call(items[i])
+                        : null,
                     onTap: () => widget.onOpen(items[i]),
                   ),
           ),
