@@ -36,4 +36,39 @@ void main() {
     expect((entries[1] as Map)['api'], './js/乙站.js');
     expect(localConfigUrl, 'http://127.0.0.1:9979/local/config.json');
   });
+
+  test(
+    'writeLocalResourceFile imports into modules/py and modules/js',
+    () async {
+      final root = await Directory.systemTemp.createTemp('local-import');
+      addTearDown(() => root.delete(recursive: true));
+      final py = await writeLocalResourceFile(
+        rootPath: root.path,
+        isPython: true,
+        fileName: '下载/甲站.py',
+        bytes: 'class Spider: pass'.codeUnits,
+      );
+      expect(py.path, '${root.path}/py/甲站.py');
+      final js = await writeLocalResourceFile(
+        rootPath: root.path,
+        isPython: false,
+        fileName: '乙站.JS',
+        bytes: 'export default {}'.codeUnits,
+      );
+      expect(js.path, '${root.path}/js/乙站.JS');
+      expect(scanLocalResourceSites(root).map((site) => site.name), [
+        '甲站',
+        '乙站',
+      ]);
+      await expectLater(
+        writeLocalResourceFile(
+          rootPath: root.path,
+          isPython: true,
+          fileName: '丙站.js',
+          bytes: const [],
+        ),
+        throwsFormatException,
+      );
+    },
+  );
 }

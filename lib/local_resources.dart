@@ -57,6 +57,29 @@ String localResourceConfigJson(List<SmartLoadSite> sites) =>
       'sites': [for (final site in sites) site.toConfigSite()],
     });
 
+/// APP 内添加爬虫：把选中的文件写进 modules/py 或 modules/js，
+/// 文件名只取 basename、扩展名必须与目录对应（.py/.js，大小写
+/// 不敏感），同名覆盖由调用方先确认。返回落盘文件。
+Future<File> writeLocalResourceFile({
+  required String rootPath,
+  required bool isPython,
+  required String fileName,
+  required List<int> bytes,
+}) async {
+  final name = fileName.split(RegExp(r'[/\\]')).last.trim();
+  final extension = isPython ? '.py' : '.js';
+  if (name.length <= extension.length ||
+      !name.toLowerCase().endsWith(extension) ||
+      name.startsWith('.')) {
+    throw FormatException('不是 ${isPython ? 'Python' : 'JS'} 爬虫文件：$fileName');
+  }
+  final directory = Directory('$rootPath/${isPython ? 'py' : 'js'}');
+  await directory.create(recursive: true);
+  final file = File('${directory.path}/$name');
+  await file.writeAsBytes(bytes, flush: true);
+  return file;
+}
+
 /// 只扫描不生成：影视配置页本地资源列表展示用。
 Future<LocalResourceScan> scanLocalResources() async {
   final rootPath = await localResourceRootPath();

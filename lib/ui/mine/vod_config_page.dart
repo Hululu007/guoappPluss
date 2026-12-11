@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../android_spiders.dart';
 import '../../app_language.dart';
@@ -125,8 +127,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
 
   void _show(String message) {
     if (!mounted || message.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _toggle(SourceModule site, bool value) {
@@ -141,10 +144,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// 载入接口：装新接口全部可运行站点，移除旧接口的站点。
-  Future<void> _apply({
-    LocalResourceScan? local,
-    String? inputOverride,
-  }) async {
+  Future<void> _apply({LocalResourceScan? local, String? inputOverride}) async {
     final input = (inputOverride ?? _controller.text).trim();
     if (input.isEmpty || _busy) return;
     setState(() {
@@ -349,10 +349,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     if (scan.sites.isEmpty) {
       _show(
-        tr(
-          '本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
-          [scan.rootPath],
-        ),
+        tr('本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
+          scan.rootPath,
+        ]),
       );
       return;
     }
@@ -367,9 +366,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: Text(tr('删除本地爬虫？')),
-        content: Text(
-          tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath]),
-        ),
+        content: Text(tr('文件 {0} 会被删除，对应站点随之消失。', [site.relativePath])),
         actions: [
           TextButton(
             autofocus: true,
@@ -411,15 +408,97 @@ class _VodConfigPageState extends State<VodConfigPage> {
     );
   }
 
+  /// APP 内管理 py/js：选文件导入到 modules/py 或 modules/js，
+  /// 同名先确认覆盖；导入后刷新列表，当前接口是本地资源时
+  /// 直接热加载同步站点，否则提示点「本地资源」载入。
+  Future<void> _addLocalFiles({required bool isPython}) async {
+    if (!_canManage) return;
+    final extension = isPython ? 'py' : 'js';
+    final List<PlatformFile> picked;
+    try {
+      picked = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: [extension],
+      );
+    } on PlatformException catch (error) {
+      _show(
+        error.code == 'explorer_not_found'
+            ? tr('当前设备没有系统文件管理器')
+            : tr('添加失败：{0}', [error]),
+      );
+      return;
+    } catch (failure) {
+      _show(tr('添加失败：{0}', [failure]));
+      return;
+    }
+    if (picked.isEmpty || !mounted) return;
+    final rootPath = await localResourceRootPath();
+    final existing = [
+      for (final file in picked)
+        if (File('$rootPath/$extension/${file.name}').existsSync()) file.name,
+    ];
+    if (existing.isNotEmpty && mounted) {
+      final accepted = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: Text(tr('覆盖已有爬虫？')),
+          content: Text(tr('{0} 已存在，继续会覆盖原文件。', [existing.join(tr('、'))])),
+          actions: [
+            TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('覆盖')),
+            ),
+          ],
+        ),
+      );
+      if (accepted != true || !mounted) return;
+    }
+    var added = 0;
+    final failures = <String>[];
+    for (final file in picked) {
+      try {
+        await writeLocalResourceFile(
+          rootPath: rootPath,
+          isPython: isPython,
+          fileName: file.name,
+          bytes: await file.readAsBytes(),
+        );
+        added++;
+      } catch (failure) {
+        failures.add('${file.name}：$failure');
+      }
+    }
+    await _reloadLocalScan();
+    if (added > 0 && _store.vodConfigAddress == localConfigUrl) {
+      await _loadLocalResources();
+      return;
+    }
+    _show(
+      [
+        if (added > 0)
+          tr('已添加 {0} 个{1}爬虫到 modules/{2}，点「本地资源」载入', [
+            added,
+            isPython ? ' Python ' : ' JS ',
+            extension,
+          ]),
+        if (failures.isNotEmpty)
+          tr('{0} 个失败：{1}', [failures.length, failures.take(3).join(tr('；'))]),
+      ].join(tr('，')),
+    );
+  }
+
   Widget _localSiteRow(SmartLoadSite site) {
     final installed = (_sites ?? const <SourceModule>[]).any(
       (module) => module.id == androidSpiderSiteId(site.key),
     );
     final enabled = _store.sourceEnabled(androidSpiderSiteId(site.key));
     return SettingsTile(
-      icon: site.isPython
-          ? Icons.terminal_rounded
-          : Icons.javascript_rounded,
+      icon: site.isPython ? Icons.terminal_rounded : Icons.javascript_rounded,
       iconColor: site.isPython
           ? const Color(0xFF0A84FF)
           : const Color(0xFFFFD60A),
@@ -625,9 +704,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                         radius: 20,
                         child: OutlinedButton.icon(
                           onPressed: _canManage ? _loadLocalResources : null,
-                          onLongPress: _canManage
-                              ? _loadLocalResources
-                              : null,
+                          onLongPress: _canManage ? _loadLocalResources : null,
                           icon: const Icon(Icons.folder_open_rounded, size: 18),
                           label: Text(tr('本地资源')),
                         ),
@@ -690,11 +767,40 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     ],
                   ),
                   const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      FocusRing(
+                        radius: 20,
+                        child: OutlinedButton.icon(
+                          onPressed: _canManage
+                              ? () => _addLocalFiles(isPython: true)
+                              : null,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(tr('添加 Python 爬虫')),
+                        ),
+                      ),
+                      FocusRing(
+                        radius: 20,
+                        child: OutlinedButton.icon(
+                          onPressed: _canManage
+                              ? () => _addLocalFiles(isPython: false)
+                              : null,
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: Text(tr('添加 JS 爬虫')),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
                   if (_localScan == null || _localScan!.sites.isEmpty)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
-                        tr('把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。'),
+                        tr(
+                          '把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。',
+                        ),
                       ),
                     )
                   else
@@ -731,8 +837,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                                               );
                                           if (mounted) {
                                             setState(
-                                              () => _history =
-                                                  _visibleHistory,
+                                              () => _history = _visibleHistory,
                                             );
                                           }
                                         },

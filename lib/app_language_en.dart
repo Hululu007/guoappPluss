@@ -10,8 +10,7 @@ const englishTexts = <String, String>{
       'Smart load: found {0} local spiders and generated site entries (smart config file). Spiders are third-party code; only install trusted sources.',
   '全部安装智能加载站点': 'Install all smart-loaded sites',
   '共 {0} 个，装完自动启用': '{0} in total, enabled after install',
-  'iOS 不支持 Python 爬虫，已跳过':
-      'Python spiders are not supported on iOS; skipped',
+  'iOS 不支持 Python 爬虫，已跳过': 'Python spiders are not supported on iOS; skipped',
   '安装这 {0} 个智能加载站点？': 'Install these {0} smart-loaded sites?',
   '本地爬虫会逐个校验并安装启用，可访问网络与本机文件，仅安装信任来源。\n{0}':
       'Local spiders are validated, installed and enabled one by one. They can access the network and local files; only install trusted sources.\n{0}',
@@ -129,6 +128,15 @@ const englishTexts = <String, String>{
   '安装 .zip 站源包': 'Install a .zip source package',
   '本地资源（Python {0} · JS {1}）': 'Local resources (Python {0} · JS {1})',
   '刷新本地资源': 'Refresh local resources',
+  '添加 Python 爬虫': 'Add Python spider',
+  '添加 JS 爬虫': 'Add JS spider',
+  '覆盖已有爬虫？': 'Overwrite existing spider?',
+  '{0} 已存在，继续会覆盖原文件。': '{0} already exists and will be overwritten.',
+  '覆盖': 'Overwrite',
+  '当前设备没有系统文件管理器': 'No system file manager on this device',
+  '添加失败：{0}': 'Add failed: {0}',
+  '已添加 {0} 个{1}爬虫到 modules/{2}，点「本地资源」载入':
+      'Added {0}{1}spider(s) to modules/{2}; tap Local resources to load',
   '把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。':
       'Put Python spiders in modules/py and JS spiders in modules/js, tap Local resources to load, long-press to refresh.',
   '删除本地爬虫？': 'Delete local spider?',
@@ -1717,7 +1725,6 @@ const englishTexts = <String, String>{
       'Local resources: 0 Python spiders, 0 JS spiders. Put spiders in {0}/py and {0}/js, then long-press Local resources to refresh.',
   '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
       'Only .zip module packages in the folder below are scanned here. Put Python/JS spiders in the py and js folders beside them and load them via Mine > Video config > Local resources. Installed sites live in the app internal folder and do not appear here.',
-  '安装 .zip 站源包': 'Install a .zip source package',
   '拿不到本地文件路径，请把配置放到本机存储后重试':
       'Could not get the local file path; put the config in local storage and retry',
   '当前设备没有系统文件管理器，请改用接口地址或粘贴 JSON':
@@ -1889,7 +1896,8 @@ const englishTexts = <String, String>{
       'All modules here require login and are hidden; turn on the switch above to view them.',
   '需登录 · 已下线': 'Login required · retired',
   '需登录': 'Login required',
-  '本机不支持 Python 爬虫，已跳过该站点': 'Python spiders are not supported on this device; site skipped',
+  '本机不支持 Python 爬虫，已跳过该站点':
+      'Python spiders are not supported on this device; site skipped',
   '当前设备没有系统文件管理器，请使用「输入下载地址」':
       'No system file manager on this device; use "Enter download URL" instead',
   '外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块保留':
