@@ -307,8 +307,14 @@ class CatvodSite {
   final bool supported;
   final String reason;
 
-  /// Python 爬虫（.py，安卓/PC 内置引擎可装，iOS 不支持）。
-  bool get isPython => api.split('?').first.toLowerCase().endsWith('.py');
+  /// Python 爬虫（.py，安卓/PC 内置引擎可装，iOS 不支持；
+  /// /py/ 下缺点号的 ...py 同样认，与 Go/Dart 分类对齐）。
+  bool get isPython {
+    final path = api.split('?').first.toLowerCase();
+    return path.endsWith('.py') ||
+        ((path.contains('/py/') || path.startsWith('py/')) &&
+            path.endsWith('py'));
+  }
 }
 
 String? missingSourceHint(Map<String, int> counts, String unit) {

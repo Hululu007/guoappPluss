@@ -352,7 +352,7 @@ String androidSpiderKindOf(Map<String, dynamic> raw) {
   final path = api.split('?').first.toLowerCase();
   if (path.endsWith('.py') ||
       ((path.contains('/py/') || path.startsWith('py/')) &&
-          path.endsWith('.txt')))
+          (path.endsWith('.txt') || path.endsWith('py'))))
     return 'python';
   return '';
 }
@@ -1146,7 +1146,18 @@ class AndroidSpiderService {
         tr('Java 爬虫（csp_）已不支持，已跳过该站点'),
       );
     }
-    final url = _text(raw['api']).trim();
+    var url = _text(raw['api']).trim();
+    // 接口 api 偶有缺点号（./py/乐色图[图]py，实测 py.json）：
+    // /py/ 下以 py 结尾但非 .py 时补点号再下载，文件本体带点。
+    final urlPath = url.split('?').first.toLowerCase();
+    if ((urlPath.contains('/py/') || urlPath.startsWith('py/')) &&
+        urlPath.endsWith('py') &&
+        !urlPath.endsWith('.py')) {
+      final queryIndex = url.indexOf('?');
+      url = queryIndex < 0
+          ? '${url.substring(0, url.length - 2)}.py'
+          : '${url.substring(0, queryIndex - 2)}.py${url.substring(queryIndex)}';
+    }
     final uri = Uri.tryParse(url);
     final localPath = androidSpiderLocalPath(url);
     // file:// 只许来自本地文件配置，远程配置塞 file:// 读本机

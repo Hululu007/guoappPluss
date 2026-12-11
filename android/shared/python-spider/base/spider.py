@@ -879,7 +879,10 @@ class Spider:
         self.extend = ""
         self._session = None
         # 老脚本常用 self.header；headers 属性与之同步（见下）。
-        self.header = {"User-Agent": DEFAULT_UA}
+        # 子类 def header() 方法形态不写实例属性遮挡它
+        # （实测 py.json 香肠派对等站 self.header() 撞 dict）。
+        if not callable(getattr(type(self), "header", None)):
+            self.header = {"User-Agent": DEFAULT_UA}
         self._headers = None
         # 站点 key（配置里的 key）：runner 在 init 前注入，
         # 缓存隔离靠它；无注入时为空串。
@@ -913,12 +916,23 @@ class Spider:
     def headers(self):
         if getattr(self, "_headers", None):
             return self._headers
-        return getattr(self, "header", {"User-Agent": DEFAULT_UA})
+        header = getattr(self, "header", {"User-Agent": DEFAULT_UA})
+        # 子类把 header 写成方法（def header(self): return {...}）
+        # 时调用取 dict，不把 bound method 当头合并。
+        if callable(header):
+            try:
+                header = header()
+            except Exception:
+                header = {"User-Agent": DEFAULT_UA}
+        return header if isinstance(header, dict) else {
+            "User-Agent": DEFAULT_UA}
 
     @headers.setter
     def headers(self, value):
         self._headers = value
-        self.header = value
+        # 子类 def header() 方法形态不写实例属性遮挡它。
+        if not callable(getattr(type(self), "header", None)):
+            self.header = value
 
     # site_key 是 siteKey 的别名，两种写法同一份。
     @property
@@ -1403,9 +1417,25 @@ class Spider:
             content = content.decode("utf-8", "replace")
         text = str(content or "")
         if text.strip().lower().startswith(("http://", "https://")):
-            text = self.fetch(text.strip(), headers=headers,
-                              cookies=cookies, timeout=timeout)
-        return BeautifulSoup(text, "html.parser")
+            text = str(self.fetch(text.strip(), headers=headers,
+                                  cookies=cookies, timeout=timeout))
+        soup = BeautifulSoup(text, "html.parser")
+        # 旧脚本拿 html() 结果直接 .xpath（lxml 面）：给 soup
+        # 挂 xpath，内部用 lxml 解析同一份文本分发，bs4 面不变。
+        def _xpath(expr, **kwargs):
+            from lxml import etree
+            root = getattr(soup, "_candy_lxml_root", None)
+            if root is None:
+                root = etree.HTML(text)
+                soup._candy_lxml_root = root
+            if root is None:
+                return []
+            return root.xpath(expr, **kwargs)
+        try:
+            soup.xpath = _xpath
+        except Exception:
+            pass
+        return soup
 
     def _proxy_handler(self):
         """代理请求处理器（回环/局域网共用同一分发逻辑）。"""

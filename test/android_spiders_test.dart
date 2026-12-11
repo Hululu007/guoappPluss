@@ -16,6 +16,11 @@ void main() {
       expect(androidSpiderKindOf({'api': 'https://x.com/a.py?t=1'}), 'python');
       expect(androidSpiderKindOf({'api': 'https://x.com/a.js'}), '');
       expect(androidSpiderKindOf({'api': 'https://x.com/api.php'}), '');
+      // /py/ 下缺点号（实测 py.json 乐色图）仍认 Python。
+      expect(
+        androidSpiderKindOf({'api': 'https://x.com/py/乐色图[图]py'}),
+        'python',
+      );
     });
 
     test('旧本地代理播放地址明确报错，不拿死地址去播', () {

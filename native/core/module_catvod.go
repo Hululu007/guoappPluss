@@ -750,8 +750,10 @@ func catvodSiteKind(site catvodSite) string {
 	case strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".py"),
 		(strings.Contains(strings.ToLower(api), "/py/") ||
 			strings.HasPrefix(strings.ToLower(api), "py/")) &&
-			strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".txt"):
-		// 在线仓库 py/*.txt 多为 Python 爬虫（加密形态安装时报错）。
+			(strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".txt") ||
+				strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), "py")):
+		// 在线仓库 py/*.txt 多为 Python 爬虫（加密形态安装时报错）；
+		// /py/ 下缺点号的 ...py（实测 py.json）同样认，下载侧补点。
 		return "python"
 	case site.Type == 4:
 		return "type4"

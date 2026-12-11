@@ -411,6 +411,10 @@ def _ensure_base_attrs(instance):
         "cache": {},
     }
     for name, value in defaults.items():
+        # 子类 def header() 方法形态不补 dict 遮挡它。
+        if name == "header" and callable(
+                getattr(type(instance), "header", None)):
+            continue
         if not hasattr(instance, name):
             try:
                 setattr(instance, name, value)
