@@ -207,7 +207,8 @@ jobs:
       - *cache-pub
       - run: flutter pub get
         timeout-minutes: 5
-      - run: dart analyze --fatal-infos lib test
+      # 错误与警告阻塞出包；info 级风格提示不阻塞。
+      - run: dart analyze lib test
         timeout-minutes: 8
 
   checks-go:

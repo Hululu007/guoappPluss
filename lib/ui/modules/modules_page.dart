@@ -90,7 +90,6 @@ class _ModulesPageState extends State<ModulesPage>
   ModuleDirectories? _directories;
   bool _scanningArchives = false;
   final _archiveSelected = <String>{};
-  var _revision = 0;
 
   /// 在线仓库（index.json）：只保留官方 + 个人两个预置仓库，
   /// 可切换，当前地址持久化并在页签顶部明示；不再提供添加
@@ -220,7 +219,6 @@ class _ModulesPageState extends State<ModulesPage>
         setState(() {
           _modules = modules;
           _error = null;
-          _revision++;
         });
       }
     } catch (failure) {
@@ -1961,7 +1959,6 @@ class _ModuleCard extends StatelessWidget {
     this.subtitleColor,
     this.trailing,
     this.actions = const [],
-    this.onTap,
   });
   final String name;
   final bool adult;
@@ -1973,7 +1970,6 @@ class _ModuleCard extends StatelessWidget {
 
   /// 右侧紧凑操作（图标按钮等），排在状态控件之前。
   final List<Widget> actions;
-  final VoidCallback? onTap;
 
   void _reveal(BuildContext context) {
     final box = context.findRenderObject();
@@ -2023,15 +2019,7 @@ class _ModuleCard extends StatelessWidget {
         ],
       ),
     );
-    final tap = onTap;
-    final content = television
-        ? (tap == null
-              ? row
-              : TileFocus(
-                  builder: (focusNode) =>
-                      InkWell(focusNode: focusNode, onTap: tap, child: row),
-                ))
-        : InkWell(onTap: tap, child: row);
+    final content = row;
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -2250,11 +2238,9 @@ class _ModuleDetails extends StatelessWidget {
   const _ModuleDetails({
     required this.module,
     required this.install,
-    this.notes = const [],
   });
   final SourceModule module;
   final bool install;
-  final List<Widget> notes;
 
   @override
   Widget build(BuildContext context) {
@@ -2286,7 +2272,6 @@ class _ModuleDetails extends StatelessWidget {
                 style: TextStyle(color: theme.colorScheme.error),
               ),
             ),
-          ...notes,
           if (module.description.isNotEmpty)
             television
                 ? _FoldedText(module.description, maxLines: 3)

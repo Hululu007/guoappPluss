@@ -308,7 +308,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         wasPlaying &&
         !dockedActive &&
         identical(_handle?.session, session)) {
-      session?.setPlaying(true);
+      session.setPlaying(true);
     }
   }
 

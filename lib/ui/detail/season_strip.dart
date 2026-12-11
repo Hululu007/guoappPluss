@@ -118,9 +118,9 @@ class _SeasonStripState extends State<SeasonStrip> {
     );
   }
 
-  @override
   bool get _v3 => widget.store.v3Ui;
 
+  @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final background = _v3

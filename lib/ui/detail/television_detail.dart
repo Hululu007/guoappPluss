@@ -1168,13 +1168,11 @@ class _Surface extends StatelessWidget {
     required this.onTap,
     required this.child,
     this.padding = 0,
-    this.gradient,
     this.focusBorder,
   });
   final bool focused;
   final double scale;
   final Color color;
-  final Gradient? gradient;
   final Color? focusBorder;
   final double radius;
   final double height;
@@ -1190,8 +1188,7 @@ class _Surface extends StatelessWidget {
       duration: _focusDuration,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: gradient == null ? color : null,
-          gradient: gradient,
+          color: color,
           borderRadius: BorderRadius.circular(radius),
           border: focused
               ? Border.all(color: focusBorder ?? _accent, width: 2)

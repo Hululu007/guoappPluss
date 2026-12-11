@@ -382,7 +382,6 @@ class ExploreHero extends StatelessWidget {
     if (AppScope.formFactorOf(context) == FormFactor.phone) {
       return _phoneHero(context, k);
     }
-    final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final muted = Colors.white.withValues(alpha: 0.78);
     final buttonSize = Size(0, metrics.button);
