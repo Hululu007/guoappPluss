@@ -1028,7 +1028,7 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
-  /// 运行时模块：只有 Python/JS 两个爬虫引擎，全部列出；
+  /// 运行时模块：Python/JS/Java jar 三个爬虫引擎，全部列出；
   /// 本平台没有的如实标明，不做假按钮、不列重复/占位引擎。
   /// 每行附带当前有多少已装站点在用这个引擎。
   Widget _runtimeTab() {
@@ -1036,7 +1036,7 @@ class _ModulesPageState extends State<ModulesPage>
     int count(bool Function(SourceModule) test) =>
         modules?.where(test).length ?? 0;
     final android = Platform.isAndroid;
-    // 只列两个真模块：播放引擎随应用内置不单独列，Node/QuickJS
+    // 只列三个真模块：播放引擎随应用内置不单独列，Node/QuickJS
     // 与 JS 引擎重复、BD-J/Thunder 未集成，都不占行。
     final runtimes = <_RuntimeInfo>[
       _RuntimeInfo(
@@ -1056,6 +1056,15 @@ class _ModulesPageState extends State<ModulesPage>
         status: _RuntimeStatus.bundled,
         sites: count((m) => m.runtime == 'catvod-js'),
         moduleId: android ? jsRuntimeModuleId : null,
+      ),
+      _RuntimeInfo(
+        name: tr('Java jar 爬虫引擎'),
+        icon: Icons.coffee_rounded,
+        color: const Color(0xFFFF9F0A),
+        purpose: tr('运行配置里的 csp_ Java jar 爬虫，仅安卓可装独立模块'),
+        status: android ? _RuntimeStatus.bundled : _RuntimeStatus.notOnPlatform,
+        sites: count((m) => m.runtime == 'catvod-java'),
+        moduleId: android ? jarRuntimeModuleId : null,
       ),
     ];
     return _list([

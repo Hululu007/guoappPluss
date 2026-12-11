@@ -164,6 +164,8 @@ const englishTexts = <String, String>{
       'Runs .py spiders from configs; old and new scripts share one engine',
   '运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块':
       'Runs JS spiders and type4 API sites; built-in on all platforms, standalone module available on Android',
+  '运行配置里的 csp_ Java jar 爬虫，仅安卓可装独立模块':
+      'Runs csp_ Java jar spiders from configs; standalone module on Android only',
   '模块安装未完成：{0}': 'Module install not finished: {0}',
   '已提交系统安装，请在系统确认框完成':
       'Submitted to the system installer; please confirm there',

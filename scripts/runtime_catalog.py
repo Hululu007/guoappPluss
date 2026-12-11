@@ -43,6 +43,13 @@ MODULES = {
         "abi": "universal",
         "minSdk": 24,
     },
+    "jar": {
+        "packageName": "com.jiaguoliang.candy.runtime.jar",
+        "compatibilityId": "candy-jar-spider-v1",
+        # 纯 Java/dex、无 native 库，universal 单包通吃所有 ABI。
+        "abi": "universal",
+        "minSdk": 24,
+    },
 }
 
 KNOWN_ABIS = ("arm64-v8a", "armeabi-v7a", "x86_64")
