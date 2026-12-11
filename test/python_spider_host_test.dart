@@ -81,6 +81,9 @@ class Spider(BaseSpider):
   });
 
   group('同网借力引擎', () {
+    // TestWidgets 绑定默认 mock 掉 HttpClient（恒 400 空体），
+    // 借力服务端契约要走真实回环请求。
+    setUpAll(() => HttpOverrides.global = null);
     test('服务端 token 校验 + 客户端调用', () async {
       final server = await PythonEngineServer.start(
         token: '123456',
@@ -174,6 +177,91 @@ class Spider(BaseSpider):
         throwsA(isA<PythonSpiderHostFailure>()),
       );
       expect(newPythonEngineToken(), matches(RegExp(r'^\d{6}$')));
+    });
+
+    test('服务端接线：只映射本机已装模块，开关启停', () async {
+      final hostScript = File(
+        'android/shared/python-spider/desktop_host.py',
+      ).absolute;
+      if (!hostScript.existsSync()) {
+        markTestSkipped('共享宿主源码不在工作目录');
+        return;
+      }
+      final temp = await Directory.systemTemp.createTemp('candy-engine-');
+      addTearDown(() => temp.delete(recursive: true));
+      final host = DesktopPythonSpiderHost(
+        location: PythonRuntimeLocation(
+          Platform.isWindows ? 'python' : 'python3',
+          hostScript.path,
+          false,
+        ),
+      );
+      addTearDown(host.dispose);
+      final service = AndroidSpiderService(
+        android: false,
+        desktop: true,
+        appleMobile: false,
+        desktopHost: host,
+        downloader: (url, maxBytes) async => utf8.encode(
+          'from base.spider import Spider as BaseSpider\n'
+          'class Spider(BaseSpider):\n'
+          '    def homeContent(self, filter):\n'
+          '        return {"class": [{"type_id": "1", "type_name": "电影"}]}\n',
+        ),
+      );
+      await service.load(temp);
+      final module = await service.prepare({
+        'key': 'demo',
+        'name': '演示站',
+        'type': 3,
+        'api': 'https://x.com/demo.py',
+      });
+      await service.install(module.token);
+
+      expect(service.canServeEngine, isTrue);
+      final code = await service.setEngineEnabled(true, token: '654321');
+      expect(code, '654321');
+      expect(service.engineRunning, isTrue);
+      addTearDown(() => service.setEngineEnabled(false));
+
+      final http = HttpClient();
+      addTearDown(() => http.close(force: true));
+      var nonceSeq = 0;
+      Future<(int, Map)> post(String siteKey) async {
+        final request = await http.postUrl(
+          Uri.parse('http://127.0.0.1:${service.enginePort}/v1/python/call'),
+        );
+        final body = jsonEncode({
+          'op': 'call',
+          'siteKey': siteKey,
+          'method': 'homeContent',
+          'args': [true],
+        });
+        final ts = DateTime.now().millisecondsSinceEpoch.toString();
+        final nonce = 'e${nonceSeq++}';
+        request.headers.set('x-candy-token', '654321');
+        request.headers.set('x-candy-ts', ts);
+        request.headers.set('x-candy-nonce', nonce);
+        request.headers.set(
+          'x-candy-sig',
+          pythonEngineSignature('654321', ts, nonce, body),
+        );
+        request.headers.contentType = ContentType.json;
+        request.write(body);
+        final response = await request.close();
+        final decoded = jsonDecode(await utf8.decoder.bind(response).join());
+        return (response.statusCode, decoded as Map);
+      }
+
+      final (okStatus, okBody) = await post('demo');
+      expect(okStatus, 200);
+      expect(okBody['result'], contains('电影'));
+      // 未装模块与路径型 siteKey 都不映射，不按路径拼文件名。
+      expect((await post('nope')).$1, 404);
+      expect((await post('../../etc/passwd')).$1, 404);
+
+      await service.setEngineEnabled(false);
+      expect(service.engineRunning, isFalse);
     });
 
     test('iOS 无借力客户端时 prepare 明确标注', () async {

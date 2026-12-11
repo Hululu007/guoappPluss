@@ -35,6 +35,7 @@ import 'appearance_settings.dart';
 import 'backup_actions.dart';
 import 'diagnostics_view.dart';
 import 'lan_migrate_dialog.dart';
+import 'python_engine_card.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
@@ -175,6 +176,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (
     title: tr('换机迁移'),
     keywords: '迁移 换机 对传 配对码 新设备',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('借力引擎'),
+    keywords: '借力 引擎 python 爬虫 ios ipad 同网 配对码',
     group: SettingsGroup.backup,
   ),
   (
@@ -901,6 +907,7 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _backup() => [
     WebDavCard(store: store),
     _BackupCard(store: store),
+    PythonEngineCard(store: store),
     _Note(tr('WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。')),
   ];
 
@@ -1097,8 +1104,9 @@ class SettingsSection extends StatelessWidget {
       }
     } catch (failure) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
       return;
     }
@@ -1202,8 +1210,9 @@ class SettingsSection extends StatelessWidget {
     if (opened) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (context.mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
     }
   }
 }
@@ -1250,8 +1259,9 @@ class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
     setState(() => _busy = true);
     String message;
     try {
-      final version = await AppScope.of(context).repository
-          .updateBundledModules();
+      final version = await AppScope.of(
+        context,
+      ).repository.updateBundledModules();
       message = version.isEmpty
           ? tr('红果模块已是最新，或检查失败已保留当前版本')
           : tr('红果模块已更新到 {0}', [version]);
@@ -1261,8 +1271,9 @@ class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
       if (mounted) setState(() => _busy = false);
     }
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -1297,8 +1308,9 @@ class _BackupCardState extends State<_BackupCard> {
       if (mounted) setState(() => _busy = false);
     }
     if (message != null && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -1387,8 +1399,9 @@ class _RenderingTileState extends State<_RenderingTile> {
     );
     if (accepted != true || !mounted) return;
     if (!await AppDevice.setCompatibleRendering(enabled) && mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('兼容渲染模式未能保存，请重试'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('兼容渲染模式未能保存，请重试'))));
     }
   }
 

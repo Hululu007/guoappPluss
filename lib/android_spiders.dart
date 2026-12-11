@@ -992,6 +992,88 @@ class AndroidSpiderService {
         : PythonEngineBorrowClient(token: token.trim());
   }
 
+  // --- 借力引擎服务端（安卓/PC 供 iOS/iPad 同网借力） ---
+
+  PythonEngineServer? _engineServer;
+  String _engineToken = '';
+
+  /// 本机能否作借力引擎：安卓走 Chaquopy 通道、PC 走子进程宿主；
+  /// iOS/iPad 无 Python 运行时，只能作借力客户端。
+  bool get canServeEngine => _android || _desktop;
+  bool get engineRunning => _engineServer != null;
+  String get engineToken => _engineToken;
+  int? get enginePort => _engineServer?.port;
+  List<String> get engineAddresses => _engineServer?.addresses ?? const [];
+
+  /// 开关借力引擎。开启时 token 为空自动生成 6 位配对码；
+  /// 重复开启且配对码不变时不重启（换码才重启使旧码失效）。
+  /// 返回当前配对码（关闭时返回原码，供设置页继续展示）。
+  Future<String> setEngineEnabled(bool enabled, {String token = ''}) async {
+    if (!enabled) {
+      await _engineServer?.close();
+      _engineServer = null;
+      return _engineToken;
+    }
+    if (!canServeEngine) {
+      throw AndroidSpiderFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
+    }
+    final code = token.trim().isEmpty ? newPythonEngineToken() : token.trim();
+    if (_engineServer != null && code == _engineToken) return code;
+    await _engineServer?.close();
+    _engineServer = null;
+    try {
+      _engineServer = await PythonEngineServer.start(
+        token: code,
+        executor: _executeEngineCall,
+        scriptResolver: _resolveEngineScript,
+      );
+    } on PythonSpiderHostFailure catch (failure) {
+      throw AndroidSpiderFailure(failure.message);
+    } catch (_) {
+      throw AndroidSpiderFailure(tr('借力引擎启动失败，请检查局域网后重试'));
+    }
+    _engineToken = code;
+    return code;
+  }
+
+  /// 只按 siteKey 映射本机已装 Python 站点，不按路径拼文件名、
+  /// 不接受请求方给的任何路径/脚本；未装返回 null（服务端回 404）。
+  AndroidSpiderSite? _pythonSiteByKey(String siteKey) => _sites
+      .where((site) => site.kind == 'python' && site.siteKey == siteKey)
+      .firstOrNull;
+
+  Future<String?> _resolveEngineScript(String siteKey) async {
+    final site = _pythonSiteByKey(siteKey);
+    if (site == null) return null;
+    final healed = await _healSiteFile(site);
+    final script = await File(healed.scriptPath).readAsString();
+    return script.isEmpty ? null : script;
+  }
+
+  /// 借力执行：脚本/ext 一律用本机已装站点的记录，请求方只决定
+  /// 调哪个已装模块的哪个入口；validate 只校验不返回内容。
+  Future<String> _executeEngineCall({
+    required String op,
+    required String script,
+    required String ext,
+    required String method,
+    required List<Object?> args,
+    required String siteKey,
+  }) async {
+    final site = _pythonSiteByKey(siteKey);
+    if (site == null) {
+      throw AndroidSpiderFailure(tr('本机未安装该 Python 模块'));
+    }
+    if (op == 'validate') {
+      await _validate(site);
+      return '';
+    }
+    if (op != 'call') {
+      throw AndroidSpiderFailure(tr('借力引擎不支持该操作'));
+    }
+    return jsonEncode(await _call(site, method, args));
+  }
+
   DesktopPythonSpiderHost get _host => _desktopHost ??= DesktopPythonSpiderHost(
     supportDirectory: _supportDirectory,
   );
@@ -1144,6 +1226,7 @@ class AndroidSpiderService {
   }
 
   Future<void> clear() async {
+    await setEngineEnabled(false);
     _sites = const [];
     _pending.clear();
     final file = _file;

@@ -202,6 +202,19 @@ class CoverAsset {
 abstract class AppRepository {
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
+
+  /// 借力引擎（本机作 Python 引擎供 iOS/iPad 同网借力）。
+  bool get pythonEngineCanServe => false;
+  bool get pythonEngineRunning => false;
+  int? get pythonEnginePort => null;
+  List<String> get pythonEngineAddresses => const [];
+  Future<String> setPythonEngineEnabled(
+    bool enabled, {
+    String token = '',
+  }) async => throw AppFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
+
+  /// iOS/iPad 借力客户端配对码注入。
+  void setPythonBorrowToken(String token) {}
   Future<void> recordVideoDiagnostic(
     String message, {
     String source = '',
@@ -431,6 +444,30 @@ class NativeRepository extends AppRepository {
 
   /// 安卓 Python 爬虫（仅安卓装得上，非安卓恒为空）。
   final _androidSpiders = AndroidSpiderService();
+
+  @override
+  bool get pythonEngineCanServe => _androidSpiders.canServeEngine;
+  @override
+  bool get pythonEngineRunning => _androidSpiders.engineRunning;
+  @override
+  int? get pythonEnginePort => _androidSpiders.enginePort;
+  @override
+  List<String> get pythonEngineAddresses => _androidSpiders.engineAddresses;
+  @override
+  Future<String> setPythonEngineEnabled(
+    bool enabled, {
+    String token = '',
+  }) async {
+    try {
+      return await _androidSpiders.setEngineEnabled(enabled, token: token);
+    } on AndroidSpiderFailure catch (failure) {
+      throw AppFailure(failure.message);
+    }
+  }
+
+  @override
+  void setPythonBorrowToken(String token) =>
+      _androidSpiders.borrowToken = token;
   List<SourceSite> _nativeSources = const [];
   final _readOwner = DateTime.now().microsecondsSinceEpoch.toString();
   int _readSequence = 0;

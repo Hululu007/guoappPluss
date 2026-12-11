@@ -371,12 +371,14 @@ class LocalStore extends ChangeNotifier {
       return await files.read(name);
     } on FormatException {
       DiaryService.add('[存储] $name 内容无法解析，已改名保留，按空记录继续');
-      await files.quarantine(name).catchError(
-        (Object error) => DiaryService.addThrottled(
-          'quarantine',
-          '[存储] $name 改名保留失败，下次写入可能覆盖损坏原件：$error',
-        ),
-      );
+      await files
+          .quarantine(name)
+          .catchError(
+            (Object error) => DiaryService.addThrottled(
+              'quarantine',
+              '[存储] $name 改名保留失败，下次写入可能覆盖损坏原件：$error',
+            ),
+          );
       return null;
     }
   }
@@ -890,6 +892,21 @@ class LocalStore extends ChangeNotifier {
           final String key => key,
           _ => '',
         };
+
+  /// 借力引擎（本机作 Python 引擎供 iOS/iPad 同网借力）：设备级
+  /// 设置，不进备份/WebDAV；配对码只存本机，设置页展示给机主。
+  bool get pythonEngineEnabled => _settings['pythonEngineEnabled'] == true;
+  String get pythonEngineToken => switch (_settings['pythonEngineToken']) {
+    final String token => token,
+    _ => '',
+  };
+
+  /// iOS/iPad 借力客户端配对码（填同网安卓/PC 引擎显示的码）。
+  String get pythonBorrowToken => switch (_settings['pythonBorrowToken']) {
+    final String token => token,
+    _ => '',
+  };
+
   int get acceptedTerms => switch (_settings['acceptedTerms']) {
     final int version => version,
     _ => 0,
@@ -956,10 +973,9 @@ class LocalStore extends ChangeNotifier {
 
   List<String> get recentSearches {
     if (locked) return const [];
-    return _list(_userSettings['recentSearches'])
-        .whereType<String>()
-        .take(webDavMaxRecentSearches)
-        .toList();
+    return _list(
+      _userSettings['recentSearches'],
+    ).whereType<String>().take(webDavMaxRecentSearches).toList();
   }
 
   Future<void> _saveSettings(Map<String, Object?> settings) async {
@@ -1208,6 +1224,16 @@ class LocalStore extends ChangeNotifier {
       _userSetting('syncCode', value.toJson());
   Future<void> setTmdbApiKey(String value) =>
       _userSetting('tmdbApiKey', value.trim());
+  Future<void> setPythonEngine({required bool enabled, String? token}) =>
+      _queue(
+        () => _saveSettings({
+          ..._settings,
+          'pythonEngineEnabled': enabled,
+          'pythonEngineToken': ?token,
+        }),
+      );
+  Future<void> setPythonBorrowToken(String value) =>
+      _setting('pythonBorrowToken', value.trim());
   Future<void> setAcceptedTerms(int version) =>
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
@@ -1247,7 +1273,16 @@ class LocalStore extends ChangeNotifier {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      const keepGlobal = {'acceptedTerms', 'sourceOrder', 'sourceSwitches'};
+      const keepGlobal = {
+        'acceptedTerms',
+        'sourceOrder',
+        'sourceSwitches',
+        // 借力引擎是正在运行的服务状态：重置偏好不能让开关与
+        // 实际监听脱节，配对码丢了同网设备也全断。
+        'pythonEngineEnabled',
+        'pythonEngineToken',
+        'pythonBorrowToken',
+      };
       final global = {
         for (final entry in _settings.entries)
           if (keepGlobal.contains(entry.key)) entry.key: entry.value,
@@ -2278,8 +2313,9 @@ class LocalStore extends ChangeNotifier {
         if (_configurationError == null) throw StateError(tr('请从设置中恢复备份'));
         final data = validateBackup(content);
         final originalAdmin = await _originalAdmin();
-        final backupAdmin = _readProfiles(data['profiles'])
-            .firstWhere((profile) => profile.admin);
+        final backupAdmin = _readProfiles(
+          data['profiles'],
+        ).firstWhere((profile) => profile.admin);
         final verifier = originalAdmin?.protected == true
             ? originalAdmin!
             : backupAdmin;

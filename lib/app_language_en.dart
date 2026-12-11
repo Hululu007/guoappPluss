@@ -87,6 +87,35 @@ const englishTexts = <String, String>{
   '无法连接借力引擎，请确认同网设备在线':
       'Cannot connect to the engine; make sure the device is online',
   '借力引擎需要配对码，未启动': 'Engine needs a pairing code; not started',
+  '借力引擎': 'Borrowed engine',
+  '借力引擎配对码': 'Borrowed engine pairing code',
+  '借力配对码': 'Borrowing pairing code',
+  '借力配对码已保存': 'Borrowing pairing code saved',
+  '已清除借力配对码': 'Borrowing pairing code cleared',
+  '本机没有 Python 运行时，不能作借力引擎':
+      'No Python runtime on this device; cannot serve as an engine',
+  '本机没有 Python 运行时：填同网安卓/PC 糖果「借力引擎」显示的 6 位配对码，Python 爬虫站借那台设备运行':
+      'No Python runtime here: enter the 6-digit code shown by the borrowed engine on Android/PC Candy on this network; Python spider sites run on that device',
+  '借力引擎启动失败，请检查局域网后重试': 'Engine failed to start; check the LAN and retry',
+  '借力引擎不支持该操作': 'Engine does not support this operation',
+  '本机未安装该 Python 模块': 'Python module not installed on this device',
+  '运行中：同网 iOS/iPad 输入配对码后，可借本机已装的 Python 模块播放':
+      'Running: iOS/iPad on this network can enter the pairing code and play via Python modules installed here',
+  '已开启但未运行，请关掉再打开重试': 'Enabled but not running; turn it off and on again',
+  '开启后同网 iOS/iPad 可借本机 Python 运行时跑爬虫站，只执行本机已装模块':
+      'When on, iOS/iPad on this network can borrow this Python runtime for spider sites; only modules installed here run',
+  '在 iOS/iPad 糖果设置里填这个码；本机地址 {0}':
+      'Enter this code in Candy settings on iOS/iPad; this device: {0}',
+  '在 iOS/iPad 糖果设置里填这个码（开启借力引擎后生效）':
+      'Enter this code in Candy settings on iOS/iPad (works once the engine is on)',
+  '配对码已复制': 'Pairing code copied',
+  '换一个配对码': 'Generate a new pairing code',
+  '换码后旧码立即失效，同网设备要重新填':
+      'The old code stops working immediately; devices must enter the new one',
+  '借力时本机需保持糖果在前台或后台运行，锁屏久了系统可能停掉引擎。':
+      'Keep Candy running in foreground or background while lending; long screen-off may let the system stop the engine.',
+  '6 位配对码': '6-digit pairing code',
+  '留空清除': 'Leave empty to clear',
   'Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过':
       'Java (csp_) spider has no jar address (config spider or site jar field); skipped',
   'Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）':
