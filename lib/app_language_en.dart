@@ -153,6 +153,13 @@ const englishTexts = <String, String>{
   '所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个':
       'No .{0} spider files in the selection; skipped {1}',
   '已跳过 {0} 个非 .{1} 文件': 'Skipped {0} non-.{1} file(s)',
+  '上级目录': 'Parent folder',
+  '全选本夹 {0} 个': 'Select all {0} in folder',
+  '读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。':
+      'Cannot read this folder: {0}. Grant Candy all-files access, or use the system picker.',
+  '这个文件夹里没有 .{0} 文件': 'No .{0} files in this folder',
+  '系统选择器': 'System picker',
+  '添加 {0} 个': 'Add {0}',
   '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
       'No spider files yet: tap Add Python spider or Add JS spider above to add files, or put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
   '删除本地爬虫？': 'Delete local spider?',

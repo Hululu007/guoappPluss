@@ -417,13 +417,40 @@ class _VodConfigPageState extends State<VodConfigPage> {
   Future<void> _addLocalFiles({required bool isPython}) async {
     if (!_canManage) return;
     final extension = isPython ? 'py' : 'js';
-    final List<PlatformFile> picked;
-    try {
-      picked = await FilePicker.pickFiles(
-        dialogTitle: tr(
-          isPython ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
-        ),
+    // 安卓优先用应用内文件浏览器：系统选择器会停在上次子目录、
+    // 按 MIME 藏文件，整夹五十多个只显示几个；应用内浏览直接
+    // 列目录全部 .py/.js，可多选、可全选本夹。读不了存储
+    // （没给全部文件访问）时回退系统选择器。
+    var picked = <({String name, Future<List<int>> Function() read})>[];
+    if (Platform.isAndroid) {
+      final browsed = await showDialog<List<File>>(
+        context: context,
+        builder: (_) => _LocalFileBrowser(extension: extension),
       );
+      if (!mounted) return;
+      if (browsed != null) {
+        if (browsed.isEmpty) return;
+        picked = [
+          for (final file in browsed)
+            (
+              name: file.path.split('/').last,
+              read: () => file.readAsBytes(),
+            ),
+        ];
+      }
+    }
+    try {
+      if (picked.isEmpty) {
+        final systemPicked = await FilePicker.pickFiles(
+          dialogTitle: tr(
+            isPython ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
+          ),
+        );
+        picked = [
+          for (final file in systemPicked)
+            (name: file.name, read: file.readAsBytes),
+        ];
+      }
     } on PlatformException catch (error) {
       _show(
         error.code == 'explorer_not_found'
@@ -481,7 +508,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
           rootPath: rootPath,
           isPython: isPython,
           fileName: file.name,
-          bytes: await file.readAsBytes(),
+          bytes: await file.read(),
         );
         added++;
       } catch (failure) {
@@ -919,6 +946,191 @@ class _VodConfigPageState extends State<VodConfigPage> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 应用内文件浏览器（安卓）：直接列目录，全部 .py/.js 都显示、
+/// 可多选、可全选本夹，不受系统选择器子目录记忆与 MIME
+/// 过滤影响。返回选中文件；取消返回空表；读不了存储或点
+/// 「系统选择器」返回 null，调用方回退系统选择器。
+class _LocalFileBrowser extends StatefulWidget {
+  const _LocalFileBrowser({required this.extension});
+  final String extension;
+
+  @override
+  State<_LocalFileBrowser> createState() => _LocalFileBrowserState();
+}
+
+class _LocalFileBrowserState extends State<_LocalFileBrowser> {
+  static const _root = '/storage/emulated/0';
+  String _path = _root;
+  List<Directory> _dirs = const [];
+  List<File> _files = const [];
+  final _selected = <String>{};
+  String _error = '';
+  var _loading = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _load(_path);
+  }
+
+  Future<void> _load(String path) async {
+    setState(() => _loading = true);
+    try {
+      final entities = await Directory(path).list().toList();
+      final dirs = <Directory>[];
+      final files = <File>[];
+      for (final entity in entities) {
+        final name = entity.path.split('/').last;
+        if (name.startsWith('.')) continue;
+        if (entity is Directory) {
+          dirs.add(entity);
+        } else if (entity is File &&
+            name.toLowerCase().endsWith('.${widget.extension}')) {
+          files.add(entity);
+        }
+      }
+      int byName(FileSystemEntity a, FileSystemEntity b) => a.path
+          .split('/')
+          .last
+          .toLowerCase()
+          .compareTo(b.path.split('/').last.toLowerCase());
+      dirs.sort(byName);
+      files.sort(byName);
+      if (!mounted) return;
+      setState(() {
+        _path = path;
+        _dirs = dirs;
+        _files = files;
+        _error = '';
+        _loading = false;
+      });
+    } catch (failure) {
+      if (!mounted) return;
+      setState(() {
+        _error = '$failure';
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return AlertDialog(
+      title: Text(
+        tr(
+          widget.extension == 'py'
+              ? '选择 Python 爬虫文件（可多选）'
+              : '选择 JS 爬虫文件（可多选）',
+        ),
+      ),
+      content: SizedBox(
+        width: double.maxFinite,
+        height: MediaQuery.sizeOf(context).height * 0.6,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _path,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall,
+            ),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: _path == _root
+                      ? null
+                      : () => _load(Directory(_path).parent.path),
+                  icon: const Icon(Icons.arrow_upward_rounded),
+                  label: Text(tr('上级目录')),
+                ),
+                TextButton(
+                  onPressed: _files.isEmpty
+                      ? null
+                      : () => setState(
+                          () => _selected.addAll(
+                            _files.map((file) => file.path),
+                          ),
+                        ),
+                  child: Text(tr('全选本夹 {0} 个', [_files.length])),
+                ),
+              ],
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: _loading
+                  ? const Center(child: CircularProgressIndicator())
+                  : _error.isNotEmpty
+                  ? Center(
+                      child: Text(
+                        tr('读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。', [
+                          _error,
+                        ]),
+                      ),
+                    )
+                  : _dirs.isEmpty && _files.isEmpty
+                  ? Center(
+                      child: Text(
+                        tr('这个文件夹里没有 .{0} 文件', [widget.extension]),
+                      ),
+                    )
+                  : ListView(
+                      children: [
+                        for (final dir in _dirs)
+                          ListTile(
+                            leading: const Icon(Icons.folder_rounded),
+                            title: Text(dir.path.split('/').last),
+                            trailing: const Icon(
+                              Icons.chevron_right_rounded,
+                            ),
+                            onTap: () => _load(dir.path),
+                          ),
+                        for (final file in _files)
+                          CheckboxListTile(
+                            value: _selected.contains(file.path),
+                            title: Text(file.path.split('/').last),
+                            secondary: Icon(
+                              widget.extension == 'py'
+                                  ? Icons.terminal_rounded
+                                  : Icons.javascript_rounded,
+                            ),
+                            onChanged: (checked) => setState(() {
+                              if (checked ?? false) {
+                                _selected.add(file.path);
+                              } else {
+                                _selected.remove(file.path);
+                              }
+                            }),
+                          ),
+                      ],
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('系统选择器')),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, <File>[]),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.pop(context, [
+                  for (final path in _selected) File(path),
+                ]),
+          child: Text(tr('添加 {0} 个', [_selected.length])),
+        ),
+      ],
     );
   }
 }
