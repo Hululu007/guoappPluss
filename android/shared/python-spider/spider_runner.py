@@ -32,6 +32,40 @@ import traceback
 
 from base.spider import Spider as _BaseSpider
 
+
+def _install_java_stub():
+    """PC/无 Chaquopy 时给 `java` 垫片：脚本顶层无保护
+    `from java import jclass`（实测 py.json PDF阅读）不再整站
+    加载失败，非 Java 功能照常跑；真调用 jclass 时抛明确错误，
+    脚本自身的 try/except 降级分支也能接住。安卓 Chaquopy
+    自带真 java 模块，import 成功时不注入、不遮挡。"""
+    if "java" in sys.modules:
+        return
+    try:
+        import java  # noqa: F401
+        return
+    except Exception:
+        pass
+    import types
+
+    def _unavailable(*args, **kwargs):
+        raise RuntimeError("当前平台无 Java 桥（java.jclass 不可用）")
+
+    stub = types.ModuleType("java")
+    stub.jclass = _unavailable
+    stub.dynamic_proxy = _unavailable
+    stub.cast = lambda cls, obj: obj
+    stub.jarray = _unavailable
+    lang = types.ModuleType("java.lang")
+    for name in ("Runnable", "Thread", "String", "Object", "System"):
+        setattr(lang, name, type(name, (), {}))
+    stub.lang = lang
+    sys.modules.setdefault("java", stub)
+    sys.modules.setdefault("java.lang", lang)
+
+
+_install_java_stub()
+
 _ENTRY_METHODS = (
     "homeContent",
     "homeVideoContent",
