@@ -831,6 +831,8 @@ const englishTexts = <String, String>{
   '没有匹配的记录': 'No matching records',
   '条观看记录': 'watch records',
   '模块': 'Modules',
+  '模块管理': 'Module management',
+  '这个文件夹里还没有站源': 'No sources in this folder yet',
   '设置': 'Settings',
   '我的': 'Mine',
   '最近观看': 'Recently watched',

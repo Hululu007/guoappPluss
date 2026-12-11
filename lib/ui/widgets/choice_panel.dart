@@ -61,6 +61,8 @@ Future<T?> showChoicePanel<T>({
   required T? selected,
   required ChoiceGrid grid,
   ChoiceAction? action,
+  List<ChoiceAction> actions = const [],
+  List<String> fixedGroups = const [],
 }) {
   final form = AppScope.formFactorOf(context);
   final twoLine = options.any((option) => option.translate != null);
@@ -77,6 +79,8 @@ Future<T?> showChoicePanel<T>({
     twoLine: twoLine,
     columns: twoLine ? math.max(2, columns - 1) : columns,
     action: action,
+    actions: actions,
+    fixedGroups: fixedGroups,
   );
   switch (form) {
     case FormFactor.phone:
@@ -160,6 +164,8 @@ class _ChoicePanel<T> extends StatefulWidget {
     required this.twoLine,
     required this.columns,
     required this.action,
+    this.actions = const [],
+    this.fixedGroups = const [],
   });
   final FormFactor form;
   final String title;
@@ -168,6 +174,11 @@ class _ChoicePanel<T> extends StatefulWidget {
   final bool twoLine;
   final int columns;
   final ChoiceAction? action;
+  final List<ChoiceAction> actions;
+
+  /// 固定文件夹标签（如模块/Python/JS）：常显，空夹也显示，
+  /// 不因当前只有一组站源就整排标签消失。
+  final List<String> fixedGroups;
 
   @override
   State<_ChoicePanel<T>> createState() => _ChoicePanelState<T>();
@@ -185,6 +196,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
     final columns = widget.columns;
     final action = widget.action;
     final groups = <String>{
+      ...widget.fixedGroups,
       for (final option in widget.options)
         if (option.group != null) option.group!,
     }.toList();
@@ -239,7 +251,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
-          if (groups.length > 1) ...[
+          if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
             SizedBox(height: television ? 16 : 10),
             Wrap(
               spacing: 9,
@@ -291,21 +303,38 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
               ),
             ),
           ),
-          if (action case final action?)
+          if (options.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Text(
+                tr('这个文件夹里还没有站源'),
+                style: text.bodyMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                ),
+              ),
+            ),
+          if (action != null || widget.actions.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 8),
-              child: FocusRing(
-                radius: 999,
-                child: PillButton(
-                  label: action.label,
-                  icon: action.icon,
-                  style: PillStyle.secondary,
-                  dense: true,
-                  onPressed: () {
-                    Navigator.pop(context);
-                    action.onPressed();
-                  },
-                ),
+              child: Wrap(
+                spacing: 9,
+                runSpacing: 9,
+                children: [
+                  for (final entry in [?action, ...widget.actions])
+                    FocusRing(
+                      radius: 999,
+                      child: PillButton(
+                        label: entry.label,
+                        icon: entry.icon,
+                        style: PillStyle.secondary,
+                        dense: true,
+                        onPressed: () {
+                          Navigator.pop(context);
+                          entry.onPressed();
+                        },
+                      ),
+                    ),
+                ],
               ),
             ),
         ],

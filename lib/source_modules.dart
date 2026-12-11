@@ -146,6 +146,32 @@ SourceSite? catvodModuleSourceSite(SourceModule module) {
   );
 }
 
+/// 首页选站源的文件夹标签：与 Candy 目录 modules、py、js
+/// 三文件夹对应。type4/内置/模块归「模块」。
+String sourceFolderGroup(SourceModule module) => switch (module.runtime) {
+  'catvod-python' => 'Python',
+  'catvod-js' => 'JS',
+  _ => tr('模块'),
+};
+
+/// 文件夹标签固定顺序：全部站源弹窗常显这三签，
+/// 某一夹暂时为空也显示，不因只剩模块站源就整排消失。
+List<String> get sourceFolderGroups => [tr('模块'), 'Python', 'JS'];
+
+/// 统一站源列表补漏：已装接口站（本地 py/js、远程接口站）
+/// 若还没进站源表（表过期/发布漏掉），从模块列表补出来，
+/// 与影视配置站点同一份，不再弹窗里只有模块站源。
+/// [existingIds] 已在表里的不重复；[enabled] 为启用判定。
+List<SourceSite> missingCatvodSources(
+  List<SourceModule> modules, {
+  required Set<String> existingIds,
+  required bool Function(String id) enabled,
+}) => [
+  for (final module in modules)
+    if (!existingIds.contains(module.id) && enabled(module.id))
+      ?catvodModuleSourceSite(module),
+];
+
 /// 站源类型标注，与影视配置站点列表同口径。
 String sourceModuleTypeLabel(SourceModule module) => switch (module.runtime) {
   'catvod-python' => tr('Python 爬虫'),

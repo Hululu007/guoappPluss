@@ -1294,14 +1294,9 @@ class NativeRepository extends AppRepository {
     final sites = [
       for (final module in modules) ?catvodModuleSourceSite(module),
     ];
-    final unchanged =
-        sites.length == _moduleSources.length &&
-        [
-          for (var i = 0; i < sites.length; i++)
-            sites[i].id == _moduleSources[i].id &&
-                sites[i].name == _moduleSources[i].name,
-        ].every((same) => same);
-    if (unchanged) return;
+    // 每次都发布：此前「未变化就跳过」会让站源表在被其它路径
+    // 覆盖/过期后一直缺接口站（本地 py 不进全部站源弹窗），
+    // 发布本身只是合并小列表，代价可忽略。
     _moduleSources = sites;
     _publishSources();
   }

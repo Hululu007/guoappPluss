@@ -7,6 +7,7 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/services.dart';
 
 import 'app_language.dart';
+import 'diary_service.dart';
 import 'models.dart';
 import 'python_spider_host.dart';
 import 'source_modules.dart';
@@ -356,7 +357,6 @@ String androidSpiderKindOf(Map<String, dynamic> raw) {
     return 'python';
   return '';
 }
-
 
 /// 是否 Python/Java 爬虫站点（导入分流用，与平台无关；
 /// java 分流进来只为明确报错，不安装）。
@@ -1042,31 +1042,50 @@ class AndroidSpiderService {
   Future<void> load(Directory supportDirectory) async {
     _file = File('${supportDirectory.path}/android-spiders.json');
     _directory = Directory('${supportDirectory.path}/android-spiders');
-    try {
-      final file = _file!;
-      if (!await file.exists()) return;
-      final decoded = jsonDecode(await file.readAsString());
-      final rows = decoded is Map ? decoded['sites'] : decoded;
-      final loaded = [
-        for (final row in rows as List? ?? const [])
-          if (row is Map)
-            AndroidSpiderSite.fromJson(Map<String, dynamic>.from(row)),
-      ];
-      // 只保留 Python 站点；旧版 Java jar（csp_）记录已不支持，
-      // load 时滤掉、落盘并回收其 jar 文件，不留死站。
-      _sites = loaded
-          .where((site) => site.id.isNotEmpty && site.kind == 'python')
-          .toList();
-      if (_sites.length != loaded.length) {
-        await _save();
-        await _pruneFiles();
+    // 主记录读坏时回退备份：此前解析失败静默清零，本地 py
+    // 站源重启后整批从全部站源消失且无从排查。
+    for (final candidate in [_file!, File('${_file!.path}.bak')]) {
+      try {
+        if (!await candidate.exists()) continue;
+        final decoded = jsonDecode(await candidate.readAsString());
+        final rows = decoded is Map ? decoded['sites'] : decoded;
+        final loaded = [
+          for (final row in rows as List? ?? const [])
+            if (row is Map)
+              AndroidSpiderSite.fromJson(Map<String, dynamic>.from(row)),
+        ];
+        // 只保留 Python 站点；旧版 Java jar（csp_）记录已不支持，
+        // load 时滤掉、落盘并回收其 jar 文件，不留死站。
+        _sites = loaded
+            .where((site) => site.id.isNotEmpty && site.kind == 'python')
+            .toList();
+        if (candidate.path.endsWith('.bak')) {
+          DiaryService.add('[Spider] 爬虫记录主文件损坏，已从备份恢复 ${_sites.length} 个站点');
+          await _save();
+        } else if (_sites.length != loaded.length) {
+          await _save();
+          await _pruneFiles();
+        }
+        return;
+      } catch (failure) {
+        DiaryService.add('[Spider] 读取爬虫记录失败（${candidate.path}）：$failure');
       }
-    } catch (_) {
-      _sites = const [];
     }
+    _sites = const [];
   }
 
-  Future<void> _save() async {
+  /// 落盘串行锁：安装/后台校验回填/刷新/卸载都会 _save，
+  /// 此前并发共用同一 .tmp 互相覆盖，记录可能写坏，
+  /// 重启 load 解析失败后本地 py 站源整批消失。
+  Future<void> _saveChain = Future.value();
+
+  Future<void> _save() {
+    final result = _saveChain.then((_) => _saveNow());
+    _saveChain = result.then((_) {}, onError: (_) {});
+    return result;
+  }
+
+  Future<void> _saveNow() async {
     final file = _file;
     if (file == null) {
       throw AndroidSpiderFailure(tr('安卓爬虫配置尚未初始化'));
@@ -1080,6 +1099,10 @@ class AndroidSpiderService {
       flush: true,
     );
     await temporary.rename(file.path);
+    // 备份一份好记录，主文件损坏时 load 回退恢复。
+    try {
+      await file.copy('${file.path}.bak');
+    } catch (_) {}
   }
 
   /// 导入单个站点（raw 为 Go catvodSites 下发的站点 JSON）：
@@ -1089,9 +1112,7 @@ class AndroidSpiderService {
   Future<SourceModule> prepare(Map<String, dynamic> raw) async {
     final kind = androidSpiderKindOf(raw);
     if (kind == 'java') {
-      throw AndroidSpiderFailure(
-        tr('Java 爬虫（csp_）已不支持，已跳过该站点'),
-      );
+      throw AndroidSpiderFailure(tr('Java 爬虫（csp_）已不支持，已跳过该站点'));
     }
     if (kind.isEmpty) {
       throw AndroidSpiderFailure(tr('不是 Python 爬虫站点'));
@@ -1220,9 +1241,7 @@ class AndroidSpiderService {
     final id = androidSpiderSiteId(siteKey);
     if (androidSpiderKindOf(raw) == 'java') {
       // 刷新/自愈路径误入同样明确报错，不下载 jar。
-      throw AndroidSpiderFailure(
-        tr('Java 爬虫（csp_）已不支持，已跳过该站点'),
-      );
+      throw AndroidSpiderFailure(tr('Java 爬虫（csp_）已不支持，已跳过该站点'));
     }
     var url = _text(raw['api']).trim();
     // 接口 api 偶有缺点号（./py/乐色图[图]py，实测 py.json）：
@@ -1277,9 +1296,7 @@ class AndroidSpiderService {
             : await _fetch(url, androidSpiderScriptMaxBytes));
     final head = String.fromCharCodes(bytes.take(4096));
     if (head.contains('secspider/') || head.contains('payload.base64:')) {
-      throw AndroidSpiderFailure(
-        tr('该模块为加密形态（secspider），需服务端解密，客户端不能直接安装'),
-      );
+      throw AndroidSpiderFailure(tr('该模块为加密形态（secspider），需服务端解密，客户端不能直接安装'));
     }
     final digest = sha256.convert(bytes).toString().substring(0, 32);
     final file = File('${directory.path}/$id-$digest.py');
