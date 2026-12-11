@@ -113,6 +113,26 @@ const englishTexts = <String, String>{
   '换码后旧码与已配对设备立即失效，同网设备要重新填新码配对':
       'The old code and paired devices stop working immediately; devices must pair again with the new code',
   '已配对设备': 'Paired devices',
+  '借力引擎配对已冻结，请在引擎设备上解冻后再配对':
+      'Engine pairing is frozen; unfreeze it on the engine device first',
+  '允许新设备配对': 'Allow new devices to pair',
+  '配对码已冻结：已配对设备照常借力，新设备填码会被拒绝；要再配一台先打开这里':
+      'Pairing code frozen: paired devices keep working, new pairings are refused; turn this on to pair another device',
+  '配对开放中：同网设备填 6 位码即可配对，配对成功后自动冻结':
+      'Pairing open: devices on this network can pair with the 6-digit code; it freezes automatically after pairing',
+  '暂无已配对设备，同网 iOS/iPad 填配对码后出现在这里':
+      'No paired devices yet; iOS/iPad on this network appear here after pairing',
+  '配对短码只在首次配对时使用，之后凭长 token 调用；可逐台撤销':
+      'The short code is only used for first pairing; later calls use the long token. Devices can be revoked one by one',
+  '撤销这台设备？': 'Revoke this device?',
+  '撤销后「{0}」的长 token 立即失效，要重新解冻配对才能再借力。':
+      'Revoking immediately invalidates the long token of "{0}"; unfreeze and pair again to borrow the engine',
+  '已撤销该设备': 'Device revoked',
+  '配对于 {0}': 'Paired {0}',
+  '配对时间未知': 'Pairing time unknown',
+  '· 最近 {0}': ' · last seen {0}',
+  '来源 {0}': 'from {0}',
+  '来源未知': 'source unknown',
   '配对短码只在首次配对时使用，之后凭长 token 调用':
       'The short code is only used for first pairing; later calls use the long token',
   '{0} 台': '{0}',

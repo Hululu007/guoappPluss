@@ -21,7 +21,8 @@ import 'download_collections.dart';
 import 'resource_settings.dart';
 import 'diary_service.dart';
 import 'android_spiders.dart';
-import 'python_spider_host.dart' show PythonEngineCallRecord;
+import 'python_spider_host.dart'
+    show PythonEngineCallRecord, PythonEnginePairedDevice;
 import 'app_update.dart';
 import 'source_account.dart';
 import 'slider_captcha_solver.dart';
@@ -210,10 +211,16 @@ abstract class AppRepository {
   int? get pythonEnginePort => null;
   List<String> get pythonEngineAddresses => const [];
   int get pythonEnginePairedCount => 0;
+  List<PythonEnginePairedDevice> get pythonEnginePairedDevices => const [];
+  bool get pythonEnginePairingFrozen => false;
   List<PythonEngineCallRecord> get pythonEngineRecentCalls => const [];
+  Future<void> loadPythonEnginePairedDevices(String code) async {}
+  void setPythonEnginePairingFrozen(bool frozen) {}
+  Future<bool> revokePythonEngineDevice(String id) async => false;
   Future<String> setPythonEngineEnabled(
     bool enabled, {
     String token = '',
+    bool? pairingFrozen,
   }) async => throw AppFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
 
   /// iOS/iPad 借力客户端配对码注入。
@@ -447,6 +454,13 @@ class NativeRepository extends AppRepository {
       final store = access;
       if (store != null) unawaited(store.addPythonEngineCall(record));
     };
+    // 配对成功自动冻结：落本机设置，重启后仍冻结。
+    _androidSpiders.onEnginePairingFrozenChanged = (frozen) {
+      final store = access;
+      if (store != null) {
+        unawaited(store.setPythonEnginePairingFrozen(frozen));
+      }
+    };
   }
   final bool background;
   LocalStore? access;
@@ -465,15 +479,34 @@ class NativeRepository extends AppRepository {
   @override
   int get pythonEnginePairedCount => _androidSpiders.enginePairedCount;
   @override
+  List<PythonEnginePairedDevice> get pythonEnginePairedDevices =>
+      _androidSpiders.enginePairedDevices;
+  @override
+  bool get pythonEnginePairingFrozen => _androidSpiders.enginePairingFrozen;
+  @override
+  Future<void> loadPythonEnginePairedDevices(String code) =>
+      _androidSpiders.loadEnginePairedDevices(code);
+  @override
+  void setPythonEnginePairingFrozen(bool frozen) =>
+      _androidSpiders.setEnginePairingFrozen(frozen);
+  @override
+  Future<bool> revokePythonEngineDevice(String id) =>
+      _androidSpiders.revokeEngineDevice(id);
+  @override
   List<PythonEngineCallRecord> get pythonEngineRecentCalls =>
       _androidSpiders.engineRecentCalls;
   @override
   Future<String> setPythonEngineEnabled(
     bool enabled, {
     String token = '',
+    bool? pairingFrozen,
   }) async {
     try {
-      return await _androidSpiders.setEngineEnabled(enabled, token: token);
+      return await _androidSpiders.setEngineEnabled(
+        enabled,
+        token: token,
+        pairingFrozen: pairingFrozen,
+      );
     } on AndroidSpiderFailure catch (failure) {
       throw AppFailure(failure.message);
     }

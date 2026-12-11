@@ -1055,11 +1055,15 @@ class AndroidSpiderService {
 
   PythonEngineServer? _engineServer;
   String _engineToken = '';
-  final _engineIssuedTokens = <String>{};
+  var _engineDevices = <PythonEnginePairedDevice>[];
+  var _enginePairingFrozen = false;
   final _engineRecentCalls = <PythonEngineCallRecord>[];
 
   /// 最近调用记录回调（设置页持久化展示，机主自查）。
   void Function(PythonEngineCallRecord record)? onEngineCall;
+
+  /// 配对冻结状态变化回调（配对成功自动冻结时落本机设置）。
+  void Function(bool frozen)? onEnginePairingFrozenChanged;
 
   /// 本机能否作借力引擎：安卓走 Chaquopy 通道、PC 走子进程宿主；
   /// iOS/iPad 无 Python 运行时，只能作借力客户端。
@@ -1070,7 +1074,43 @@ class AndroidSpiderService {
   List<String> get engineAddresses => _engineServer?.addresses ?? const [];
 
   /// 已配对设备数（已发长 token 数，不暴露 token 本身）。
-  int get enginePairedCount => _engineIssuedTokens.length;
+  int get enginePairedCount => _engineDevices.length;
+
+  /// 已配对设备列表（最新配对在前，设置页逐台撤销用）。
+  List<PythonEnginePairedDevice> get enginePairedDevices =>
+      List.unmodifiable(_engineDevices);
+
+  /// 短码是否冻结（配对成功自动冻结，手动解冻再配）。
+  bool get enginePairingFrozen =>
+      _engineServer?.pairingFrozen ?? _enginePairingFrozen;
+
+  /// 引擎未运行时也把已配对清单从凭据库读出来供设置页展示/撤销。
+  Future<void> loadEnginePairedDevices(String code) async {
+    if (_engineServer != null || code.trim().isEmpty) return;
+    if (_engineToken == code.trim() && _engineDevices.isNotEmpty) return;
+    _engineToken = code.trim();
+    await _loadEngineIssuedTokens(code.trim());
+  }
+
+  /// 手动冻结/解冻短码；引擎未运行时先记状态，下次启动生效。
+  void setEnginePairingFrozen(bool frozen) {
+    _enginePairingFrozen = frozen;
+    _engineServer?.setPairingFrozen(frozen);
+  }
+
+  /// 单独撤销一台已配对设备，立即失效并落盘。
+  Future<bool> revokeEngineDevice(String id) async {
+    final server = _engineServer;
+    if (server != null) return server.revokeDevice(id);
+    final before = _engineDevices.length;
+    _engineDevices = [
+      for (final device in _engineDevices)
+        if (device.id != id) device,
+    ];
+    if (_engineDevices.length == before) return false;
+    await _persistEngineIssuedTokens();
+    return true;
+  }
 
   /// 本次运行最近借力调用（最新在前，最多 20 条）。
   List<PythonEngineCallRecord> get engineRecentCalls =>
@@ -1080,8 +1120,14 @@ class AndroidSpiderService {
   /// 重复开启且短码不变时不重启。短码只用于首次配对换长 token，
   /// 已发长 token 清单存凭据库，重启/开关后已配对设备不用重填；
   /// 换短码即撤销全部已发长 token，旧设备必须用新码重新配对。
-  /// 返回当前配对短码（关闭时返回原码，供设置页继续展示）。
-  Future<String> setEngineEnabled(bool enabled, {String token = ''}) async {
+  /// [pairingFrozen] 为本机保存的冻结状态；配对成功自动冻结，
+  /// 换码时传 false 解冻。返回当前配对短码（关闭时返回原码）。
+  Future<String> setEngineEnabled(
+    bool enabled, {
+    String token = '',
+    bool? pairingFrozen,
+  }) async {
+    if (pairingFrozen != null) _enginePairingFrozen = pairingFrozen;
     if (!enabled) {
       await _engineServer?.close();
       _engineServer = null;
@@ -1091,19 +1137,35 @@ class AndroidSpiderService {
       throw AndroidSpiderFailure(tr('本机没有 Python 运行时，不能作借力引擎'));
     }
     final code = token.trim().isEmpty ? newPythonEngineToken() : token.trim();
-    if (_engineServer != null && code == _engineToken) return code;
+    if (_engineServer != null && code == _engineToken) {
+      if (pairingFrozen != null) {
+        _engineServer!.setPairingFrozen(pairingFrozen);
+      }
+      return code;
+    }
     await _engineServer?.close();
     _engineServer = null;
     await _loadEngineIssuedTokens(code);
+    if (pairingFrozen == null) {
+      // 升级迁移/首次启动未保存过冻结状态：已有已配对设备就
+      // 默认冻结短码，没有设备才开放首次配对。
+      _enginePairingFrozen = _engineDevices.isNotEmpty;
+      onEnginePairingFrozenChanged?.call(_enginePairingFrozen);
+    }
     // 先记当前短码：配对回调落盘清单时要绑这个码。
     _engineToken = code;
     try {
       _engineServer = await PythonEngineServer.start(
         pairingCode: code,
-        issuedTokens: _engineIssuedTokens,
-        onTokenIssued: (issued) {
-          _engineIssuedTokens.add(issued);
+        issuedDevices: _engineDevices,
+        pairingFrozen: _enginePairingFrozen,
+        onDevicesChanged: (devices) {
+          _engineDevices = devices;
           unawaited(_persistEngineIssuedTokens());
+        },
+        onPairingFrozenChanged: (frozen) {
+          _enginePairingFrozen = frozen;
+          onEnginePairingFrozenChanged?.call(frozen);
         },
         onCall: _recordEngineCall,
         executor: _executeEngineCall,
@@ -1117,22 +1179,36 @@ class AndroidSpiderService {
     return code;
   }
 
-  /// 从凭据库恢复已发长 token；清单绑定的短码与当前不一致
+  /// 从凭据库恢复已配对设备；清单绑定的短码与当前不一致
   /// （机主换过码）时整表撤销。凭据库不可用时只留内存清单，
-  /// 重启后已配对设备用短码自动重新配对。
+  /// 重启后已配对设备需机主解冻后用短码重新配对。
   Future<void> _loadEngineIssuedTokens(String code) async {
-    _engineIssuedTokens.clear();
+    _engineDevices = [];
     final raw = await _vaultRead(_engineTokensVaultKey);
     if (raw != null && raw.isNotEmpty) {
       try {
         final decoded = jsonDecode(raw);
         if (decoded is Map && decoded['code'] == code) {
-          final tokens = decoded['tokens'];
-          if (tokens is List) {
-            _engineIssuedTokens.addAll(
-              tokens.whereType<String>().where((t) => t.isNotEmpty),
-            );
+          final devices = decoded['devices'];
+          if (devices is List) {
+            _engineDevices = [
+              for (final item in devices)
+                if (PythonEnginePairedDevice.fromJson(item) case final d?) d,
+            ];
+          } else {
+            // 旧清单只有 token 数组：迁移成设备记录（无名称/时间，
+            // 设置页按来源未知展示），仍可逐台撤销。
+            final tokens = decoded['tokens'];
+            if (tokens is List) {
+              _engineDevices = [
+                for (final token in tokens.whereType<String>())
+                  if (PythonEnginePairedDevice.fromJson({'token': token})
+                      case final d?)
+                    d,
+              ];
+            }
           }
+          _engineDevices.sort((a, b) => b.pairedAt.compareTo(a.pairedAt));
           return;
         }
       } catch (_) {}
@@ -1145,7 +1221,7 @@ class AndroidSpiderService {
     _engineTokensVaultKey,
     jsonEncode({
       'code': code ?? _engineToken,
-      'tokens': _engineIssuedTokens.toList(),
+      'devices': [for (final device in _engineDevices) device.toJson()],
     }),
   );
 

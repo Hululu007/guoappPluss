@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -5,15 +6,17 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
-import '../../python_spider_host.dart' show newPythonEngineToken;
+import '../../python_spider_host.dart'
+    show PythonEnginePairedDevice, newPythonEngineToken;
 import '../app_scope.dart';
 import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 
 /// 借力引擎：安卓/PC 本机作 Python 引擎，iOS/iPad 同网借力跑
 /// Python 爬虫站。服务端只执行本机已装模块（按 siteKey 映射）；
-/// 6 位短码只在首次配对时换长 token（存系统凭据库），换码撤销
-/// 全部已配对设备。开关与短码存本机，不进备份。
+/// 6 位短码只在首次配对时换长 token（存系统凭据库），配对成功
+/// 自动冻结短码，手动解冻才能再配；已配对设备可逐台撤销，换码
+/// 撤销全部。开关、短码与冻结状态存本机，不进备份。
 /// iOS/iPad 本机无 Python 运行时，这里只填同网引擎的配对码。
 class PythonEngineCard extends StatefulWidget {
   const PythonEngineCard({super.key, required this.store});
@@ -26,15 +29,42 @@ class PythonEngineCard extends StatefulWidget {
 class _PythonEngineCardState extends State<PythonEngineCard> {
   final _borrowInput = TextEditingController();
   var _busy = false;
+  Timer? _refreshTimer;
+  var _refreshSignature = '';
 
   @override
   void initState() {
     super.initState();
     _borrowInput.text = widget.store.pythonBorrowToken;
+    // 引擎未运行时也读出已配对清单供展示/撤销；配对在外部发生
+    // （同网设备填码）时靠定时刷新反映冻结与新设备。
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final repository = AppScope.of(context).repository;
+      if (!repository.pythonEngineCanServe) return;
+      await repository.loadPythonEnginePairedDevices(
+        widget.store.pythonEngineToken,
+      );
+      if (mounted) setState(() {});
+      _refreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+        if (!mounted) return;
+        final frozen = repository.pythonEnginePairingFrozen;
+        if (frozen != widget.store.pythonEnginePairingFrozenState) {
+          unawaited(widget.store.setPythonEnginePairingFrozen(frozen));
+        }
+        final signature =
+            '$frozen|${repository.pythonEngineRunning}|'
+            '${repository.pythonEnginePairedDevices.map((d) => '${d.id}:${d.lastSeenAt.millisecondsSinceEpoch}').join(',')}';
+        if (signature == _refreshSignature) return;
+        _refreshSignature = signature;
+        setState(() {});
+      });
+    });
   }
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _borrowInput.dispose();
     super.dispose();
   }
@@ -47,6 +77,7 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
         final code = await repository.setPythonEngineEnabled(
           enabled,
           token: widget.store.pythonEngineToken,
+          pairingFrozen: widget.store.pythonEnginePairingFrozenState,
         );
         await widget.store.setPythonEngine(enabled: enabled, token: code);
       });
@@ -63,9 +94,63 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
         final code = await repository.setPythonEngineEnabled(
           true,
           token: newPythonEngineToken(),
+          pairingFrozen: false,
         );
-        await widget.store.setPythonEngine(enabled: true, token: code);
+        await widget.store.setPythonEngine(
+          enabled: true,
+          token: code,
+          pairingFrozen: false,
+        );
       });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _setPairingOpen(bool open) async {
+    final repository = AppScope.of(context).repository;
+    setState(() => _busy = true);
+    try {
+      await saveSetting(context, () async {
+        repository.setPythonEnginePairingFrozen(!open);
+        await widget.store.setPythonEnginePairingFrozen(!open);
+      });
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _revokeDevice(PythonEnginePairedDevice device) async {
+    final repository = AppScope.of(context).repository;
+    final label = device.name.isEmpty ? tr('已配对设备') : device.name;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('撤销这台设备？')),
+        content: Text(tr('撤销后「{0}」的长 token 立即失效，要重新解冻配对才能再借力。', [label])),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('撤销')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await saveSetting(context, () async {
+        await repository.revokePythonEngineDevice(device.id);
+      });
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('已撤销该设备'))));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -136,6 +221,8 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
     }
     final enabled = store.pythonEngineEnabled;
     final running = repository.pythonEngineRunning;
+    final frozen = repository.pythonEnginePairingFrozen;
+    final devices = repository.pythonEnginePairedDevices;
     final code = store.pythonEngineToken;
     final addresses = repository.pythonEngineAddresses;
     final port = repository.pythonEnginePort;
@@ -178,12 +265,37 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
             enabled: !_busy,
             onTap: _regenerate,
           ),
-        if (admin && enabled)
+        if (admin && code.isNotEmpty)
+          SwitchTile(
+            title: tr('允许新设备配对'),
+            subtitle: frozen
+                ? tr('配对码已冻结：已配对设备照常借力，新设备填码会被拒绝；要再配一台先打开这里')
+                : tr('配对开放中：同网设备填 6 位码即可配对，配对成功后自动冻结'),
+            value: !frozen,
+            onChanged: _busy ? null : _setPairingOpen,
+          ),
+        if (admin && code.isNotEmpty)
           SettingsTile(
             title: tr('已配对设备'),
-            subtitle: tr('配对短码只在首次配对时使用，之后凭长 token 调用'),
-            value: tr('{0} 台', [repository.pythonEnginePairedCount]),
+            subtitle: devices.isEmpty
+                ? tr('暂无已配对设备，同网 iOS/iPad 填配对码后出现在这里')
+                : tr('配对短码只在首次配对时使用，之后凭长 token 调用；可逐台撤销'),
+            value: tr('{0} 台', [devices.length]),
           ),
+        if (admin)
+          for (final device in devices)
+            SettingsTile(
+              title: device.name.isEmpty
+                  ? tr('已配对设备')
+                  : device.platform.isEmpty
+                  ? device.name
+                  : '${device.name} · ${device.platform}',
+              subtitle: _deviceSubtitle(device),
+              trailing: TextButton(
+                onPressed: _busy ? null : () => _revokeDevice(device),
+                child: Text(tr('撤销')),
+              ),
+            ),
         if (admin) ..._recentCallTiles(context),
         if (Platform.isAndroid)
           Padding(
@@ -195,6 +307,22 @@ class _PythonEngineCardState extends State<PythonEngineCard> {
           ),
       ],
     );
+  }
+
+  String _deviceSubtitle(PythonEnginePairedDevice device) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    String stamp(DateTime at) =>
+        '${at.month}-${at.day} ${two(at.hour)}:${two(at.minute)}';
+    final paired = device.pairedAt.millisecondsSinceEpoch == 0
+        ? tr('配对时间未知')
+        : tr('配对于 {0}', [stamp(device.pairedAt)]);
+    final seen = device.lastSeenAt.millisecondsSinceEpoch == 0
+        ? ''
+        : tr(' · 最近 {0}', [stamp(device.lastSeenAt)]);
+    final remote = device.remote.isEmpty
+        ? tr('来源未知')
+        : tr('来源 {0}', [device.remote]);
+    return '$paired$seen · $remote';
   }
 
   /// 最近借力调用（模块 / 时间 / 来源 IP）：持久化记录与本次运行

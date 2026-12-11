@@ -149,12 +149,14 @@ class Spider(BaseSpider):
         return (response.statusCode, decoded as Map);
       }
 
-      Future<(int, Map)> pair(String code) async {
+      Future<(int, Map)> pair(String code, {String name = 'iPad'}) async {
         final request = await http.postUrl(
           Uri.parse('http://127.0.0.1:${server.port}/v1/python/pair'),
         );
         request.headers.contentType = ContentType.json;
-        request.write(jsonEncode({'code': code}));
+        request.write(
+          jsonEncode({'code': code, 'name': name, 'platform': 'ios'}),
+        );
         final response = await request.close();
         final decoded = jsonDecode(await utf8.decoder.bind(response).join());
         return (response.statusCode, decoded as Map);
@@ -169,6 +171,17 @@ class Spider(BaseSpider):
       final longToken = pairBody['token'] as String;
       expect(longToken, matches(RegExp(r'^[0-9a-f]{64}$')));
       expect(server.pairedCount, 1);
+      // 配对成功自动冻结：正确短码再配也被拒，解冻后可配第二台。
+      expect(server.pairingFrozen, isTrue);
+      expect(server.pairedDevices.single.name, 'iPad');
+      expect(server.pairedDevices.single.remote, isNotEmpty);
+      expect((await pair('123456', name: 'iPhone')).$1, 403);
+      server.setPairingFrozen(false);
+      final (secondStatus, secondBody) = await pair('123456', name: 'iPhone');
+      expect(secondStatus, 200);
+      final secondToken = secondBody['token'] as String;
+      expect(server.pairedCount, 2);
+      expect(server.pairingFrozen, isTrue);
 
       final (badStatus, _) = await post('000000');
       expect(badStatus, 401);
@@ -188,6 +201,15 @@ class Spider(BaseSpider):
       expect(okStatus, 200);
       expect(body['ok'], isTrue);
       expect(body['result'], contains('# local module'));
+      // 单独撤销第一台：其 token 立即失效，第二台不受影响。
+      final first = server.pairedDevices.firstWhere(
+        (device) => device.name == 'iPad',
+      );
+      expect(server.revokeDevice(first.id), isTrue);
+      expect(server.revokeDevice(first.id), isFalse);
+      expect(server.pairedCount, 1);
+      expect((await post(longToken)).$1, 401);
+      expect((await post(secondToken)).$1, 200);
       expect(client.paired, isFalse);
     });
 
@@ -308,6 +330,15 @@ class Spider(BaseSpider):
       // 未装模块与路径型 siteKey 都不映射，不按路径拼文件名。
       expect((await post('nope')).$1, 404);
       expect((await post('../../etc/passwd')).$1, 404);
+      // 配对后自动冻结；单独撤销后该 token 失效。
+      expect(service.enginePairingFrozen, isTrue);
+      expect(service.enginePairedDevices, hasLength(1));
+      expect(
+        await service.revokeEngineDevice(service.enginePairedDevices.single.id),
+        isTrue,
+      );
+      expect(service.enginePairedCount, 0);
+      expect((await post('demo')).$1, 401);
 
       await service.setEngineEnabled(false);
       expect(service.engineRunning, isFalse);

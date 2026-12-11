@@ -247,7 +247,11 @@ class _AppBootstrapState extends State<AppBootstrap>
       if (local.pythonEngineEnabled && repository.pythonEngineCanServe) {
         unawaited(
           repository
-              .setPythonEngineEnabled(true, token: local.pythonEngineToken)
+              .setPythonEngineEnabled(
+                true,
+                token: local.pythonEngineToken,
+                pairingFrozen: local.pythonEnginePairingFrozenState,
+              )
               .then((code) async {
                 if (code != local.pythonEngineToken) {
                   await local.setPythonEngine(enabled: true, token: code);

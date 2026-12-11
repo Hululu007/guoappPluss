@@ -31,7 +31,8 @@ import 'lan_module_server.dart'
 /// 256 位长 token（两端收进系统凭据库），后续调用只认长 token
 /// + HMAC 签名（ts/nonce 防重放）；机主换配对码即撤销全部已发
 /// 长 token。请求只带 siteKey，脚本一律从服务端本机已装模块取，
-/// 不接受请求正文下发脚本。
+/// 不接受请求正文下发脚本。配对成功后短码自动冻结，机主在设置页
+/// 手动解冻才能再配新设备；已配对设备可逐台撤销。
 
 class PythonSpiderHostFailure implements Exception {
   const PythonSpiderHostFailure(this.message);
@@ -393,6 +394,72 @@ class PythonEngineCallRecord {
   }
 }
 
+/// 已配对借力设备。id 是随机标识（设置页撤销用），token 是长凭据，
+/// 只进系统凭据库，设置页不展示。name/platform 由借力端配对时自报，
+/// remote/pairedAt/lastSeenAt 由服务端记录，机主据此分辨是哪台。
+class PythonEnginePairedDevice {
+  const PythonEnginePairedDevice({
+    required this.id,
+    required this.token,
+    required this.name,
+    required this.platform,
+    required this.remote,
+    required this.pairedAt,
+    required this.lastSeenAt,
+  });
+
+  final String id;
+  final String token;
+  final String name;
+  final String platform;
+  final String remote;
+  final DateTime pairedAt;
+  final DateTime lastSeenAt;
+
+  PythonEnginePairedDevice seen(String remote, DateTime at) =>
+      PythonEnginePairedDevice(
+        id: id,
+        token: token,
+        name: name,
+        platform: platform,
+        remote: remote,
+        pairedAt: pairedAt,
+        lastSeenAt: at,
+      );
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'token': token,
+    'name': name,
+    'platform': platform,
+    'remote': remote,
+    'pairedAt': pairedAt.millisecondsSinceEpoch,
+    'lastSeenAt': lastSeenAt.millisecondsSinceEpoch,
+  };
+
+  static PythonEnginePairedDevice? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final token = value['token']?.toString() ?? '';
+    if (token.isEmpty) return null;
+    DateTime at(Object? raw) => raw is int
+        ? DateTime.fromMillisecondsSinceEpoch(raw)
+        : DateTime.fromMillisecondsSinceEpoch(0);
+    final id = value['id']?.toString() ?? '';
+    return PythonEnginePairedDevice(
+      // 旧清单只有 token：用 token 摘要作稳定 id，迁移后可单独撤销。
+      id: id.isEmpty
+          ? sha256.convert(utf8.encode(token)).toString().substring(0, 16)
+          : id,
+      token: token,
+      name: value['name']?.toString() ?? '',
+      platform: value['platform']?.toString() ?? '',
+      remote: value['remote']?.toString() ?? '',
+      pairedAt: at(value['pairedAt']),
+      lastSeenAt: at(value['lastSeenAt'] ?? value['pairedAt']),
+    );
+  }
+}
+
 /// 引擎服务端：局域网 HTTP + UDP 信标。6 位配对短码只用于
 /// POST /v1/python/pair 首次配对换长 token；/call 与 /ping 只认
 /// 已发长 token（请求头 x-candy-token 常量时间校验 +
@@ -402,19 +469,24 @@ class PythonEngineServer {
   PythonEngineServer._(
     this._server,
     this._pairingCode,
-    this._issuedTokens,
+    this._issuedDevices,
     this.addresses,
-    this._name, {
-    this._onTokenIssued,
+    this._name,
+    this._pairingFrozen, {
+    this._onDevicesChanged,
+    this._onPairingFrozenChanged,
     this._onCall,
   });
 
   final HttpServer _server;
   final String _pairingCode;
-  final Set<String> _issuedTokens;
+  final Map<String, PythonEnginePairedDevice> _issuedDevices;
   final List<String> addresses;
   final String _name;
-  final void Function(String token)? _onTokenIssued;
+  bool _pairingFrozen;
+  final void Function(List<PythonEnginePairedDevice> devices)?
+  _onDevicesChanged;
+  final void Function(bool frozen)? _onPairingFrozenChanged;
   final void Function(String siteKey, String remote, bool ok)? _onCall;
   RawDatagramSocket? _beaconSocket;
   var _closed = false;
@@ -424,14 +496,39 @@ class PythonEngineServer {
   int get port => _server.port;
 
   /// 已发长 token 数量（设置页展示已配对设备数，不暴露 token 本身）。
-  int get pairedCount => _issuedTokens.length;
+  int get pairedCount => _issuedDevices.length;
+
+  /// 已配对设备（最新配对在前）。
+  List<PythonEnginePairedDevice> get pairedDevices =>
+      _issuedDevices.values.toList()
+        ..sort((a, b) => b.pairedAt.compareTo(a.pairedAt));
+
+  /// 短码是否冻结：冻结时拒绝新配对，已配对设备调用不受影响。
+  bool get pairingFrozen => _pairingFrozen;
+
+  /// 机主手动冻结/解冻短码。解冻后下一次配对成功会自动再冻结。
+  void setPairingFrozen(bool frozen) {
+    if (_pairingFrozen == frozen) return;
+    _pairingFrozen = frozen;
+    _onPairingFrozenChanged?.call(frozen);
+  }
+
+  /// 单独撤销一台已配对设备，其长 token 立即失效。
+  bool revokeDevice(String id) {
+    if (_issuedDevices.remove(id) == null) return false;
+    _onDevicesChanged?.call(pairedDevices);
+    return true;
+  }
 
   static Future<PythonEngineServer> start({
     required String pairingCode,
     required PythonEngineExecutor executor,
     required PythonEngineScriptResolver scriptResolver,
     Set<String> issuedTokens = const {},
-    void Function(String token)? onTokenIssued,
+    List<PythonEnginePairedDevice> issuedDevices = const [],
+    bool pairingFrozen = false,
+    void Function(List<PythonEnginePairedDevice> devices)? onDevicesChanged,
+    void Function(bool frozen)? onPairingFrozenChanged,
     void Function(String siteKey, String remote, bool ok)? onCall,
     String? name,
   }) async {
@@ -441,13 +538,22 @@ class PythonEngineServer {
     final addresses = await localLanAddresses();
     final server = await bindLanHttpServer();
     final host = Platform.localHostname.trim();
+    final devices = <String, PythonEnginePairedDevice>{
+      for (final device in issuedDevices) device.id: device,
+    };
+    for (final token in issuedTokens) {
+      final device = PythonEnginePairedDevice.fromJson({'token': token});
+      if (device != null) devices.putIfAbsent(device.id, () => device);
+    }
     final engine = PythonEngineServer._(
       server,
       pairingCode.trim(),
-      {...issuedTokens},
+      devices,
       addresses,
       name ?? (host.isEmpty ? tr('糖果设备') : host),
-      onTokenIssued: onTokenIssued,
+      pairingFrozen,
+      onDevicesChanged: onDevicesChanged,
+      onPairingFrozenChanged: onPairingFrozenChanged,
       onCall: onCall,
     );
     server.listen(
@@ -499,13 +605,24 @@ class PythonEngineServer {
     }
   }
 
-  bool _isIssuedToken(String presented) {
-    var matched = false;
-    for (final token in _issuedTokens) {
+  PythonEnginePairedDevice? _deviceForToken(String presented) {
+    PythonEnginePairedDevice? matched;
+    for (final device in _issuedDevices.values) {
       // 全部比完不提前退出，耗时不随命中位置变化。
-      if (lanTokenMatches(presented, token)) matched = true;
+      if (lanTokenMatches(presented, device.token)) matched = device;
     }
     return matched;
+  }
+
+  void _touchDevice(PythonEnginePairedDevice device, String remote) {
+    final now = DateTime.now();
+    // 一分钟内同地址不重复落盘，来源变化或久未见才更新。
+    if (device.remote == remote &&
+        now.difference(device.lastSeenAt) < const Duration(minutes: 1)) {
+      return;
+    }
+    _issuedDevices[device.id] = device.seen(remote, now);
+    _onDevicesChanged?.call(pairedDevices);
   }
 
   Future<void> _handle(
@@ -546,6 +663,10 @@ class PythonEngineServer {
           await reply(413, {'ok': false, 'error': 'too large'});
           return;
         }
+        if (_pairingFrozen) {
+          await reply(403, {'ok': false, 'error': 'pairing frozen'});
+          return;
+        }
         final decoded = _tryJson(text);
         final code = decoded is Map ? decoded['code']?.toString() ?? '' : '';
         if (!lanTokenMatches(code.trim(), _pairingCode)) {
@@ -553,9 +674,27 @@ class PythonEngineServer {
           await reply(401, {'ok': false, 'error': 'bad pairing code'});
           return;
         }
-        final token = newPythonEngineLongToken();
-        _issuedTokens.add(token);
-        _onTokenIssued?.call(token);
+        String clean(Object? value) {
+          final text = value?.toString().trim() ?? '';
+          return text.length > 64 ? text.substring(0, 64) : text;
+        }
+
+        final now = DateTime.now();
+        final device = PythonEnginePairedDevice(
+          id: newPythonEngineLongToken().substring(0, 16),
+          token: newPythonEngineLongToken(),
+          name: decoded is Map ? clean(decoded['name']) : '',
+          platform: decoded is Map ? clean(decoded['platform']) : '',
+          remote: remote,
+          pairedAt: now,
+          lastSeenAt: now,
+        );
+        _issuedDevices[device.id] = device;
+        _onDevicesChanged?.call(pairedDevices);
+        // 配对完成自动冻结短码，缩小 6 位码暴露窗口；再配新设备
+        // 由机主在设置页手动解冻。
+        setPairingFrozen(true);
+        final token = device.token;
         await reply(200, {
           'ok': true,
           'token': token,
@@ -565,12 +704,14 @@ class PythonEngineServer {
         return;
       }
       final presented = request.headers.value('x-candy-token') ?? '';
-      if (!_isIssuedToken(presented)) {
+      final device = _deviceForToken(presented);
+      if (device == null) {
         noteFailure();
         await reply(401, {'ok': false, 'error': 'unauthorized'});
         return;
       }
       if (request.uri.path == '/v1/python/ping') {
+        _touchDevice(device, remote);
         await reply(200, {
           'ok': true,
           'v': pythonEngineProtocolVersion,
@@ -608,6 +749,7 @@ class PythonEngineServer {
         return;
       }
       _seenNonces[nonce] = now;
+      _touchDevice(device, remote);
       final decoded = _tryJson(text);
       if (decoded is! Map) {
         await reply(400, {'ok': false, 'error': 'bad json'});
@@ -747,7 +889,14 @@ class PythonEngineBorrowClient {
         Uri.parse('${peer.endpoint}/v1/python/pair'),
       );
       request.headers.contentType = ContentType.json;
-      request.write(jsonEncode({'code': pairingCode}));
+      final host = Platform.localHostname.trim();
+      request.write(
+        jsonEncode({
+          'code': pairingCode,
+          'name': host.isEmpty ? tr('糖果设备') : host,
+          'platform': Platform.operatingSystem,
+        }),
+      );
       final response = await request.close().timeout(
         const Duration(seconds: 15),
       );
@@ -758,6 +907,9 @@ class PythonEngineBorrowClient {
         _longToken = token;
         onPaired?.call(token);
         return;
+      }
+      if (response.statusCode == 403) {
+        throw PythonSpiderHostFailure(tr('借力引擎配对已冻结，请在引擎设备上解冻后再配对'));
       }
       if (response.statusCode == 401) {
         throw PythonSpiderHostFailure(tr('借力引擎配对码不正确，请重新配对'));

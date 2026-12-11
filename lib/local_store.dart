@@ -902,6 +902,16 @@ class LocalStore extends ChangeNotifier {
     _ => '',
   };
 
+  /// 配对短码冻结：配对成功自动冻结，机主手动解冻才能再配新设备。
+  /// null=从未设置（升级迁移）：启动时按有无已配对设备推断，
+  /// 已有设备默认冻结、无设备默认开放。
+  bool? get pythonEnginePairingFrozenState =>
+      switch (_settings['pythonEnginePairingFrozen']) {
+        final bool frozen => frozen,
+        _ => null,
+      };
+  bool get pythonEnginePairingFrozen => pythonEnginePairingFrozenState ?? false;
+
   /// iOS/iPad 借力客户端配对码（填同网安卓/PC 引擎显示的码）。
   String get pythonBorrowToken => switch (_settings['pythonBorrowToken']) {
     final String token => token,
@@ -1236,14 +1246,20 @@ class LocalStore extends ChangeNotifier {
       _userSetting('syncCode', value.toJson());
   Future<void> setTmdbApiKey(String value) =>
       _userSetting('tmdbApiKey', value.trim());
-  Future<void> setPythonEngine({required bool enabled, String? token}) =>
-      _queue(
-        () => _saveSettings({
-          ..._settings,
-          'pythonEngineEnabled': enabled,
-          'pythonEngineToken': ?token,
-        }),
-      );
+  Future<void> setPythonEngine({
+    required bool enabled,
+    String? token,
+    bool? pairingFrozen,
+  }) => _queue(
+    () => _saveSettings({
+      ..._settings,
+      'pythonEngineEnabled': enabled,
+      'pythonEngineToken': ?token,
+      'pythonEnginePairingFrozen': ?pairingFrozen,
+    }),
+  );
+  Future<void> setPythonEnginePairingFrozen(bool frozen) =>
+      _setting('pythonEnginePairingFrozen', frozen);
   Future<void> setPythonBorrowToken(String value) =>
       _setting('pythonBorrowToken', value.trim());
   Future<void> addPythonEngineCall(PythonEngineCallRecord record) => _queue(
@@ -1302,6 +1318,7 @@ class LocalStore extends ChangeNotifier {
         // 实际监听脱节，配对码丢了同网设备也全断。
         'pythonEngineEnabled',
         'pythonEngineToken',
+        'pythonEnginePairingFrozen',
         'pythonBorrowToken',
         'pythonEngineRecentCalls',
       };
