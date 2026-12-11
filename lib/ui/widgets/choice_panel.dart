@@ -13,10 +13,13 @@ import 'pill_button.dart';
 import 'translated_text.dart';
 
 class ChoiceOption<T> {
-  const ChoiceOption(this.value, this.label, {this.translate});
+  const ChoiceOption(this.value, this.label, {this.translate, this.group});
   final T value;
   final String label;
   final String? translate;
+
+  /// 文件夹标签分组（如模块/Python/JS）；多组时面板顶部出标签页。
+  final String? group;
 }
 
 class ChoiceGrid {
@@ -147,7 +150,7 @@ Future<T?> showAnchoredPanel<T>({
   );
 }
 
-class _ChoicePanel<T> extends StatelessWidget {
+class _ChoicePanel<T> extends StatefulWidget {
   const _ChoicePanel({
     required this.form,
     required this.title,
@@ -166,7 +169,30 @@ class _ChoicePanel<T> extends StatelessWidget {
   final ChoiceAction? action;
 
   @override
+  State<_ChoicePanel<T>> createState() => _ChoicePanelState<T>();
+}
+
+class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
+  String? _group;
+
+  @override
   Widget build(BuildContext context) {
+    final form = widget.form;
+    final title = widget.title;
+    final selected = widget.selected;
+    final twoLine = widget.twoLine;
+    final columns = widget.columns;
+    final action = widget.action;
+    final groups = <String>{
+      for (final option in widget.options)
+        if (option.group != null) option.group!,
+    }.toList();
+    final options = _group == null
+        ? widget.options
+        : [
+            for (final option in widget.options)
+              if (option.group == _group) option,
+          ];
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final television = form == FormFactor.television;
@@ -215,6 +241,27 @@ class _ChoicePanel<T> extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
+          if (groups.length > 1) ...[
+            SizedBox(height: television ? 16 : 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final group in [null, ...groups])
+                  FocusRing(
+                    radius: 999,
+                    child: PillButton(
+                      label: group ?? tr('全部'),
+                      style: _group == group
+                          ? PillStyle.primary
+                          : PillStyle.secondary,
+                      dense: true,
+                      onPressed: () => setState(() => _group = group),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           SizedBox(height: television ? 20 : 12),
           Flexible(
             child: Padding(

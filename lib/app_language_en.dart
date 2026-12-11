@@ -137,8 +137,8 @@ const englishTexts = <String, String>{
   '添加失败：{0}': 'Add failed: {0}',
   '已添加 {0} 个{1}爬虫到 modules/{2}，点「本地资源」载入':
       'Added {0}{1}spider(s) to modules/{2}; tap Local resources to load',
-  '把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。':
-      'Put Python spiders in modules/py and JS spiders in modules/js, tap Local resources to load, long-press to refresh.',
+  '把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
+      'Put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
   '删除本地爬虫？': 'Delete local spider?',
   '文件 {0} 会被删除，对应站点随之消失。':
       'File {0} will be deleted and its site will disappear.',

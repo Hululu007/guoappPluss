@@ -319,7 +319,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// 本地资源：点按默认载入本机配置地址；长按重新扫描
-  /// modules/py 与 modules/js 两目录生成配置再载入（热加载：
+  /// Candy/py 与 Candy/js 两目录生成配置再载入（热加载：
   /// 新放的爬虫进来、删掉的消失）。载入提示报 Python/JS 个数，
   /// 与载入 FongMi 接口同口径。
   Future<void> _loadLocalResources() async {
@@ -408,7 +408,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     );
   }
 
-  /// APP 内管理 py/js：选文件导入到 modules/py 或 modules/js，
+  /// APP 内管理 py/js：选文件导入到 Candy/py 或 Candy/js，
   /// 同名先确认覆盖；导入后刷新列表，当前接口是本地资源时
   /// 直接热加载同步站点，否则提示点「本地资源」载入。
   Future<void> _addLocalFiles({required bool isPython}) async {
@@ -799,7 +799,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         tr(
-                          '把 Python 爬虫放进 modules/py、JS 爬虫放进 modules/js，点「本地资源」载入，长按刷新。',
+                          '把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。',
                         ),
                       ),
                     )

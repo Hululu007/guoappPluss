@@ -2,6 +2,11 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.15+209
+
+- Candy 目录分三文件夹：/storage/emulated/0/Download/Candy 下 modules 放压缩模块包、py 放 Python 爬虫、js 放 JS 爬虫，启动/刷新时自动创建（安装后首次启动即建好）；本地资源扫描、APP 内添加/删除 py/js 同步改到 Candy/py、Candy/js，旧版 modules/py、modules/js 里的爬虫自动迁移（同名不覆盖）。其它平台为应用文档目录 Candy 下同名三文件夹。
+- 首页选站源分文件夹标签：全部站源弹窗顶部加「全部 / 模块 / Python / JS」标签页，与 Candy 三文件夹对应，点标签只看该类站源。
+
 ## 2.5.14+208
 
 - 本地资源 APP 内管理 py/js：影视配置本地资源列表新增「添加 Python 爬虫」「添加 JS 爬虫」，选文件（可多选）分别导入 /storage/emulated/0/Download/Candy/modules/py 与 modules/js，同名先确认覆盖；导入后刷新列表，当前接口是本地资源时直接热加载同步站点，否则提示点「本地资源」载入。列表原有删除爬虫文件、刷新载入保留。

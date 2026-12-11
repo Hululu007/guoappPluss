@@ -254,7 +254,7 @@ class _AppBootstrapState extends State<AppBootstrap>
           AppPermissions.requestOnStartupOnce(television: device.television),
         );
         // 重装后热加载目录里的包自动装回，不用手动导入。
-        // 本地资源热加载：启动扫描 modules/py、modules/js 生成
+        // 本地资源热加载：启动建 Candy 三文件夹并扫描 py、js 生成
         // 配置，当前接口是本地资源时站点同步到最新。
         unawaited(refreshLocalResourcesOnStartup(repository, local));
         unawaited(

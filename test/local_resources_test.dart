@@ -5,7 +5,7 @@ import 'package:duanju_app/local_resources.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('local resources only scan modules/py and modules/js', () async {
+  test('local resources only scan Candy/py and Candy/js', () async {
     final root = await Directory.systemTemp.createTemp('local-resources');
     addTearDown(() => root.delete(recursive: true));
     void write(String relative, String content) {
@@ -21,6 +21,8 @@ void main() {
     write('js/丙站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
     write('py/丁站.js', 'export default class Spider { async homeContent() {} }');
     write('戊站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
+    // modules/ 是压缩模块目录，里面的脚本不算本地资源。
+    write('modules/己站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
 
     final sites = scanLocalResourceSites(root);
     expect(sites.map((site) => site.name), ['甲站', '乙站']);
@@ -38,7 +40,7 @@ void main() {
   });
 
   test(
-    'writeLocalResourceFile imports into modules/py and modules/js',
+    'writeLocalResourceFile imports into Candy/py and Candy/js',
     () async {
       final root = await Directory.systemTemp.createTemp('local-import');
       addTearDown(() => root.delete(recursive: true));
@@ -71,4 +73,24 @@ void main() {
       );
     },
   );
+
+  test('legacy modules/py|js migrate to Candy/py|js', () async {
+    final root = await Directory.systemTemp.createTemp('local-migrate');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative, String content) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+    }
+
+    write('modules/py/甲站.py', 'class Spider: pass');
+    write('modules/js/乙站.js', 'export default {}');
+    write('py/甲站.py', 'class Spider: pass  # 已有不覆盖');
+    await ensureCandyDirectories(root.path);
+    migrateLegacyLocalResourceDirs(root.path);
+    expect(Directory('${root.path}/modules').existsSync(), isTrue);
+    expect(File('${root.path}/py/甲站.py').readAsStringSync(), contains('已有'));
+    expect(File('${root.path}/js/乙站.js').existsSync(), isTrue);
+    expect(Directory('${root.path}/modules/js').existsSync(), isFalse);
+  });
 }

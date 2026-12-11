@@ -15,12 +15,24 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
   // 列表，把接口站点（Python/JS/type4）发布进站源表，弹窗里
   // 不再只有红果等模块站源；刷新失败就用现有列表，不挡切换。
   var typeLabels = const <String, String>{};
+  var groups = const <String, String>{};
   if (store.profile.admin && !store.locked) {
     try {
       final modules = await AppScope.of(anchor).repository.modules();
       typeLabels = {
         for (final module in modules)
           if (module.installed) module.id: sourceModuleTypeLabel(module),
+      };
+      // 首页选站源按文件夹标签分：模块 / Python / JS，
+      // 与 Candy 目录 modules、py、js 三文件夹对应。
+      groups = {
+        for (final module in modules)
+          if (module.installed)
+            module.id: switch (module.runtime) {
+              'catvod-python' => 'Python',
+              'catvod-js' => 'JS',
+              _ => tr('模块'),
+            },
       };
     } catch (_) {}
     if (!anchor.mounted) return;
@@ -36,6 +48,7 @@ Future<void> pickSource(BuildContext anchor, LocalStore store) async {
           translate: typeLabels.isEmpty
               ? null
               : typeLabels[source.id] ?? tr('模块站源'),
+          group: groups[source.id] ?? tr('模块'),
         ),
     ],
     selected: store.source,
