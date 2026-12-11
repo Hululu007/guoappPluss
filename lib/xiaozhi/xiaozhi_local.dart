@@ -203,7 +203,7 @@ class XiaozhiLocal {
           .replaceAll(RegExp(r'^[。！!~～、，,\s]+|[。！!~～、，,\s]+$'), '');
 
   Future<XiaozhiLocalResult> handle(String raw) async {
-    // 语音同音错字先纠正再匹配指令/题材，剧名里的错字也一并受益。
+    // 打字同音错字先纠正再匹配指令/题材，剧名里的错字也一并受益。
     final text = XiaozhiSearch.fixHomophones(raw.trim());
     if (text.isEmpty) return const XiaozhiLocalResult.pass();
 
@@ -492,12 +492,10 @@ class XiaozhiLocal {
   }
 
   Future<XiaozhiLocalResult?> _explicitTaste(String text) async {
-    final dislike = RegExp(
-      r'(不喜欢|不爱看|讨厌|别推|不要推|不要看|不想看|不看|拒绝|受不了|看不下去)',
-    ).hasMatch(text);
+    final dislike = RegExp(r'(不喜欢|不爱看|讨厌|别推|不要推|不要看|不想看|不看|拒绝|受不了|看不下去)')
+        .hasMatch(text);
     final like =
-        !dislike &&
-        RegExp(r'(我喜欢|就喜欢|我爱看|爱看|就爱|喜欢看|好这口|就好这口)').hasMatch(text);
+        !dislike && RegExp(r'(我喜欢|就喜欢|我爱看|爱看|就爱|喜欢看|好这口|就好这口)').hasMatch(text);
     if (!dislike && !like) return null;
     final tag = _tasteTagOf(text);
     if (tag == null) return null;

@@ -10,6 +10,7 @@ import '../../local_store.dart';
 import '../../models.dart';
 import '../../tmdb.dart';
 import '../app_scope.dart';
+import '../cover_blur.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
@@ -375,7 +376,7 @@ class V3HomeState extends State<V3Home> {
               title: tr('还没有站源'),
               message: SourceSite.values.isEmpty
                   ? tr('先添加一个站源模块，再回来发现好剧')
-                  : tr('站源都关掉了，在 我的 › 影视配置 开启一个再回来'),
+                  : tr('站源都关掉了，在 我的 › 影视配置 或 模块 › 已安装 开启一个再回来'),
               icon: Icons.extension_outlined,
               action: widget.store.profile.admin ? tr('管理站源') : null,
               autofocus: true,
@@ -580,10 +581,29 @@ class V3HomeState extends State<V3Home> {
                                           pickSource(anchor, widget.store),
                                       // 顶部圆形图标组逐个接真实功能：
                                       // 设备互联=同步码配对、小智面板、
-                                      // 刷一刷=上下滑随机看、
-                                      // 榜单/分类走 Hero 下分类胶囊与板块标题，不在顶栏重复、
+                                      // 刷一刷=上下滑随机看、排行榜常驻、
                                       // 画质=播放设置（清晰度/解码）。
                                       actions: [
+                                        // 模糊封面钮不能只在发现页有：
+                                        // V3 首页封面同样会被模糊，首页
+                                        // 必须能当场恢复（与原版顶栏一致）。
+                                        // 极窄屏六钮挤不下时让位，发现页仍有。
+                                        if (widget.store.blurCoversButton &&
+                                            MediaQuery.sizeOf(context).width >=
+                                                360)
+                                          if (CoverBlurScope.of(context)
+                                              case final blur?) ...[
+                                            V3CircleButton(
+                                              icon: blur.mode != CoverBlur.off
+                                                  ? Icons.visibility_off_rounded
+                                                  : Icons.visibility_rounded,
+                                              tooltip: blur.mode != CoverBlur.off
+                                                  ? tr('显示封面')
+                                                  : tr('模糊封面'),
+                                              onTap: blur.onToggle,
+                                            ),
+                                            const SizedBox(width: 5),
+                                          ],
                                         V3CircleButton(
                                           icon: Icons.devices_rounded,
                                           tooltip: tr('设备互联'),
@@ -594,7 +614,7 @@ class V3HomeState extends State<V3Home> {
                                         ),
                                         const SizedBox(width: 5),
                                         V3CircleButton(
-                                          icon: Icons.mic_rounded,
+                                          icon: Icons.smart_toy_rounded,
                                           tooltip: tr('小智 · 找剧搭子'),
                                           onTap: () => showXiaozhiPanel(
                                             context,
@@ -613,21 +633,20 @@ class V3HomeState extends State<V3Home> {
                                             ),
                                           ),
                                         ),
-                                        // 分类胶囊行已有榜单/全部分类入口，顶栏不再
-                                        // 重复放榜单钮；无分类行时保留作发现入口。
-                                        if (_categoryTabs.isEmpty) ...[
-                                          const SizedBox(width: 5),
-                                          V3CircleButton(
-                                            icon: Icons.leaderboard_rounded,
-                                            tooltip: tr('发现'),
-                                            onTap: () => openPage(
-                                              context,
-                                              (_) => ExplorePage(
-                                                store: widget.store,
-                                              ),
+                                        // 排行榜常驻：原先只靠「热门剧」板块
+                                        // 标题进，榜单为空/加载失败时整页
+                                        // （含追剧日历）无入口，与原版不一致。
+                                        const SizedBox(width: 5),
+                                        V3CircleButton(
+                                          icon: Icons.leaderboard_rounded,
+                                          tooltip: tr('排行榜'),
+                                          onTap: () => openPage(
+                                            context,
+                                            (_) => RankingCalendarPage(
+                                              store: widget.store,
                                             ),
                                           ),
-                                        ],
+                                        ),
                                         const SizedBox(width: 5),
                                         V3CircleButton(
                                           icon: Icons.auto_awesome_rounded,
@@ -971,7 +990,8 @@ class _CategoryRow extends StatelessWidget {
       clipBehavior: television ? Clip.none : Clip.hardEdge,
       padding: EdgeInsets.only(right: inset),
       itemCount: tabs.length,
-      separatorBuilder: (_, _) => SizedBox(width: television ? 12 : 9),
+      separatorBuilder: (_, _) =>
+          SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
       itemBuilder: (context, i) {
         final tab = tabs[i];
         return V3Pressable(
@@ -987,8 +1007,8 @@ class _CategoryRow extends StatelessWidget {
               ),
               child: Padding(
                 padding: EdgeInsets.symmetric(
-                  horizontal: television ? 18 : 15,
-                  vertical: television ? 9 : 8,
+                  horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
+                  vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
                 ),
                 child: Text(
                   _categoryLabel(tab),
@@ -1926,7 +1946,7 @@ class _RailState extends State<_Rail> {
             padding: EdgeInsets.only(right: inset),
             itemCount: items.length,
             separatorBuilder: (_, _) =>
-                SizedBox(width: landscape ? V3.cardGapTv : 11),
+                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
             itemBuilder: (context, i) => landscape
                 ? _LandscapeCard(
                     drama: items[i],
@@ -2024,7 +2044,7 @@ class _ContinueRailState extends State<_ContinueRail> {
             padding: EdgeInsets.only(right: inset),
             itemCount: entries.length,
             separatorBuilder: (_, _) =>
-                SizedBox(width: landscape ? V3.cardGapTv : 11),
+                SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
             itemBuilder: (context, i) {
               final entry = entries[i];
               final total = entry.drama.episodes;
@@ -2431,7 +2451,7 @@ class _PosterCard extends StatelessWidget {
               ],
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: V3.coverCaptionGap),
           Padding(
             padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
             child: Text(
@@ -2439,22 +2459,26 @@ class _PosterCard extends StatelessWidget {
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(
-                fontSize: 15,
+                fontSize: V3.fontCardTitle,
                 fontWeight: FontWeight.w600,
-                height: 1.28,
+                height: V3.cardTitleLineHeight,
                 color: V3.textPrimary,
               ),
             ),
           ),
           if (_sub.isNotEmpty) ...[
-            const SizedBox(height: 2),
+            const SizedBox(height: V3.cardTitleSubGap),
             Padding(
               padding: EdgeInsets.only(left: bigRank != null ? 36 : 0),
               child: Text(
                 _sub,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12, color: V3.textTertiary),
+                style: const TextStyle(
+                  fontSize: V3.fontCardSub,
+                  height: V3.cardSubLineHeight,
+                  color: V3.textTertiary,
+                ),
               ),
             ),
           ],

@@ -10,18 +10,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
+import 'app_language.dart';
 import 'app_permissions.dart';
 import 'boss_key.dart';
 import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
+import 'link_diagnostics.dart';
 import 'local_store.dart';
 import 'mini_edge_snap.dart';
 import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
+import 'source_modules.dart';
 import 'ui/app.dart';
+import 'ui/modules/module_restore.dart';
 import 'ui/player/playback_handle.dart';
 import 'ui/theme/app_theme.dart';
 import 'window_frame.dart';
@@ -150,6 +154,17 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (state == AppLifecycleState.resumed) {
       if (Platform.isAndroid) {
         unawaited(_refreshDevice());
+        // 授权文件访问回前台后，热加载恢复自动继续。
+        final current = store;
+        if (current != null) {
+          unawaited(
+            restoreHotloadModules(
+              repository,
+              current,
+              confirm: _confirmHotloadRestore,
+            ),
+          );
+        }
       }
       if (Platform.isAndroid || Platform.isIOS) {
         unawaited(repository.resetNetwork().catchError((Object _) {}));
@@ -164,6 +179,33 @@ class _AppBootstrapState extends State<AppBootstrap>
             .catchError((Object _) {}),
       );
     }
+  }
+
+  /// 热加载目录里的新模块恢复前确认：公共目录任何应用都能放
+  /// zip，不确认不自动安装执行；重装恢复时点一次即可。
+  Future<bool> _confirmHotloadRestore(List<SourceModule> modules) async {
+    if (!mounted) return false;
+    final names = modules.map((m) => '${m.name} ${m.version}').join('\n');
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('恢复热加载模块？')),
+        content: Text(
+          tr('热加载目录里有 {0} 个未安装的模块，确认后才会安装：\n{1}', [modules.length, names]),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: Text(tr('取消')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(tr('恢复')),
+          ),
+        ],
+      ),
+    );
+    return approved ?? false;
   }
 
   Future<void> _refreshDevice() async {
@@ -205,11 +247,21 @@ class _AppBootstrapState extends State<AppBootstrap>
         store = local;
         repository.access = local;
       });
-      // 首次启动把麦克风/通知/存储权限一次申请齐；没给的使用时再申请。
+      // 首次启动把通知/存储权限一次申请齐；没给的之后去系统设置开。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         unawaited(
           AppPermissions.requestOnStartupOnce(television: device.television),
         );
+        // 重装后热加载目录里的包自动装回，不用手动导入。
+        unawaited(
+          restoreHotloadModules(
+            repository,
+            local,
+            confirm: _confirmHotloadRestore,
+          ),
+        );
+        // 链接轻量检查：延迟 8 秒、6 小时内不重复，不拖慢启动。
+        LinkDiagnostics.scheduleLightCheck(local);
       });
     } catch (failure) {
       if (mounted) setState(() => error = failure);

@@ -4,6 +4,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_language.dart';
+import 'local_store.dart';
+import 'reserve/reservation_book.dart';
 
 /// 一条待提醒的追剧更新：新集或新季上线。
 class FollowUpdateNotice {
@@ -106,6 +108,77 @@ class FollowNotifier {
     } catch (_) {
       return false;
     }
+  }
+
+  /// 把带预计上线日期的预约同步成系统定时提醒（安卓 AlarmManager）。
+  ///
+  /// App 被杀/手机重启后追剧检查跑不了，预计日期到日提醒必须靠系统
+  /// 闹钟：原生侧落盘清单、开机重排，到点直接发通知。通知 id 与
+  /// 应用内到日提醒共用同一去重键，两条路都触发也只显示一条。
+  /// [enabled] 关闭时清空已排提醒。
+  Future<void> syncReservationReminders(
+    List<WatchReservation> active, {
+    required bool enabled,
+    DateTime? now,
+  }) async {
+    if (!_supported) return;
+    final at = now ?? DateTime.now();
+    final items = <Map<String, Object>>[];
+    if (enabled) {
+      for (final item in active) {
+        final expected = item.expectedDate;
+        if (expected == null) continue;
+        // 预计日当天上午 10 点提醒；已过点的不排，应用内检查会补。
+        final fireAt = DateTime(
+          expected.year,
+          expected.month,
+          expected.day,
+          10,
+        );
+        if (!fireAt.isAfter(at)) continue;
+        final day = DateTime(expected.year, expected.month, expected.day);
+        final key = 'reserve|${item.id}|expected:${day.toIso8601String()}';
+        items.add({
+          'id': key.hashCode & 0x3fffffff,
+          'title': item.drama.title,
+          'body': tr('你预约的剧预计今天上线，去看看更新了没'),
+          'dramaId': item.id,
+          'atMillis': fireAt.millisecondsSinceEpoch,
+        });
+      }
+    }
+    try {
+      await _channel.invokeMethod<void>('scheduleReservations', {
+        'items': items,
+      });
+    } catch (_) {}
+  }
+
+  /// 预约动作发生后调用：同步定时提醒；新预约时顺带申请通知权限
+  /// （用户刚明确表达想被提醒，这时弹权限框最合理）。
+  static Future<void> syncReservations(
+    LocalStore store, {
+    bool requestPermission = false,
+  }) async {
+    if (!Platform.isAndroid) return;
+    final notifier = FollowNotifier(store.preferences);
+    if (requestPermission && store.followNotifications) {
+      try {
+        await notifier._channel.invokeMethod<void>(
+          'requestNotificationPermission',
+        );
+      } catch (_) {}
+    }
+    // 无痕站源的预约不排系统闹钟：通知标题会带剧名，
+    // 与追剧更新通知跳过无痕站源一致（账本条目保留，关无痕后恢复）。
+    final active = ReservationBook(
+      store.preferences,
+      profileId: store.profile.id,
+    ).active.where((item) => !store.isIncognito(item.drama.source)).toList();
+    await notifier.syncReservationReminders(
+      active,
+      enabled: store.followNotifications,
+    );
   }
 
   /// 取走点击通知带入的剧 id（冷启动与热启动都走这里），没有则返回 null。

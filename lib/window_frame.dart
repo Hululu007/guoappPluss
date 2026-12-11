@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
+import 'diary_service.dart';
 import 'picture_in_picture.dart';
 
 const _key = 'mainWindow';
@@ -29,7 +30,12 @@ Future<void> rememberWindowFrame({bool rememberMaximized = false}) async {
         if (rememberMaximized)
           'maximized': values.length == 5 && values[4] == 1,
       });
-    } catch (_) {}
+    } catch (error) {
+      DiaryService.addThrottled(
+        'window-frame-restore',
+        '[存储] 窗口位置恢复失败，已用默认位置：$error',
+      );
+    }
   }
   windowManager.addListener(WindowFrameKeeper(preferences, rememberMaximized));
   if (rememberMaximized) await windowManager.setPreventClose(true);
@@ -89,7 +95,12 @@ class WindowFrameKeeper with WindowListener {
         await preferences.setString(_key, encoded);
         _lastSaved = encoded;
       }
-    } catch (_) {}
+    } catch (error) {
+      DiaryService.addThrottled(
+        'window-frame-save',
+        '[存储] 窗口位置保存失败，下次启动将用默认位置：$error',
+      );
+    }
   }
 
   @visibleForTesting

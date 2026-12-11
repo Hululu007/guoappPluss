@@ -56,9 +56,14 @@ class WebDavConfig {
   Uri baseUri() {
     final raw = url.trim();
     final parsed = Uri.tryParse(raw);
+    // userinfo/query/fragment 拒绝：请求构造会把它们丢弃，
+    // 但原样存进配置后会在局域网配置页/界面上明文露出嵌入的密码。
     if (raw.isEmpty ||
         raw.length > 2048 ||
         parsed == null ||
+        parsed.userInfo.isNotEmpty ||
+        parsed.hasQuery ||
+        parsed.hasFragment ||
         (parsed.scheme != 'http' && parsed.scheme != 'https') ||
         parsed.host.isEmpty) {
       throw FormatException(tr('请填写以 http:// 或 https:// 开头的 WebDAV 地址'));
@@ -225,8 +230,8 @@ class SyncMeta {
     Set<String>? activeFavoriteIds,
     Set<String>? activeSearchKeys,
   }) {
-    final cutoff = (now ?? DateTime.now()).millisecondsSinceEpoch -
-        _tombstoneMaxAgeMs;
+    final cutoff =
+        (now ?? DateTime.now()).millisecondsSinceEpoch - _tombstoneMaxAgeMs;
     final keptFavUpdated = activeFavoriteIds == null
         ? Map<String, int>.of(favoriteUpdatedAt)
         : {
@@ -299,6 +304,14 @@ Map<String, int> _sortedIntMap(Map<String, int> source) {
   return {for (final key in keys) key: source[key]!};
 }
 
+/// 远端时间戳钳制上限：容忍一天时钟偏差，再远视为毒数据。
+/// 未来墓碑若不钳制会永久压过本机真实记录（删了又删不掉/
+/// 加了又被删），且 prune 永远保留它。
+int _clampTimestamp(int value) {
+  final cap = DateTime.now().millisecondsSinceEpoch + 24 * 60 * 60 * 1000;
+  return value > cap ? cap : value;
+}
+
 Map<String, int> _parseIntMap(Object? raw, int limit) {
   if (raw == null) return const {};
   if (raw is! Map || raw.length > limit) {
@@ -313,14 +326,14 @@ Map<String, int> _parseIntMap(Object? raw, int limit) {
     if (value is! int || value < 0) {
       throw FormatException(tr('同步时间戳值无效'));
     }
-    result[entry.key as String] = value;
+    result[entry.key as String] = _clampTimestamp(value);
   }
   return result;
 }
 
 int _parseTimestamp(Object? raw) {
   if (raw == null) return 0;
-  if (raw is int && raw >= 0) return raw;
+  if (raw is int && raw >= 0) return _clampTimestamp(raw);
   throw FormatException(tr('同步清除时间无效'));
 }
 
@@ -341,11 +354,8 @@ class SyncSnapshot {
   final SyncMeta meta;
   final DateTime? updatedAt;
 
-  static SyncSnapshot empty() => const SyncSnapshot(
-    history: [],
-    favorites: [],
-    followStates: {},
-  );
+  static SyncSnapshot empty() =>
+      const SyncSnapshot(history: [], favorites: [], followStates: {});
 
   String encode() {
     final favoriteIds = {for (final drama in favorites) drama.id};
@@ -390,13 +400,29 @@ class SyncSnapshot {
         rawFavorites.length > webDavMaxFavorites) {
       throw FormatException(tr('云端同步记录数量超出上限'));
     }
+    Map<String, dynamic> rowMap(Object? row) {
+      if (row is! Map) throw FormatException(tr('云端同步记录无效'));
+      return Map<String, dynamic>.from(row);
+    }
+
     final history = <WatchEntry>[
       for (final row in rawHistory)
-        WatchEntry.fromJson(Map<String, dynamic>.from(row as Map)),
+        () {
+          final entry = WatchEntry.fromJson(rowMap(row));
+          final cap = DateTime.now().add(const Duration(days: 1));
+          return entry.updatedAt.isAfter(cap)
+              ? WatchEntry(
+                  drama: entry.drama,
+                  episode: entry.episode,
+                  position: entry.position,
+                  duration: entry.duration,
+                  updatedAt: cap,
+                )
+              : entry;
+        }(),
     ];
     final favorites = <Drama>[
-      for (final row in rawFavorites)
-        Drama.fromJson(Map<String, dynamic>.from(row as Map)),
+      for (final row in rawFavorites) Drama.fromJson(rowMap(row)),
     ];
     final favoriteIds = {for (final drama in favorites) drama.id};
     final rawStates = data['followStates'];
@@ -408,7 +434,7 @@ class SyncSnapshot {
       for (final entry in rawStates.entries) {
         if (entry.key is! String || !favoriteIds.contains(entry.key)) continue;
         followStates[entry.key as String] = FollowState.fromJson(
-          Map<String, dynamic>.from(entry.value as Map),
+          rowMap(entry.value),
         );
       }
     }
@@ -659,19 +685,20 @@ SyncMergeResult mergeSyncSnapshots(
   ];
   final mergedSearchKeys = {for (final item in mergedSearchEntries) item.key};
 
-  final mergedMeta = SyncMeta(
-    favoriteUpdatedAt: mergedFavUpdated,
-    favoriteDeletedAt: mergedFavDeleted,
-    historyDeletedAt: historyDeletedAt,
-    historyClearedAt: clearedAt,
-    searchUpdatedAt: mergedSearchUpdated,
-    searchDeletedAt: searchDeletedAt,
-    searchClearedAt: searchClearedAt,
-  ).prune(
-    now: timestamp,
-    activeFavoriteIds: mergedFavoriteIds,
-    activeSearchKeys: mergedSearchKeys,
-  );
+  final mergedMeta =
+      SyncMeta(
+        favoriteUpdatedAt: mergedFavUpdated,
+        favoriteDeletedAt: mergedFavDeleted,
+        historyDeletedAt: historyDeletedAt,
+        historyClearedAt: clearedAt,
+        searchUpdatedAt: mergedSearchUpdated,
+        searchDeletedAt: searchDeletedAt,
+        searchClearedAt: searchClearedAt,
+      ).prune(
+        now: timestamp,
+        activeFavoriteIds: mergedFavoriteIds,
+        activeSearchKeys: mergedSearchKeys,
+      );
 
   final merged = SyncSnapshot(
     history: mergedHistoryList,

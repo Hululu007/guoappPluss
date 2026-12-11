@@ -37,6 +37,14 @@ public final class RuntimeModuleSpec {
     public static final String PYTHON_ENTRY_CLASS =
             "com.jiaguoliang.candy.runtime.python.RuntimeEntry";
 
+    // ---- Java jar（csp_ 爬虫引擎）模块 ----
+    public static final String JAR_MODULE_ID = "jar";
+    public static final String JAR_PACKAGE_NAME =
+            "com.jiaguoliang.candy.runtime.jar";
+    public static final String JAR_COMPATIBILITY_ID = "candy-jar-spider-v1";
+    public static final String JAR_ENTRY_CLASS =
+            "com.jiaguoliang.candy.runtime.jar.RuntimeEntry";
+
     // ---- JS（catvod .js 爬虫引擎）模块 ----
     public static final String JS_MODULE_ID = "js";
     public static final String JS_PACKAGE_NAME =

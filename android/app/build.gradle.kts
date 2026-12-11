@@ -37,15 +37,84 @@ val hasReleaseKey = releaseProperties.getProperty("storeFile") != null
 // 请求的 ABI（官方 breaking-change 文档的 Option 2）；请求为空时
 // defaultConfig 保持空集，由 flavor 的默认全集决定。
 val knownAbis = listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+val knownFlavors = listOf("mobile", "tv")
 val abiFilterFile = rootProject.file("../build/guoapp-abi-filters.txt")
-val requestedAbiFilters = if (abiFilterFile.isFile) {
-    abiFilterFile.readText().split(",").map { it.trim() }.filter { it in knownAbis }
+// 请求文件格式：<flavor>:<abi>[,<abi>...]，如 mobile:x86_64。带 flavor
+// 是因为配置期两个 flavor 都会执行：只写 ABI 时，mobile 请求 x86_64
+// 会让 tv 的 abiFilters 交集为空，以前靠 ifEmpty 静默兜底成默认全集，
+// 拼错 ABI、空文件也一并被静默吞掉，构建脚本却以为只打了单个 ABI。
+// 现在文件存在就必须自证有效，无效内容配置期直接失败；裸 ABI 旧格式
+// 不再接受，避免又回到分不清目标 flavor 的静默兜底。
+val abiRequest: Pair<String, List<String>>? = if (abiFilterFile.isFile) {
+    val raw = abiFilterFile.readText().trim()
+    val parts = raw.split(":", limit = 2)
+    val flavor = parts.getOrNull(0)?.trim().orEmpty()
+    val entries = parts.getOrNull(1)?.split(",")?.map { it.trim() }
+        ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+    if (parts.size != 2 || flavor !in knownFlavors || entries.isEmpty() ||
+        entries.any { it !in knownAbis }
+    ) {
+        throw GradleException(
+            "guoapp-abi-filters.txt 内容无效：'$raw'" +
+                "（应为 <${knownFlavors.joinToString("/")}>:" +
+                "<${knownAbis.joinToString("/")}>，如 mobile:arm64-v8a）"
+        )
+    }
+    flavor to entries
 } else {
-    emptyList()
+    null
+}
+val requestedAbiFilters = abiRequest?.second ?: emptyList()
+
+fun abiFiltersFor(flavor: String, defaults: List<String>): List<String> {
+    val request = abiRequest
+    val resolved = if (request == null || request.first != flavor) {
+        defaults
+    } else {
+        // 目标 flavor 请求了自己不支持的 ABI（如 tv:x86_64）明确失败，
+        // 不再静默兜底成默认全集打错包。
+        val unsupported = request.second.filter { it !in defaults }
+        if (unsupported.isNotEmpty()) {
+            throw GradleException(
+                "$flavor 不支持请求的 ABI ${unsupported.joinToString(",")}" +
+                    "（该 flavor 支持 ${defaults.joinToString(",")}）"
+            )
+        }
+        request.second
+    }
+    // 配置期自证：构建日志里能直接核对每个 flavor 实际打哪些 ABI。
+    val note = when {
+        request == null -> "（无请求文件，flavor 默认全集）"
+        request.first == flavor -> "（来自 guoapp-abi-filters.txt）"
+        else -> "（请求文件目标是 ${request.first}，本 flavor 用默认全集）"
+    }
+    println("[guoapp] $flavor abiFilters=${resolved.joinToString(",")}$note")
+    return resolved
 }
 
-fun abiFiltersFor(defaults: List<String>): List<String> =
-    requestedAbiFilters.filter { it in defaults }.ifEmpty { defaults }
+// 请求文件只收窄目标 flavor；若本次任务实际要打的是另一个 flavor
+//（或两个都打），defaultConfig 里的请求 ABI 会并进产物混包，
+// 在任务图就绪时明确失败，而不是打完才发现。
+val abiRequestSnapshot = abiRequest
+if (abiRequestSnapshot != null) {
+    gradle.taskGraph.whenReady {
+        val targeted = knownFlavors.filter { flavor ->
+            val marker = flavor.replaceFirstChar { it.uppercase() }
+            allTasks.any { task ->
+                task.project == project &&
+                    Regex("$marker(Release|Debug|Profile)").containsMatchIn(task.name)
+            }
+        }
+        if (targeted.isNotEmpty() && targeted != listOf(abiRequestSnapshot.first)) {
+            throw GradleException(
+                "guoapp-abi-filters.txt 目标是 ${abiRequestSnapshot.first}:" +
+                    abiRequestSnapshot.second.joinToString(",") +
+                    "，但本次任务要打 ${targeted.joinToString("/")}；" +
+                    "请逐 flavor 构建，或删掉该文件用默认全集"
+            )
+        }
+    }
+}
 
 android {
     namespace = "com.guoapp"
@@ -81,13 +150,13 @@ android {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果"
             // mobile 含 x86_64 模拟器包。
-            ndk { abiFilters += abiFiltersFor(listOf("arm64-v8a", "armeabi-v7a", "x86_64")) }
+            ndk { abiFilters += abiFiltersFor("mobile", listOf("arm64-v8a", "armeabi-v7a", "x86_64")) }
         }
         create("tv") {
             dimension = "device"
             manifestPlaceholders["appLabel"] = "糖果TV"
             // 电视包不发 x86_64；armeabi-v7a 保 32 位老盒子（Python 3.11）。
-            ndk { abiFilters += abiFiltersFor(listOf("arm64-v8a", "armeabi-v7a")) }
+            ndk { abiFilters += abiFiltersFor("tv", listOf("arm64-v8a", "armeabi-v7a")) }
         }
     }
 
@@ -134,6 +203,9 @@ android {
             java {
                 // Python 引擎共享源码：宿主内置兜底与模块 APK 同一份。
                 srcDir("../shared/python-engine/src/main/java")
+                // Java jar 引擎共享源码（含宿主 API 面 com.github.catvod.*）：
+                // 宿主内置兜底与模块 APK 同一份。
+                srcDir("../shared/jar-engine/src/main/java")
             }
         }
     }
@@ -189,6 +261,10 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     // SpiderBridge/RuntimeModuleManager 的 JSON 序列化与清单解析。
     implementation("com.google.code.gson:gson:2.11.0")
+    // jar 爬虫宿主面：Spider.client()/net.OkHttp 与社区 jar 高频
+    // 引用的 jsoup；与 runtime-jar 模块同版本。
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    implementation("org.jsoup:jsoup:1.17.2")
 }
 
 tasks.withType<JavaCompile>().configureEach {

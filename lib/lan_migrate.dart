@@ -86,7 +86,8 @@ class LanMigrateServer {
   var _attempts = 0;
   var _closed = false;
 
-  int get port => _server.port;
+  // 交付/过期后 HttpServer 已关闭，_server.port 会抛错；端口在绑定时缓存。
+  late final int port = _server.port;
   LanMigrateServerState get state => _state;
   Stream<LanMigrateServerState> get states => _states.stream;
   Duration get remaining {
@@ -141,6 +142,10 @@ class LanMigrateServer {
         reuseAddress: true,
       );
       _beaconSocket = socket;
+      if (_closed) {
+        socket.close();
+        return;
+      }
       socket.broadcastEnabled = true;
       final packet = utf8.encode(
         jsonEncode({
@@ -196,7 +201,18 @@ class LanMigrateServer {
         unawaited(close());
         return;
       }
-      final bytes = await _readLimited(request, 1024);
+      final bytes = await _readLimited(
+        request,
+        1024,
+      ).timeout(const Duration(seconds: 15));
+      // 并发请求都在读 body 时通过了入口状态检查：读完必须复查，
+      // 否则锁定/已交付后在途请求仍可猜码或重复拉走迁移包。
+      // 复查与下面的计数/交付之间无 await，事件循环内原子。
+      if (_state != LanMigrateServerState.waiting ||
+          DateTime.now().isAfter(_deadline)) {
+        await _respond(request, HttpStatus.gone, tr('配对码已使用'));
+        return;
+      }
       String? submitted;
       try {
         final decoded = jsonDecode(utf8.decode(bytes ?? const []));
@@ -322,6 +338,7 @@ Future<String> pullLanMigratePayload({
     final request = await client
         .post(host, port, '/pull')
         .timeout(const Duration(seconds: 8));
+    request.followRedirects = false;
     request.headers.contentType = ContentType.json;
     request.write(jsonEncode({'code': code}));
     final response = await request.close().timeout(const Duration(seconds: 15));

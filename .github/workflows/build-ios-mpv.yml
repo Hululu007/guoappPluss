@@ -75,10 +75,12 @@ jobs:
           set -euo pipefail
           if gh release view ios-native-deps >/dev/null 2>&1; then
             gh release upload ios-native-deps "${ASSET_PATH}" --clobber
-          else
-            gh release create ios-native-deps "${ASSET_PATH}" \
+          elif ! gh release create ios-native-deps "${ASSET_PATH}" \
               --prerelease \
               --title "iOS 构建依赖镜像" \
-              --notes "iOS 构建用的原生依赖镜像，不是应用发布。"
+              --notes "iOS 构建用的原生依赖镜像，不是应用发布。"; then
+            # matrix 三个 job 并发首次发布时可能同时走 create，
+            # 输的一方改走 upload，而不是整 job 失败丢产物。
+            gh release upload ios-native-deps "${ASSET_PATH}" --clobber
           fi
           echo "已上传完整依赖集 ${ASSET_NAME} (SHA256: ${ASSET_SHA256})，更新 native/darwin_mpv/build.py 中 PREBUILT_ASSETS 后生效；不可与旧版本框架混用。"

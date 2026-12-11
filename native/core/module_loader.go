@@ -62,6 +62,7 @@ type ModuleManifest struct {
 	DynamicHosts      *ModuleDynamicHosts `json:"dynamicHosts,omitempty"`
 	Capabilities      []string            `json:"capabilities"`
 	Adult             *bool               `json:"adult"`
+	RequiresLogin     bool                `json:"requiresLogin"`
 	AllowEmptyCatalog bool                `json:"allowEmptyCatalog"`
 
 	Group              string   `json:"group"`
@@ -285,6 +286,11 @@ func (d *Downloader) loadModules() {
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
 	for id := range loadedModules.ids {
+		if previous, ok := d.provider(id); ok {
+			if prevJS, ok := previous.(*jsProvider); ok {
+				prevJS.shutdown()
+			}
+		}
 		Unregister(id)
 	}
 	clear(loadedModules.ids)
@@ -348,6 +354,11 @@ func (d *Downloader) moduleRoot() string { return filepath.Join(d.cfg.dataDir, m
 func (d *Downloader) reloadModuleLocked(id string) {
 	if _, err := os.Stat(filepath.Join(d.moduleRoot(), id)); err != nil {
 		if loadedModules.ids[id] {
+			if previous, ok := d.provider(id); ok {
+				if prevJS, ok := previous.(*jsProvider); ok {
+					prevJS.shutdown()
+				}
+			}
 			Unregister(id)
 			delete(loadedModules.ids, id)
 		}
@@ -369,10 +380,19 @@ func (d *Downloader) reloadModuleLocked(id string) {
 
 func (d *Downloader) replaceModuleLocked(module *jsModule) {
 	id := module.manifest.ID
+	// parseModule 生成的新模块 directory 为空，catvod 本地持久化
+	// 路径随之为空、热替换后 local 存储失效；统一补到安装目录。
+	if module.directory == "" {
+		module.directory = filepath.Join(d.moduleRoot(), id)
+	}
 	var state json.RawMessage
 	var carriedHosts []string
 	var carriedDiscovered []string
+	var previousJS *jsProvider
 	if previous, ok := d.provider(id); ok {
+		if prevJS, ok := previous.(*jsProvider); ok {
+			previousJS = prevJS
+		}
 		if stateful, ok := providerAs[CatalogStateful](previous); ok {
 			state = stateful.CatalogState()
 		}
@@ -393,6 +413,11 @@ func (d *Downloader) replaceModuleLocked(module *jsModule) {
 	}
 	Replace(module.descriptor(), module.provider)
 	loadedModules.ids[id] = true
+	// 旧 provider 的代理/局域网监听/WS 必须关掉，否则旧爬虫
+	// 继续占端口运行、播放地址仍分发到旧代码。
+	if previousJS != nil {
+		previousJS.shutdown()
+	}
 	if len(state) > 0 {
 		if next, ok := d.provider(id); ok {
 			if stateful, ok := providerAs[CatalogStateful](next); ok {

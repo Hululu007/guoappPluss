@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../app_language.dart';
+import '../diary_service.dart';
 import '../local_store.dart';
 import 'live_epg.dart';
 import 'live_models.dart';
@@ -67,7 +68,12 @@ class LiveStore extends ChangeNotifier {
       if (store.locked || store.profileEpoch != _epoch) return;
       try {
         await store.files.write(_file, snapshot);
-      } catch (_) {}
+      } catch (error) {
+        DiaryService.addThrottled(
+          'live-store-write',
+          '[存储] 直播记录落盘失败，下次变更会带最新快照重试：$error',
+        );
+      }
     });
     notifyListeners();
   }

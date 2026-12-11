@@ -43,6 +43,16 @@ type jsProvider struct {
 	cacheMu     sync.Mutex
 	cache       map[string]moduleCacheEntry
 	cacheLoaded bool
+	// catvod 本地代理服务（懒启动，见 module_catvod_proxy.go）。
+	proxyMu     sync.Mutex
+	proxyServer *http.Server
+	proxyPort   int
+	// 局域网形态（proxyUrl local=false）：私网监听 + 随机令牌。
+	proxyLanServer *http.Server
+	proxyLanBase   string
+	proxyToken     string
+	// closed 热替换/卸载后置位：旧代理不再重启、旧实例 WS 全关。
+	closed bool
 }
 
 type jsInstance struct {
@@ -178,8 +188,13 @@ func (media jsMedia) providerMedia() ProviderMedia {
 		if converted.Credentials.Referer == "" {
 			converted.Credentials.Referer = headers["Referer"]
 		}
-		if converted.Credentials.Origin == "" {
-			converted.Credentials.Origin = headers["Origin"]
+		// Origin 是 cookie 同源门控的媒体源，不能拿 Origin 头
+		// （站点源）回填，否则 cookie 永远过不了门控被删。
+		// 只给了 cookie 没给源时按播放地址补。
+		if converted.Credentials.Origin == "" && converted.Credentials.Cookie != "" {
+			if address, err := url.Parse(media.URL); err == nil && address.Host != "" {
+				converted.Credentials.Origin = ProviderMediaOrigin(address)
+			}
 		}
 		if credentials.ExpiresMS > 0 {
 			converted.Credentials.Expires = time.UnixMilli(credentials.ExpiresMS)
@@ -352,7 +367,13 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 		return err
 	}
 	defer func() {
-		if instance.broken {
+		p.proxyMu.Lock()
+		closed := p.closed
+		p.proxyMu.Unlock()
+		if instance.broken || closed {
+			if closed {
+				instance.closeCatvodSockets()
+			}
 			<-p.slots
 			return
 		}
@@ -405,6 +426,12 @@ func moduleError(ctx context.Context, err error) error {
 }
 
 func (p *jsProvider) acquire(ctx context.Context) (*jsInstance, error) {
+	p.proxyMu.Lock()
+	closed := p.closed
+	p.proxyMu.Unlock()
+	if closed {
+		return nil, errors.New("模块已更新，请重试")
+	}
 	select {
 	case instance := <-p.idle:
 		return instance, nil

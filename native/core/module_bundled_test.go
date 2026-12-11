@@ -74,7 +74,7 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatal("uninstalling bundled original did not write the removal mark")
 	}
 
-	store, err := engine.moduleStore(context.Background())
+	store, err := engine.moduleStore(context.Background(), "")
 	items, _ := store["items"].([]moduleIndexEntry)
 	if err != nil || len(items) != 1 || !items[0].Bundled || items[0].Version != "1.2.0" || store["warning"] == nil {
 		t.Fatalf("store = %+v, %v", store, err)

@@ -414,6 +414,13 @@ func (stream *nativeStreamServer) nativeRewrite(token string, session *nativeStr
 }
 
 func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, request *http.Request) {
+	// 代理 handler 里任何 panic 都不能带崩整个 App 进程：
+	// 在线源播放数秒闪退且无崩溃栈，Go panic 是嫌疑之一。
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			http.Error(writer, "播放代理异常，请重试", http.StatusBadGateway)
+		}
+	}()
 	if request.Method != http.MethodGet && request.Method != http.MethodHead {
 		writer.WriteHeader(http.StatusMethodNotAllowed)
 		return

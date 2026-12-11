@@ -40,22 +40,23 @@ type nativeModuleDynamicHosts struct {
 }
 
 type nativeModuleInfo struct {
-	ID           string                    `json:"id"`
-	Name         string                    `json:"name"`
-	Version      string                    `json:"version"`
-	Description  string                    `json:"description"`
-	API          int                       `json:"api,omitempty"`
-	Hosts        []string                  `json:"hosts"`
-	DynamicHosts *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
-	Capabilities []string                  `json:"capabilities"`
-	Adult        bool                      `json:"adult"`
-	Installed    bool                      `json:"installed"`
-	Bundled      bool                      `json:"bundled,omitempty"`
-	Previous     string                    `json:"previous,omitempty"`
-	Token        string                    `json:"token,omitempty"`
-	Error        string                    `json:"error,omitempty"`
-	Runtime      string                    `json:"runtime,omitempty"`
-	ConfigURL    string                    `json:"configUrl,omitempty"`
+	ID            string                    `json:"id"`
+	Name          string                    `json:"name"`
+	Version       string                    `json:"version"`
+	Description   string                    `json:"description"`
+	API           int                       `json:"api,omitempty"`
+	Hosts         []string                  `json:"hosts"`
+	DynamicHosts  *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities  []string                  `json:"capabilities"`
+	Adult         bool                      `json:"adult"`
+	RequiresLogin bool                      `json:"requiresLogin,omitempty"`
+	Installed     bool                      `json:"installed"`
+	Bundled       bool                      `json:"bundled,omitempty"`
+	Previous      string                    `json:"previous,omitempty"`
+	Token         string                    `json:"token,omitempty"`
+	Error         string                    `json:"error,omitempty"`
+	Runtime       string                    `json:"runtime,omitempty"`
+	ConfigURL     string                    `json:"configUrl,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -70,17 +71,18 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		}
 	}
 	return nativeModuleInfo{
-		ID:           manifest.ID,
-		Name:         manifest.Name,
-		Version:      manifest.Version,
-		Description:  manifest.Description,
-		API:          manifest.API,
-		Hosts:        manifest.Hosts,
-		DynamicHosts: dynamic,
-		Capabilities: manifest.Capabilities,
-		Adult:        *manifest.Adult,
-		Runtime:      manifest.Runtime,
-		ConfigURL:    catvodConfigURL(manifest),
+		ID:            manifest.ID,
+		Name:          manifest.Name,
+		Version:       manifest.Version,
+		Description:   manifest.Description,
+		API:           manifest.API,
+		Hosts:         manifest.Hosts,
+		DynamicHosts:  dynamic,
+		Capabilities:  manifest.Capabilities,
+		Adult:         *manifest.Adult,
+		RequiresLogin: manifest.RequiresLogin,
+		Runtime:       manifest.Runtime,
+		ConfigURL:     catvodConfigURL(manifest),
 	}
 }
 
@@ -132,7 +134,7 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	var err error
 	switch {
 	case indexed != "":
-		raw, err = engine.indexedModulePackage(ctx, indexed, bundled)
+		raw, err = engine.indexedModulePackage(ctx, indexed, bundled, address)
 	case address != "":
 		raw, err = engine.downloadModulePackage(ctx, address)
 	default:
@@ -284,10 +286,25 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 		return err
 	}
 	target := filepath.Join(root, id)
+	// 热替换保留模块本地持久化（catvod local 键值与刷新戳）：
+	// 整目录替换会把登录态/本地存储一并删掉，更新后失效。
+	preserved := map[string][]byte{}
+	for _, name := range []string{catvodLocalFile, ".catvod-checked"} {
+		if raw, err := os.ReadFile(filepath.Join(target, name)); err == nil &&
+			len(raw) > 0 {
+			preserved[name] = raw
+		}
+	}
 	if err := os.RemoveAll(target); err != nil {
 		return err
 	}
-	return os.Rename(temporary, target)
+	if err := os.Rename(temporary, target); err != nil {
+		return err
+	}
+	for name, raw := range preserved {
+		_ = os.WriteFile(filepath.Join(target, name), raw, 0o600)
+	}
+	return nil
 }
 
 func (engine *nativeEngine) downloadModulePackage(ctx context.Context, address string) ([]byte, error) {
@@ -315,6 +332,13 @@ func (engine *nativeEngine) fetchLimitedUA(ctx context.Context, address string, 
 	}
 	if userAgent != "" {
 		request.Header.Set("User-Agent", userAgent)
+	}
+	// 地址带 user:pass@ 时转 Basic Auth 头并清掉 URL 凭据，
+	// 避免重定向/错误信息里带出密码。
+	if request.URL.User != nil {
+		password, _ := request.URL.User.Password()
+		request.SetBasicAuth(request.URL.User.Username(), password)
+		request.URL.User = nil
 	}
 	response, err := engine.downloader.client.Do(request)
 	if err != nil {

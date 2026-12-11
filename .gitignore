@@ -6,6 +6,15 @@ dist/
 coverage/
 
 native/build/
+# 构建产物散落到 build/ 之外时也别误入（发版包走 GitHub Release）
+*.apk
+*.aab
+*.dex
+*.class
+.gradle/
+local.properties
+# scripts/build_python_runtime.py 的离线运行时包（--out . 时落在根目录）
+/python-runtime/
 android/app/src/main/jniLibs/
 windows/runner/duanju_core.dll
 windows/runner/duanju_core.h

@@ -77,6 +77,21 @@ void main() {
     expect(normalizeDanmakuWords([long]), isEmpty);
   });
 
+  test('one corrupt field does not reset the rest', () {
+    final preferences = PlaybackPreferences.fromJson(const {
+      'speed': 'fast',
+      'quality': 720,
+      'danmaku': 'yes',
+      'directPlay': true,
+      'danmakuScale': double.nan,
+    });
+    expect(preferences.speed, 1);
+    expect(preferences.quality, 720);
+    expect(preferences.danmaku, isTrue);
+    expect(preferences.directPlay, isTrue);
+    expect(preferences.danmakuScale, 1);
+  });
+
   test('custom speed round trips, out of range still rejects', () {
     expect(PlaybackPreferences.fromJson(const {'speed': 1.35}).speed, 1.35);
     expect(clampCustomSpeed(0.1), customSpeedMin);
@@ -86,6 +101,23 @@ void main() {
       () => PlaybackPreferences.fromJson(const {'speed': 9}),
       throwsFormatException,
     );
+  });
+
+  test('reserve recommend defaults on and off round trips', () {
+    expect(
+      PlaybackPreferences.fromJson(const {'speed': 1}).reserveRecommend,
+      isTrue,
+    );
+    expect(
+      const PlaybackPreferences().toJson(),
+      isNot(contains('reserveRecommend')),
+    );
+    const off = PlaybackPreferences(reserveRecommend: false);
+    expect(
+      PlaybackPreferences.fromJson(off.toJson()).reserveRecommend,
+      isFalse,
+    );
+    expect(off.copyWith(reserveRecommend: true).reserveRecommend, isTrue);
   });
 
   test('video fit defaults to auto and round trips through json', () {

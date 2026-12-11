@@ -388,8 +388,10 @@ private class ExoPlayerInstance(
     private var currentTag: String? = null
     private var currentUrl: String? = null
     private var currentCacheKey: String? = null
+    private var currentHeaders: Map<String, String> = emptyMap()
     private var nextUrl: String? = null
     private var nextCacheKey: String? = null
+    private var nextHeaders: Map<String, String> = emptyMap()
     private var preCacheEnabled = true
     private var preCacheHelper: PreCacheHelper? = null
     private var preCacheStarted = false
@@ -421,6 +423,10 @@ private class ExoPlayerInstance(
     private val progressPoller = object : Runnable {
         override fun run() {
             if (disposed) return
+            // 预缓存闸门（5% + 缓冲领先 10 秒）在 STATE_READY 那一刻
+            // 几乎必不过，只在那里检查等于永远不启动；进度轮询里
+            // 重试，闸门一满足就启动，started 标记保证只启动一次。
+            maybeCacheWholeEpisode()
             emitProgress(force = false)
             if (shouldPollProgress()) {
                 handler.postDelayed(this, progressIntervalMs)
@@ -476,6 +482,8 @@ private class ExoPlayerInstance(
         subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed) return
+        currentHeaders = headers
+        nextHeaders = emptyMap()
         applyHeaders(headers)
         resetVideoTrackState()
         surfaceHost?.resetCrop()
@@ -520,6 +528,10 @@ private class ExoPlayerInstance(
         subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed || player.mediaItemCount == 0) return
+        // 下一集预加载分片要用它的头；与当前集共用一个
+        // httpFactory 是 Media3 的限制（无 per-item 头），
+        // 同剧下一集头通常一致。clearNext 时恢复当前集的头。
+        nextHeaders = headers
         applyHeaders(headers)
         nextUrl = url
         nextCacheKey = cacheKey
@@ -535,6 +547,10 @@ private class ExoPlayerInstance(
     fun clearNext() {
         nextUrl = null
         nextCacheKey = null
+        nextHeaders = emptyMap()
+        // setNext 已把下一集的头写进共用 httpFactory，
+        // 丢弃队列后当前集后续分片不能继续带下一集的头。
+        if (!disposed) applyHeaders(currentHeaders)
         if (disposed || player.mediaItemCount <= 1) return
         val currentIndex = player.currentMediaItemIndex
         val nextIndex = currentIndex + 1
@@ -589,8 +605,11 @@ private class ExoPlayerInstance(
         currentTag = null
         currentUrl = null
         currentCacheKey = null
+        currentHeaders = emptyMap()
         nextUrl = null
         nextCacheKey = null
+        nextHeaders = emptyMap()
+        applyHeaders(emptyMap())
         lastPositionMs = -1L
         lastBufferedMs = -1L
         lastDurationMs = -1L
@@ -617,13 +636,18 @@ private class ExoPlayerInstance(
     }
 
     fun setRate(rate: Float) {
-        if (disposed) return
+        if (disposed || !rate.isFinite() || rate <= 0f) return
         player.playbackParameters = PlaybackParameters(rate)
         emit(id, hashMapOf("type" to "rate", "rate" to rate.toDouble()))
     }
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessEnhancerFailed = false
+
+    // 会话创建时就按记忆音量 setVolume，此时 audioSessionId
+    // 还是 UNSET，增益建不起来；记住待补增益，READY 后补上，
+    // 否则 >100% 音量首播静默只有 100%、Dart 侧却显示 150%。
+    private var pendingGainMb = 0
 
     fun setVolume(volume: Float) {
         if (disposed) return
@@ -641,6 +665,7 @@ private class ExoPlayerInstance(
     }
 
     private fun applyLoudnessGain(gainMb: Int) {
+        pendingGainMb = gainMb
         if (gainMb <= 0) {
             try {
                 loudnessEnhancer?.enabled = false
@@ -723,7 +748,9 @@ private class ExoPlayerInstance(
     }
 
     private fun applyHeaders(headers: Map<String, String>) {
-        if (headers.isEmpty()) return
+        // 无条件重置：空头也要清掉上一集/上一站的 UA 与
+        // Referer/Cookie，否则换源后新集继续带旧头，
+        // 轻则 403、重则把凭据发给别的站。
         val filtered = LinkedHashMap<String, String>()
         var userAgent: String? = null
         for ((key, value) in headers) {
@@ -734,12 +761,8 @@ private class ExoPlayerInstance(
                 filtered[key] = value
             }
         }
-        if (userAgent != null) {
-            httpFactory.setUserAgent(userAgent)
-        }
-        if (filtered.isNotEmpty()) {
-            httpFactory.setDefaultRequestProperties(filtered)
-        }
+        httpFactory.setUserAgent(userAgent)
+        httpFactory.setDefaultRequestProperties(filtered)
     }
 
     private fun buildMediaItem(
@@ -952,7 +975,12 @@ private class ExoPlayerInstance(
         )
         updateProgressPolling()
         updateFirstFrameWatchdog()
-        if (playbackState == Player.STATE_READY) maybeCacheWholeEpisode()
+        if (playbackState == Player.STATE_READY) {
+            if (pendingGainMb > 0 && loudnessEnhancer == null) {
+                applyLoudnessGain(pendingGainMb)
+            }
+            maybeCacheWholeEpisode()
+        }
     }
 
     /**
@@ -964,9 +992,16 @@ private class ExoPlayerInstance(
      * 下载与播放共用稳定 cache key，回看/续播直接命中本地。
      */
     private fun maybeCacheWholeEpisode() {
-        if (disposed || preCacheStarted || !preCacheEnabled) return
+        // 只在真正播放时启动：暂停拖动 seek 也会走到这里，
+        // 暂停状态下后台下载 120 秒纯耗流量。
+        if (disposed || preCacheStarted || !preCacheEnabled || !player.isPlaying) return
         val url = currentUrl ?: return
         if (url.startsWith("/")) return
+        // 在线仓库源走本机 Stream 代理（127.0.0.1 随机端口）：
+        // PreCacheHelper 再经代理整集预缓存会与播放共用同一
+        // SimpleCache+同一会话双路拉流，真机出现播放数秒闪退；
+        // 红果直链不走代理故不闪。代理源只靠播放器自身缓冲。
+        if (url.contains("://127.0.0.1") || url.contains("://localhost")) return
         val duration = player.duration
         if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
         if (player.currentPosition.coerceAtLeast(0L) * 20 < duration) return
@@ -1088,7 +1123,7 @@ private class ExoPlayerInstance(
     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
         if (disposed || mediaItem == null) return
         val nextTag = mediaItem.mediaId
-        if (nextTag.isNotEmpty() && nextTag != currentTag &&
+        if ((nextTag != currentTag || nextUrl != null) &&
             (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO ||
                 reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK)
         ) {
@@ -1096,8 +1131,10 @@ private class ExoPlayerInstance(
             currentTag = nextTag
             currentUrl = nextUrl ?: mediaItem.localConfiguration?.uri?.toString()
             currentCacheKey = nextCacheKey ?: mediaItem.localConfiguration?.customCacheKey
+            currentHeaders = nextHeaders
             nextUrl = null
             nextCacheKey = null
+            nextHeaders = emptyMap()
             resetVideoTrackState()
             surfaceHost?.resetCrop()
             val currentIndex = player.currentMediaItemIndex

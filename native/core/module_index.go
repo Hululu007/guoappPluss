@@ -47,16 +47,18 @@ var (
 )
 
 type moduleIndexEntry struct {
-	ID          string            `json:"id"`
-	Name        string            `json:"name"`
-	Version     string            `json:"version"`
-	Description string            `json:"description"`
-	API         int               `json:"api"`
-	Adult       bool              `json:"adult"`
-	Repo        string            `json:"repo"`
-	Tag         string            `json:"tag"`
-	SHA256      map[string]string `json:"sha256"`
-	Bundled     bool              `json:"bundled,omitempty"`
+	ID            string            `json:"id"`
+	Name          string            `json:"name"`
+	Version       string            `json:"version"`
+	Description   string            `json:"description"`
+	API           int               `json:"api"`
+	Adult         bool              `json:"adult"`
+	RequiresLogin bool              `json:"requiresLogin,omitempty"`
+	Repo          string            `json:"repo"`
+	Path          string            `json:"path,omitempty"`
+	Tag           string            `json:"tag"`
+	SHA256        map[string]string `json:"sha256"`
+	Bundled       bool              `json:"bundled,omitempty"`
 }
 
 func (entry moduleIndexEntry) usable() bool {
@@ -72,7 +74,26 @@ func prefersIndexEntry(candidate, existing moduleIndexEntry) bool {
 	return newerModuleVersion(candidate.Version, existing.Version)
 }
 
+// parseModuleIndex 兼容入口：不强制签名（第三方仓库/旧测试），
+// 但带签名时仍必须验签通过，验不过直接拒绝。
 func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
+	entries, _, err := parseModuleIndexSigned(raw, false)
+	return entries, err
+}
+
+func parseModuleIndexSigned(raw []byte, requireSignature bool) ([]moduleIndexEntry, moduleIndexSignatureStatus, error) {
+	status, err := verifyModuleIndexSignature(raw, requireSignature)
+	if err != nil {
+		return nil, "", err
+	}
+	entries, err := parseModuleIndexEntries(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	return entries, status, nil
+}
+
+func parseModuleIndexEntries(raw []byte) ([]moduleIndexEntry, error) {
 	var index struct {
 		Format  int                `json:"format"`
 		Modules []moduleIndexEntry `json:"modules"`
@@ -101,27 +122,58 @@ func parseModuleIndex(raw []byte) ([]moduleIndexEntry, error) {
 	return entries, nil
 }
 
-func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry, int, error) {
-	count := len(moduleIndexAddresses)
-	if count == 0 {
-		return nil, 0, errors.New("读取模块索引失败：无可用镜像")
+func indexAddresses(selected string) []string {
+	selected = strings.TrimSpace(selected)
+	if selected == "" {
+		return moduleIndexAddresses
 	}
+	// 选中的仓库地址优先，其镜像由地址形态推导；推导不出就只用原地址。
+	addresses := []string{selected}
+	if rest, ok := strings.CutPrefix(selected, "https://raw.githubusercontent.com/"); ok {
+		parts := strings.SplitN(rest, "/", 4)
+		if len(parts) == 4 {
+			repo, branch, file := parts[0]+"/"+parts[1], parts[2], parts[3]
+			for _, host := range []string{"cdn.jsdelivr.net", "fastly.jsdelivr.net", "testingcf.jsdelivr.net"} {
+				addresses = append(addresses, "https://"+host+"/gh/"+repo+"@"+branch+"/"+file)
+			}
+			for _, proxy := range []string{"https://gh-proxy.org/", "https://gh-proxy.com/", "https://edgeone.gh-proxy.org/", "https://ghfast.top/"} {
+				addresses = append(addresses, proxy+selected)
+			}
+		}
+	}
+	return addresses
+}
+
+func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry, int, error) {
+	entries, mirror, _, err := engine.moduleIndexFrom(ctx, "")
+	return entries, mirror, err
+}
+
+func (engine *nativeEngine) moduleIndexFrom(ctx context.Context, selected string) ([]moduleIndexEntry, int, moduleIndexSignatureStatus, error) {
+	addresses := indexAddresses(selected)
+	count := len(addresses)
+	if count == 0 {
+		return nil, 0, "", errors.New("读取模块索引失败：无可用镜像")
+	}
+	requireSignature := moduleIndexRequiresSignature(selected)
 	type mirrorResult struct {
 		mirror  int
 		entries []moduleIndexEntry
+		status  moduleIndexSignatureStatus
 		err     error
 	}
 	raceCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	results := make(chan mirrorResult, count)
 	launch := func(idx int) {
-		address := moduleIndexAddresses[idx]
+		address := addresses[idx]
 		go func() {
 			raw, err := engine.fetchModuleResource(raceCtx, address, moduleIndexBytes)
 			if err == nil {
 				var entries []moduleIndexEntry
-				if entries, err = parseModuleIndex(raw); err == nil {
-					results <- mirrorResult{mirror: idx, entries: entries}
+				var status moduleIndexSignatureStatus
+				if entries, status, err = parseModuleIndexSigned(raw, requireSignature); err == nil {
+					results <- mirrorResult{mirror: idx, entries: entries, status: status}
 					return
 				}
 			}
@@ -140,7 +192,7 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 			case out := <-results:
 				completed++
 				if out.err == nil {
-					return out.entries, out.mirror, nil
+					return out.entries, out.mirror, out.status, nil
 				}
 				failures[out.mirror] = out.err.Error()
 				if completed == launched {
@@ -161,18 +213,18 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 					timer.Reset(250 * time.Millisecond)
 				}
 			case <-ctx.Done():
-				return nil, 0, ctx.Err()
+				return nil, 0, "", ctx.Err()
 			}
 		} else {
 			select {
 			case out := <-results:
 				completed++
 				if out.err == nil {
-					return out.entries, out.mirror, nil
+					return out.entries, out.mirror, out.status, nil
 				}
 				failures[out.mirror] = out.err.Error()
 			case <-ctx.Done():
-				return nil, 0, ctx.Err()
+				return nil, 0, "", ctx.Err()
 			}
 		}
 	}
@@ -182,24 +234,33 @@ func (engine *nativeEngine) moduleIndex(ctx context.Context) ([]moduleIndexEntry
 			nonEmpty = append(nonEmpty, f)
 		}
 	}
-	return nil, 0, fmt.Errorf("读取模块索引失败：%s", strings.Join(nonEmpty, "；"))
+	return nil, 0, "", fmt.Errorf("读取模块索引失败：%s", strings.Join(nonEmpty, "；"))
 }
 
-func (engine *nativeEngine) moduleStore(ctx context.Context) (map[string]any, error) {
-	entries, _, err := engine.moduleIndex(ctx)
+func (engine *nativeEngine) moduleStore(ctx context.Context, selected string) (map[string]any, error) {
+	entries, _, status, err := engine.moduleIndexFrom(ctx, selected)
 	bundled := bundledIndexEntries()
 	if err != nil && len(bundled) == 0 {
 		return nil, err
 	}
 	items := append(bundled, entries...)
-	result := map[string]any{"items": items}
+	result := map[string]any{"items": items, "indexUrl": strings.TrimSpace(selected), "indexSignature": string(status)}
+	var warnings []string
 	if err != nil {
-		result["warning"] = err.Error()
+		warnings = append(warnings, err.Error())
+	} else if status == moduleIndexUnsigned {
+		// 未签名来源必须让用户看见，不能静默当作可信索引。
+		warnings = append(warnings, "当前在线仓库索引未签名，模块清单未经发布者签名校验；安装前请确认来源可信。")
+	} else if status == moduleIndexUnverifiable {
+		warnings = append(warnings, "当前在线仓库索引带签名，但本机没有可信公钥，未能校验签名；安装前请确认来源可信，或更新应用。")
+	}
+	if len(warnings) > 0 {
+		result["warning"] = strings.Join(warnings, "；")
 	}
 	return result, nil
 }
 
-func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string, bundled bool) ([]byte, error) {
+func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string, bundled bool, indexAddress ...string) ([]byte, error) {
 	if bundled {
 		modules, _ := readBundledModules()
 		if modules[id].raw == nil {
@@ -207,7 +268,11 @@ func (engine *nativeEngine) indexedModulePackage(ctx context.Context, id string,
 		}
 		return zipModuleFiles(modules[id].raw, modules[id].code)
 	}
-	entries, mirror, err := engine.moduleIndex(ctx)
+	selected := ""
+	if len(indexAddress) > 0 {
+		selected = indexAddress[0]
+	}
+	entries, mirror, _, err := engine.moduleIndexFrom(ctx, selected)
 	if err != nil {
 		return nil, err
 	}
@@ -232,7 +297,11 @@ func (engine *nativeEngine) fetchIndexedFile(ctx context.Context, entry moduleIn
 	var failures []string
 	for offset := range moduleFileAddresses {
 		pattern := moduleFileAddresses[(mirror+offset)%len(moduleFileAddresses)]
-		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, name), limit)
+		filePath := name
+		if entry.Path != "" {
+			filePath = strings.Trim(entry.Path, "/") + "/" + name
+		}
+		data, err := engine.fetchModuleResource(ctx, fmt.Sprintf(pattern, entry.Repo, entry.Tag, filePath), limit)
 		if err == nil {
 			sum := sha256.Sum256(data)
 			if hex.EncodeToString(sum[:]) == entry.SHA256[name] {

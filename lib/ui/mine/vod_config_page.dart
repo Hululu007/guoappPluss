@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../android_spiders.dart';
 import '../../app_language.dart';
@@ -130,9 +132,19 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     try {
       final isUrl = input.startsWith('http://') || input.startsWith('https://');
+      // 本地文件路径（选文件填入或手输）：相对 api/ext 以配置文件
+      // 所在目录为基准，由核心解析；粘贴 JSON 无基准，相对路径
+      // 站点会标注不支持。
+      final isLocalFile =
+          !isUrl &&
+          (input.startsWith('/') ||
+              input.startsWith('file://') ||
+              input.startsWith('./') ||
+              input.startsWith('../') ||
+              RegExp(r'^[A-Za-z]:[\\/]').hasMatch(input));
       final sites = await _repository.catvodSites(
-        url: isUrl ? input : '',
-        text: isUrl ? '' : input,
+        url: isUrl || isLocalFile ? input : '',
+        text: isUrl || isLocalFile ? '' : input,
       );
       if (!mounted) return;
       if (sites.isEmpty) {
@@ -225,7 +237,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
             removeFailures.add('${stale.name}：$failure');
           }
         }
-        await _store.setVodConfigAddress(isUrl ? input : '');
+        await _store.setVodConfigAddress(isUrl || isLocalFile ? input : '');
         try {
           await _store.setSourceOrder([
             for (final site in supported) androidSpiderSiteId(site.key),
@@ -233,7 +245,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         } catch (_) {}
       }
       // 取消时不切换当前接口（旧站保留、地址不变），只记历史方便重试。
-      if (isUrl) await _store.addCatvodImportHistory(input);
+      if (isUrl || isLocalFile) await _store.addCatvodImportHistory(input);
       if (!mounted) return;
       setState(() {
         _history = _store.catvodImportHistory;
@@ -334,6 +346,31 @@ class _VodConfigPageState extends State<VodConfigPage> {
       _show(tr('已提交系统安装，请在系统确认框完成；站点继续载入'));
     }
     return true;
+  }
+
+  /// 选本地配置文件：填入路径后走与接口地址相同的载入流程，
+  /// 配置里的相对路径按文件所在目录解析。
+  Future<void> _pickLocalFile() async {
+    if (!_canManage) return;
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: ['json', 'txt'],
+      );
+      if (file == null || !mounted) return;
+      final path = file.path;
+      if (path == null || path.isEmpty) {
+        _show(tr('拿不到本地文件路径，请把配置放到本机存储后重试'));
+        return;
+      }
+      _controller.value = TextEditingValue(
+        text: path,
+        selection: TextSelection.collapsed(offset: path.length),
+      );
+      await _apply();
+    } on PlatformException {
+      _show(tr('当前设备没有系统文件管理器，请改用接口地址或粘贴 JSON'));
+    }
   }
 
   Future<void> _clear() async {
@@ -467,7 +504,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   Text(
                     Platform.isAndroid
                         ? tr(
-                            '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。Java（csp_）爬虫已不支持，会跳过并标注原因。',
+                            '输入 FongMi 影视接口，站点由内置 Python / JS / Java jar 引擎运行（Java 仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。',
                           )
                         : tr(
                             '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。',
@@ -480,7 +517,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     multiline: true,
                     decoration: InputDecoration(
                       labelText: tr('点播接口'),
-                      hintText: tr('https://…/config.json 或粘贴 JSON'),
+                      hintText: tr('https://…/config.json、本地文件路径或粘贴 JSON'),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -509,6 +546,14 @@ class _VodConfigPageState extends State<VodConfigPage> {
                                 ? tr('读取中…')
                                 : tr('载入接口'),
                           ),
+                        ),
+                      ),
+                      FocusRing(
+                        radius: 20,
+                        child: OutlinedButton.icon(
+                          onPressed: _canManage ? _pickLocalFile : null,
+                          icon: const Icon(Icons.folder_open_rounded, size: 18),
+                          label: Text(tr('选本地文件')),
                         ),
                       ),
                       if (sites != null && sites.isNotEmpty)

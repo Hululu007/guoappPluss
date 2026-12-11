@@ -11,6 +11,9 @@ class XiaozhiMemory {
   final XiaozhiStore store;
 
   static const _maxTurns = 16;
+  // 无痕模式下不落盘任何会话记忆（与工具层不读记录一致）：
+  // 面板/本地层多处无条件 remember，统一在这里拦。
+  bool get _incognito => store.store.incognitoBrowse != 'off';
   static const _maxPushed = 12;
   static const _maxChat = 80;
 
@@ -25,6 +28,7 @@ class XiaozhiMemory {
   }
 
   void addTurn(String role, String text) {
+    if (_incognito) return;
     final clean = text.trim();
     if (clean.isEmpty) return;
     final kept = clean.length > 240 ? clean.substring(0, 240) : clean;
@@ -55,6 +59,7 @@ class XiaozhiMemory {
   }
 
   void rememberPushed(List<Drama> rows) {
+    if (_incognito) return;
     if (rows.isEmpty) return;
     final merged = <String, Drama>{};
     for (final drama in rows) {
@@ -83,6 +88,7 @@ class XiaozhiMemory {
   }
 
   void rememberRejected(Drama drama) {
+    if (_incognito) return;
     if (drama.id.isEmpty) return;
     final kept = [
       drama,
@@ -97,8 +103,7 @@ class XiaozhiMemory {
   }
 
   /// 明确表态过的题材喜好（“我爱看穿越”“讨厌虐的”），长期保留。
-  ({Map<String, double> likes, Map<String, double> avoids})
-  get explicitTaste {
+  ({Map<String, double> likes, Map<String, double> avoids}) get explicitTaste {
     Map<String, double> read(String key) {
       final raw = store.get(key);
       if (raw is! Map) return const {};
@@ -113,6 +118,7 @@ class XiaozhiMemory {
   }
 
   void rememberExplicitTaste(String tag, {required bool like}) {
+    if (_incognito) return;
     final clean = tag.trim();
     if (clean.isEmpty) return;
     final taste = explicitTaste;
@@ -129,6 +135,7 @@ class XiaozhiMemory {
   }
 
   void rememberQuery(String keyword) {
+    if (_incognito) return;
     final clean = keyword.trim();
     if (clean.isEmpty) return;
     unawaited(
@@ -157,6 +164,7 @@ class XiaozhiMemory {
   }
 
   void rememberViewing(Drama drama, int episode) {
+    if (_incognito) return;
     unawaited(
       store.update({
         'current': {
@@ -168,7 +176,10 @@ class XiaozhiMemory {
     );
   }
 
-  void anchorTo(Drama drama) => unawaited(store.update({'anchor': drama.id}));
+  void anchorTo(Drama drama) {
+    if (_incognito) return;
+    unawaited(store.update({'anchor': drama.id}));
+  }
 
   /// “换一部”：在上一批推荐里找还没看的一部。
   Drama? nextPushed() {
@@ -261,6 +272,7 @@ class XiaozhiMemory {
     List<Drama> cards = const [],
     String label = '',
   }) {
+    if (_incognito) return;
     if (text.trim().isEmpty && cards.isEmpty) return;
     final list = chat.toList()
       ..add((mine: mine, text: text, cards: cards, label: label));

@@ -161,8 +161,8 @@ def main() -> int:
         copies.append((apk, file_name))
         print(f"{file_name} size={artifact['size']} sha256={artifact['sha256']}")
 
-    # 模块顺序固定 python/js，清单 diff 稳定。
-    order = [m for m in ("python", "js") if m in modules]
+    # 模块顺序固定 python/js/jar，清单 diff 稳定。
+    order = [m for m in ("python", "js", "jar") if m in modules]
     catalog = {"schema": 1, "modules": [modules[m] for m in order]}
     pathlib.Path(args.out).write_text(
         json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",

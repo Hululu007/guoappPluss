@@ -93,7 +93,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 		"jsexample/" + moduleEntry:    {Data: files[moduleEntry]},
 	}
 	t.Cleanup(func() { bundledModules = previous })
-	store, err := engine.moduleStore(ctx)
+	store, err := engine.moduleStore(ctx, "")
 	items, _ := store["items"].([]moduleIndexEntry)
 	if err != nil || len(items) != 4 || !items[0].Bundled || items[0].Version != "0.9.0" || items[1].Bundled || items[1].ID != "jsexample" {
 		t.Fatalf("store with bundled and indexed copies = %+v, %v", items, err)
@@ -115,5 +115,19 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 func TestModuleIndexMirrorsMatchFilePatterns(t *testing.T) {
 	if len(moduleIndexAddresses) != len(moduleFileAddresses) {
 		t.Fatalf("index mirrors (%d) != file mirrors (%d)", len(moduleIndexAddresses), len(moduleFileAddresses))
+	}
+}
+
+func TestIndexAddressesSelectedRepo(t *testing.T) {
+	addresses := indexAddresses("https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json")
+	if len(addresses) < 5 || addresses[0] != "https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json" {
+		t.Fatalf("addresses = %v", addresses)
+	}
+	if got := indexAddresses("https://example.com/index.json"); len(got) != 1 {
+		t.Fatalf("custom addresses = %v", got)
+	}
+	entries, err := parseModuleIndex([]byte(`{"format":1,"modules":[{"id":"a","name":"A","version":"1.0.0","api":1,"repo":"o/r","tag":"v1.0.0","path":"modules/a","sha256":{"manifest.json":"` + strings.Repeat("a", 64) + `","main.js":"` + strings.Repeat("b", 64) + `"}}]}`))
+	if err != nil || len(entries) != 1 || entries[0].Path != "modules/a" {
+		t.Fatalf("entries = %+v, %v", entries, err)
 	}
 }

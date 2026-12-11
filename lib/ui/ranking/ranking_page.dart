@@ -214,6 +214,13 @@ class _RankingCalendarPageState extends State<RankingCalendarPage> {
       final book = _book;
       if (book.isReserved(entry.drama.id)) {
         await book.cancel(entry.drama.id);
+      } else if (widget.store.isIncognito(entry.drama.source)) {
+        // 无痕站源不落预约账本，与不新增收藏一致。
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
+          );
+        }
       } else {
         await book.reserve(entry.drama, expectedDate: entry.date);
         if (!widget.store.isFavorite(entry.drama.id)) {
@@ -261,6 +268,8 @@ class _RankingCalendarPageState extends State<RankingCalendarPage> {
                   _CircleButton(
                     icon: Icons.arrow_back_rounded,
                     tooltip: tr('返回'),
+                    // TV 从左栏进来要有初始焦点，否则遥控第一下无落点。
+                    autofocus: AppScope.of(context).television,
                     onTap: () => Navigator.of(context).maybePop(),
                   ),
                   const SizedBox(width: 14),
@@ -547,10 +556,12 @@ class _CircleButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onTap,
+    this.autofocus = false,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) => Tooltip(
@@ -560,6 +571,7 @@ class _CircleButton extends StatelessWidget {
       shape: const CircleBorder(side: BorderSide(color: V3.glassCardBorder)),
       child: InkWell(
         customBorder: const CircleBorder(),
+        autofocus: autofocus,
         onTap: onTap,
         child: SizedBox(
           width: 44,

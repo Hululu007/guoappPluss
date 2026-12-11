@@ -125,7 +125,10 @@ class AppearanceSettings extends StatelessWidget {
             const Divider(indent: 64, endIndent: 16),
             SwitchTile(
               title: tr('纯黑深色模式'),
-              subtitle: tr('深色时背景改为纯黑，适合 OLED 屏幕'),
+              // V3 固定暖黑底、不吃纯黑：不说明会像开关坏了。
+              subtitle: store.v3Ui
+                  ? tr('短剧之家风固定暖黑底，此项只在原版深色时生效')
+                  : tr('深色时背景改为纯黑，适合 OLED 屏幕'),
               value: store.pureBlack,
               onChanged: (value) =>
                   saveSetting(context, () => store.setPureBlack(value)),
@@ -210,7 +213,10 @@ class AppearanceSettings extends StatelessWidget {
           children: [
             SwitchTile(
               title: tr('发现页显示横幅卡片'),
-              subtitle: tr('关闭后不显示发现页顶部的继续观看与今日推荐横幅'),
+              // V3 首页 Hero 是版式本体、不受此项控制，须说清。
+              subtitle: store.v3Ui
+                  ? tr('只控制原版发现页横幅；短剧之家风首页大图不受此项影响')
+                  : tr('关闭后不显示发现页顶部的继续观看与今日推荐横幅'),
               value: store.exploreBanner,
               onChanged: (value) =>
                   saveSetting(context, () => store.setExploreBanner(value)),
@@ -227,7 +233,7 @@ class AppearanceSettings extends StatelessWidget {
             const Divider(indent: 64, endIndent: 16),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
-                title: tr('在主页底栏显示历史'),
+                title: tr('在主页导航显示历史'),
                 subtitle: tr('关闭后仍可在「我的」里打开观看记录'),
                 value: store.historyTab,
                 onChanged: (value) =>
@@ -236,7 +242,7 @@ class AppearanceSettings extends StatelessWidget {
               const Divider(indent: 64, endIndent: 16),
               SwitchTile(
                 title: tr('在主页显示模糊封面按钮'),
-                subtitle: tr('发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复'),
+                subtitle: tr('首页顶栏显示眼睛按钮，点一下模糊封面，再点恢复'),
                 value: store.blurCoversButton,
                 onChanged: (value) => saveSetting(
                   context,

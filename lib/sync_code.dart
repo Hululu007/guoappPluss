@@ -1,12 +1,14 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show Hmac, sha256;
 
 import 'app_language.dart';
+import 'diary_service.dart';
 import 'lan_module_server.dart' show isPrivateIpv4, localLanAddresses;
 import 'local_store.dart';
 import 'webdav_sync_data.dart';
@@ -14,7 +16,7 @@ import 'webdav_sync_data.dart';
 /// 全端免注册同步码。
 ///
 /// 一台设备生成同步码，其他设备输入同一码即配对（TV 遥控可输：
-/// 10 位大写字母数字、去掉易混字符，分两组显示）。同步内容复用
+/// 13 位大写字母数字、去掉易混字符，分组显示）。同步内容复用
 /// [SyncSnapshot]（历史/追剧收藏/搜索 + 删除墓碑），合并复用
 /// [mergeSyncSnapshots]：冲突以新者为准，删除靠墓碑传播、防误删。
 ///
@@ -33,7 +35,9 @@ const syncCodeBeaconPort = 48766;
 const syncCodeMulticastGroup = '239.255.42.99';
 const _maxPayloadBytes = 8 * 1024 * 1024;
 const _alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'; // 32 字符，无 I/L/O/U
-const _codeLength = 10; // 50 bit 熵
+const _codeLength = 13; // 新码 65 bit 熵
+const _legacyCodeLength = 10; // 旧码 50 bit，仅兼容已配对设备读/互通
+const _kdfIterations = 100000; // PBKDF2-HMAC-SHA256（新码）
 
 String generateSyncCode() {
   final random = Random.secure();
@@ -52,17 +56,27 @@ String? normalizeSyncCode(String input) {
       .replaceAll('O', '0')
       .replaceAll('I', '1')
       .replaceAll('L', '1');
-  if (cleaned.length != _codeLength) return null;
+  // 旧 10 位码继续可输入/可读（已配对设备不丢配对与数据），
+  // 新生成一律 13 位；迁移靠用户换码后各设备重新配对，
+  // 同步页会对旧码给出明确提示，不静默降级也不强制失效。
+  if (cleaned.length != _codeLength && cleaned.length != _legacyCodeLength) {
+    return null;
+  }
   if (!cleaned.split('').every(_alphabet.contains)) return null;
   return cleaned;
 }
 
-String formatSyncCode(String code) =>
-    '${code.substring(0, 5)}-${code.substring(5)}';
+String formatSyncCode(String code) => code.length == _codeLength
+    ? '${code.substring(0, 5)}-${code.substring(5, 9)}-${code.substring(9)}'
+    : '${code.substring(0, 5)}-${code.substring(5)}';
+
+/// 旧版 10 位码：强度较低（50 bit + 单次 SHA256 派生），
+/// 建议换新码迁移；新码走 PBKDF2 派生与 v3 信封。
+bool isLegacySyncCode(String code) => code.length == _legacyCodeLength;
 
 /// 配对载荷：电视大屏二维码与复制粘贴共用同一格式，手机扫码/粘贴
 /// 一次带齐同步码与中继地址，电视端不用遥控逐字输中继 URL。
-/// 形如 `candy-sync://pair?v=2&code=ABCDE-FGHJK&relay=https%3A%2F%2F...`
+/// 形如 `candy-sync://pair?v=2&code=ABCDE-FGHJ-KMNP&relay=https%3A%2F%2F...`
 String syncPairingPayload({required String code, String relayUrl = ''}) {
   final query = <String, String>{
     'v': '2',
@@ -91,20 +105,65 @@ String syncPairingPayload({required String code, String relayUrl = ''}) {
 String _digest(String label, String code) =>
     sha256.convert(utf8.encode('candy-sync-$label:$code')).toString();
 
+String _hex(List<int> bytes) =>
+    bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
+/// 新码主密钥：PBKDF2-HMAC-SHA256 十万轮，之后按用途 HMAC 分域
+/// （room/auth/enc/mac 互不相同）。旧码保持单次 SHA256 派生，
+/// 保证与未升级设备/旧中继房间继续互通——派生方案由码长决定，
+/// 不存在同一码两种房间号的静默分裂。
+List<int> _deriveMasterKey(String code) {
+  final prf = Hmac(sha256, utf8.encode(code));
+  var value = prf.convert([...utf8.encode('candy-sync-v3'), 0, 0, 0, 1]).bytes;
+  final result = List<int>.from(value);
+  for (var i = 1; i < _kdfIterations; i++) {
+    value = prf.convert(value).bytes;
+    for (var j = 0; j < result.length; j++) {
+      result[j] ^= value[j];
+    }
+  }
+  return result;
+}
+
+// 单条目缓存：同一进程内派生只付一次（十万轮纯 Dart 约数百毫秒，
+// 电视盒更慢）；换码即覆盖，不囤积多个码的密钥。
+String? _cachedMasterCode;
+List<int>? _cachedMasterKey;
+
+List<int> _masterKey(String code) {
+  final cached = _cachedMasterKey;
+  if (cached != null && _cachedMasterCode == code) return cached;
+  final derived = _deriveMasterKey(code);
+  _cachedMasterCode = code;
+  _cachedMasterKey = derived;
+  return derived;
+}
+
+/// 提前在后台 Isolate 派生并缓存主密钥，避免首次同步/启动监听
+/// 时在 UI 线程同步跑十万轮。失败不抛：真正使用时同步派生兜底。
+Future<void> warmSyncCodeKeys(String code) async {
+  if (code.length != _codeLength || _cachedMasterCode == code) return;
+  try {
+    final derived = await Isolate.run(() => _deriveMasterKey(code));
+    _cachedMasterCode = code;
+    _cachedMasterKey = derived;
+  } catch (_) {
+    // Isolate 不可用时 _masterKey 同步派生，功能不受影响。
+  }
+}
+
+List<int> _labelKey(String label, String code) =>
+    Hmac(sha256, _masterKey(code)).convert(utf8.encode(label)).bytes;
+
 /// 房间号：中继路径与局域网发现用，不可逆推同步码。
-String syncRoomId(String code) => _digest('room', code);
+String syncRoomId(String code) => code.length == _codeLength
+    ? _hex(_labelKey('room', code))
+    : _digest('room', code);
 
 /// 鉴权令牌：交换快照时证明持有同步码。
-String syncAuthToken(String code) => _digest('auth', code);
-
-bool _tokenMatches(String submitted, String expected) {
-  if (submitted.length != expected.length) return false;
-  var difference = 0;
-  for (var i = 0; i < submitted.length; i++) {
-    difference |= submitted.codeUnitAt(i) ^ expected.codeUnitAt(i);
-  }
-  return difference == 0;
-}
+String syncAuthToken(String code) => code.length == _codeLength
+    ? _hex(_labelKey('auth', code))
+    : _digest('auth', code);
 
 class SyncCodeConfig {
   const SyncCodeConfig({
@@ -112,11 +171,18 @@ class SyncCodeConfig {
     this.relayUrl = '',
     this.lastSyncAt = 0,
     this.autoSync = true,
+    this.lastErrorAt = 0,
+    this.lastError = '',
   });
 
   final String code;
   final String relayUrl;
   final int lastSyncAt;
+
+  /// 上次同步失败（时间 + 原因）：自动同步失败不再只进日志，
+  /// 同步页直接可见；下次成功后清除。
+  final int lastErrorAt;
+  final String lastError;
 
   /// 配对后自动同步（启动/回前台/变更/定时/常驻监听）；关掉只保留手动。
   final bool autoSync;
@@ -128,11 +194,15 @@ class SyncCodeConfig {
     String? relayUrl,
     int? lastSyncAt,
     bool? autoSync,
+    int? lastErrorAt,
+    String? lastError,
   }) => SyncCodeConfig(
     code: code ?? this.code,
     relayUrl: relayUrl ?? this.relayUrl,
     lastSyncAt: lastSyncAt ?? this.lastSyncAt,
     autoSync: autoSync ?? this.autoSync,
+    lastErrorAt: lastErrorAt ?? this.lastErrorAt,
+    lastError: lastError ?? this.lastError,
   );
 
   Map<String, dynamic> toJson() => {
@@ -140,6 +210,8 @@ class SyncCodeConfig {
     'relayUrl': relayUrl,
     'lastSyncAt': lastSyncAt,
     'autoSync': autoSync,
+    'lastErrorAt': lastErrorAt,
+    'lastError': lastError,
   };
 
   factory SyncCodeConfig.fromJson(Object? raw) {
@@ -152,6 +224,8 @@ class SyncCodeConfig {
       relayUrl: raw['relayUrl'] is String ? raw['relayUrl'] as String : '',
       lastSyncAt: raw['lastSyncAt'] is int ? raw['lastSyncAt'] as int : 0,
       autoSync: raw['autoSync'] is bool ? raw['autoSync'] as bool : true,
+      lastErrorAt: raw['lastErrorAt'] is int ? raw['lastErrorAt'] as int : 0,
+      lastError: raw['lastError'] is String ? raw['lastError'] as String : '',
     );
   }
 }
@@ -178,7 +252,11 @@ class SyncCodeServer {
     this._onExchange,
     this._deviceName,
   ) {
-    _server.listen(_handle, onError: (_, _) {});
+    _server.listen(
+      _handle,
+      onError: (Object error) =>
+          DiaryService.add('[同步码] 局域网监听出错：$error'),
+    );
     unawaited(_beacon());
   }
 
@@ -189,7 +267,10 @@ class SyncCodeServer {
   final String _deviceName;
   RawDatagramSocket? _beaconSocket;
   var _closed = false;
-  var _failures = 0;
+  var _activeRequests = 0;
+  // 按来源 IP 限速且到期自动解锁：旧实现全局计数满 10 次永久 429，
+  // 局域网里任何人发 10 个坏包就能把同步监听锁死到重启。
+  final _failuresByIp = <String, ({int count, DateTime expiresAt})>{};
 
   int get port => _server.port;
   List<String> get endpoints => [for (final host in addresses) '$host:$port'];
@@ -223,11 +304,17 @@ class SyncCodeServer {
         reuseAddress: true,
       );
       _beaconSocket = socket;
+      if (_closed) {
+        socket.close();
+        return;
+      }
       socket.broadcastEnabled = true;
       final packet = utf8.encode(
         jsonEncode({
           'app': 'candy-sync',
-          'v': 1,
+          // v2 = 局域网信封带时间戳防重放；旧对端据此可被明确
+          // 识别为需升级，而不是试了才失败/静默降级。
+          'v': 2,
           'room': syncRoomId(_code).substring(0, 16),
           'name': _deviceName,
           'port': port,
@@ -250,8 +337,9 @@ class SyncCodeServer {
         }
         await Future<void>.delayed(const Duration(milliseconds: 1200));
       }
-    } catch (_) {
-      // 广播不可用时仍可手动填 IP:端口。
+    } catch (error) {
+      // 广播不可用时仍可手动填 IP:端口，但要留日志可查。
+      DiaryService.add('[同步码] 局域网信标广播失败（可手动填地址同步）：$error');
     }
   }
 
@@ -263,6 +351,13 @@ class SyncCodeServer {
   }
 
   Future<void> _handle(HttpRequest request) async {
+    if (_activeRequests >= 4) {
+      try {
+        await _respond(request, HttpStatus.tooManyRequests, tr('尝试次数过多'));
+      } catch (_) {}
+      return;
+    }
+    _activeRequests++;
     try {
       final remote = request.connectionInfo?.remoteAddress.address ?? '';
       if (!isPrivateIpv4(remote) && remote != '127.0.0.1') {
@@ -273,37 +368,89 @@ class SyncCodeServer {
         await _respond(request, HttpStatus.notFound, tr('页面不存在'));
         return;
       }
-      if (_failures >= 10) {
+      final failure = _failuresByIp[remote];
+      if (failure != null &&
+          failure.count >= 10 &&
+          DateTime.now().isBefore(failure.expiresAt)) {
         await _respond(request, HttpStatus.tooManyRequests, tr('尝试次数过多'));
         return;
       }
-      final bytes = await _readLimited(request, _maxPayloadBytes);
+      final bytes = await _readLimited(
+        request,
+        _maxPayloadBytes,
+      ).timeout(const Duration(seconds: 20));
       if (bytes == null) {
         await _respond(request, HttpStatus.requestEntityTooLarge, tr('同步数据过大'));
         return;
       }
-      final decoded = jsonDecode(utf8.decode(bytes));
-      if (decoded is! Map ||
-          decoded['auth'] is! String ||
-          !_tokenMatches(decoded['auth'] as String, syncAuthToken(_code))) {
-        _failures++;
+      final body = utf8.decode(bytes);
+      // 只接受加密信封（与中继同一套）：快照与令牌都不上明文，
+      // MAC 即持有同步码的证明。旧版明文 auth 不再兼容——它把
+      // 可重放的令牌与观看记录明文过局域网，嗅探一次即可冒充
+      // 同码设备注入伪造快照/墓碑。
+      // 局域网信封还必须带 MAC 覆盖的时间戳且 nonce 未用过：
+      // 嗅探到的信封 60 秒外/重复发送一律拒绝，防重放旧快照。
+      // 旧对端（无时间戳）明确回 426 提示升级，不静默降级兼容。
+      final SyncSnapshot remoteSnapshot;
+      try {
+        remoteSnapshot = decryptRelaySnapshot(
+          _code,
+          body,
+          replayGuard: _lanReplayGuard,
+        );
+      } on SyncEnvelopeException catch (error) {
+        _noteFailure(remote);
+        DiaryService.add('[同步码] 局域网同步请求被拒（$remote）：${error.message}');
+        await _respond(
+          request,
+          error.kind == SyncEnvelopeError.legacy
+              ? HttpStatus.upgradeRequired
+              : HttpStatus.forbidden,
+          error.message,
+        );
+        return;
+      } catch (_) {
+        _noteFailure(remote);
         await _respond(request, HttpStatus.forbidden, tr('同步码不正确'));
         return;
       }
-      final remoteSnapshot = SyncSnapshot.decode(
-        jsonEncode(decoded['snapshot']),
-      );
+      _failuresByIp.remove(remote);
       final merged = await _onExchange(remoteSnapshot);
       request.response
         ..statusCode = HttpStatus.ok
         ..headers.contentType = ContentType.json
         ..headers.set(HttpHeaders.cacheControlHeader, 'no-store')
-        ..write(jsonEncode({'snapshot': jsonDecode(merged.encode())}));
+        ..write(
+          encryptRelaySnapshot(
+            _code,
+            merged,
+            timestampMs: DateTime.now().millisecondsSinceEpoch,
+          ),
+        );
       await request.response.close();
-    } catch (_) {
+    } catch (error) {
+      DiaryService.add('[同步码] 局域网同步处理失败：$error');
       try {
         await _respond(request, HttpStatus.internalServerError, tr('处理失败，请重试'));
       } catch (_) {}
+    } finally {
+      _activeRequests--;
+    }
+  }
+
+  void _noteFailure(String remote) {
+    final now = DateTime.now();
+    final previous = _failuresByIp[remote];
+    // 60 秒窗口内累计，满 10 次后窗口内拒绝；窗口过期自动清零。
+    final count = (previous == null || now.isAfter(previous.expiresAt))
+        ? 1
+        : previous.count + 1;
+    _failuresByIp[remote] = (
+      count: count,
+      expiresAt: now.add(const Duration(seconds: 60)),
+    );
+    if (_failuresByIp.length > 64) {
+      _failuresByIp.removeWhere((_, v) => now.isAfter(v.expiresAt));
     }
   }
 
@@ -331,10 +478,15 @@ class SyncCodePeer {
     required this.name,
     required this.host,
     required this.port,
+    this.legacy = false,
   });
   final String name;
   final String host;
   final int port;
+
+  /// 信标版本过旧（局域网信封无防重放时间戳）：明确提示升级，
+  /// 不尝试交换、更不降级成旧协议。
+  final bool legacy;
   String get address => '$host:$port';
 }
 
@@ -356,7 +508,8 @@ Future<List<SyncCodePeer>> discoverSyncCodePeers({
     try {
       socket.joinMulticast(InternetAddress(syncCodeMulticastGroup));
     } catch (_) {}
-  } catch (_) {
+  } catch (error) {
+    DiaryService.add('[同步码] 局域网设备发现失败：$error');
     return const [];
   }
   final done = Completer<void>();
@@ -385,6 +538,7 @@ Future<List<SyncCodePeer>> discoverSyncCodePeers({
         name: name.isEmpty ? host : name,
         host: host,
         port: port,
+        legacy: decoded['v'] is! int || (decoded['v'] as int) < 2,
       );
     } catch (_) {}
   }, onError: (_) {});
@@ -402,17 +556,28 @@ Future<SyncSnapshot> exchangeWithPeer({
   required int port,
   required SyncSnapshot local,
 }) async {
+  // 手动填写的对端也只许局域网/回环：否则同步码快照会被 POST
+  // 到任意公网地址（SSRF/记录外发），发现路径已有此校验。
+  if ((!isPrivateIpv4(host) && host != '127.0.0.1') ||
+      port <= 0 ||
+      port > 65535) {
+    throw StateError(tr('连接对方设备失败，请确认两台设备在同一 Wi-Fi'));
+  }
+  await warmSyncCodeKeys(code);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
   try {
     final request = await client
         .post(host, port, '/sync')
         .timeout(const Duration(seconds: 8));
+    request.followRedirects = false;
     request.headers.contentType = ContentType.json;
+    // 与中继同一加密信封 + 时间戳防重放：令牌与快照都不明文过网。
     request.write(
-      jsonEncode({
-        'auth': syncAuthToken(code),
-        'snapshot': jsonDecode(local.encode()),
-      }),
+      encryptRelaySnapshot(
+        code,
+        local,
+        timestampMs: DateTime.now().millisecondsSinceEpoch,
+      ),
     );
     final response = await request.close().timeout(const Duration(seconds: 20));
     final buffer = BytesBuilder(copy: false);
@@ -426,9 +591,10 @@ Future<SyncSnapshot> exchangeWithPeer({
     if (response.statusCode != HttpStatus.ok) {
       throw StateError(body.trim().isEmpty ? tr('同步失败') : body.trim());
     }
-    final decoded = jsonDecode(body);
-    if (decoded is! Map) throw StateError(tr('同步数据无效'));
-    return SyncSnapshot.decode(jsonEncode(decoded['snapshot']));
+    // 只接受带新鲜时间戳的加密信封响应：明文/旧版/重放响应
+    // 无法证明对方持有同步码且是当前会话，冒充信标者可借此
+    // 注入伪造快照（含未来墓碑删数据）。旧对端明确报错升级。
+    return decryptRelaySnapshot(code, body, replayGuard: _lanReplayGuard);
   } on StateError {
     rethrow;
   } catch (_) {
@@ -450,26 +616,39 @@ Uri _relayRoomUri(String relayUrl, String code) {
           parsed.host == '::1' ||
           parsed.host == 'localhost');
   if (parsed == null ||
+      parsed.userInfo.isNotEmpty ||
+      parsed.hasQuery ||
+      parsed.hasFragment ||
       (parsed.scheme != 'https' &&
           !(parsed.scheme == 'http' &&
               (loopback || isPrivateIpv4(parsed.host)))) ||
       parsed.host.isEmpty) {
     throw FormatException(tr('中继地址需为 https:// 开头（局域网可用 http://）'));
   }
-  final segments = [
-    ...parsed.pathSegments.where((s) => s.isNotEmpty),
-    'room',
-    syncRoomId(code),
-  ];
-  return parsed.replace(pathSegments: segments);
+  // userinfo/query/fragment 直接拒绝：它们会被存进配置并随
+  // 配对二维码外发，嵌入的凭据等于明文泄漏。
+  return Uri(
+    scheme: parsed.scheme,
+    host: parsed.host,
+    port: parsed.hasPort ? parsed.port : null,
+    pathSegments: [
+      ...parsed.pathSegments.where((s) => s.isNotEmpty),
+      'room',
+      syncRoomId(code),
+    ],
+  );
 }
 
-/// 中继密文信封 v2：同步码派生密钥，HMAC-SHA256 流加密 +
-/// encrypt-then-MAC。中继（含自建服务器）只见密文与房间号，
-/// 读不到观看记录；篡改会被 MAC 拦下。旧版明文快照仍可读，
-/// 下一次写入自动升级为密文。
-List<int> _keyBytes(String label, String code) =>
-    sha256.convert(utf8.encode('candy-sync-$label:$code')).bytes;
+/// 密文信封：同步码派生密钥，HMAC-SHA256 流加密 + encrypt-then-MAC。
+/// 中继（含自建服务器）只见密文与房间号，读不到观看记录；
+/// 篡改会被 MAC 拦下。局域网交换复用同一信封并加时间戳防重放。
+///
+/// 版本由码长决定写入：新 13 位码写 v3（PBKDF2 派生），
+/// 旧 10 位码写 v2（单次 SHA256 派生，与未升级设备互通）。
+/// 读取 v2/v3 都认（旧密文不丢）；无 MAC 的旧明文快照一律拒绝。
+List<int> _keyBytes(String label, String code, int version) => version == 3
+    ? _labelKey(label, code)
+    : sha256.convert(utf8.encode('candy-sync-$label:$code')).bytes;
 
 List<int> _xorKeystream(List<int> key, List<int> nonce, List<int> data) {
   final out = List<int>.filled(data.length, 0);
@@ -492,43 +671,146 @@ List<int> _xorKeystream(List<int> key, List<int> nonce, List<int> data) {
   return out;
 }
 
-String encryptRelaySnapshot(String code, SyncSnapshot snapshot) {
+List<int> _timestampBytes(int timestampMs) => [
+  for (var shift = 56; shift >= 0; shift -= 8) timestampMs >> shift & 0xff,
+];
+
+/// 信封校验失败分类：旧对端/过期重放要给用户明确可行动的提示，
+/// 不能与「同步码不正确」混为一谈，更不能静默降级。
+enum SyncEnvelopeError { invalid, legacy, stale }
+
+class SyncEnvelopeException extends StateError {
+  SyncEnvelopeException(this.kind, super.message);
+  final SyncEnvelopeError kind;
+}
+
+/// 局域网防重放：记住已用信封 nonce，60 秒窗口外或重复 nonce 拒绝。
+/// 只在 MAC 验过后登记，伪造包烧不掉正常 nonce 也填不满缓存。
+class SyncReplayGuard {
+  final _seen = <String, int>{}; // nonce -> 时间戳 ms
+
+  /// 登记 nonce；重复返回 false。顺带清理过期条目并限容。
+  bool record(String nonce, int timestampMs, int nowMs) {
+    _seen.removeWhere((_, ts) => nowMs - ts > 120000);
+    if (_seen.containsKey(nonce)) return false;
+    if (_seen.length >= 512) _seen.remove(_seen.keys.first);
+    _seen[nonce] = timestampMs;
+    return true;
+  }
+}
+
+// 请求与响应共用一份：信封 nonce 随机 16 字节，两方向不会 legit 碰撞。
+final _lanReplayGuard = SyncReplayGuard();
+
+/// [timestampMs] 非空时写入 MAC 覆盖的时间戳（局域网防重放）；
+/// 中继存储信封不带时间戳（要长期保存），靠 MAC + ETag 防篡改。
+String encryptRelaySnapshot(
+  String code,
+  SyncSnapshot snapshot, {
+  int? timestampMs,
+}) {
+  final version = code.length == _codeLength ? 3 : 2;
   final random = Random.secure();
   final nonce = List<int>.generate(16, (_) => random.nextInt(256));
   final plain = utf8.encode(snapshot.encode());
-  final cipher = _xorKeystream(_keyBytes('enc', code), nonce, plain);
-  final mac = Hmac(
-    sha256,
-    _keyBytes('mac', code),
-  ).convert([...nonce, ...cipher]).bytes;
+  final cipher = _xorKeystream(_keyBytes('enc', code, version), nonce, plain);
+  final mac = Hmac(sha256, _keyBytes('mac', code, version)).convert([
+    ...nonce,
+    ...cipher,
+    if (timestampMs != null) ..._timestampBytes(timestampMs),
+  ]).bytes;
   return jsonEncode({
-    'v': 2,
+    'v': version,
     'nonce': base64Encode(nonce),
     'data': base64Encode(cipher),
     'mac': base64Encode(mac),
+    if (timestampMs != null) 'ts': timestampMs,
   });
 }
 
-SyncSnapshot decryptRelaySnapshot(String code, String body) {
-  final decoded = jsonDecode(body);
-  if (decoded is Map && decoded['v'] == 2) {
-    final nonce = base64Decode(decoded['nonce'] as String);
-    final cipher = base64Decode(decoded['data'] as String);
-    final mac = base64Decode(decoded['mac'] as String);
-    final expected = Hmac(
-      sha256,
-      _keyBytes('mac', code),
-    ).convert([...nonce, ...cipher]).bytes;
-    var difference = mac.length ^ expected.length;
-    for (var i = 0; i < mac.length && i < expected.length; i++) {
-      difference |= mac[i] ^ expected[i];
-    }
-    if (difference != 0) throw StateError(tr('同步数据无效'));
-    final plain = _xorKeystream(_keyBytes('enc', code), nonce, cipher);
-    return SyncSnapshot.decode(utf8.decode(plain));
+/// [replayGuard] 非空（局域网）时强制新鲜度：必须带时间戳、
+/// 与本机时钟差 ≤60 秒、nonce 未用过；缺时间戳即旧对端，
+/// 明确抛 [SyncEnvelopeError.legacy] 提示升级，不降级兼容。
+SyncSnapshot decryptRelaySnapshot(
+  String code,
+  String body, {
+  SyncReplayGuard? replayGuard,
+  int? nowMs,
+}) {
+  SyncEnvelopeException invalid() =>
+      SyncEnvelopeException(SyncEnvelopeError.invalid, tr('同步数据无效'));
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(body);
+  } catch (_) {
+    throw invalid();
   }
-  // 旧版明文（v1）兼容读。
-  return SyncSnapshot.decode(body);
+  // 只认 v2/v3 密文信封。旧版明文快照不再兼容读：中继（含被攻陷的
+  // 自建服务器）可借明文通道注入伪造快照与未来时间墓碑，
+  // 跨设备删数据；无 MAC 的内容一律视为不可信。
+  if (decoded is! Map || (decoded['v'] != 2 && decoded['v'] != 3)) {
+    throw invalid();
+  }
+  final version = decoded['v'] as int;
+  final nonceRaw = decoded['nonce'];
+  final dataRaw = decoded['data'];
+  final macRaw = decoded['mac'];
+  final timestampRaw = decoded['ts'];
+  if (nonceRaw is! String ||
+      dataRaw is! String ||
+      macRaw is! String ||
+      (timestampRaw != null && timestampRaw is! int)) {
+    throw invalid();
+  }
+  final List<int> nonce;
+  final List<int> cipher;
+  final List<int> mac;
+  try {
+    nonce = base64Decode(nonceRaw);
+    cipher = base64Decode(dataRaw);
+    mac = base64Decode(macRaw);
+  } catch (_) {
+    throw invalid();
+  }
+  if (nonce.length != 16 ||
+      mac.length != 32 ||
+      cipher.length > _maxPayloadBytes) {
+    throw invalid();
+  }
+  // 时间戳进 MAC：剥掉/改掉 ts 都会让 MAC 验不过，
+  // 旧信封无法靠补一个新 ts 冒充新鲜请求。
+  final expected = Hmac(sha256, _keyBytes('mac', code, version)).convert([
+    ...nonce,
+    ...cipher,
+    if (timestampRaw is int) ..._timestampBytes(timestampRaw),
+  ]).bytes;
+  var difference = mac.length ^ expected.length;
+  for (var i = 0; i < mac.length && i < expected.length; i++) {
+    difference |= mac[i] ^ expected[i];
+  }
+  if (difference != 0) throw invalid();
+  if (replayGuard != null) {
+    if (timestampRaw is! int) {
+      throw SyncEnvelopeException(
+        SyncEnvelopeError.legacy,
+        tr('对方设备版本过旧，请将两台设备都升级到最新版后再同步'),
+      );
+    }
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    if ((now - timestampRaw).abs() > 60000 ||
+        !replayGuard.record(nonceRaw, timestampRaw, now)) {
+      throw SyncEnvelopeException(
+        SyncEnvelopeError.stale,
+        tr('同步请求已过期，请确认两台设备时间准确后重试'),
+      );
+    }
+  }
+  final plain = _xorKeystream(_keyBytes('enc', code, version), nonce, cipher);
+  try {
+    return SyncSnapshot.decode(utf8.decode(plain));
+  } catch (_) {
+    throw invalid();
+  }
 }
 
 /// 中继条件写冲突：另一台设备刚写过，需重新拉取合并再写。
@@ -537,20 +819,27 @@ class SyncRelayConflict implements Exception {
 }
 
 class RelaySnapshot {
-  const RelaySnapshot(this.snapshot, this.etag);
+  const RelaySnapshot(this.snapshot, this.etag, {this.untrusted = false});
   final SyncSnapshot? snapshot;
   final String? etag;
+
+  /// 房间里有内容但验不过 MAC（旧明文/被篡改）：内容不可信，
+  /// 调用方应忽略它并以 ETag 条件写用本机快照覆盖。
+  final bool untrusted;
 }
 
 Future<RelaySnapshot> fetchRelay({
   required String relayUrl,
   required String code,
 }) async {
+  await warmSyncCodeKeys(code);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
     final request = await client
         .getUrl(_relayRoomUri(relayUrl, code))
         .timeout(const Duration(seconds: 10));
+    // 不跟随重定向：防中继把带令牌的请求 302 到第三方。
+    request.followRedirects = false;
     request.headers.set(
       HttpHeaders.authorizationHeader,
       'Bearer ${syncAuthToken(code)}',
@@ -570,10 +859,15 @@ Future<RelaySnapshot> fetchRelay({
     if (response.statusCode != HttpStatus.ok) {
       throw StateError(tr('中继读取失败（{0}）', [response.statusCode]));
     }
-    return RelaySnapshot(
-      decryptRelaySnapshot(code, utf8.decode(buffer.takeBytes())),
-      response.headers.value(HttpHeaders.etagHeader),
-    );
+    final etag = response.headers.value(HttpHeaders.etagHeader);
+    try {
+      return RelaySnapshot(
+        decryptRelaySnapshot(code, utf8.decode(buffer.takeBytes())),
+        etag,
+      );
+    } on StateError {
+      return RelaySnapshot(null, etag, untrusted: true);
+    }
   } finally {
     client.close(force: true);
   }
@@ -591,11 +885,13 @@ Future<String?> pushRelaySnapshot({
   String? ifMatch,
   bool ifNoneMatch = false,
 }) async {
+  await warmSyncCodeKeys(code);
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
   try {
     final request = await client
         .putUrl(_relayRoomUri(relayUrl, code))
         .timeout(const Duration(seconds: 10));
+    request.followRedirects = false;
     request.headers
       ..contentType = ContentType.json
       ..set(HttpHeaders.authorizationHeader, 'Bearer ${syncAuthToken(code)}');
@@ -633,6 +929,7 @@ class SyncCodeService {
   SyncCodeServer? _server;
   String _listeningCode = '';
   Future<void> _tail = Future.value();
+  Future<void> _listenTail = Future.value();
 
   /// 串行化同步会话：自动触发与手动点击撞车时排队，不并发交换。
   Future<T> _exclusive<T>(Future<T> Function() task) {
@@ -644,9 +941,16 @@ class SyncCodeService {
   bool get listening => _server != null;
   List<String> get endpoints => _server?.endpoints ?? const [];
 
-  Future<SyncSnapshot> _mergeAndApply(SyncSnapshot remote) async {
+  Future<SyncSnapshot> _mergeAndApply(
+    SyncSnapshot remote, {
+    required String code,
+  }) async {
     final epoch = store.profileEpoch;
     final local = await store.exportSyncSnapshot();
+    // 交换途中切了用户/换了码：旧房间数据绝不能落进新用户。
+    if (epoch != store.profileEpoch || store.syncCodeConfig.code != code) {
+      throw StateError(tr('同步失败'));
+    }
     final merged = mergeSyncSnapshots(local, remote);
     if (merged.localChanged) {
       await store.applySyncSnapshot(merged.merged, epoch: epoch);
@@ -656,22 +960,48 @@ class SyncCodeService {
 
   /// 局域网常驻监听：配对后一直开着（电视尤其重要——没人会去电视上
   /// 点同步，手机连入即双向收敛）。换码/解绑/切用户时自动重启。
-  Future<void> startListening() async {
+  // 启停串行化：构造/回前台/定时/切用户并发调用时不互相覆盖
+  // _server 导致监听 socket 与信标泄漏、旧码端口残留。
+  Future<void> startListening() {
+    final run = _listenTail.then((_) => _startListening());
+    _listenTail = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> stopListening() {
+    final run = _listenTail.then((_) => _stopListening());
+    _listenTail = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _startListening() async {
     final config = store.syncCodeConfig;
     if (!config.paired || store.locked) {
-      await stopListening();
+      await _stopListening();
       return;
     }
     if (_server != null && _listeningCode == config.code) return;
-    await stopListening();
+    await _stopListening();
     _listeningCode = config.code;
+    final code = config.code;
+    await warmSyncCodeKeys(code);
     _server = await SyncCodeServer.start(
-      code: config.code,
-      onExchange: (remote) => _exclusive(() => _mergeAndApply(remote)),
+      code: code,
+      onExchange: (remote) => _exclusive(() async {
+        try {
+          return await _mergeAndApply(remote, code: code);
+        } catch (error) {
+          // 被连入交换失败（含本地落盘失败）也要落日志并在
+          // 同步页可见，不能只给对方回一个 500 就没了。
+          DiaryService.add('[同步码] 局域网被连入同步失败：$error');
+          await _recordFailure(code, error);
+          rethrow;
+        }
+      }),
     );
   }
 
-  Future<void> stopListening() async {
+  Future<void> _stopListening() async {
     await _server?.close();
     _server = null;
     _listeningCode = '';
@@ -683,10 +1013,42 @@ class SyncCodeService {
     String? manualHost,
     int? manualPort,
     bool quiet = false,
-  }) => _exclusive(
-    () =>
-        _syncNow(manualHost: manualHost, manualPort: manualPort, quiet: quiet),
-  );
+  }) => _exclusive(() async {
+    // 先记下本轮的码：途中切用户/换码时，旧失败不能记到新配对头上。
+    final code = store.syncCodeConfig.code;
+    try {
+      return await _syncNow(
+        manualHost: manualHost,
+        manualPort: manualPort,
+        quiet: quiet,
+      );
+    } catch (error) {
+      // 手动/自动失败统一落日志 + 持久化到同步页（上次失败），
+      // 自动同步不再静默吞掉；原错误照常抛给调用方。
+      DiaryService.add('[同步码] 同步失败：$error');
+      await _recordFailure(code, error);
+      rethrow;
+    }
+  });
+
+  /// 把失败原因写进同步配置供同步页展示。换码/解绑后旧失败
+  /// 不得写回新配对；记录本身失败只落日志、不掩盖原错误。
+  Future<void> _recordFailure(String code, Object error) async {
+    if (code.isEmpty || store.syncCodeConfig.code != code) return;
+    final message = '$error';
+    try {
+      await store.setSyncCodeConfig(
+        store.syncCodeConfig.copyWith(
+          lastErrorAt: DateTime.now().millisecondsSinceEpoch,
+          lastError: message.length > 200
+              ? message.substring(0, 200)
+              : message,
+        ),
+      );
+    } catch (recordError) {
+      DiaryService.add('[同步码] 记录同步失败原因时落盘失败：$recordError');
+    }
+  }
 
   Future<SyncCodeResult> _syncNow({
     String? manualHost,
@@ -695,7 +1057,13 @@ class SyncCodeService {
   }) async {
     final config = store.syncCodeConfig;
     if (!config.paired) throw StateError(tr('请先生成或输入同步码'));
+    final epoch = store.profileEpoch;
+    bool stillCurrent() =>
+        epoch == store.profileEpoch &&
+        store.syncCodeConfig.code == config.code &&
+        store.syncCodeConfig.relayUrl == config.relayUrl;
     var peers = 0;
+    Object? peerError;
     var localChanged = false;
     var relayUsed = false;
     final targets = <SyncCodePeer>[
@@ -708,20 +1076,37 @@ class SyncCodeService {
       if (!seen.add(peer.address)) continue;
       // 跳过连自己（本机监听端点）。
       if (endpoints.contains(peer.address)) continue;
-      final local = await store.exportSyncSnapshot();
-      final merged = await exchangeWithPeer(
-        code: config.code,
-        host: peer.host,
-        port: peer.port,
-        local: local,
-      );
-      final epoch = store.profileEpoch;
-      final result = mergeSyncSnapshots(local, merged);
-      if (result.localChanged) {
-        localChanged = true;
-        await store.applySyncSnapshot(result.merged, epoch: epoch);
+      if (peer.legacy) {
+        // 旧对端明确提示升级，不试交换、不降级旧协议；
+        // 中继（如已配置）仍可继续兜底同步。
+        peerError ??= StateError(
+          tr('对方设备版本过旧，请将两台设备都升级到最新版后再同步'),
+        );
+        DiaryService.add('[同步码] 跳过旧版本设备 ${peer.address}，需升级后同步');
+        continue;
       }
-      peers++;
+      // 单台对端失败（过期信标/冒充信标/旧版本）不能拖垮整轮：
+      // 跳过它继续其余对端与中继，否则一个坏信标即可永久阻断同步。
+      try {
+        final local = await store.exportSyncSnapshot();
+        final merged = await exchangeWithPeer(
+          code: config.code,
+          host: peer.host,
+          port: peer.port,
+          local: local,
+        );
+        if (!stillCurrent()) throw StateError(tr('同步失败'));
+        final result = mergeSyncSnapshots(local, merged);
+        if (result.localChanged) {
+          localChanged = true;
+          await store.applySyncSnapshot(result.merged, epoch: epoch);
+        }
+        peers++;
+      } catch (error) {
+        peerError ??= error;
+        DiaryService.add('[同步码] 与设备 ${peer.address} 同步失败：$error');
+        if (!stillCurrent()) rethrow;
+      }
     }
     if (config.relayUrl.trim().isNotEmpty) {
       // ETag 条件写：并发设备刚写过就重拉重合并，最多三轮，不丢数据。
@@ -731,25 +1116,29 @@ class SyncCodeService {
           code: config.code,
         );
         final local = await store.exportSyncSnapshot();
+        if (!stillCurrent()) throw StateError(tr('同步失败'));
         final result = mergeSyncSnapshots(
           local,
           fetched.snapshot ?? SyncSnapshot.empty(),
         );
         if (result.localChanged) {
           localChanged = true;
-          await store.applySyncSnapshot(
-            result.merged,
-            epoch: store.profileEpoch,
-          );
+          await store.applySyncSnapshot(result.merged, epoch: epoch);
         }
-        if (!result.remoteChanged && fetched.snapshot != null) break;
+        // 不可信内容（旧明文/篡改）必须被本机快照条件写覆盖，
+        // 不能因为合并结果与本机一致就把毒数据留在房间里。
+        if (!fetched.untrusted &&
+            !result.remoteChanged &&
+            fetched.snapshot != null) {
+          break;
+        }
         try {
           await pushRelaySnapshot(
             relayUrl: config.relayUrl,
             code: config.code,
             snapshot: result.merged,
             ifMatch: fetched.etag,
-            ifNoneMatch: fetched.snapshot == null,
+            ifNoneMatch: fetched.snapshot == null && !fetched.untrusted,
           );
           break;
         } on SyncRelayConflict {
@@ -759,11 +1148,24 @@ class SyncCodeService {
       relayUsed = true;
     }
     if (peers == 0 && !relayUsed && !quiet) {
+      if (peerError != null) throw peerError!;
       throw StateError(tr('没找到同码设备：请在另一台设备打开同步页，或填写中继地址'));
     }
-    await store.setSyncCodeConfig(
-      config.copyWith(lastSyncAt: DateTime.now().millisecondsSinceEpoch),
-    );
+    // 途中切用户/换码时不能把旧配置写回（覆盖新用户的配对）。
+    if (stillCurrent()) {
+      // 整体成功清掉上次失败；但局域网一台都没通、只靠中继时，
+      // 把对端失败原因留给同步页，避免「显示成功却没直连」无从查。
+      final partialFailure = peerError != null && peers == 0;
+      await store.setSyncCodeConfig(
+        store.syncCodeConfig.copyWith(
+          lastSyncAt: DateTime.now().millisecondsSinceEpoch,
+          lastErrorAt: partialFailure
+              ? DateTime.now().millisecondsSinceEpoch
+              : 0,
+          lastError: partialFailure ? '$peerError' : '',
+        ),
+      );
+    }
     return SyncCodeResult(
       peers: peers,
       relayUsed: relayUsed,
@@ -810,7 +1212,7 @@ class SyncCodeController {
   var _syncing = false;
   var _disposed = false;
   DateTime? _lastRunAt;
-  DateTime? _suppressDirtyUntil;
+  var _dirtyGeneration = 0;
   String _signature = '';
 
   bool get _enabled {
@@ -843,9 +1245,10 @@ class SyncCodeController {
 
   void _onSyncDataChanged(bool immediate) {
     if (_disposed || !_enabled) return;
-    final suppress = _suppressDirtyUntil;
-    if (suppress != null && DateTime.now().isBefore(suppress)) return;
+    // applySyncSnapshot 不发 sync 通知，远端合并不会自触发；
+    // 这里收到的都是本机真变更，同步进行中发生的也不能吞掉。
     _dirty = true;
+    _dirtyGeneration++;
     if (immediate) _schedule(debounceDelay);
   }
 
@@ -879,15 +1282,25 @@ class SyncCodeController {
   Future<void> _run() async {
     if (_syncing || !_enabled) return;
     _syncing = true;
+    final generation = _dirtyGeneration;
     try {
-      await _service.startListening();
+      try {
+        await _service.startListening();
+      } catch (error) {
+        DiaryService.add('[同步码] 局域网监听启动失败：$error');
+      }
       await _service.syncNow(quiet: true);
-      _dirty = false;
       _lastRunAt = DateTime.now();
-      // 刚合并进来的远端数据不算本机新变更，防自触发循环。
-      _suppressDirtyUntil = DateTime.now().add(const Duration(seconds: 2));
+      if (_dirtyGeneration == generation) {
+        _dirty = false;
+      } else {
+        // 同步途中又有本机变更（快照导出之后发生的）：再补一轮，
+        // 否则要等 5 分钟定时才推得出去。
+        _schedule(debounceDelay);
+      }
     } catch (_) {
-      // 自动同步失败静默：下个触发点/定时再试，手动同步会报具体错。
+      // 自动同步失败下个触发点/定时再试；原因已由服务层落日志
+      // 并记到同步页（上次失败），这里不再重复记。
     } finally {
       _syncing = false;
     }

@@ -5,7 +5,7 @@
 // .wv.js 的 host.* 面（cache/cookies/fetch/log/sniff/page 真做；
 // dialog/toast/window 无 UI 按文档取消语义安全降级；player.open
 // 接入 resolveMedia，wvplayer 降级为 parse 网页嗅探）、加密工具、
-// htmlQuery、page/link。WebSocket/proxy/WASM 明确抛错，不静默失败。
+// htmlQuery、page/link。WebSocket 真接宿主（net.ws/connect）；WASM 明确抛错。
 
 function __cvStr(value) {
   return value === undefined || value === null ? "" : String(value);
@@ -929,9 +929,16 @@ function __cvCookieJar() {
   };
 }
 function __cvFormEncode(data) {
-  return Object.keys(data || {}).map(function (key) {
-    return encodeURIComponent(key) + "=" + encodeURIComponent(__cvStr(data[key]));
-  }).join("&");
+  const pairs = [];
+  for (const key of Object.keys(data || {})) {
+    const value = data[key];
+    if (value === null || value === undefined) continue;
+    for (const item of (Array.isArray(value) ? value : [value])) {
+      if (item === null || item === undefined) continue;
+      pairs.push(encodeURIComponent(key) + "=" + encodeURIComponent(__cvStr(item)));
+    }
+  }
+  return pairs.join("&");
 }
 function __cvMultipart(data) {
   const boundary = "----candy" + __cvHex(host.randomBytes(8));
@@ -964,8 +971,136 @@ function __cvNormalizeHeaders(input) {
   }
   return headers;
 }
+
+// ---- WebSocket（net.ws 单次 / net.connect 持续，与 Python/Rhino 同口径）----
+// options 容错：headers/header、params、timeout/callTimeout(毫秒)、
+// data/body/message/send 初始消息（对象转 JSON、数组多条）、
+// heartbeat/pingInterval(毫秒或 {interval,message})、pingMessage、
+// reconnect(bool 或 {delay,maxDelay,maxAttempts})、protocols/protocol。
+// 事件 {type:open|message|close|error|retry, content, code, reason,
+// error, attempt}；message.content 文本 string、二进制 Uint8Array。
+const __cvWsSockets = new Set();
+function __cvWsInitial(value) {
+  if (value === undefined || value === null) return [];
+  const items = Array.isArray(value) ? value : [value];
+  return items.map(function (item) {
+    if (typeof item === "string") return {text: item};
+    if (item instanceof Uint8Array || item instanceof ArrayBuffer ||
+        (ArrayBuffer.isView && ArrayBuffer.isView(item))) {
+      return {base64: host.base64Encode(__cvBytes(item))};
+    }
+    return {text: JSON.stringify(item)};
+  });
+}
+function __cvWsOptions(url, options, jar) {
+  const opts = __cvObj(options) ? options : {};
+  let target = __cvResolveUrl(__cvStr(url));
+  const params = __cvObj(opts.params) ? opts.params
+    : (__cvObj(opts.query) ? opts.query : null);
+  if (params) {
+    const query = __cvFormEncode(params);
+    if (query) target += (target.includes("?") ? "&" : "?") + query;
+  }
+  const headers = __cvNormalizeHeaders(opts.headers || opts.header);
+  const hasHeader = function (name) {
+    return Object.keys(headers).some((k) => k.toLowerCase() === name);
+  };
+  if (!hasHeader("user-agent")) headers["User-Agent"] = __cvUserAgent;
+  const cookie = jar.header(target.replace(/^ws/, "http"));
+  if (cookie && !hasHeader("cookie")) headers["Cookie"] = cookie;
+  let heartbeatMs = 0;
+  let heartbeatMessage = __cvStr(opts.pingMessage || "");
+  const heartbeat = opts.heartbeat !== undefined ? opts.heartbeat
+    : opts.pingInterval;
+  if (typeof heartbeat === "number") heartbeatMs = heartbeat;
+  else if (__cvObj(heartbeat)) {
+    heartbeatMs = Number(heartbeat.interval || heartbeat.ms) || 0;
+    heartbeatMessage = __cvStr(heartbeat.message || heartbeat.data ||
+      heartbeatMessage);
+  } else if (heartbeat === false) heartbeatMs = -1;
+  let reconnect = false;
+  let reconnectDelayMs = 0;
+  let reconnectMaxDelayMs = 0;
+  let reconnectMaxAttempts = 0;
+  if (opts.reconnect === true) {
+    reconnect = true;
+    reconnectDelayMs = Number(opts.reconnectDelayMs ||
+      opts.reconnectDelay) || 0;
+    reconnectMaxDelayMs = Number(opts.reconnectMaxDelayMs) || 0;
+    reconnectMaxAttempts = Number(opts.reconnectMaxAttempts) || 0;
+  }
+  else if (__cvObj(opts.reconnect)) {
+    reconnect = opts.reconnect.enabled !== false;
+    reconnectDelayMs = Number(opts.reconnect.delay ||
+      opts.reconnect.delayMs || opts.reconnect.interval) || 0;
+    reconnectMaxDelayMs = Number(opts.reconnect.maxDelay ||
+      opts.reconnect.maxDelayMs) || 0;
+    reconnectMaxAttempts = Number(opts.reconnect.maxAttempts ||
+      opts.reconnect.attempts) || 0;
+  }
+  const protocols = Array.isArray(opts.protocols) ? opts.protocols.map(__cvStr)
+    : (opts.protocol || opts.subprotocol
+      ? [__cvStr(opts.protocol || opts.subprotocol)] : []);
+  const initial = __cvWsInitial(opts.data !== undefined ? opts.data
+    : opts.body !== undefined ? opts.body
+    : opts.message !== undefined ? opts.message : opts.send);
+  return {target, normalized: {
+    headers,
+    timeoutMs: Number(opts.callTimeout || opts.timeout) || 0,
+    heartbeatMs, heartbeatMessage, reconnect, reconnectDelayMs,
+    reconnectMaxDelayMs, reconnectMaxAttempts, protocols, initial,
+  }};
+}
+function __cvWsConnect(url, options, jar, listener) {
+  if (typeof host.__wsConnect !== "function") {
+    throw new Error("catvod 兼容层暂不支持 WebSocket");
+  }
+  const prepared = __cvWsOptions(url, options, jar);
+  const socket = {
+    id: 0, readyState: 0,
+    get isOpen() { return socket.readyState === 1; },
+    send(data) {
+      if (typeof data === "string") return host.__wsSend(socket.id, data, "");
+      if (data instanceof Uint8Array || data instanceof ArrayBuffer ||
+          (ArrayBuffer.isView && ArrayBuffer.isView(data))) {
+        return host.__wsSend(socket.id, "",
+          host.base64Encode(__cvBytes(data)));
+      }
+      return host.__wsSend(socket.id, JSON.stringify(data), "");
+    },
+    close() {
+      socket.readyState = 3;
+      __cvWsSockets.delete(socket);
+      host.__wsClose(socket.id);
+    },
+    cancel() { socket.close(); },
+  };
+  socket.id = host.__wsConnect(prepared.target,
+    JSON.stringify(prepared.normalized), function (raw) {
+      const event = {type: raw.type, code: raw.code, reason: raw.reason,
+        error: raw.error, attempt: raw.attempt, delayMs: raw.delayMs};
+      if (raw.type === "open") socket.readyState = 1;
+      if (raw.type === "message") {
+        event.content = raw.binary
+          ? host.base64Decode(raw.contentBase64 || "") : raw.content;
+        event.data = event.content;
+      }
+      if (raw.type === "close") {
+        socket.readyState = 3;
+        __cvWsSockets.delete(socket);
+      }
+      if (typeof listener === "function") listener(socket, event);
+    });
+  __cvWsSockets.add(socket);
+  return socket;
+}
+function __cvWsCloseAll() {
+  for (const socket of Array.from(__cvWsSockets)) socket.close();
+}
+
 function __cvMakeNet(jar) {
   const cache = new Map();
+  const netSockets = new Set();
   const net = {
     getUserAgent() { return __cvUserAgent; },
     sleep(ms) {
@@ -1037,8 +1172,8 @@ function __cvMakeNet(jar) {
             ? body : __cvStr(body)),
         binary: true,
         timeoutMs: Number(opts.callTimeout || opts.timeout) || 0,
-        followRedirects: opts.redirect !== false,
-        noRedirect: opts.redirect === false,
+        followRedirects: opts.redirect !== false && opts.redirect !== 0,
+        noRedirect: opts.redirect === false || opts.redirect === 0,
         anyStatus: true,
       };
       __cvLastUrl = target;
@@ -1056,7 +1191,7 @@ function __cvMakeNet(jar) {
             ? response.body : host.utf8Encode(__cvStr(response.body));
           const mode = Number(opts.buffer) || 0;
           let content;
-          if (mode === 1) content = Array.from(bytes);
+          if (mode === 1) content = Array.from(bytes).map((b) => b > 127 ? b - 256 : b);
           else if (mode === 2) content = host.base64Encode(bytes);
           else if (mode === 3) content = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
           else {
@@ -1134,8 +1269,107 @@ function __cvMakeNet(jar) {
       if (response.error) throw new Error(response.error);
       return response;
     },
-    ws() { return Promise.reject(new Error("catvod 兼容层暂不支持 WebSocket")); },
-    connect() { throw new Error("catvod 兼容层暂不支持 WebSocket"); },
+    async openStream(url, options) {
+      // 缓冲实现：整段拉回后分块读（非真流式，语义兼容）。
+      const response = await net.req(url, Object.assign({}, options || {}, {buffer: 3}));
+      if (response.error) throw new Error(response.error);
+      const bytes = new Uint8Array(response.content);
+      let offset = 0;
+      return {
+        code: response.code, headers: response.headers,
+        contentType: response.contentType,
+        async read(size) {
+          if (offset >= bytes.length) return null;
+          const n = Math.max(1, Math.min(1048576, Number(size) || 65536));
+          const chunk = bytes.slice(offset, offset + n);
+          offset += chunk.length;
+          return chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength);
+        },
+        close() { offset = bytes.length; },
+      };
+    },
+    async stream(source, options) {
+      // net.stream(url) -> {code,contentType,stream,headers} 供 proxy 回传；
+      // net.stream(asyncGenerator) -> 收集为字节数组的 stream 标记。
+      if (typeof source === "string") {
+        const reader = await net.openStream(source, options);
+        const chunks = [];
+        let chunk;
+        while ((chunk = await reader.read()) !== null) chunks.push(new Uint8Array(chunk));
+        const total = chunks.reduce((n, c) => n + c.length, 0);
+        const bytes = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { bytes.set(c, at); at += c.length; }
+        return {code: reader.code, contentType: reader.contentType,
+          headers: reader.headers, stream: bytes};
+      }
+      const chunks = [];
+      for await (const part of source) chunks.push(new Uint8Array(part));
+      const total = chunks.reduce((n, c) => n + c.length, 0);
+      const bytes = new Uint8Array(total);
+      let at = 0;
+      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      return {code: 200, contentType: "application/octet-stream", headers: {}, stream: bytes};
+    },
+    close() {
+      for (const socket of Array.from(netSockets)) socket.close();
+    },
+    connect(url, options, listener) {
+      const socket = __cvWsConnect(url, options, jar, listener);
+      netSockets.add(socket);
+      const close = socket.close;
+      socket.close = function () { netSockets.delete(socket); close(); };
+      return socket;
+    },
+    ws(url, options) {
+      // 单次交换：握手成功 code=101，发初始消息，首个完整消息后关闭。
+      const opts = __cvObj(options) ? options : {};
+      const timeoutMs = Number(opts.callTimeout || opts.timeout) || 15000;
+      return new Promise(function (resolve) {
+        let settled = false;
+        const finish = function (value) {
+          if (!settled) { settled = true; resolve(value); }
+        };
+        const timer = setTimeout(function () {
+          socket.close();
+          finish({code: 0, content: "", headers: {}, url: __cvStr(url),
+            error: "WebSocket 超时"});
+        }, timeoutMs);
+        const socket = net.connect(url,
+          Object.assign({}, opts, {reconnect: false}),
+          function (sock, event) {
+            if (event.type === "message") {
+              clearTimeout(timer);
+              sock.close();
+              let content = event.content;
+              const mode = Number(opts.buffer) || 0;
+              if (mode === 3 && typeof content === "string") {
+                const bytes = host.utf8Encode(content);
+                content = bytes.buffer.slice(bytes.byteOffset,
+                  bytes.byteOffset + bytes.byteLength);
+              } else if (mode === 1) {
+                content = Array.from(__cvBytes(content))
+                  .map((b) => b > 127 ? b - 256 : b);
+              } else if (mode === 2) {
+                content = host.base64Encode(__cvBytes(content));
+              }
+              finish({code: 101, content, headers: {},
+                url: __cvStr(url)});
+            } else if (event.type === "error") {
+              clearTimeout(timer);
+              sock.close();
+              finish({code: event.code || 0, content: "", headers: {},
+                url: __cvStr(url), error: event.error || "WebSocket 失败"});
+            } else if (event.type === "close") {
+              clearTimeout(timer);
+              finish({code: event.code || 0, content: "", headers: {},
+                url: __cvStr(url),
+                error: "WebSocket 已关闭" +
+                  (event.reason ? "：" + event.reason : "")});
+            }
+          });
+      });
+    },
   };
   return net;
 }
@@ -1244,7 +1478,11 @@ function __cvToastShow(message, duration) {
 }
 const __cvToast = function (message, duration) { __cvToastShow(message, duration); };
 __cvToast.show = __cvToastShow;
-const __cvDialog = {
+const __cvDialog = Object.assign(function (options, callback) {
+  // 新版 this.dialog(options, callback)：无 UI 按取消返回 null。
+  __cvLog("[dialog 降级：无交互界面]", options || "");
+  return Promise.resolve(null);
+}, {
   // catvod 新版面：无交互界面，Promise<null> 让爬虫走默认分支。
   show(options) {
     __cvLog("[dialog.show 降级：无交互界面]", options || "");
@@ -1275,7 +1513,7 @@ const __cvDialog = {
     return {button: "", input: ""};
   },
   toast(message, duration) { __cvToastShow(message, duration); },
-};
+});
 const __cvWindowState = {visible: false};
 const __cvHostWindow = {
   show(url) {
@@ -1568,6 +1806,143 @@ host.fetch = function (url, options) {
 };
 host.log = function () { __cvLog.apply(undefined, arguments); };
 
+
+// ---- 本地代理（proxyUrl/getProxyUrl/js2Proxy + proxy 分发）----
+// 宿主 __proxyPort 懒启动 127.0.0.1 随机端口服务，请求分发回
+// 爬虫 proxy/proxy2/localProxy（与 Python getProxyUrl 同口径）。
+function __cvProxyPort() {
+  if (typeof host.__proxyPort !== "function") {
+    throw new Error("catvod 兼容层暂不支持本机代理");
+  }
+  return host.__proxyPort();
+}
+function __cvProxyUrl(params, local) {
+  const merged = {};
+  if (__cvObj(params)) {
+    for (const key of Object.keys(params)) {
+      const value = params[key];
+      if (value !== undefined && value !== null) merged[key] = __cvStr(value);
+    }
+  } else if (params !== undefined && params !== null &&
+      typeof params !== "boolean") {
+    merged.url = __cvStr(params);
+  }
+  if (merged.do === undefined) merged.do = "js";
+  const siteKey = typeof __cvSiteKey === "string" ? __cvSiteKey : "";
+  if (merged.siteKey === undefined && siteKey) merged.siteKey = siteKey;
+  let base = "http://127.0.0.1:" + __cvProxyPort() + "/proxy";
+  if (local === false && typeof host.__proxyBase === "function") {
+    const lan = host.__proxyBase(false);
+    if (lan && lan.base) {
+      base = lan.base;
+      if (lan.token) merged.__cvToken = lan.token;
+    }
+  }
+  const query = Object.keys(merged).map(function (key) {
+    return encodeURIComponent(key) + "=" + encodeURIComponent(merged[key]);
+  }).join("&");
+  return base + "?" + query;
+}
+// 旧 js2Proxy 形态容错：js2Proxy(params) / js2Proxy(url) /
+// js2Proxy(local, siteKey, key, value, ...) / js2Proxy(siteKey, k, v...)。
+function __cvJs2Proxy() {
+  const args = Array.prototype.slice.call(arguments);
+  if (args.length === 0) return __cvProxyUrl();
+  if (__cvObj(args[0])) return __cvProxyUrl(args[0]);
+  let index = 0;
+  let local = true;
+  if (typeof args[0] === "boolean") { local = args[0]; index = 1; }
+  // siteKey 位置参数不进 params（宿主按本站注入），其后键值成对。
+  if (typeof args[index] === "string" && args.length - index > 1 &&
+      (args.length - index) % 2 === 1) {
+    index++;
+  }
+  const rest = args.slice(index);
+  if (rest.length === 1) return __cvProxyUrl(rest[0], local);
+  const params = {};
+  for (let i = 0; i + 1 < rest.length; i += 2) {
+    params[__cvStr(rest[i])] = rest[i + 1];
+  }
+  return __cvProxyUrl(params, local);
+}
+function __cvDanmakuUrl(id) {
+  return __cvProxyUrl({type: "danmu", id: __cvStr(id)});
+}
+// proxy 返回归一化：新数组 [status,mime,body,headers]、旧五格
+// （第五格 base64 旗标）、Res 对象 {code,type,content,header}、
+// net.stream 的 {code,contentType,stream,headers}、裸 string/bytes。
+// body 统一成 body（文本）或 bodyBase64（二进制），供宿主写回。
+async function __cvNormalizeProxy(result) {
+  let status = 200;
+  let mime = "application/octet-stream";
+  let body = result;
+  let headers = {};
+  let base64Flag = false;
+  if (Array.isArray(result)) {
+    if (result.length > 0 && result[0] !== undefined) status = Number(result[0]) || 200;
+    if (result.length > 1 && result[1]) mime = __cvStr(result[1]);
+    body = result.length > 2 ? result[2] : "";
+    if (result.length > 3 && __cvObj(result[3])) headers = result[3];
+    base64Flag = result.length > 4 && !!result[4];
+  } else if (__cvObj(result) && (result.stream !== undefined ||
+      result.content !== undefined || result.body !== undefined ||
+      result.data !== undefined || result.code !== undefined ||
+      result.status !== undefined)) {
+    status = Number(result.code !== undefined ? result.code : result.status) || 200;
+    mime = __cvStr(result.contentType || result.type || result.mime || mime);
+    body = result.stream !== undefined ? result.stream
+      : result.content !== undefined ? result.content
+      : result.body !== undefined ? result.body : result.data;
+    headers = result.headers || result.header || {};
+    base64Flag = !!result.base64;
+  }
+  if (body !== null && typeof body === "object" &&
+      typeof body.read === "function") {
+    // net.openStream reader：整段读回（缓冲语义，同 net.stream）。
+    const chunks = [];
+    let chunk;
+    while ((chunk = await body.read()) !== null && chunk !== undefined) {
+      chunks.push(new Uint8Array(chunk));
+    }
+    if (typeof body.close === "function") body.close();
+    const total = chunks.reduce((n, c) => n + c.length, 0);
+    const bytes = new Uint8Array(total);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.length; }
+    body = bytes;
+  }
+  const outHeaders = {};
+  if (__cvObj(headers)) {
+    for (const key of Object.keys(headers)) {
+      const value = headers[key];
+      outHeaders[key] = Array.isArray(value)
+        ? value.map(__cvStr) : [__cvStr(value)];
+    }
+  }
+  const out = {status, mime, body: "", bodyBase64: "", headers: outHeaders};
+  if (body === undefined || body === null) return out;
+  if (typeof body === "string") {
+    if (base64Flag) out.bodyBase64 = body.replace(/\s+/g, "");
+    else out.body = body;
+    return out;
+  }
+  let bytes;
+  if (body instanceof Uint8Array) bytes = body;
+  else if (body instanceof ArrayBuffer) bytes = new Uint8Array(body);
+  else if (ArrayBuffer.isView && ArrayBuffer.isView(body)) {
+    bytes = new Uint8Array(body.buffer, body.byteOffset, body.byteLength);
+  } else if (Array.isArray(body)) {
+    bytes = new Uint8Array(body.map((v) => Number(v) & 255));
+  } else if (__cvObj(body) && typeof body._hex === "string") {
+    bytes = host.hexDecode(body._hex);
+  } else {
+    out.body = __cvStr(body);
+    return out;
+  }
+  out.bodyBase64 = host.base64Encode(bytes);
+  return out;
+}
+
 // ---- Spider 基类 ----
 class Spider {
   constructor() {
@@ -1581,6 +1956,7 @@ class Spider {
     this.toast = __cvToast;
     this.fetch = __cvFetch;
     this.sniff = __cvSniff;
+    this.siteKey = typeof __cvSiteKey === "string" ? __cvSiteKey : "";
   }
   init(extend) {}
   homeContent(filter) { return {class: []}; }
@@ -1590,9 +1966,21 @@ class Spider {
   searchContent(key, quick, pg) { return {list: [], page: 1, pagecount: 1}; }
   playerContent(flag, id, vipFlags) { return {parse: 0, url: ""}; }
   action(value) { return {}; }
+  liveContent(url) { return ""; }
+  proxy(params) { return [404, "text/plain", ""]; }
+  danmaku(id, emit) { return function () {}; }
+  manualVideoCheck() { return false; }
+  isVideoFormat(url) {
+    return /\.(m3u8|mp4|flv|mkv|avi|mov|ts|mpd|webm)(\?|#|$)/i.test(__cvStr(url));
+  }
   destroy() {}
-  proxyUrl(params) { return __catvod.proxyUrl(params); }
-  danmakuUrl(id) { return ""; }
+  proxyUrl(params, local) { return __cvProxyUrl(params, local); }
+  getProxyUrl(params, local) { return __cvProxyUrl(params, local); }
+  getProxy(local) { return __cvProxyUrl(null, local !== false); }
+  js2Proxy() { return __cvJs2Proxy.apply(undefined, arguments); }
+  danmakuUrl(id) { return __cvDanmakuUrl(id); }
+  getDanmakuUrl(id) { return __cvDanmakuUrl(id); }
+  getPort() { return __cvProxyPort(); }
 }
 
 const __catvod = {
@@ -1614,12 +2002,14 @@ const __catvod = {
   toast: __cvToast,
   fetch: __cvFetch,
   sniff: __cvSniff,
-  proxyUrl(params) {
-    // 降级：无本机代理，直接回原始地址（多数爬虫用它拼图片/播放直链）。
-    const raw = params && (params.url || params.src || params.link);
-    if (raw) return __cvStr(raw);
-    throw new Error("catvod 兼容层暂不支持本机代理");
-  },
+  proxyUrl: __cvProxyUrl,
+  getProxyUrl(params, local) { return __cvProxyUrl(params, local); },
+  getProxy(local) { return __cvProxyUrl(null, local !== false); },
+  js2Proxy: __cvJs2Proxy,
+  danmakuUrl: __cvDanmakuUrl,
+  getDanmakuUrl: __cvDanmakuUrl,
+  getPort: __cvProxyPort,
+  joinUrl(parent, child) { return __cvResolveUrl(__cvStr(child), __cvStr(parent)); },
 };
 
 // 默认 import 形态容错：import catvod from "catvod" 后既可 new catvod()
@@ -1650,9 +2040,17 @@ const __cvGlobals = {
   htmlQuery,
   page,
   link,
+  getProxyUrl(params, local) { return __cvProxyUrl(params, local); },
+  js2Proxy: __cvJs2Proxy,
+  getPort: __cvProxyPort,
+  getDanmakuUrl: __cvDanmakuUrl,
   getCookie(url) { return __cvCookieJar().get(url); },
   setCookie(url, cookie) { return __cvCookieJar().set(url, cookie); },
   sleep(ms) { return __cvSharedNet.sleep(ms); },
+  ws(url, options) { return __cvSharedNet.ws(url, options); },
+  connect(url, options, listener) {
+    return __cvSharedNet.connect(url, options, listener);
+  },
 };
 for (const name of Object.keys(__cvGlobals)) {
   if (typeof globalThis[name] === "undefined") globalThis[name] = __cvGlobals[name];
@@ -1831,14 +2229,38 @@ function __catvodAdapt(SpiderClass, extend) {
         return __cvParseEntry(await detailFn(arg));
       },
       searchContent: async (key, quick, pg) => searchFn
-        ? __cvParseEntry(await searchFn(key, quick, pg))
+        ? __cvParseEntry(await searchFn(key, quick,
+            pg === undefined || pg === null ? "1" : pg))
         : {list: [], page: 1, pagecount: 1},
-      playerContent: async (flag, id, vipFlags) => playerFn
-        ? __cvParseEntry(await playerFn(flag, id, vipFlags || []))
-        : {parse: 0, url: ""},
+      playerContent: async (flag, id, vipFlags) => {
+        if (!playerFn) return {parse: 0, url: ""};
+        // 旧 play(flag,id) 不传 vipFlags；新 playerContent 传完整数组。
+        return __cvParseEntry(playerFn === entries.playerContent
+          ? await playerFn(flag, id, vipFlags || [])
+          : await playerFn(flag, id));
+      },
+      liveContent: async (url) => entries.liveContent
+        ? await entries.liveContent(url) : "",
+      proxy: async (params) => {
+        const fn = entries.proxy || entries.proxy2 || entries.localProxy;
+        return fn ? fn.call(entries, params || {})
+          : [404, "text/plain", ""];
+      },
+      danmaku: async (id, emit) => entries.danmaku
+        ? await entries.danmaku(id, emit) : function () {},
+      action: async (value) => entries.action
+        ? __cvParseEntry(await entries.action(value)) : {},
+      manualVideoCheck: async () => entries.manualVideoCheck
+        ? !!(await entries.manualVideoCheck())
+        : entries.sniffer ? !!(await entries.sniffer()) : false,
+      isVideoFormat: async (url) => entries.isVideoFormat
+        ? !!(await entries.isVideoFormat(url))
+        : entries.isVideo ? !!(await entries.isVideo(url)) : false,
+      destroy: async () => { __cvWsCloseAll(); if (entries.destroy) await entries.destroy(); },
     };
   }
   let categoryIds = null;
+  let vipFlags = [];
   let initialized = null;
   function ensureInit() {
     if (!initialized) {
@@ -1872,6 +2294,33 @@ function __catvodAdapt(SpiderClass, extend) {
   }
   return {
     __init: async function () { await ensureInit(); return null; },
+    liveContent: async function (url) {
+      await ensureInit();
+      return spider.liveContent ? spider.liveContent(url) : "";
+    },
+    proxy: async function (params) {
+      await ensureInit();
+      // 子类只写旧名 proxy2/localProxy 时基类 proxy 是默认 404，
+      // 按覆写情况选入口（旧对象形态已在 spider.proxy 内归一）。
+      let fn = spider.proxy;
+      if (typeof SpiderClass === "function" && SpiderClass.prototype &&
+          spider.proxy === Spider.prototype.proxy) {
+        if (typeof spider.proxy2 === "function") fn = spider.proxy2;
+        else if (typeof spider.localProxy === "function") fn = spider.localProxy;
+      }
+      const result = fn ? await fn.call(spider, params || {})
+        : [404, "text/plain", ""];
+      return __cvNormalizeProxy(result);
+    },
+    action: async function (value) {
+      await ensureInit();
+      return spider.action ? spider.action(value) : {};
+    },
+    destroy: async function () {
+      __cvWsCloseAll();
+      if (spider.destroy) await spider.destroy();
+      return null;
+    },
     validCategory: function (category) {
       const base = __cvStr(category).split("~f~")[0];
       return categoryIds === null || categoryIds.has(base);
@@ -1936,6 +2385,7 @@ function __catvodAdapt(SpiderClass, extend) {
       if (!drama.sourceId) drama.sourceId = __cvStr(sourceId);
       if (!drama.id) drama.id = host.dramaId(drama.sourceId);
       const flags = __cvStr(vod.vod_play_from).split("$$$");
+      vipFlags = flags.map((f) => f.trim()).filter(Boolean);
       const rawLines = __cvStr(vod.vod_play_url).split("$$$");
       const playLines = [];
       for (let i = 0; i < rawLines.length; i++) {
@@ -1974,9 +2424,9 @@ function __catvodAdapt(SpiderClass, extend) {
       } catch (_) {
         playId = __cvStr(task && task.chapter && task.chapter.videoUrl);
       }
-      await navigate("playerContent", [flag, playId, []]);
+      await navigate("playerContent", [flag, playId, vipFlags]);
       __cvPendingPlayer = null;
-      const result = await spider.playerContent(flag, playId, []);
+      const result = await spider.playerContent(flag, playId, vipFlags);
       let data = __cvObj(result) ? result : {};
       // playerContent 内调用 host.player.open 而未回 url：接住待播。
       if (!data.url && __cvPendingPlayer && __cvPendingPlayer.url) {
@@ -2020,7 +2470,9 @@ function __catvodAdapt(SpiderClass, extend) {
         if (lower === "referer") referer = value;
         else if (lower === "cookie") credentials.cookie = value;
         else if (lower === "user-agent") credentials.userAgent = value;
-        else if (lower === "origin") credentials.origin = value;
+        // Origin 头是站点源、只进 playHeaders 透传；不能映射到
+        // credentials.origin——那是 cookie 同源门控的媒体源，
+        // 映射过去会让 cookie 因源不一致被宿主删掉。
       }
       if (Object.keys(playHeaders).length > 0) {
         credentials.headers = playHeaders;

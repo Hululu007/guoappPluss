@@ -18,9 +18,21 @@ class XiaozhiDevice {
   String get message => store.text('message');
   bool get bound => store.flag('bound');
 
+  /// OTA 下发地址只接受 wss（回环 ws 除外）：ws 明文会把
+  /// 会话 token 与聊天内容裸奔，且可被指向局域网内部服务。
+  static bool _safeEndpoint(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    if (uri.scheme == 'wss') return true;
+    return uri.scheme == 'ws' &&
+        (uri.host == '127.0.0.1' || uri.host == 'localhost');
+  }
+
   ({String url, String token})? get endpoint {
     final url = store.text('wsUrl');
-    if (url.isEmpty) return null;
+    if (!_safeEndpoint(url)) return null;
     final token = store.text('wsToken');
     return (url: url, token: token.isEmpty ? 'test-token' : token);
   }
@@ -61,7 +73,7 @@ class XiaozhiDevice {
       }
       if (socket is Map) {
         final url = socket['url']?.toString() ?? '';
-        if (url.isNotEmpty) {
+        if (_safeEndpoint(url)) {
           patch['wsUrl'] = url;
           patch['wsToken'] = socket['token']?.toString() ?? '';
         }
@@ -99,6 +111,7 @@ class XiaozhiDevice {
       final request = await client.postUrl(
         Uri.parse('https://api.tenclass.net/xiaozhi/ota/'),
       );
+      request.followRedirects = false;
       request.headers
         ..set('Device-Id', deviceId)
         ..set('Client-Id', clientId)

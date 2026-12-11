@@ -26,6 +26,9 @@ import javax.crypto.spec.IvParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 
 import okhttp3.MediaType;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+import okio.ByteString;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -58,8 +61,356 @@ public final class JsHost {
 
     private final String localPrefix;
 
+    /** 本地代理端口提供者（引擎注入，懒启动 127.0.0.1 服务）。 */
+    private java.util.function.IntSupplier proxyPortProvider;
+
+    /** 局域网代理基址提供者（引擎注入，返回 JSON {base,token}）。 */
+    private java.util.function.Supplier<String> proxyLanProvider;
+
+    // ---- WebSocket（net.ws/connect，与 Go/Python 同口径）----
+    private final ConcurrentHashMap<Long, WsConn> wsConns =
+            new ConcurrentHashMap<>();
+    private final java.util.concurrent.ConcurrentLinkedQueue<String>
+            wsEvents = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.concurrent.atomic.AtomicLong wsNextId =
+            new java.util.concurrent.atomic.AtomicLong();
+
     JsHost(String localPrefix) {
         this.localPrefix = localPrefix == null ? "" : localPrefix;
+    }
+
+    void setProxyPortProvider(java.util.function.IntSupplier provider) {
+        this.proxyPortProvider = provider;
+    }
+
+    void setProxyLanProvider(
+            java.util.function.Supplier<String> provider) {
+        this.proxyLanProvider = provider;
+    }
+
+    /** 代理基址 JSON：local=true 回环，false 局域网私网+令牌。 */
+    public String proxyBase(boolean local) {
+        if (local) {
+            int port = (int) proxyPort();
+            return port == 0 ? "" : "{\"base\":\"http://127.0.0.1:"
+                    + port + "/proxy\",\"token\":\"\"}";
+        }
+        java.util.function.Supplier<String> provider = proxyLanProvider;
+        String result = provider == null ? null : provider.get();
+        return result == null ? "" : result;
+    }
+
+    private final class WsConn {
+        final long id;
+        final String url;
+        final JsonObject options;
+        volatile WebSocket socket;
+        volatile boolean closed;
+        volatile Thread heartbeat;
+
+        WsConn(long id, String url, JsonObject options) {
+            this.id = id;
+            this.url = url;
+            this.options = options;
+        }
+    }
+
+    private void wsEmit(long id, JsonObject event) {
+        event.addProperty("id", id);
+        wsEvents.add(GSON.toJson(event));
+    }
+
+    /** 持续连接：立即返回 id，事件经 wsPoll 由引擎泵投递给 shim。 */
+    public double wsConnect(String url, String optionsJson) {
+        JsonObject options;
+        try {
+            options = JsonParser.parseString(
+                    optionsJson == null ? "{}" : optionsJson)
+                    .getAsJsonObject();
+        } catch (RuntimeException failure) {
+            options = new JsonObject();
+        }
+        long id = wsNextId.incrementAndGet();
+        WsConn conn = new WsConn(id, url, options);
+        wsConns.put(id, conn);
+        Thread thread = new Thread(() -> wsRun(conn), "candy-js-ws");
+        thread.setDaemon(true);
+        thread.start();
+        return id;
+    }
+
+    public boolean wsSend(double id, String text, String base64) {
+        WsConn conn = wsConns.get((long) id);
+        if (conn == null || conn.closed || conn.socket == null) {
+            return false;
+        }
+        if (base64 != null && !base64.isEmpty()) {
+            return conn.socket.send(ByteString.of(
+                    Base64.decode(base64, Base64.DEFAULT)));
+        }
+        return conn.socket.send(text == null ? "" : text);
+    }
+
+    public void wsClose(double id) {
+        WsConn conn = wsConns.get((long) id);
+        if (conn != null) wsCloseConn(conn);
+    }
+
+    void wsCloseAll() {
+        for (WsConn conn : wsConns.values()) wsCloseConn(conn);
+    }
+
+    private void wsCloseConn(WsConn conn) {
+        conn.closed = true;
+        Thread heartbeat = conn.heartbeat;
+        if (heartbeat != null) heartbeat.interrupt();
+        WebSocket socket = conn.socket;
+        if (socket != null) socket.close(1000, "");
+    }
+
+    /** 取走排队事件（JSON 数组），引擎泵每轮调用。 */
+    public String wsPoll() {
+        JsonArray events = new JsonArray();
+        String event;
+        while ((event = wsEvents.poll()) != null) {
+            events.add(JsonParser.parseString(event));
+        }
+        return GSON.toJson(events);
+    }
+
+    public double wsActive() {
+        return wsConns.size();
+    }
+
+    private static long wsLong(JsonObject options, String name, long fallback) {
+        return options.has(name) && options.get(name).isJsonPrimitive()
+                ? options.get(name).getAsLong() : fallback;
+    }
+
+    private void wsRun(WsConn conn) {
+        JsonObject options = conn.options;
+        boolean reconnect = options.has("reconnect")
+                && options.get("reconnect").getAsBoolean();
+        long delay = Math.max(50, wsLong(options, "reconnectDelayMs", 1000));
+        long maxDelay = Math.max(delay,
+                wsLong(options, "reconnectMaxDelayMs", 30000));
+        long maxAttempts = wsLong(options, "reconnectMaxAttempts", 0);
+        int attempt = 0;
+        while (true) {
+            attempt++;
+            int[] outcome = wsSession(conn);
+            int code = outcome[0];
+            if (conn.closed) {
+                JsonObject event = new JsonObject();
+                event.addProperty("type", "close");
+                event.addProperty("code", code);
+                wsEmit(conn.id, event);
+                break;
+            }
+            if (!reconnect || (maxAttempts > 0 && attempt > maxAttempts)) {
+                JsonObject event = new JsonObject();
+                event.addProperty("type", "close");
+                event.addProperty("code", code);
+                wsEmit(conn.id, event);
+                break;
+            }
+            // retry：心跳已随 session 停止，旧连接残包随连接丢弃。
+            JsonObject event = new JsonObject();
+            event.addProperty("type", "retry");
+            event.addProperty("attempt", attempt);
+            event.addProperty("delayMs", delay);
+            wsEmit(conn.id, event);
+            try {
+                Thread.sleep(delay);
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+            if (conn.closed) {
+                JsonObject close = new JsonObject();
+                close.addProperty("type", "close");
+                close.addProperty("code", code);
+                wsEmit(conn.id, close);
+                break;
+            }
+            delay = Math.min(maxDelay, delay * 2);
+        }
+        wsConns.remove(conn.id);
+    }
+
+    /** 一轮连接，阻塞到断开；返回 {关闭码}，error 事件在此发出。 */
+    private int[] wsSession(WsConn conn) {
+        JsonObject options = conn.options;
+        long timeout = wsLong(options, "timeoutMs", 15000);
+        if (timeout <= 0) timeout = 15000;
+        Request.Builder builder = new Request.Builder().url(conn.url);
+        if (options.has("headers") && options.get("headers").isJsonObject()) {
+            for (Map.Entry<String, JsonElement> entry
+                    : options.getAsJsonObject("headers").entrySet()) {
+                try {
+                    builder.header(entry.getKey(),
+                            entry.getValue().getAsString());
+                } catch (IllegalArgumentException ignored) {
+                    // OkHttp 禁止的头跳过，不让整连接失败。
+                }
+            }
+        }
+        if (options.has("protocols")
+                && options.get("protocols").isJsonArray()
+                && options.getAsJsonArray("protocols").size() > 0) {
+            StringBuilder protocols = new StringBuilder();
+            for (JsonElement item : options.getAsJsonArray("protocols")) {
+                if (protocols.length() > 0) protocols.append(", ");
+                protocols.append(item.getAsString());
+            }
+            builder.header("Sec-WebSocket-Protocol", protocols.toString());
+        }
+        java.util.concurrent.CountDownLatch done =
+                new java.util.concurrent.CountDownLatch(1);
+        int[] code = {0};
+        OkHttpClient wsClient = client().newBuilder()
+                .connectTimeout(Math.min(timeout, 120_000),
+                        TimeUnit.MILLISECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .pingInterval(wsPingInterval(options),
+                        TimeUnit.MILLISECONDS)
+                .build();
+        WebSocket socket = wsClient.newWebSocket(builder.build(),
+                new WebSocketListener() {
+                    @Override
+                    public void onOpen(WebSocket webSocket,
+                                       Response response) {
+                        conn.socket = webSocket;
+                        JsonObject event = new JsonObject();
+                        event.addProperty("type", "open");
+                        event.addProperty("code", 101);
+                        wsEmit(conn.id, event);
+                        if (options.has("initial")
+                                && options.get("initial").isJsonArray()) {
+                            for (JsonElement item
+                                    : options.getAsJsonArray("initial")) {
+                                JsonObject initial = item.getAsJsonObject();
+                                if (initial.has("base64")
+                                        && !initial.get("base64")
+                                                .getAsString().isEmpty()) {
+                                    webSocket.send(ByteString.of(Base64.decode(
+                                            initial.get("base64").getAsString(),
+                                            Base64.DEFAULT)));
+                                } else {
+                                    webSocket.send(initial.has("text")
+                                            ? initial.get("text").getAsString()
+                                            : "");
+                                }
+                            }
+                        }
+                        wsStartHeartbeat(conn, webSocket);
+                    }
+
+                    @Override
+                    public void onMessage(WebSocket webSocket, String text) {
+                        JsonObject event = new JsonObject();
+                        event.addProperty("type", "message");
+                        event.addProperty("content", text);
+                        wsEmit(conn.id, event);
+                    }
+
+                    @Override
+                    public void onMessage(WebSocket webSocket,
+                                          ByteString bytes) {
+                        JsonObject event = new JsonObject();
+                        event.addProperty("type", "message");
+                        event.addProperty("binary", true);
+                        event.addProperty("contentBase64",
+                                Base64.encodeToString(bytes.toByteArray(),
+                                        Base64.NO_WRAP));
+                        wsEmit(conn.id, event);
+                    }
+
+                    @Override
+                    public void onClosing(WebSocket webSocket, int closeCode,
+                                          String reason) {
+                        code[0] = closeCode;
+                        webSocket.close(closeCode, reason);
+                    }
+
+                    @Override
+                    public void onClosed(WebSocket webSocket, int closeCode,
+                                         String reason) {
+                        code[0] = closeCode;
+                        done.countDown();
+                    }
+
+                    @Override
+                    public void onFailure(WebSocket webSocket,
+                                          Throwable failure,
+                                          Response response) {
+                        if (response != null) code[0] = response.code();
+                        if (!conn.closed) {
+                            JsonObject event = new JsonObject();
+                            event.addProperty("type", "error");
+                            event.addProperty("code", code[0]);
+                            event.addProperty("error",
+                                    failure.getMessage() != null
+                                            ? failure.getMessage()
+                                            : failure.getClass()
+                                                    .getSimpleName());
+                            wsEmit(conn.id, event);
+                        }
+                        done.countDown();
+                    }
+                });
+        conn.socket = socket;
+        try {
+            done.await();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        }
+        Thread heartbeat = conn.heartbeat;
+        if (heartbeat != null) heartbeat.interrupt();
+        conn.socket = null;
+        return code;
+    }
+
+    /** 无文本心跳时用 OkHttp 协议 ping；heartbeatMs<0 关闭。 */
+    private static long wsPingInterval(JsonObject options) {
+        long interval = wsLong(options, "heartbeatMs", 0);
+        if (interval < 0) return 0;
+        String message = options.has("heartbeatMessage")
+                ? options.get("heartbeatMessage").getAsString() : "";
+        if (!message.isEmpty()) return 0;
+        return interval == 0 ? 30000 : interval;
+    }
+
+    private void wsStartHeartbeat(WsConn conn, WebSocket socket) {
+        long interval = wsLong(conn.options, "heartbeatMs", 0);
+        if (interval < 0) return;
+        if (interval == 0) interval = 30000;
+        String message = conn.options.has("heartbeatMessage")
+                ? conn.options.get("heartbeatMessage").getAsString() : "";
+        if (message.isEmpty()) return; // 协议 ping 已由 OkHttp 负责
+        long wait = interval;
+        Thread thread = new Thread(() -> {
+            while (!conn.closed) {
+                try {
+                    Thread.sleep(wait);
+                } catch (InterruptedException interrupted) {
+                    return;
+                }
+                boolean ok = socket.send(message);
+                if (!ok) {
+                    socket.cancel();
+                    return;
+                }
+            }
+        }, "candy-js-ws-heartbeat");
+        thread.setDaemon(true);
+        conn.heartbeat = thread;
+        thread.start();
+    }
+
+    /** 本地代理端口：proxyUrl/getPort 用，请求分发回爬虫 proxy。 */
+    public double proxyPort() {
+        java.util.function.IntSupplier provider = proxyPortProvider;
+        return provider == null ? 0 : provider.getAsInt();
     }
 
     private static OkHttpClient client() {

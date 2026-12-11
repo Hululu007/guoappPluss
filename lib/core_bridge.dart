@@ -278,7 +278,7 @@ abstract class AppRepository {
   }) async => [CatalogCategory.all];
   bool get supportsSourceManagement => false;
   Future<List<SourceModule>> modules() async => const [];
-  Future<ModuleStore> moduleIndex() async =>
+  Future<ModuleStore> moduleIndex({String url = ''}) async =>
       throw AppFailure(tr('当前环境不支持模块商店'));
   Future<SourceModule> prepareModule({
     String file = '',
@@ -1260,13 +1260,17 @@ class NativeRepository extends AppRepository {
   }
 
   @override
-  Future<ModuleStore> moduleIndex() async {
+  Future<ModuleStore> moduleIndex({String url = ''}) async {
     _adminPermission();
-    final result = await _call({'action': 'moduleIndex'});
-    return ModuleStore([
-      for (final row in result['items'] as List? ?? const [])
-        ModuleIndexEntry.fromJson(Map<String, dynamic>.from(row as Map)),
-    ], warning: result['warning'] as String? ?? '');
+    final result = await _call({'action': 'moduleIndex', 'url': url});
+    return ModuleStore(
+      [
+        for (final row in result['items'] as List? ?? const [])
+          ModuleIndexEntry.fromJson(Map<String, dynamic>.from(row as Map)),
+      ],
+      warning: result['warning'] as String? ?? '',
+      indexSignature: result['indexSignature'] as String? ?? '',
+    );
   }
 
   @override
@@ -1309,7 +1313,7 @@ class NativeRepository extends AppRepository {
   Future<SourceModule> prepareCatvod(CatvodSite site) async {
     _adminPermission();
     // Python 爬虫走安卓通道（非安卓在服务内报错说明跳过）；
-    // Java（csp_）站点也在此明确报错不支持，不静默丢站。
+    // Java（csp_）站点同样走安卓通道（jar 引擎），非安卓明确报错。
     // JS/type4 走 Go 核心，全端不变。
     if (isAndroidSpiderSite(site.raw)) {
       return _androidSpiders.prepare(site.raw);
@@ -1791,20 +1795,39 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    if (_androidSpiders.isAndroidSource(drama.source)) {
-      _authorize(drama.source);
-      return _androidSpiders.resolve(drama, episode);
+    try {
+      if (_androidSpiders.isAndroidSource(drama.source)) {
+        _authorize(drama.source);
+        return await _androidSpiders.resolve(drama, episode);
+      }
+      return PlaybackPlan.fromJson(
+        await _call({
+          'action': 'resolve',
+          'drama': drama.toJson(),
+          'chapter': episode.raw,
+          'index': episode.number,
+          'quality': quality,
+          'sequence': ++_playbackSequence,
+        }),
+      );
+    } catch (_) {
+      // 已安装的需登录模块已下线：失败别静默成普通播放失败。
+      if (await _isLoginSource(drama.source)) {
+        throw AppFailure(loginModuleOfflineHint);
+      }
+      rethrow;
     }
-    return PlaybackPlan.fromJson(
-      await _call({
-        'action': 'resolve',
-        'drama': drama.toJson(),
-        'chapter': episode.raw,
-        'index': episode.number,
-        'quality': quality,
-        'sequence': ++_playbackSequence,
-      }),
-    );
+  }
+
+  Future<bool> _isLoginSource(String source) async {
+    if (isLoginModuleId(source)) return true;
+    try {
+      return (await modules()).any(
+        (module) => module.id == source && module.loginRequired,
+      );
+    } catch (_) {
+      return false;
+    }
   }
 
   @override
@@ -2033,21 +2056,28 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    if (_androidSpiders.isAndroidSource(drama.source)) {
-      _authorize(drama.source);
-      return _androidSpiders.resolve(drama, episode);
+    try {
+      if (_androidSpiders.isAndroidSource(drama.source)) {
+        _authorize(drama.source);
+        return await _androidSpiders.resolve(drama, episode);
+      }
+      return PlaybackPlan.fromJson(
+        await _call({
+          'action': 'resolve',
+          'drama': drama.toJson(),
+          'chapter': episode.raw,
+          'index': episode.number,
+          'quality': quality,
+          'force': true,
+          'sequence': ++_playbackSequence,
+        }),
+      );
+    } catch (_) {
+      if (await _isLoginSource(drama.source)) {
+        throw AppFailure(loginModuleOfflineHint);
+      }
+      rethrow;
     }
-    return PlaybackPlan.fromJson(
-      await _call({
-        'action': 'resolve',
-        'drama': drama.toJson(),
-        'chapter': episode.raw,
-        'index': episode.number,
-        'quality': quality,
-        'force': true,
-        'sequence': ++_playbackSequence,
-      }),
-    );
   }
 
   @override

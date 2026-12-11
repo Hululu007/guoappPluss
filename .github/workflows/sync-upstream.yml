@@ -1,11 +1,15 @@
 name: Sync upstream
 
-# 每天 05:00（北京时间）自动同步上游 Xanerix/guoapp：
+# 每天 05:17（北京时间）自动同步上游 Xanerix/guoapp：
 # 上游有新提交就合并进 main（保留本仓库功能与 UI），升版本号，
 # 触发正式编译发布；合并冲突则停下报错，不硬合。
+# GitHub schedule 高负载时会延迟数小时甚至丢弃（2026-12-10/11
+# 连续两天未触发），加 06:47 备用档；上游无新提交时直接跳过，
+# 重复运行幂等。
 on:
   schedule:
     - cron: '17 21 * * *'
+    - cron: '47 22 * * *'
   workflow_dispatch:
 
 permissions:
@@ -19,7 +23,8 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 含合并后 flutter analyze 门控（见下），15 分钟不够装 Flutter。
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
@@ -44,6 +49,14 @@ jobs:
           fi
           git log --oneline HEAD..upstream/main > /tmp/upstream-commits.txt
           cat /tmp/upstream-commits.txt
+          # 上游改动 workflow 文件时不自动合并：workflow 能拿到签名
+          # Secrets 并以 SYNC_TOKEN 推送，自动同步等于把发布链交给
+          # 上游，必须人工审过再手动合并。普通代码同步不受影响。
+          if git diff --name-only HEAD...upstream/main | grep -q '^\.github/workflows/'; then
+            echo "::error::上游本次改动了 .github/workflows/，已停止自动同步，请人工审查后手动合并。"
+            git diff --name-only HEAD...upstream/main | grep '^\.github/workflows/'
+            exit 1
+          fi
           if ! git merge --no-ff upstream/main -m "sync: merge upstream Xanerix/guoapp"; then
             echo "::error::与上游合并冲突，已停止，未推送。请手动解决冲突后重新运行。"
             git merge --abort || true
@@ -51,16 +64,55 @@ jobs:
           fi
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
+      # 合并无冲突不等于能编译（上游改 API、本仓库旧调用点在未触及
+      # 文件里）。推送 main 并触发正式发布前先过一道编译级门控；
+      # 只拦 error，warning/info 不拦，避免既有提示挡住每日同步。
+      # 门控失败时不推送、不发版，main 保持同步前状态，人工修好后
+      # 重新运行本 workflow 即可。
+      - uses: subosito/flutter-action@v2
+        if: steps.merge.outputs.changed == 'true'
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - uses: actions/cache@v4
+        if: steps.merge.outputs.changed == 'true'
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
+      - name: Analyze merged tree (errors only)
+        if: steps.merge.outputs.changed == 'true'
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          flutter pub get
+          dart analyze --no-fatal-warnings --no-fatal-infos lib
+
       - name: Bump version and changelog
         if: steps.merge.outputs.changed == 'true'
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import pathlib, re
+          import pathlib, re, subprocess
           p = pathlib.Path('pubspec.yaml')
           s = p.read_text()
           m = re.search(r'version: (\d+)\.(\d+)\.(\d+)\+(\d+)', s)
+          if m is None:
+              raise SystemExit('pubspec.yaml 缺少 x.y.z+build 形式的 version')
           major, minor, patch, build = map(int, m.groups())
+          # 合并结果的 version 可能来自上游且低于本仓库已发布版本
+          # （上游 version 行被无冲突合入时），直接 +1 仍会降级，
+          # 发布会被 prepare 的已发布检查拦下且 main 已被污染。
+          # 以合并前本仓库版本（HEAD^1）为下限。
+          old = subprocess.run(
+              ['git', 'show', 'HEAD^1:pubspec.yaml'],
+              capture_output=True, text=True).stdout
+          om = re.search(r'version: (\d+)\.(\d+)\.(\d+)\+(\d+)', old)
+          if om is not None:
+              o_major, o_minor, o_patch, o_build = map(int, om.groups())
+              if build <= o_build:
+                  major, minor, patch, build = o_major, o_minor, o_patch, o_build
           patch += 1
           build += 1
           version = f"{major}.{minor}.{patch}+{build}"
@@ -70,8 +122,13 @@ jobs:
           entry = f"## {version}\n\n" + "\n".join(lines) + "\n\n"
           c = pathlib.Path('CHANGELOG.md')
           t = c.read_text()
-          head, sep, rest = t.partition('\n\n')
-          c.write_text(head + sep + entry + rest)
+          # 插到第一个版本节之前；旧写法按第一个空行切分，会把新节
+          # 插到标题与说明段之间。
+          idx = t.find('\n## ')
+          if idx < 0:
+              c.write_text(t.rstrip() + '\n\n' + entry)
+          else:
+              c.write_text(t[:idx + 1] + entry + t[idx + 1:])
           pathlib.Path('/tmp/version.txt').write_text(version)
           print(version)
           PY

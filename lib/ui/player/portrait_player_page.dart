@@ -27,6 +27,7 @@ import 'playback_handle.dart';
 import 'player_home_button.dart';
 import 'player_controls.dart';
 import 'player_lock.dart';
+import 'player_season_strip.dart';
 import 'player_surface.dart';
 import 'player_input.dart';
 import 'player_video.dart';
@@ -700,6 +701,19 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               if (_v3)
                 _bottomCard(context, left: left, right: right, bottom: bottom)
               else ...[
+                if (session.detail.seasons.length > 1)
+                  Positioned(
+                    key: const ValueKey('seasons'),
+                    left: left + 16,
+                    right: right + 16,
+                    bottom: bottom + 100,
+                    height: 36,
+                    child: PlayerSeasonStrip(
+                      session: session,
+                      onInteract: () => setState(_wake),
+                      onFailure: _say,
+                    ),
+                  ),
                 Positioned(
                   key: const ValueKey('progress'),
                   left: left + 16,
@@ -809,7 +823,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         Positioned(
           left: left,
           right: right,
-          bottom: bottom + (_v3 ? 250 : 140),
+          bottom:
+              bottom +
+              (_v3 ? 250 : 140) +
+              (session.detail.seasons.length > 1 ? 46 : 0),
           child: FadePresence(
             scaleFrom: .9,
             child: _dragging
@@ -958,6 +975,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 10,
         children: [
+          if (session.detail.seasons.length > 1)
+            PlayerSeasonStrip(
+              session: session,
+              onInteract: () => setState(_wake),
+              onFailure: _say,
+            ),
           Row(
             spacing: 10,
             children: [
@@ -1013,7 +1036,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 _capsuleIcon(
                   Icons.skip_next_rounded,
                   tr('下一集'),
-                  session.hasNext
+                  session.hasNextOrSeason
                       ? () {
                           setState(_wake);
                           unawaited(session.next());
@@ -1645,7 +1668,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
       child: Row(
         children: [
           Text(
-            tr('季'),
+            tr('全季'),
             style: const TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w600,

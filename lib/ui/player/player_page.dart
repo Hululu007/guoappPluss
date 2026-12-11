@@ -17,6 +17,7 @@ import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'player_season_strip.dart';
 import 'player_surface.dart';
 import 'player_input.dart';
 import 'window_fullscreen.dart';
@@ -440,20 +441,37 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
   }
 
   Widget _episodeList() => EpisodeGrid(
-    header: _playback.detail.playLines.length > 1
+    // directPlay 跳过详情页后，宽屏侧栏也要有全季入口，
+    // 不能只有手机竖/横屏能换季。
+    header:
+        _playback.detail.playLines.length > 1 ||
+            _playback.detail.seasons.length > 1
         ? Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-            child: Wrap(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 8,
-              runSpacing: 8,
               children: [
-                for (final line in _playback.detail.playLines)
-                  ChoiceChip(
-                    label: Text(line.name),
-                    selected: line.id == _playback.detail.lineId,
-                    showCheckmark: false,
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => _playback.switchLine(line.id),
+                if (_playback.detail.seasons.length > 1)
+                  PlayerSeasonStrip(
+                    session: _playback,
+                    onLight: true,
+                    onFailure: _say,
+                  ),
+                if (_playback.detail.playLines.length > 1)
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final line in _playback.detail.playLines)
+                        ChoiceChip(
+                          label: Text(line.name),
+                          selected: line.id == _playback.detail.lineId,
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          onSelected: (_) => _playback.switchLine(line.id),
+                        ),
+                    ],
                   ),
               ],
             ),

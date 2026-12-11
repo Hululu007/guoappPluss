@@ -15,7 +15,7 @@ class XiaozhiSearch {
   static const _concurrency = 5;
   static const _timeout = Duration(seconds: 9);
 
-  /// 语音识别同音错字纠正：只收剧场语境里几乎不会误伤的整词，
+  /// 打字同音错字纠正：只收剧场语境里几乎不会误伤的整词，
   /// 长词在前。剧名同音靠提示词让模型按发音猜，这里只纠题材和指令词。
   static String fixHomophones(String raw) {
     var text = raw;

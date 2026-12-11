@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
@@ -27,18 +29,41 @@ class CustomSpeedSlider extends StatefulWidget {
 class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
   late double _value = clampCustomSpeed(widget.speed);
 
+  /// 已发出、等父级落盘后回显的值。快速连点 ± 时先到的回显
+  /// 不能把本地已继续累加的值打回去，否则丢步进。
+  final _pendingEchoes = <double>[];
+
   @override
   void didUpdateWidget(CustomSpeedSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.speed != widget.speed) {
-      _value = clampCustomSpeed(widget.speed);
-    }
+    if (oldWidget.speed == widget.speed) return;
+    final speed = clampCustomSpeed(widget.speed);
+    if (_pendingEchoes.remove(speed)) return;
+    _value = speed;
   }
 
   void _apply(double value) {
     final speed = clampCustomSpeed(value);
     setState(() => _value = speed);
-    widget.onSelected(speed);
+    _pendingEchoes.add(speed);
+    if (_pendingEchoes.length > 8) _pendingEchoes.removeAt(0);
+    unawaited(
+      widget
+          .onSelected(speed)
+          .then(
+            // 成功不移除：回显可能在 Future 完成之后才重建到这里，
+            // 靠 didUpdateWidget 认领；失败才撤销。
+            (_) {},
+            onError: (Object _) {
+              _pendingEchoes.remove(speed);
+              // 落盘失败且本地没再改动时回到父级的真实值，
+              // 不能让滑杆停在一个没生效的倍速上。
+              if (mounted && _value == speed) {
+                setState(() => _value = clampCustomSpeed(widget.speed));
+              }
+            },
+          ),
+    );
   }
 
   @override

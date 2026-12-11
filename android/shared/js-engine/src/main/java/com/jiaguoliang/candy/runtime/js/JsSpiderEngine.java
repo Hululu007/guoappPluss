@@ -53,7 +53,9 @@ public class JsSpiderEngine implements JsSpiderRuntime {
     private static final Set<String> ENTRY_METHODS = new HashSet<>(
             Arrays.asList("homeContent", "homeVideoContent",
                     "categoryContent", "detailContent", "searchContent",
-                    "playerContent"));
+                    "playerContent", "liveContent", "proxy", "danmaku",
+                    "action", "manualVideoCheck", "isVideoFormat",
+                    "destroy"));
 
     private static final String SHIM_ASSET = "js/catvod_shim.js";
     private static final long PUMP_TIMEOUT_MS = 30_000L;
@@ -71,7 +73,13 @@ public class JsSpiderEngine implements JsSpiderRuntime {
 
     private static final class Instance {
         final Scriptable scope;
-        final Scriptable spider;
+        Scriptable spider;
+        volatile int proxyPort;
+        volatile java.net.ServerSocket proxySocket;
+        volatile java.net.ServerSocket proxyLanSocket;
+        volatile String proxyLanBase;
+        volatile String proxyToken;
+        volatile JsHost host;
 
         Instance(Scriptable scope, Scriptable spider) {
             this.scope = scope;
@@ -119,7 +127,7 @@ public class JsSpiderEngine implements JsSpiderRuntime {
             throw new SpiderRuntimeException("spider_method",
                     "不支持的爬虫方法：" + method);
         }
-        Instance instance = instance(scriptPath, ext == null ? "" : ext);
+        Instance instance = instance(siteId, scriptPath, ext == null ? "" : ext);
         // 同一实例串行执行：多数 JS 爬虫有内部状态，不是线程安全的。
         synchronized (instance) {
             org.mozilla.javascript.Context cx = enterContext();
@@ -145,16 +153,29 @@ public class JsSpiderEngine implements JsSpiderRuntime {
 
     @Override
     public void dispose() {
+        for (Instance instance : instances.values()) {
+            if (instance.host != null) instance.host.wsCloseAll();
+            for (java.net.ServerSocket socket : new java.net.ServerSocket[]{
+                    instance.proxySocket, instance.proxyLanSocket}) {
+                if (socket != null) {
+                    try {
+                        socket.close();
+                    } catch (IOException ignored) {
+                        // 关闭失败不挡释放。
+                    }
+                }
+            }
+        }
         instances.clear();
         creationLocks.clear();
     }
 
     // ---- 实例管理 ----
 
-    private Instance instance(String scriptPath, String ext)
+    private Instance instance(String siteId, String scriptPath, String ext)
             throws SpiderRuntimeException {
         File file = new File(scriptPath);
-        String key = scriptPath + "|" + file.lastModified() + "|"
+        String key = siteId + "|" + scriptPath + "|" + file.lastModified() + "|"
                 + file.length() + "|" + ext;
         Instance existing = instances.get(key);
         if (existing != null) return existing;
@@ -162,13 +183,14 @@ public class JsSpiderEngine implements JsSpiderRuntime {
         synchronized (lock) {
             existing = instances.get(key);
             if (existing != null) return existing;
-            Instance created = createInstance(scriptPath, ext);
+            Instance created = createInstance(siteId, scriptPath, ext);
             instances.put(key, created);
             return created;
         }
     }
 
-    private Instance createInstance(String scriptPath, String ext)
+    private Instance createInstance(String siteId, String scriptPath,
+                                    String ext)
             throws SpiderRuntimeException {
         if (appContext == null) {
             throw new SpiderRuntimeException("spider_dependency",
@@ -189,9 +211,19 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                     "JavaImporter", "getClass"}) {
                 ScriptableObject.deleteProperty(scope, name);
             }
+            Instance instance = new Instance(scope, null);
+            JsHost host = new JsHost(scriptPath);
+            // init 里调 proxyUrl 也能起服务；请求到达时实例已就绪，
+            // 分发经 call() 串行进同一实例。
+            instance.host = host;
+            host.setProxyPortProvider(() -> ensureProxyServer(
+                    instance, siteId, scriptPath, ext));
+            host.setProxyLanProvider(() -> ensureProxyLan(
+                    instance, siteId, scriptPath, ext));
             ScriptableObject.putProperty(scope, "__host",
-                    org.mozilla.javascript.Context.javaToJS(
-                            new JsHost(scriptPath), scope));
+                    org.mozilla.javascript.Context.javaToJS(host, scope));
+            ScriptableObject.putProperty(scope, "__cvSiteKey",
+                    siteId == null ? "" : siteId);
             shimScript(cx).exec(cx, scope);
             cx.evaluateString(scope, wrap(transformed), scriptPath, 1, null);
             Object exports = ScriptableObject.getProperty(
@@ -213,7 +245,8 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                 pump(cx, scope, (Scriptable) initPending);
                 checkMarkerError((Scriptable) initPending);
             }
-            return new Instance(scope, (Scriptable) spider);
+            instance.spider = (Scriptable) spider;
+            return instance;
         } catch (RhinoException failure) {
             throw mapFailure(failure);
         } finally {
@@ -245,6 +278,391 @@ public class JsSpiderEngine implements JsSpiderRuntime {
             throw new SpiderRuntimeException("spider_error",
                     "读取 JS 脚本失败：" + failure.getMessage());
         }
+    }
+
+    // ---- 本地代理服务（proxyUrl 分发回爬虫 proxy）----
+
+    /**
+     * 懒启动本实例的本地代理：127.0.0.1 随机端口，请求经 call()
+     * 分发回爬虫 proxy/proxy2/localProxy（shim 已归一化返回）。
+     * 与 Python/Go 核心同口径；回环形态，局域网形态见 ensureProxyLan。
+     */
+    private int ensureProxyServer(Instance instance, String siteId,
+                                  String scriptPath, String ext) {
+        synchronized (instance) {
+            if (instance.proxyPort != 0) return instance.proxyPort;
+            try {
+                java.net.ServerSocket socket = new java.net.ServerSocket(
+                        0, 50, java.net.InetAddress.getByName("127.0.0.1"));
+                instance.proxySocket = socket;
+                instance.proxyPort = socket.getLocalPort();
+                Thread thread = new Thread(() -> {
+                    while (!socket.isClosed()) {
+                        try {
+                            java.net.Socket client = socket.accept();
+                            Thread worker = new Thread(() -> serveProxy(instance,
+                                    client, siteId, scriptPath, ext));
+                            worker.setDaemon(true);
+                            worker.start();
+                        } catch (IOException failure) {
+                            break;
+                        }
+                    }
+                }, "candy-js-proxy");
+                thread.setDaemon(true);
+                thread.start();
+                return instance.proxyPort;
+            } catch (IOException failure) {
+                return 0;
+            }
+        }
+    }
+
+    /**
+     * 局域网代理（proxyUrl local=false）：只绑私网 IPv4，投屏电视
+     * 可达；非回环请求在 serveProxy 校验私网来源+令牌+siteKey。
+     * 返回 JSON {base,token}，失败回空串。
+     */
+    private String ensureProxyLan(Instance instance, String siteId,
+                                  String scriptPath, String ext) {
+        synchronized (instance) {
+            if (instance.proxyLanBase != null) {
+                return "{\"base\":\"" + instance.proxyLanBase
+                        + "\",\"token\":\"" + instance.proxyToken + "\"}";
+            }
+            try {
+                java.net.InetAddress lan = null;
+                java.util.Enumeration<java.net.NetworkInterface> interfaces =
+                        java.net.NetworkInterface.getNetworkInterfaces();
+                while (interfaces.hasMoreElements() && lan == null) {
+                    java.util.Enumeration<java.net.InetAddress> addresses =
+                            interfaces.nextElement().getInetAddresses();
+                    while (addresses.hasMoreElements()) {
+                        java.net.InetAddress address = addresses.nextElement();
+                        if (address instanceof java.net.Inet4Address
+                                && address.isSiteLocalAddress()
+                                && !address.isLoopbackAddress()
+                                && !address.isLinkLocalAddress()) {
+                            lan = address;
+                            break;
+                        }
+                    }
+                }
+                if (lan == null) return "";
+                java.net.ServerSocket socket = new java.net.ServerSocket(
+                        0, 50, lan);
+                byte[] raw = new byte[16];
+                new java.security.SecureRandom().nextBytes(raw);
+                StringBuilder token = new StringBuilder();
+                for (byte b : raw) token.append(String.format("%02x", b));
+                instance.proxyLanSocket = socket;
+                instance.proxyToken = token.toString();
+                instance.proxyLanBase = "http://" + lan.getHostAddress()
+                        + ":" + socket.getLocalPort() + "/proxy";
+                Thread thread = new Thread(() -> {
+                    while (!socket.isClosed()) {
+                        try {
+                            java.net.Socket client = socket.accept();
+                            Thread worker = new Thread(() -> serveProxy(instance,
+                                    client, siteId, scriptPath, ext));
+                            worker.setDaemon(true);
+                            worker.start();
+                        } catch (IOException failure) {
+                            break;
+                        }
+                    }
+                }, "candy-js-proxy-lan");
+                thread.setDaemon(true);
+                thread.start();
+                return "{\"base\":\"" + instance.proxyLanBase
+                        + "\",\"token\":\"" + instance.proxyToken + "\"}";
+            } catch (IOException failure) {
+                return "";
+            }
+        }
+    }
+
+    private void serveProxy(Instance instance, java.net.Socket client,
+                            String siteId,
+                            String scriptPath, String ext) {
+        try (java.net.Socket socket = client) {
+            socket.setSoTimeout(30_000);
+            java.io.InputStream input =
+                    new java.io.BufferedInputStream(socket.getInputStream());
+            String head = readHttpHead(input);
+            if (head == null) return;
+            String[] lines = head.split("\r\n");
+            String[] requestLine = lines[0].split(" ");
+            String method = requestLine.length > 0 ? requestLine[0] : "GET";
+            String target = requestLine.length > 1 ? requestLine[1] : "/";
+            java.util.LinkedHashMap<String, String> params =
+                    new java.util.LinkedHashMap<>();
+            int queryAt = target.indexOf('?');
+            if (queryAt >= 0) {
+                parseForm(target.substring(queryAt + 1), params);
+            }
+            java.util.LinkedHashMap<String, String> headers =
+                    new java.util.LinkedHashMap<>();
+            int contentLength = 0;
+            String contentType = "";
+            for (int i = 1; i < lines.length; i++) {
+                int colon = lines[i].indexOf(':');
+                if (colon <= 0) continue;
+                String name = lines[i].substring(0, colon).trim();
+                String value = lines[i].substring(colon + 1).trim();
+                headers.put(name, value);
+                if (name.equalsIgnoreCase("Content-Length")) {
+                    try {
+                        contentLength = Integer.parseInt(value);
+                    } catch (NumberFormatException ignored) {
+                        contentLength = 0;
+                    }
+                } else if (name.equalsIgnoreCase("Content-Type")) {
+                    contentType = value;
+                }
+            }
+            if ("POST".equalsIgnoreCase(method) && contentLength > 0) {
+                byte[] body = readFully(input,
+                        Math.min(contentLength, 4 << 20));
+                if (contentType.startsWith(
+                        "application/x-www-form-urlencoded")) {
+                    parseForm(new String(body, StandardCharsets.UTF_8),
+                            params);
+                } else if (body.length > 0) {
+                    params.put("body",
+                            new String(body, StandardCharsets.UTF_8));
+                }
+            }
+            // 非回环（局域网投屏）：只接受私网来源+令牌+本站 siteKey。
+            java.net.InetAddress remote = socket.getInetAddress();
+            if (remote != null && !remote.isLoopbackAddress()) {
+                String token = instance.proxyToken;
+                boolean allowed = remote.isSiteLocalAddress()
+                        && token != null && !token.isEmpty()
+                        && java.security.MessageDigest.isEqual(
+                                token.getBytes(StandardCharsets.UTF_8),
+                                params.getOrDefault("__cvToken", "")
+                                        .getBytes(StandardCharsets.UTF_8))
+                        && (siteId == null || siteId.isEmpty()
+                                || siteId.equals(params.get("siteKey")));
+                if (!allowed) {
+                    writeProxyResponse(socket, 403, "text/plain",
+                            new byte[0], null, method, null);
+                    return;
+                }
+            }
+            params.remove("__cvToken");
+            // headers 后覆盖 query（Range/User-Agent 透传，同 Go/Python）。
+            params.putAll(headers);
+            params.putIfAbsent("do", "js");
+            if (siteId != null && !siteId.isEmpty()) {
+                params.putIfAbsent("siteKey", siteId);
+            }
+            com.google.gson.JsonArray args = new com.google.gson.JsonArray();
+            com.google.gson.JsonObject paramJson =
+                    new com.google.gson.JsonObject();
+            for (java.util.Map.Entry<String, String> entry
+                    : params.entrySet()) {
+                paramJson.addProperty(entry.getKey(), entry.getValue());
+            }
+            args.add(paramJson);
+            String resultJson;
+            try {
+                resultJson = call(siteId, scriptPath, ext, "proxy",
+                        args.toString());
+            } catch (SpiderRuntimeException failure) {
+                writeProxyResponse(socket, 502, "text/plain",
+                        ("spider proxy failed: " + failure.getMessage())
+                                .getBytes(StandardCharsets.UTF_8),
+                        null, method, null);
+                return;
+            }
+            com.google.gson.JsonObject result =
+                    com.google.gson.JsonParser.parseString(resultJson)
+                            .getAsJsonObject();
+            int status = result.has("status")
+                    ? result.get("status").getAsInt() : 200;
+            if (status < 100 || status > 599) status = 200;
+            String mime = result.has("mime")
+                    ? result.get("mime").getAsString()
+                    : "application/octet-stream";
+            byte[] body;
+            if (result.has("bodyBase64")
+                    && !result.get("bodyBase64").getAsString().isEmpty()) {
+                body = android.util.Base64.decode(
+                        result.get("bodyBase64").getAsString(),
+                        android.util.Base64.DEFAULT);
+            } else {
+                body = (result.has("body")
+                        ? result.get("body").getAsString() : "")
+                        .getBytes(StandardCharsets.UTF_8);
+            }
+            java.util.LinkedHashMap<String, java.util.List<String>> extra =
+                    new java.util.LinkedHashMap<>();
+            boolean hasContentRange = false;
+            if (result.has("headers")
+                    && result.get("headers").isJsonObject()) {
+                for (java.util.Map.Entry<String,
+                        com.google.gson.JsonElement> entry
+                        : result.getAsJsonObject("headers").entrySet()) {
+                    String lower = entry.getKey()
+                            .toLowerCase(java.util.Locale.ROOT);
+                    if (lower.equals("content-length")
+                            || lower.equals("transfer-encoding")
+                            || lower.equals("content-type")) {
+                        continue;
+                    }
+                    if (lower.equals("content-range")) {
+                        hasContentRange = true;
+                    }
+                    java.util.List<String> values =
+                            new java.util.ArrayList<>();
+                    if (entry.getValue().isJsonArray()) {
+                        for (com.google.gson.JsonElement value
+                                : entry.getValue().getAsJsonArray()) {
+                            values.add(value.getAsString());
+                        }
+                    } else {
+                        values.add(entry.getValue().getAsString());
+                    }
+                    extra.put(entry.getKey(), values);
+                }
+            }
+            writeProxyResponse(socket, status, mime, body, extra, method,
+                    hasContentRange ? null : headers.get("Range"));
+        } catch (IOException | RuntimeException ignored) {
+            // 单请求失败不拖垮代理服务。
+        }
+    }
+
+    private static String readHttpHead(java.io.InputStream input)
+            throws IOException {
+        java.io.ByteArrayOutputStream buffer =
+                new java.io.ByteArrayOutputStream();
+        int matched = 0;
+        int value;
+        while ((value = input.read()) >= 0) {
+            buffer.write(value);
+            if (buffer.size() > 65536) return null;
+            if ((matched == 0 || matched == 2) && value == '\r') {
+                matched++;
+            } else if ((matched == 1 || matched == 3) && value == '\n') {
+                matched++;
+                if (matched == 4) {
+                    return buffer.toString(StandardCharsets.UTF_8.name());
+                }
+            } else {
+                matched = value == '\r' ? 1 : 0;
+            }
+        }
+        return null;
+    }
+
+    private static byte[] readFully(java.io.InputStream input, int length)
+            throws IOException {
+        byte[] body = new byte[length];
+        int offset = 0;
+        while (offset < length) {
+            int read = input.read(body, offset, length - offset);
+            if (read < 0) break;
+            offset += read;
+        }
+        return offset == length ? body : Arrays.copyOf(body, offset);
+    }
+
+    private static void parseForm(
+            String text, java.util.Map<String, String> params) {
+        for (String pair : text.split("&")) {
+            if (pair.isEmpty()) continue;
+            int equals = pair.indexOf('=');
+            try {
+                String key = java.net.URLDecoder.decode(
+                        equals >= 0 ? pair.substring(0, equals) : pair,
+                        StandardCharsets.UTF_8.name());
+                String value = equals >= 0
+                        ? java.net.URLDecoder.decode(
+                                pair.substring(equals + 1),
+                                StandardCharsets.UTF_8.name())
+                        : "";
+                params.put(key, value);
+            } catch (java.io.UnsupportedEncodingException ignored) {
+                // UTF-8 恒可用。
+            }
+        }
+    }
+
+    /** 写代理响应；整段 body + Range 时本地切分回 206。 */
+    private static void writeProxyResponse(
+            java.net.Socket socket, int status, String mime, byte[] body,
+            java.util.Map<String, java.util.List<String>> extra,
+            String method, String range) throws IOException {
+        long start = 0;
+        long end = body.length - 1L;
+        boolean partial = false;
+        if (status == 200 && range != null && body.length > 0
+                && range.startsWith("bytes=")) {
+            String spec = range.substring(6).split(",")[0].trim();
+            int dash = spec.indexOf('-');
+            try {
+                if (dash == 0) {
+                    long suffix = Long.parseLong(spec.substring(1));
+                    start = Math.max(0, body.length - suffix);
+                } else if (dash > 0) {
+                    start = Long.parseLong(spec.substring(0, dash));
+                    if (dash + 1 < spec.length()) {
+                        end = Long.parseLong(spec.substring(dash + 1));
+                    }
+                }
+                if (start > body.length - 1L) {
+                    status = 416;
+                    start = 0;
+                    end = -1;
+                } else {
+                    end = Math.min(end, body.length - 1L);
+                    partial = true;
+                    status = 206;
+                }
+            } catch (NumberFormatException ignored) {
+                partial = false;
+                start = 0;
+                end = body.length - 1L;
+            }
+        }
+        long length = Math.max(0, end - start + 1);
+        StringBuilder head = new StringBuilder();
+        head.append("HTTP/1.1 ").append(status).append(' ')
+                .append(status == 206 ? "Partial Content"
+                        : status == 416 ? "Range Not Satisfiable"
+                        : status == 502 ? "Bad Gateway" : "OK")
+                .append("\r\n");
+        head.append("Content-Type: ").append(mime).append("\r\n");
+        head.append("Accept-Ranges: bytes\r\n");
+        if (partial) {
+            head.append("Content-Range: bytes ").append(start)
+                    .append('-').append(end).append('/')
+                    .append(body.length).append("\r\n");
+        } else if (status == 416) {
+            head.append("Content-Range: bytes */")
+                    .append(body.length).append("\r\n");
+        }
+        if (extra != null) {
+            for (java.util.Map.Entry<String, java.util.List<String>> entry
+                    : extra.entrySet()) {
+                for (String value : entry.getValue()) {
+                    head.append(entry.getKey()).append(": ")
+                            .append(value.replace("\r", "").replace("\n", ""))
+                            .append("\r\n");
+                }
+            }
+        }
+        head.append("Content-Length: ").append(length).append("\r\n");
+        head.append("Connection: close\r\n\r\n");
+        java.io.OutputStream output = socket.getOutputStream();
+        output.write(head.toString().getBytes(StandardCharsets.UTF_8));
+        if (!"HEAD".equalsIgnoreCase(method) && length > 0) {
+            output.write(body, (int) start, (int) length);
+        }
+        output.flush();
     }
 
     // ---- Rhino 上下文与 Promise pump ----
@@ -311,12 +729,18 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                                 + (PUMP_TIMEOUT_MS / 1000) + " 秒内落定");
             }
             Function pumpFn = function(scope, "__catvodPumpTimers");
+            // 定时器等待切小片，WebSocket 事件才能及时投递。
             Object timersLeft = pumpFn.call(cx, scope, scope,
-                    new Object[]{(double) remaining});
+                    new Object[]{(double) Math.min(remaining, 50)});
+            cx.processMicrotasks();
+            Object wsActive = function(scope, "__catvodPumpWs")
+                    .call(cx, scope, scope, new Object[0]);
             cx.processMicrotasks();
             if (isPending(marker)
                     && timersLeft instanceof Number
-                    && ((Number) timersLeft).intValue() == 0) {
+                    && ((Number) timersLeft).intValue() == 0
+                    && !(wsActive instanceof Number
+                            && ((Number) wsActive).intValue() > 0)) {
                 throw new SpiderRuntimeException("spider_timeout",
                         "JS 爬虫 Promise 无可等待的定时器/微任务（同步引擎不支持真异步）");
             }

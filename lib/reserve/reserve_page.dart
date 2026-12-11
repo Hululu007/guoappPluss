@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_language.dart';
+import '../follow_notifications.dart';
 import '../local_store.dart';
 import '../models.dart';
 import '../ui/app_scope.dart';
@@ -33,7 +34,18 @@ class _ReservePageState extends State<ReservePage> {
 
   Future<void> _reserve(Drama drama) async {
     final store = widget.store;
-    await _book.reserve(drama);
+    // 无痕站源不落预约账本，与不新增收藏一致。
+    if (store.isIncognito(drama.source)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
+      );
+      return;
+    }
+    await _book.reserve(
+      drama,
+      expectedDate: DateTime.tryParse(drama.onlineDate),
+    );
+    await FollowNotifier.syncReservations(store, requestPermission: true);
     // 加入追剧，更新检查才会盯着它；已追剧则不动。
     if (!store.isFavorite(drama.id)) {
       await store.toggleFavorite(drama).catchError((Object _) {});
@@ -47,6 +59,7 @@ class _ReservePageState extends State<ReservePage> {
 
   Future<void> _cancel(WatchReservation item) async {
     await _book.cancel(item.id);
+    await FollowNotifier.syncReservations(widget.store);
     if (!mounted) return;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
@@ -139,6 +152,7 @@ class _ReservePageState extends State<ReservePage> {
           entry,
     ];
     await book.replaceAll(items);
+    await FollowNotifier.syncReservations(widget.store);
     if (mounted) setState(() {});
   }
 

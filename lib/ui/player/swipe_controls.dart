@@ -273,7 +273,7 @@ class _SwipeControlsState extends State<SwipeControls> {
     if ((step == 1 && velocity > 400) || (step == -1 && velocity < -400)) {
       return;
     }
-    if (step == 1 ? !_session.hasNext : !_session.hasPrevious) return;
+    if (step == 1 ? !_session.hasNextOrSeason : !_session.hasPrevious) return;
     _episodeSwitchedAt = DateTime.now();
     unawaited(step == 1 ? _session.next() : _session.previous());
   }
@@ -293,6 +293,8 @@ class _SwipeControlsState extends State<SwipeControls> {
         ? (up
               ? _session.hasNext
                     ? tr('松手播放下一集')
+                    : _session.hasNextOrSeason
+                    ? tr('松手播放下一季')
                     : tr('已经是最后一集')
               : _session.hasPrevious
               ? tr('松手播放上一集')
@@ -300,6 +302,8 @@ class _SwipeControlsState extends State<SwipeControls> {
         : up
         ? _session.hasNext
               ? tr('继续上滑播放下一集')
+              : _session.hasNextOrSeason
+              ? tr('继续上滑播放下一季')
               : tr('已经是最后一集')
         : _session.hasPrevious
         ? tr('继续下滑播放上一集')

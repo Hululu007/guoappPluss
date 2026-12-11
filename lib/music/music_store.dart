@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../diary_service.dart';
 import '../local_store.dart';
 import 'music_models.dart';
 
@@ -66,7 +67,12 @@ class MusicStore extends ChangeNotifier {
       if (store.locked || store.profileEpoch != _epoch) return;
       try {
         await store.files.write(_file, snapshot);
-      } catch (_) {}
+      } catch (error) {
+        DiaryService.addThrottled(
+          'music-store-write',
+          '[存储] 听歌记录落盘失败，下次变更会带最新快照重试：$error',
+        );
+      }
     });
     notifyListeners();
   }

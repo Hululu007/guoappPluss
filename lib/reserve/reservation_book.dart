@@ -133,10 +133,14 @@ class ReservationBook {
   }) async {
     final now = DateTime.now();
     final existing = find(drama.id);
+    // 已过期的预计日期不记：记了到日提醒会立刻误触发。
+    final futureExpected = expectedDate != null && expectedDate.isAfter(now)
+        ? expectedDate
+        : null;
     final next = WatchReservation(
       drama: drama,
       note: note.isNotEmpty ? note : existing?.note ?? '',
-      expectedDate: expectedDate ?? existing?.expectedDate,
+      expectedDate: futureExpected ?? existing?.expectedDate,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
     );

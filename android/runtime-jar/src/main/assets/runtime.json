@@ -1,0 +1,11 @@
+{
+  "abi": "universal",
+  "compatibilityId": "candy-jar-spider-v1",
+  "entryClass": "com.jiaguoliang.candy.runtime.jar.RuntimeEntry",
+  "files": [],
+  "javaApi": 1,
+  "module": "jar",
+  "packageName": "com.jiaguoliang.candy.runtime.jar",
+  "versionCode": 100,
+  "versionName": "1.0.0"
+}

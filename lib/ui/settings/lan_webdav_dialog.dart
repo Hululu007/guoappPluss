@@ -103,12 +103,19 @@ class _LanWebDavDialogState extends State<_LanWebDavDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         spacing: 10,
         children: [
-          Text(tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可填写并发送 WebDAV 配置。')),
+          Text(tr('用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，再输入验证码，即可填写并发送 WebDAV 配置。')),
           SelectableText(
             currentUrl,
             style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.w600,
               color: colors.onSurface,
+            ),
+          ),
+          Text(
+            tr('验证码：{0}', [server.code]),
+            style: theme.textTheme.headlineSmall?.copyWith(
+              fontWeight: FontWeight.w700,
+              letterSpacing: 4,
             ),
           ),
           Text(

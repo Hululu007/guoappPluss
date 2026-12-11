@@ -1,12 +1,13 @@
 package core
 
 // FongMi 爬虫兼容（runtime: "catvod-js"）：JS 爬虫 + type4 JSON 接口站，
-// 全端在 Go 核心内运行。Python（.py）爬虫仅安卓支持，由 Dart 侧
-// AndroidSpiderService 经 MethodChannel 交安卓原生通道执行；
-// Java（csp_*）爬虫已不支持，分类时明确标注跳过原因，不静默丢站。
-// Go 核心只负责配置分类，不下载不执行 Python/Java 爬虫。
-// 配置顶层 wallpaper/danmaku/spider 等字段不读取，指向旧本地
-// 代理地址也不会影响站点分类与安装。
+// 全端在 Go 核心内运行。Python（.py）与 Java jar（csp_*）爬虫仅安卓
+// 支持，由 Dart 侧 AndroidSpiderService 经 MethodChannel 交安卓原生
+// 通道执行；非安卓分类时明确标注跳过原因，不静默丢站。
+// Go 核心只负责配置分类（jar 地址/md5 透传给 Dart 下载校验），
+// 不下载不执行 Python/Java 爬虫。
+// 配置顶层 spider 字段是 jar 地址（url;md5;hash），站点级 jar 字段
+// 可覆盖；wallpaper/danmaku 等字段不读取。
 // 爬虫原文存 main.js，加载时做 import/export 轻量变换并注入 catvod_shim.js，
 // 适配成糖果标准模块函数，复用 jsProvider 实例池与 Provider 接口。
 // 网络策略：爬虫域名事先未知，放开域名白名单，但只许公网标准端口
@@ -36,6 +37,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dop251/goja"
@@ -194,6 +196,9 @@ if (!__catvodExports.default) {
   if (typeof detail === "function") __cvCaptured.detail = detail;
   if (typeof search === "function") __cvCaptured.search = search;
   if (typeof play === "function") __cvCaptured.play = play;
+  if (typeof proxy === "function") __cvCaptured.proxy = proxy;
+  if (typeof proxy2 === "function") __cvCaptured.proxy2 = proxy2;
+  if (typeof localProxy === "function") __cvCaptured.localProxy = localProxy;
   if (typeof routes !== "undefined" && routes && typeof routes === "object") __cvCaptured.routes = routes;
   if (typeof baseUrl === "string") __cvCaptured.baseUrl = baseUrl;
   if (Object.keys(__cvCaptured).length > 0) __catvodExports.default = __cvCaptured;
@@ -235,7 +240,13 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 			extend = string(quoted)
 		}
 	}
-	wrapped := "(function(module, exports, host) {\n" + catvodShim +
+	siteKey := ""
+	if manifest.Catvod != nil {
+		siteKey = manifest.Catvod.SiteKey
+	}
+	siteKeyJSON, _ := json.Marshal(siteKey)
+	wrapped := "(function(module, exports, host) {\nvar __cvSiteKey = " +
+		string(siteKeyJSON) + ";\n" + catvodShim +
 		"\nvar __catvodExports = {};\n(function() {\n" + transformed +
 		"\n})();\nvar __cvDefault = __catvodExports.default;\n" +
 		// CommonJS 形态：爬虫直接写 module.exports/exports 五入口。
@@ -324,6 +335,10 @@ type catvodRuntime struct {
 	semaphore   chan struct{}
 	timers      map[int64]*catvodTimer
 	nextTimer   int64
+	// WebSocket 持续连接（net.connect），事件经 completions 投递。
+	wsMu      sync.Mutex
+	wsSockets map[int64]*catvodWSSocket
+	nextWS    int64
 }
 
 func newCatvodRuntime() *catvodRuntime {
@@ -463,7 +478,11 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 			}
 			wait = time.After(nearest)
 		}
-		if !progressed && len(runtime.semaphore) == 0 && len(runtime.timers) == 0 {
+		runtime.wsMu.Lock()
+		wsActive := len(runtime.wsSockets)
+		runtime.wsMu.Unlock()
+		if !progressed && len(runtime.semaphore) == 0 &&
+			len(runtime.timers) == 0 && wsActive == 0 {
 			instance.broken = true
 			return errors.New("脚本异步任务无进展（等待的 Promise 永不落定）")
 		}
@@ -487,7 +506,16 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 
 // catvodHostMembers 是 shim 需要的异步原语，只注入 catvod 模块。
 func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
-	return map[string]any{
+	members := p.catvodWSHostMembers(instance)
+	for key, value := range map[string]any{
+		// __proxyPort 懒启动本地代理服务（proxyUrl/getPort 用）。
+		"__proxyPort": func() int {
+			port, err := p.ensureCatvodProxyServer()
+			if err != nil {
+				panic(instance.vm.NewGoError(err))
+			}
+			return port
+		},
 		// __cacheKeys/__cacheDeletePrefix 供 shim 的 local.keys 与
 		// host.cache.keys/clear 真枚举底层缓存（含落盘的 catvod: 键）。
 		"__cacheKeys": func(prefix string) []string {
@@ -584,7 +612,19 @@ func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
 				delete(instance.catvod.timers, id)
 			}
 		},
+	} {
+		members[key] = value
 	}
+	// __proxyBase(local)：local=true 回环基址，false 局域网基址+令牌
+	// （投屏电视可达，只绑私网 IP，见 module_catvod_proxy.go）。
+	members["__proxyBase"] = func(local bool) map[string]any {
+		base, token, err := p.catvodProxyBase(local)
+		if err != nil {
+			panic(instance.vm.NewGoError(err))
+		}
+		return map[string]any{"base": base, "token": token}
+	}
+	return members
 }
 
 // ---- 配置 JSON 导入 ----
@@ -603,12 +643,98 @@ type catvodSite struct {
 	Supported   bool            `json:"supported"`
 	Reason      string          `json:"reason,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
+	// Jar 是站点级 jar 规格（url;md5;hash），覆盖顶层 spider；
+	// JarURL/JarMD5 是分类后解析出的下载地址与校验值（透传 Dart）。
+	Jar    string `json:"jar,omitempty"`
+	JarURL string `json:"jarUrl,omitempty"`
+	JarMD5 string `json:"jarMd5,omitempty"`
 }
 
 type catvodConfig struct {
-	// 顶层 spider/wallpaper/danmaku 等字段不读取（Java 爬虫与
-	// 本地代理已移除），未知字段由 JSON 解码忽略，不影响 sites。
-	Sites []catvodSite `json:"sites"`
+	// 顶层 spider 是 Java jar 地址规格（url;md5;hash），csp_ 站点
+	// 共用；wallpaper/danmaku 等字段不读取，未知字段忽略。
+	Spider string       `json:"spider,omitempty"`
+	Sites  []catvodSite `json:"sites"`
+}
+
+// parseCatvodJarSpec 解析 jar 规格：url、url;md5;hash、url;hash
+// 三种形态（FongMi 约定），相对 url 按配置地址补全。
+// 返回下载地址与 md5（无校验值为空串）。
+func parseCatvodJarSpec(spec string, base *url.URL) (string, string) {
+	parts := strings.Split(strings.TrimSpace(spec), ";")
+	if len(parts) == 0 || strings.TrimSpace(parts[0]) == "" {
+		return "", ""
+	}
+	address := strings.TrimSpace(parts[0])
+	if base != nil && !strings.Contains(address, "://") {
+		address = resolveCatvodRelative(base, address)
+	}
+	md5 := ""
+	for index := 1; index < len(parts); index++ {
+		value := strings.ToLower(strings.TrimSpace(parts[index]))
+		if value == "md5" {
+			continue
+		}
+		if len(value) == 32 && strings.Trim(value, "0123456789abcdef") == "" {
+			md5 = value
+		}
+	}
+	return address, md5
+}
+
+// UnmarshalJSON 容忍社区配置把数字写成字符串（如 "type": "3"）：
+// 严格 int 解码会让整份配置（266 站）因一个站点字段类型不规范
+// 全部导入失败。type/searchable/quickSearch/filterable 接受
+// 数字、数字字符串与布尔，其余字段照常。
+func (site *catvodSite) UnmarshalJSON(raw []byte) error {
+	type plain catvodSite
+	var decoded struct {
+		plain
+		Type        json.RawMessage `json:"type"`
+		Searchable  json.RawMessage `json:"searchable"`
+		QuickSearch json.RawMessage `json:"quickSearch"`
+		Filterable  json.RawMessage `json:"filterable"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		return err
+	}
+	*site = catvodSite(decoded.plain)
+	site.Type = catvodFlexibleInt(decoded.Type, 0)
+	site.Searchable = catvodFlexibleIntPointer(decoded.Searchable)
+	site.QuickSearch = catvodFlexibleIntPointer(decoded.QuickSearch)
+	site.Filterable = catvodFlexibleIntPointer(decoded.Filterable)
+	return nil
+}
+
+func catvodFlexibleInt(raw json.RawMessage, fallback int) int {
+	if value := catvodFlexibleIntPointer(raw); value != nil {
+		return *value
+	}
+	return fallback
+}
+
+func catvodFlexibleIntPointer(raw json.RawMessage) *int {
+	text := strings.TrimSpace(string(raw))
+	if text == "" || text == "null" {
+		return nil
+	}
+	if text == "true" {
+		return intPointer(1)
+	}
+	if text == "false" {
+		return intPointer(0)
+	}
+	var number float64
+	if json.Unmarshal(raw, &number) == nil {
+		return intPointer(int(number))
+	}
+	var quoted string
+	if json.Unmarshal(raw, &quoted) == nil {
+		if parsed, err := strconv.Atoi(strings.TrimSpace(quoted)); err == nil {
+			return intPointer(parsed)
+		}
+	}
+	return nil
 }
 
 // searchableValue 归一化 searchable：JS 爬虫缺省不可搜（与旧行为一致），
@@ -644,14 +770,18 @@ func intValue(value *int) int {
 func intPointer(value int) *int { return &value }
 
 // catvodSiteKind 判定站点爬虫种类，与平台无关：java（csp_*，
-// 已不支持、仅用于标注跳过）、python（.py）、js（type3 + .js）、
-// type4，其余为空串。
+// 安卓 jar 引擎）、python（.py）、js（type3 + .js）、type4，
+// 其余为空串。
 func catvodSiteKind(site catvodSite) string {
 	api := strings.TrimSpace(site.API)
 	switch {
 	case strings.HasPrefix(api, "csp_"):
 		return "java"
-	case strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".py"):
+	case strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".py"),
+		(strings.Contains(strings.ToLower(api), "/py/") ||
+			strings.HasPrefix(strings.ToLower(api), "py/")) &&
+			strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".txt"):
+		// 在线仓库 py/*.txt 多为 Python 爬虫（加密形态安装时报错）。
 		return "python"
 	case site.Type == 4:
 		return "type4"
@@ -671,20 +801,104 @@ func catvodSiteKind(site catvodSite) string {
 // 非 URL 字符串都当相对路径拼上配置域名，加密串被改坏、站点全挂。
 // 与 FongMi 一致：只有明确的相对路径才补全——./ ../ / 开头，
 // 或无特殊字符的 .json/.txt/.xml/.php 文件路径。
+// resolveCatvodRelative 以配置地址为基准解析相对引用（./ ../ /
+// 裸路径、中文与括号文件名均可）；绝对 http(s)/file 地址原样返回。
+// 本地配置（file 基准）解析出 file:// 地址，供内部读取脚本。
+func resolveCatvodRelative(base *url.URL, ref string) string {
+	text := strings.TrimSpace(ref)
+	if base == nil || text == "" {
+		return text
+	}
+	if resolved, err := base.Parse(text); err == nil {
+		return resolved.String()
+	}
+	// 含非法 URL 字符时逐段转义再解析（保留 ./ ../ 结构与查询串）。
+	path, query, _ := strings.Cut(text, "?")
+	segments := strings.Split(path, "/")
+	for index, segment := range segments {
+		if segment != "." && segment != ".." {
+			segments[index] = url.PathEscape(segment)
+		}
+	}
+	escaped := strings.Join(segments, "/")
+	if query != "" {
+		escaped += "?" + query
+	}
+	if resolved, err := base.Parse(escaped); err == nil {
+		return resolved.String()
+	}
+	return text
+}
+
+// resolveCatvodExtValue 解析 ext 里单个字符串值：本地基准返回
+// 文件系统绝对路径（爬虫 init 后可直接 open），远程基准返回 URL。
+func resolveCatvodExtValue(base *url.URL, text string) string {
+	resolved := resolveCatvodRelative(base, text)
+	if base != nil && base.Scheme == "file" &&
+		strings.HasPrefix(resolved, "file://") {
+		if parsed, err := url.Parse(resolved); err == nil {
+			return parsed.Path
+		}
+	}
+	return resolved
+}
+
 func resolveCatvodExt(site *catvodSite, base *url.URL) {
-	if base == nil {
+	if base == nil || len(site.Ext) == 0 {
 		return
 	}
 	var extText string
-	if json.Unmarshal(site.Ext, &extText) != nil {
+	if json.Unmarshal(site.Ext, &extText) == nil {
+		if isRelativeCatvodExtPath(extText) {
+			site.Ext, _ = json.Marshal(
+				resolveCatvodExtValue(base, strings.TrimSpace(extText)))
+		}
 		return
 	}
-	if !isRelativeCatvodExtPath(extText) {
+	// ext 是对象/数组时递归解析其中明确的相对路径字符串
+	// （./ ../ / 开头）；其余字符串（token、域名、加密串）不动，
+	// 防把业务参数改坏。
+	var value any
+	if json.Unmarshal(site.Ext, &value) != nil {
 		return
 	}
-	if resolved, err := base.Parse(strings.TrimSpace(extText)); err == nil {
-		site.Ext, _ = json.Marshal(resolved.String())
+	resolved, changed := resolveCatvodExtNode(value, base)
+	if changed {
+		if raw, err := json.Marshal(resolved); err == nil {
+			site.Ext = raw
+		}
 	}
+}
+
+func resolveCatvodExtNode(value any, base *url.URL) (any, bool) {
+	switch node := value.(type) {
+	case string:
+		text := strings.TrimSpace(node)
+		if strings.HasPrefix(text, "./") || strings.HasPrefix(text, "../") ||
+			strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
+			return resolveCatvodExtValue(base, text), true
+		}
+		return value, false
+	case map[string]any:
+		changed := false
+		for key, item := range node {
+			if next, itemChanged := resolveCatvodExtNode(item, base); itemChanged {
+				node[key] = next
+				changed = true
+			}
+		}
+		return node, changed
+	case []any:
+		changed := false
+		for index, item := range node {
+			if next, itemChanged := resolveCatvodExtNode(item, base); itemChanged {
+				node[index] = next
+				changed = true
+			}
+		}
+		return node, changed
+	}
+	return value, false
 }
 
 func isRelativeCatvodExtPath(ext string) bool {
@@ -714,15 +928,33 @@ func isRelativeCatvodExtPath(ext string) bool {
 	return false
 }
 
+// catvodAPIAddressSupported 判断爬虫地址可否安装：http(s) 恒可；
+// file:// 只许来自本地文件配置（基准为 file），远程配置塞
+// file:// 读本机文件一律拒绝。
+func catvodAPIAddressSupported(api string, base *url.URL) bool {
+	if strings.HasPrefix(api, "https://") || strings.HasPrefix(api, "http://") {
+		return true
+	}
+	return strings.HasPrefix(api, "file://") && base != nil &&
+		base.Scheme == "file"
+}
+
 func classifyCatvodSite(site *catvodSite, base *url.URL) {
 	classifyCatvodSiteFor(site, base, goruntime.GOOS)
 }
 
+func classifyCatvodSiteJar(site *catvodSite, base *url.URL, jarSpec string) {
+	classifyCatvodSiteForJar(site, base, goruntime.GOOS, jarSpec)
+}
+
 // classifyCatvodSiteFor 是可注入平台的分类实现（测试机非安卓，
-// 靠它覆盖安卓分支）。JS/type4 全端可装；Python 仅安卓可装
-// （走 Dart 安卓通道），非安卓说明跳过；Java（csp_*）全平台
-// 已不支持，明确标注跳过。
+// 靠它覆盖安卓分支）。JS/type4 全端可装；Python 与 Java jar
+// 仅安卓可装（走 Dart 安卓通道），非安卓说明跳过。
 func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
+	classifyCatvodSiteForJar(site, base, goos, "")
+}
+
+func classifyCatvodSiteForJar(site *catvodSite, base *url.URL, goos, jarSpec string) {
 	site.API = strings.TrimSpace(site.API)
 	site.PlayURL = strings.TrimSpace(site.PlayURL)
 	site.Supported = false
@@ -732,24 +964,43 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 	}
 	switch catvodSiteKind(*site) {
 	case "java":
-		site.Reason = "Java 爬虫（csp_）已不支持，已跳过（JS、Python 与 type4 可用）"
+		// 站点级 jar 优先于顶层 spider；相对 ext 先补全再判平台，
+		// 非安卓置灰也给解析后 jar 地址看清来源。
+		spec := site.Jar
+		if strings.TrimSpace(spec) == "" {
+			spec = jarSpec
+		}
+		site.JarURL, site.JarMD5 = parseCatvodJarSpec(spec, base)
+		resolveCatvodExt(site, base)
+		if goos != "android" {
+			site.Reason = "Java 爬虫（csp_）仅安卓支持，本机跳过（JS 与 type4 全端可用）"
+			return
+		}
+		if site.JarURL == "" {
+			site.Reason = "Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过"
+			return
+		}
+		if !catvodAPIAddressSupported(site.JarURL, base) {
+			site.Reason = "Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
+			return
+		}
+		site.Supported = true
 		return
 	case "python":
+		// 先解析相对 api/ext 再判平台：非安卓置灰也要给解析后
+		// 地址，方便看清站点来源（安卓走 Dart 通道安装）。
+		if base != nil {
+			site.API = resolveCatvodRelative(base, site.API)
+		}
+		resolveCatvodExt(site, base)
 		if goos != "android" {
 			site.Reason = "Python 爬虫仅安卓支持，本机跳过（JS 与 type4 全端可用）"
 			return
 		}
-		if base != nil {
-			if resolved, err := base.Parse(site.API); err == nil {
-				site.API = resolved.String()
-			}
-		}
-		if !strings.HasPrefix(site.API, "https://") &&
-			!strings.HasPrefix(site.API, "http://") {
-			site.Reason = "Python 爬虫地址不是 http(s) 链接"
+		if !catvodAPIAddressSupported(site.API, base) {
+			site.Reason = "Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
 			return
 		}
-		resolveCatvodExt(site, base)
 		site.Supported = true
 		return
 	}
@@ -773,22 +1024,21 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		return
 	}
 	if base != nil {
-		if resolved, err := base.Parse(site.API); err == nil {
-			site.API = resolved.String()
-		}
+		site.API = resolveCatvodRelative(base, site.API)
 		if site.PlayURL != "" && !strings.Contains(site.PlayURL, "://") {
-			if resolved, err := base.Parse(site.PlayURL); err == nil {
-				site.PlayURL = resolved.String()
-			}
+			site.PlayURL = resolveCatvodRelative(base, site.PlayURL)
 		}
 	}
 	resolveCatvodExt(site, base)
-	if !strings.HasPrefix(site.API, "https://") && !strings.HasPrefix(site.API, "http://") {
-		if site.Type == 4 {
+	if site.Type == 4 {
+		// type4 是远程 JSON 接口，本地文件地址无意义。
+		if !strings.HasPrefix(site.API, "https://") &&
+			!strings.HasPrefix(site.API, "http://") {
 			site.Reason = "type4 接口地址不是 http(s) 链接"
-		} else {
-			site.Reason = "爬虫地址不是 http(s) 链接"
+			return
 		}
+	} else if !catvodAPIAddressSupported(site.API, base) {
+		site.Reason = "爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
 		return
 	}
 	site.Supported = true
@@ -853,6 +1103,10 @@ func parseCatvodConfigJSON(raw []byte) []byte {
 	var config catvodConfig
 	if json.Unmarshal(raw, &config) == nil && len(config.Sites) > 0 {
 		return raw
+	}
+	// 在线仓库索引 spiders_v2.json：数组形态转 sites。
+	if converted := parseSpiderRepoIndex(raw); converted != nil {
+		return converted
 	}
 	// 参考服务器 FixJson：去掉整行 // 注释再试（社区配置常带注释）。
 	lines := strings.Split(string(raw), "\n")
@@ -1017,6 +1271,14 @@ func (engine *nativeEngine) fetchCatvodConfig(ctx context.Context, address strin
 // fetchCatvodCode 下载爬虫代码（JS）：同样多 UA 轮换，HTTP 失败换 UA 重试，
 // 拿到疑似 HTML 落地页也换 UA（代码文件不应是网页）。
 func (engine *nativeEngine) fetchCatvodCode(ctx context.Context, address string) ([]byte, error) {
+	if strings.HasPrefix(address, "file://") {
+		// 本地配置的相对 JS 爬虫：直接读配置文件同目录脚本。
+		path, _, isLocal := catvodLocalConfigPath(address)
+		if !isLocal {
+			return nil, errors.New("本地爬虫路径无效")
+		}
+		return readCatvodLocalFile(path, moduleEntryBytes)
+	}
 	var lastErr error
 	for _, userAgent := range catvodUserAgents {
 		raw, err := engine.fetchLimitedUA(ctx, normalizeCatvodURL(address), moduleEntryBytes, userAgent)
@@ -1036,20 +1298,87 @@ func (engine *nativeEngine) fetchCatvodCode(ctx context.Context, address string)
 	return nil, lastErr
 }
 
-// catvodSites 解析 FongMi/TVBox 配置（地址或粘贴文本），列出站点与支持情况。
+// catvodLocalConfigPath 判断地址是否为本地配置文件：file:// URL
+// 或本机路径（/ 开头、./ ../、Windows 盘符）。返回文件路径与
+// 以配置文件为基准的 file:// URL（相对 api/ext 按所在目录解析）。
+func catvodLocalConfigPath(address string) (string, *url.URL, bool) {
+	text := strings.TrimSpace(address)
+	if text == "" {
+		return "", nil, false
+	}
+	var path string
+	if strings.HasPrefix(text, "file://") {
+		parsed, err := url.Parse(text)
+		if err != nil || parsed.Path == "" {
+			return "", nil, false
+		}
+		path = parsed.Path
+		// Windows file:///C:/... 去掉盘符前斜杠。
+		if len(path) > 2 && path[2] == ':' {
+			path = path[1:]
+		}
+	} else if strings.HasPrefix(text, "/") || strings.HasPrefix(text, "./") ||
+		strings.HasPrefix(text, "../") ||
+		len(text) > 2 && text[1] == ':' && (text[2] == '\\' || text[2] == '/') {
+		path = text
+	} else {
+		return "", nil, false
+	}
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return "", nil, false
+	}
+	base := &url.URL{Scheme: "file", Path: filepath.ToSlash(absolute)}
+	return absolute, base, true
+}
+
+// readCatvodLocalFile 读取本地配置/脚本文件（限大小，防超大文件）。
+func readCatvodLocalFile(path string, limit int64) ([]byte, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if info.IsDir() {
+		return nil, errors.New("是目录，不是文件")
+	}
+	if info.Size() > limit {
+		return nil, fmt.Errorf("文件超过 %d MB", limit>>20)
+	}
+	return os.ReadFile(path)
+}
+
+// catvodSites 解析 FongMi/TVBox 配置（地址、本地文件或粘贴文本），列出站点与支持情况。
 func (engine *nativeEngine) catvodSites(ctx context.Context, address, text string) (map[string]any, error) {
 	raw := []byte(strings.TrimSpace(text))
 	var base *url.URL
 	if len(raw) == 0 {
-		parsed, err := url.Parse(strings.TrimSpace(address))
-		if err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" ||
-			parsed.Host == "" {
-			return nil, errors.New("请填写配置地址，或粘贴配置 JSON")
-		}
-		base = parsed
-		raw, err = engine.fetchCatvodConfig(ctx, parsed.String())
-		if err != nil {
-			return nil, fmt.Errorf("下载配置失败：%w", err)
+		if localPath, localBase, isLocal := catvodLocalConfigPath(address); isLocal {
+			// 本地文件导入：相对 api/ext 以配置文件所在目录为基准。
+			base = localBase
+			content, err := readCatvodLocalFile(localPath, catvodConfigBytes)
+			if err != nil {
+				return nil, fmt.Errorf("读取本地配置失败：%w", err)
+			}
+			if decoded := decodeCatvodConfig(content); decoded != nil {
+				raw = decoded
+			} else {
+				raw = content
+			}
+		} else {
+			parsed, err := url.Parse(strings.TrimSpace(address))
+			if err != nil || parsed.Scheme != "https" && parsed.Scheme != "http" ||
+				parsed.Host == "" {
+				return nil, errors.New("请填写配置地址、本地文件路径，或粘贴配置 JSON")
+			}
+			base = parsed
+			if isCatvodJSConfigURL(parsed.String()) {
+				raw, err = engine.fetchCatvodJSConfig(ctx, parsed.String())
+			} else {
+				raw, err = engine.fetchCatvodConfig(ctx, parsed.String())
+			}
+			if err != nil {
+				return nil, fmt.Errorf("下载配置失败：%w", err)
+			}
 		}
 	} else if decoded := decodeCatvodConfig(raw); decoded != nil {
 		// 粘贴的也可能是 base64/图片伪装配置，统一还原。
@@ -1063,9 +1392,15 @@ func (engine *nativeEngine) catvodSites(ctx context.Context, address, text strin
 		return nil, errors.New("配置里没有 sites 站点列表")
 	}
 	for index := range config.Sites {
-		classifyCatvodSite(&config.Sites[index], base)
+		classifyCatvodSiteJar(&config.Sites[index], base, config.Spider)
+		// configUrl 只能由导入来源决定，绝不信任配置内容自带值：
+		// 粘贴配置塞 configUrl=file:///… 会伪装成本地文件导入，
+		// 让相对 api 解析到本机 JS/py/jar 并被读取执行。粘贴文本
+		// 无基准，一律清空；地址/本地文件导入以实际来源覆盖。
 		if base != nil {
 			config.Sites[index].ConfigURL = base.String()
+		} else {
+			config.Sites[index].ConfigURL = ""
 		}
 	}
 	return map[string]any{"sites": config.Sites}, nil
@@ -1113,9 +1448,9 @@ func catvodModuleID(siteKey string) string {
 }
 
 // prepareCatvodSite 安装单个站点：JS 爬虫下载代码，type4 用内置适配器生成，
-// 生成 manifest 并走现有暂存→确认→安装链。Python 爬虫不在 Go 核心
-// 执行，必须走 Dart 安卓通道（AndroidSpiderService）；Java（csp_*）
-// 已不支持。两者误入直接报错说明，不静默丢站。
+// 生成 manifest 并走现有暂存→确认→安装链。Python 与 Java jar 爬虫
+// 不在 Go 核心执行，必须走 Dart 安卓通道（AndroidSpiderService）。
+// 两者误入直接报错说明，不静默丢站。
 func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawMessage) (nativeModuleInfo, error) {
 	var site catvodSite
 	if err := json.Unmarshal(raw, &site); err != nil {
@@ -1124,12 +1459,16 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 	switch catvodSiteKind(site) {
 	case "java":
 		return nativeModuleInfo{}, errors.New(
-			"Java 爬虫（csp_）已不支持，已跳过该站点")
+			"Java 爬虫须走安卓通道安装（仅安卓支持），Go 核心不执行 jar")
 	case "python":
 		return nativeModuleInfo{}, errors.New(
 			"Python 爬虫须走安卓通道安装（仅安卓支持），Go 核心不执行 .py")
 	}
-	classifyCatvodSite(&site, nil)
+	var prepareBase *url.URL
+	if site.ConfigURL != "" {
+		prepareBase, _ = url.Parse(site.ConfigURL)
+	}
+	classifyCatvodSite(&site, prepareBase)
 	if !site.Supported {
 		return nativeModuleInfo{}, errors.New(site.Reason)
 	}
@@ -1272,7 +1611,18 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		ConfigURL:   manifest.Catvod.ConfigURL,
 	}
 	if site.ConfigURL != "" {
-		raw, err := engine.fetchCatvodConfig(ctx, site.ConfigURL)
+		var raw []byte
+		var err error
+		if localPath, _, isLocal := catvodLocalConfigPath(site.ConfigURL); isLocal {
+			raw, err = readCatvodLocalFile(localPath, catvodConfigBytes)
+			if err == nil {
+				if decoded := decodeCatvodConfig(raw); decoded != nil {
+					raw = decoded
+				}
+			}
+		} else {
+			raw, err = engine.fetchCatvodConfig(ctx, site.ConfigURL)
+		}
 		if err != nil {
 			return result, fmt.Errorf("拉取订阅配置失败：%w", err)
 		}

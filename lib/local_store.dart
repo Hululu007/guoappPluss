@@ -233,7 +233,8 @@ class LocalStore extends ChangeNotifier {
       if (!await files.exists()) await _migrate();
     } on FileSystemException {
       rethrow;
-    } catch (_) {
+    } catch (error) {
+      DiaryService.add('[存储] 本地记录初始化失败，已锁定保护原有记录：$error');
       _block(_blocked);
       return;
     }
@@ -255,7 +256,8 @@ class LocalStore extends ChangeNotifier {
           : null;
     } on FileSystemException {
       rethrow;
-    } catch (_) {
+    } catch (error) {
+      DiaryService.add('[存储] 用户配置无法解析，已锁定保护原有记录：$error');
       _block(_blocked);
       return;
     }
@@ -271,7 +273,12 @@ class LocalStore extends ChangeNotifier {
     for (final profile in _profiles) {
       await files
           .removeFile('users/${profile.id}/hongguoSync.json')
-          .catchError((Object _) {});
+          .catchError(
+            (Object error) => DiaryService.addThrottled(
+              'hongguo-credential-cleanup',
+              '[存储] 旧红果登录凭据清理失败：$error',
+            ),
+          );
     }
     await _loadUser();
   }
@@ -283,7 +290,11 @@ class LocalStore extends ChangeNotifier {
       try {
         final value = raw == null ? null : jsonDecode(raw);
         return value is T ? value : fallback;
-      } catch (_) {
+      } catch (error) {
+        DiaryService.addThrottled(
+          'migrate-decode',
+          '[存储] 旧记录某项内容无法解析，迁移时按空值处理：$error',
+        );
         return fallback;
       }
     }
@@ -360,7 +371,12 @@ class LocalStore extends ChangeNotifier {
       return await files.read(name);
     } on FormatException {
       DiaryService.add('[存储] $name 内容无法解析，已改名保留，按空记录继续');
-      await files.quarantine(name).catchError((Object _) {});
+      await files.quarantine(name).catchError(
+        (Object error) => DiaryService.addThrottled(
+          'quarantine',
+          '[存储] $name 改名保留失败，下次写入可能覆盖损坏原件：$error',
+        ),
+      );
       return null;
     }
   }
@@ -415,17 +431,26 @@ class LocalStore extends ChangeNotifier {
         !SourceSite.isAdult(savedSource)) {
       _lastNonAdultSource = savedSource;
     }
+    // 损坏行跳过不挡启动，但不能无声丢记录：汇总计数后落一条日志。
+    var droppedHistory = 0;
+    var droppedFavorites = 0;
+    var resetFollowStates = 0;
+    var droppedChecks = 0;
     for (final row in _rows(rawHistory)) {
       try {
         final entry = WatchEntry.fromJson(row);
         _history[entry.drama.id] = entry;
-      } catch (_) {}
+      } catch (_) {
+        droppedHistory++;
+      }
     }
     for (final row in _rows(collection.favorites)) {
       try {
         final drama = Drama.fromJson(row);
         _favorites[drama.id] = drama;
-      } catch (_) {}
+      } catch (_) {
+        droppedFavorites++;
+      }
     }
     for (final drama in _favorites.values) {
       try {
@@ -433,6 +458,9 @@ class LocalStore extends ChangeNotifier {
           Map<String, dynamic>.from(collection.states[drama.id] as Map),
         );
       } catch (_) {
+        // 无状态记录的新收藏走这里是常态，不计数；有记录却解析失败
+        // 才算状态被重置。
+        if (collection.states.containsKey(drama.id)) resetFollowStates++;
         _followStates[drama.id] = FollowState.initial(drama);
       }
     }
@@ -440,7 +468,17 @@ class LocalStore extends ChangeNotifier {
     for (final entry in checks.entries) {
       try {
         _followChecks[entry.key] = FollowCheck.fromJson(entry.value);
-      } catch (_) {}
+      } catch (_) {
+        droppedChecks++;
+      }
+    }
+    if (droppedHistory + droppedFavorites + resetFollowStates + droppedChecks >
+        0) {
+      DiaryService.add(
+        '[存储] 本地记录有损坏行已跳过：历史 $droppedHistory 条、'
+        '收藏 $droppedFavorites 条、追剧状态重置 $resetFollowStates 条、'
+        '追剧检查 $droppedChecks 条（原件未改动，下次保存会以剩余记录为准）',
+      );
     }
     try {
       _syncMeta = SyncMeta.fromJson(rawSyncMeta);
@@ -546,7 +584,10 @@ class LocalStore extends ChangeNotifier {
       await (flush
           ? files.write(name, value)
           : files.writeUnflushed(name, value));
-    } catch (_) {
+    } catch (error) {
+      // 落盘失败必须留日志（含文件名与原始错误），否则同步/记录
+      // 静默丢失无从排查；对用户仍只报可行动的提示。
+      DiaryService.add('[存储] 保存 $name 失败：$error');
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
   }
@@ -1181,6 +1222,67 @@ class LocalStore extends ChangeNotifier {
     return _userSetting('downloadPreferences', value.toJson());
   }
 
+  /// 重置播放设置：只清当前用户的播放/弹幕/手势偏好与播放器窗口状态，
+  /// 历史、收藏、追剧、接口、模块、同步配置都不动。
+  Future<void> resetPlaybackSettings() {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      final settings = {..._userSettings}..remove('playback');
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _cachedPlayback = null;
+      for (final key in ['playerWide', 'playerVolume', 'miniWindow']) {
+        await preferences.remove(key);
+      }
+      _notify();
+    });
+  }
+
+  /// 重置全部设置：偏好恢复默认（外观/播放/弹幕/下载/通知/更新等）。
+  /// 保留：历史、收藏、追剧、搜索记录、当前站源与站源开关/顺序、
+  /// 影视接口地址与导入历史、已安装模块、同步码、TMDB key、用户与权限、
+  /// 已接受条款。代理/下载并发等资源设置由调用方另行恢复默认。
+  Future<void> resetAllSettings() {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      const keepGlobal = {'acceptedTerms', 'sourceOrder', 'sourceSwitches'};
+      final global = {
+        for (final entry in _settings.entries)
+          if (keepGlobal.contains(entry.key)) entry.key: entry.value,
+      };
+      // incognitoBrowse 是隐私开关：重置后悄悄关掉会让后续浏览被记录，保留。
+      const keepUser = {
+        'source',
+        'recentSearches',
+        'syncCode',
+        'tmdbApiKey',
+        'incognitoBrowse',
+      };
+      final user = {
+        for (final entry in _userSettings.entries)
+          if (keepUser.contains(entry.key)) entry.key: entry.value,
+      };
+      await _write(_userFile(_current, 'settings'), user);
+      _userSettings = user;
+      _cachedPlayback = null;
+      _cachedDownload = null;
+      _incognitoSource = null;
+      for (final key in [
+        'sideBarExpanded',
+        'playerWide',
+        'playerVolume',
+        'miniWindow',
+        'windowOnTop',
+        'miniWindowOnTop',
+      ]) {
+        await preferences.remove(key);
+      }
+      await _saveSettings(global);
+    });
+  }
+
   Future<void> _saveFavorites(
     Map<String, Drama> favorites,
     Map<String, FollowState> states,
@@ -1226,26 +1328,42 @@ class LocalStore extends ChangeNotifier {
     _syncMeta = pruned;
   }
 
+  /// 同步逻辑时钟：墓碑/新增时间必须严格大于被它压过的旧时间。
+  /// 同毫秒删后重加、或远端未来时间戳（钳制到 +1 天）时，
+  /// 用墙钟 now 会让合并把刚加的收藏/刚看的记录当已删除丢掉。
+  static int _nextSyncMs(Iterable<int> after) {
+    var next = DateTime.now().millisecondsSinceEpoch;
+    for (final value in after) {
+      if (value >= next) next = value + 1;
+    }
+    return next;
+  }
+
   Future<void> toggleFavorite(Drama drama) {
     final epoch = _epoch;
     return _queue(() async {
       if (!allowsSource(drama.source) || epoch != _epoch) return;
+      // 无痕站源不新增收藏（与 saveWatch/rememberSearch 一致，
+      // 否则无痕剧名会进收藏并随同步外发）；取消已有收藏仍允许。
+      if (!_favorites.containsKey(drama.id) && isIncognito(drama.source)) {
+        return;
+      }
       final entries = Map.of(_favorites);
       final states = Map.of(_followStates);
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
       final favUpdated = Map<String, int>.of(_syncMeta.favoriteUpdatedAt);
       final favDeleted = Map<String, int>.of(_syncMeta.favoriteDeletedAt);
       if (entries.containsKey(drama.id)) {
         entries.remove(drama.id);
         states.remove(drama.id);
-        favUpdated.remove(drama.id);
-        favDeleted[drama.id] = nowMs;
+        favDeleted[drama.id] = _nextSyncMs([
+          favUpdated.remove(drama.id) ?? 0,
+          favDeleted[drama.id] ?? 0,
+        ]);
       } else {
         if (entries.length >= 20000) throw StateError(tr('追剧数量已达上限，请先整理追剧'));
         entries[drama.id] = drama;
         states[drama.id] = FollowState.initial(drama);
-        favUpdated[drama.id] = nowMs;
-        favDeleted.remove(drama.id);
+        favUpdated[drama.id] = _nextSyncMs([favDeleted.remove(drama.id) ?? 0]);
         for (final entry in states.entries.toList()) {
           if (entry.key == drama.id) continue;
           final pruned = entry.value.removeSeriesSeason(drama.id);
@@ -1325,7 +1443,6 @@ class LocalStore extends ChangeNotifier {
     } catch (_) {
       meta = const SyncMeta();
     }
-    final nowMs = DateTime.now().millisecondsSinceEpoch;
     final favUpdated = Map<String, int>.of(meta.favoriteUpdatedAt);
     final favDeleted = Map<String, int>.of(meta.favoriteDeletedAt);
     if (following) {
@@ -1334,8 +1451,7 @@ class LocalStore extends ChangeNotifier {
       }
       entries[drama.id] = drama;
       states.putIfAbsent(drama.id, () => FollowState.initial(drama));
-      favUpdated[drama.id] = nowMs;
-      favDeleted.remove(drama.id);
+      favUpdated[drama.id] = _nextSyncMs([favDeleted.remove(drama.id) ?? 0]);
       for (final entry in states.entries.toList()) {
         if (entry.key == drama.id) continue;
         final pruned = entry.value.removeSeriesSeason(drama.id);
@@ -1344,8 +1460,10 @@ class LocalStore extends ChangeNotifier {
     } else {
       entries.remove(drama.id);
       states.remove(drama.id);
-      favUpdated.remove(drama.id);
-      favDeleted[drama.id] = nowMs;
+      favDeleted[drama.id] = _nextSyncMs([
+        favUpdated.remove(drama.id) ?? 0,
+        favDeleted[drama.id] ?? 0,
+      ]);
     }
     final pruned = meta
         .copyWith(favoriteUpdatedAt: favUpdated, favoriteDeletedAt: favDeleted)
@@ -1369,12 +1487,13 @@ class LocalStore extends ChangeNotifier {
             id,
       };
       if (removed.isEmpty) return;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final favUpdated = Map<String, int>.of(_syncMeta.favoriteUpdatedAt)
-        ..removeWhere((id, _) => removed.contains(id));
+      final favUpdated = Map<String, int>.of(_syncMeta.favoriteUpdatedAt);
       final favDeleted = Map<String, int>.of(_syncMeta.favoriteDeletedAt);
       for (final id in removed) {
-        favDeleted[id] = nowMs;
+        favDeleted[id] = _nextSyncMs([
+          favUpdated.remove(id) ?? 0,
+          favDeleted[id] ?? 0,
+        ]);
       }
       await _saveFavorites(
         Map.of(_favorites)..removeWhere((id, _) => removed.contains(id)),
@@ -1478,7 +1597,8 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
-  Future<void> saveWatch(WatchEntry entry, {bool quiet = false}) {
+  Future<void> saveWatch(WatchEntry watchEntry, {bool quiet = false}) {
+    var entry = watchEntry;
     final epoch = _epoch;
     return _queue(() async {
       if (!allowsSource(entry.drama.source) ||
@@ -1487,6 +1607,21 @@ class LocalStore extends ChangeNotifier {
         return;
       }
       final id = entry.drama.id;
+      // 清空/删除墓碑可能是未来时间（远端时钟偏差钳制 +1 天）：
+      // 新观看时间不越过墓碑，合并时会把刚看的记录删掉。
+      final cutoff =
+          _syncMeta.historyClearedAt > (_syncMeta.historyDeletedAt[id] ?? 0)
+          ? _syncMeta.historyClearedAt
+          : (_syncMeta.historyDeletedAt[id] ?? 0);
+      if (entry.updatedAt.millisecondsSinceEpoch <= cutoff) {
+        entry = WatchEntry(
+          drama: entry.drama,
+          episode: entry.episode,
+          position: entry.position,
+          duration: entry.duration,
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(cutoff + 1),
+        );
+      }
       final latest = _history.values.firstOrNull;
       final previousEntry = _history[id];
       final previous = previousEntry?.drama;
@@ -1561,10 +1696,12 @@ class LocalStore extends ChangeNotifier {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) return;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final clearedAt = nowMs > _syncMeta.historyClearedAt
-          ? nowMs
-          : _syncMeta.historyClearedAt;
+      final clearedAt = _nextSyncMs([
+        _syncMeta.historyClearedAt,
+        ..._syncMeta.historyDeletedAt.values,
+        for (final entry in _history.values)
+          entry.updatedAt.millisecondsSinceEpoch,
+      ]);
       await _saveHistory(const []);
       await _saveSyncMeta(
         _syncMeta.copyWith(
@@ -1588,10 +1725,13 @@ class LocalStore extends ChangeNotifier {
             id,
       };
       if (removed.isEmpty) return;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
       final historyDeleted = Map<String, int>.of(_syncMeta.historyDeletedAt);
       for (final id in removed) {
-        historyDeleted[id] = nowMs;
+        historyDeleted[id] = _nextSyncMs([
+          _syncMeta.historyClearedAt,
+          historyDeleted[id] ?? 0,
+          _history[id]?.updatedAt.millisecondsSinceEpoch ?? 0,
+        ]);
       }
       await _saveHistory(
         _history.values.where((entry) => !removed.contains(entry.drama.id)),
@@ -1815,13 +1955,16 @@ class LocalStore extends ChangeNotifier {
       }
     }
     _requireAdmin();
+    // 管理员身份以现有记录为准：备份恢复的管理员 id 未必是
+    // 'default'，按 id 推断会把唯一管理员降级、下次启动锁死。
+    final isAdmin = old?.admin ?? targetId == 'default';
     final updated = LocalProfile(
       id: targetId,
       name: cleanName,
-      admin: targetId == 'default',
+      admin: isAdmin,
       sources: sources.toSet().toList(),
       download: download,
-      browse: targetId == 'default' ? true : browse,
+      browse: isAdmin ? true : browse,
       salt: salt,
       pinHash: hash,
     );
@@ -1843,7 +1986,10 @@ class LocalStore extends ChangeNotifier {
   });
   Future<void> deleteProfile(String id) => _queue(() async {
     _requireAdmin();
-    if (id == 'default') throw StateError(tr('不能删除管理员'));
+    final target = _profiles.where((profile) => profile.id == id).firstOrNull;
+    if (target == null) throw StateError(tr('用户不存在'));
+    if (target.admin) throw StateError(tr('不能删除管理员'));
+    if (id == _current) throw StateError(tr('不能删除当前用户'));
     final profiles = _profiles.where((profile) => profile.id != id).toList();
     await _saveUsers(profiles, _current, _forceLogin);
     _profiles = profiles;
@@ -2065,7 +2211,8 @@ class LocalStore extends ChangeNotifier {
     }
     try {
       await files.replaceAll(contents);
-    } catch (_) {
+    } catch (error) {
+      DiaryService.add('[存储] 恢复备份落盘失败：$error');
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
     }
     await _removeLegacy();
@@ -2087,7 +2234,12 @@ class LocalStore extends ChangeNotifier {
     try {
       final users = await files.read(_usersFile);
       if (users is Map) records = users['profiles'];
-    } catch (_) {}
+    } catch (error) {
+      DiaryService.addThrottled(
+        'original-admin-read',
+        '[存储] 读取原管理员配置失败，改走旧存储兜底：$error',
+      );
+    }
     if (records == null) {
       try {
         final raw = preferences.getString(LocalSnapshot.storageKey);
@@ -2099,13 +2251,23 @@ class LocalStore extends ChangeNotifier {
               preferences.getString('profiles') ??
               '[]',
         );
-      } catch (_) {}
+      } catch (error) {
+        DiaryService.addThrottled(
+          'original-admin-legacy',
+          '[存储] 旧存储里的原管理员配置无法解析：$error',
+        );
+      }
     }
     for (final row in _list(records)) {
       if (row is Map && row['admin'] == true) {
         try {
           return LocalProfile.fromJson(Map<String, dynamic>.from(row));
-        } catch (_) {}
+        } catch (error) {
+          DiaryService.addThrottled(
+            'original-admin-profile',
+            '[存储] 原管理员记录无法解析：$error',
+          );
+        }
       }
     }
     return null;

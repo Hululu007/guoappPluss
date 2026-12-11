@@ -48,9 +48,11 @@ Future<String> saveModuleArchive(Uint8List bytes, String name) async {
 /// 把在线仓库里的模块直接下载成 zip，不安装、不覆盖本地版本。
 Future<String> downloadModuleArchive(
   AppRepository repository,
-  ModuleIndexEntry entry,
-) async {
+  ModuleIndexEntry entry, {
+  String indexUrl = '',
+}) async {
   final prepared = await repository.prepareModule(
+    url: indexUrl,
     indexed: entry.id,
     bundled: entry.bundled,
   );

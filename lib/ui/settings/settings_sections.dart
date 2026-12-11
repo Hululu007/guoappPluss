@@ -9,7 +9,9 @@ import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
 import '../../core_bridge.dart';
+import '../../crash_reporter.dart';
 import '../../download_preferences.dart';
+import '../../follow_notifications.dart';
 import '../../local_store.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
@@ -31,7 +33,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
 import 'appearance_settings.dart';
 import 'backup_actions.dart';
-import 'diary_view.dart';
+import 'diagnostics_view.dart';
 import 'lan_migrate_dialog.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
@@ -39,16 +41,20 @@ import 'storage_view.dart';
 import 'sync_code_dialog.dart';
 import 'webdav_card.dart';
 
+/// 分组按使用频率排：播放/外观/弹幕/下载在前，同步与站源相关居中，
+/// 低频与危险项（代理、控制、用户、重置）收进后面与「高级」。
+/// 双主题共用同一套设置，界面风格在外观里切换，两主题不各设一份。
 enum SettingsGroup {
+  playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
-  playback('播放偏好', Icons.play_arrow_rounded, Color(0xFFFF375F)),
-  bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
   danmaku('弹幕', Icons.subtitles_rounded, Color(0xFF64D2FF)),
   download('下载', Icons.download_rounded, Color(0xFF0A84FF)),
+  backup('同步与备份', Icons.cloud_sync_rounded, Color(0xFFBF5AF2)),
   storage('存储', Icons.folder_rounded, Color(0xFFFFD60A)),
-  backup('备份', Icons.cloud_sync_rounded, Color(0xFFBF5AF2)),
-  proxy('代理', Icons.language_rounded, Color(0xFF64D2FF)),
+  proxy('网络与代理', Icons.language_rounded, Color(0xFF64D2FF)),
+  bindings('控制', Icons.keyboard_rounded, Color(0xFF5E5CE6)),
   users('用户', Icons.manage_accounts_rounded, Color(0xFFFF6482)),
+  advanced('高级', Icons.tune_rounded, Color(0xFF8E8E93)),
   about('关于', Icons.info_rounded, Color(0xFF8E8E93));
 
   const SettingsGroup(this._label, this.icon, this.color);
@@ -64,6 +70,139 @@ enum SettingsGroup {
     _ => true,
   };
 }
+
+/// 设置搜索索引：标题 + 常用别名 -> 所在分组。点结果直达分组，
+/// 解决「设置错了不知道在哪改」。新增设置项时在这里补一行。
+typedef SettingsSearchEntry = ({
+  String title,
+  String keywords,
+  SettingsGroup group,
+});
+
+List<SettingsSearchEntry> get settingsSearchIndex => [
+  (title: tr('默认倍速'), keywords: '倍速 速度 speed', group: SettingsGroup.playback),
+  (title: tr('默认画质'), keywords: '画质 清晰度 分辨率', group: SettingsGroup.playback),
+  (title: tr('播放失败时'), keywords: '换线 换站 失败 自动', group: SettingsGroup.playback),
+  (title: tr('自动播放下一集'), keywords: '连播 下一集', group: SettingsGroup.playback),
+  (title: tr('看完自动推荐'), keywords: '推荐 无限流 看完', group: SettingsGroup.playback),
+  (title: tr('预加载下一集'), keywords: '预载 缓冲 卡顿', group: SettingsGroup.playback),
+  (title: tr('片头跳过'), keywords: '片头 片尾 跳过', group: SettingsGroup.playback),
+  (
+    title: tr('播放内核'),
+    keywords: '内核 exoplayer mpv 解码 黑屏 没画面',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('解码方式'), keywords: '解码 硬解 软解 黑屏', group: SettingsGroup.playback),
+  (
+    title: tr('后台播放'),
+    keywords: '后台 听剧 锁屏 小窗 画中画',
+    group: SettingsGroup.playback,
+  ),
+  (title: tr('直播'), keywords: '直播 m3u 频道', group: SettingsGroup.playback),
+  (
+    title: tr('点开剧集直接播放（不进入详情页）'),
+    keywords: '详情页 全季 相关季 直接播放 跳过详情 directPlay',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('界面风格'),
+    keywords: '主题 短剧之家 原版 风格 双主题',
+    group: SettingsGroup.appearance,
+  ),
+  (title: tr('主题模式'), keywords: '深色 浅色 夜间 黑暗', group: SettingsGroup.appearance),
+  (
+    title: tr('语言'),
+    keywords: '语言 中文 英文 language',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('界面模式'),
+    keywords: '电视 手机 平板 窗口 模式',
+    group: SettingsGroup.appearance,
+  ),
+  (title: tr('模糊封面'), keywords: '模糊 封面 眼睛 隐私', group: SettingsGroup.appearance),
+  (
+    title: tr('TMDB 每周趋势'),
+    keywords: 'tmdb 趋势 评分 key',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('显示弹幕'),
+    keywords: '弹幕 字号 颜色 屏蔽词 透明度',
+    group: SettingsGroup.danmaku,
+  ),
+  (
+    title: tr('同时下载数量'),
+    keywords: '下载 并发 数量 导出 vip',
+    group: SettingsGroup.download,
+  ),
+  (
+    title: tr('全端同步码'),
+    keywords: '同步 同步码 跨设备 webdav 备份 迁移',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('清理缓存'),
+    keywords: '缓存 存储 目录 删除全部数据 空间',
+    group: SettingsGroup.storage,
+  ),
+  (title: tr('代理地址'), keywords: '代理 proxy 连接方式 网络', group: SettingsGroup.proxy),
+  (
+    title: tr('老板键'),
+    keywords: '老板键 键位 快捷键 小窗贴边',
+    group: SettingsGroup.bindings,
+  ),
+  (
+    title: tr('追剧更新提醒'),
+    keywords: '通知 提醒 更新 检查更新 红果模块',
+    group: SettingsGroup.about,
+  ),
+  (
+    title: tr('诊断'),
+    keywords: '诊断 日志 崩溃 闪退 播放诊断 diagnostic log crash',
+    group: SettingsGroup.about,
+  ),
+  (
+    title: tr('WebDAV 云同步'),
+    keywords: 'webdav 云同步 服务器 密码 坚果云',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('导出与恢复备份'),
+    keywords: '备份 导出 恢复 导入 还原',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('换机迁移'),
+    keywords: '迁移 换机 对传 配对码 新设备',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('下载目录'),
+    keywords: '下载目录 存储位置 迁移目录 空间',
+    group: SettingsGroup.storage,
+  ),
+  (
+    title: tr('删除全部数据'),
+    keywords: '删除全部 清空 抹掉 注销数据',
+    group: SettingsGroup.storage,
+  ),
+  (
+    title: tr('用户与密码'),
+    keywords: '用户 账号 密码 管理员 访客 权限 锁定',
+    group: SettingsGroup.users,
+  ),
+  (
+    title: tr('翻译站源内容'),
+    keywords: '翻译 语言模型 字幕',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('重置设置'),
+    keywords: '重置 恢复默认 还原 设置错了',
+    group: SettingsGroup.advanced,
+  ),
+];
 
 typedef OpenSubpage = void Function(String title, WidgetBuilder body);
 
@@ -152,6 +291,7 @@ class SettingsSection extends StatelessWidget {
               SettingsGroup.backup => _backup(),
               SettingsGroup.proxy => _proxy(context),
               SettingsGroup.users => [UsersView(store: store, open: open)],
+              SettingsGroup.advanced => _advanced(context),
               SettingsGroup.about => _about(context),
               _ => const [],
             },
@@ -320,6 +460,15 @@ class SettingsSection extends StatelessWidget {
                 savePreferences(preferences.copyWith(autoAdvance: value)),
           ),
           SwitchTile(
+            title: tr('看完自动推荐'),
+            subtitle: preferences.autoAdvance
+                ? tr('整部或整季看完后直接接着播同类同风格的剧，无限连播；关闭后看完就停')
+                : tr('需同时开启自动播放下一集；关闭后看完就停，不自动推荐'),
+            value: preferences.reserveRecommend,
+            onChanged: (value) =>
+                savePreferences(preferences.copyWith(reserveRecommend: value)),
+          ),
+          SwitchTile(
             title: tr('预加载下一集'),
             subtitle: tr('播放中提前解析并缓冲下一集'),
             value: preferences.preload,
@@ -371,8 +520,8 @@ class SettingsSection extends StatelessWidget {
             ),
           if (!television)
             SwitchTile(
-              title: tr('点开剧集直接播放'),
-              subtitle: tr('跳过详情页直接进入播放，返回时回到列表'),
+              title: tr('点开剧集直接播放（不进入详情页）'),
+              subtitle: tr('跳过详情页直接进入播放，返回时回到列表；全季/相关季在播放页选集面板顶部切换'),
               value: preferences.directPlay,
               onChanged: (value) =>
                   savePreferences(preferences.copyWith(directPlay: value)),
@@ -395,7 +544,7 @@ class SettingsSection extends StatelessWidget {
             ),
             SwitchTile(
               title: tr('滑动调节亮度/音量'),
-              subtitle: tr('左侧上下滑动调整亮度，右侧上下滑动调整音量'),
+              subtitle: tr('横屏全屏时左侧上下滑动调整亮度，右侧上下滑动调整音量'),
               value: preferences.swipeLevels,
               onChanged: (value) =>
                   savePreferences(preferences.copyWith(swipeLevels: value)),
@@ -552,7 +701,7 @@ class SettingsSection extends StatelessWidget {
             icon: Icons.speed_rounded,
             color: const Color(0xFF0A84FF),
             title: tr('默认倍速'),
-            subtitle: tr('新打开的视频按这个倍速起播；播放页修改后会按剧记住'),
+            subtitle: tr('新打开的视频按这个倍速起播；播放页修改后成为新的默认倍速'),
             value: _speedLabel(preferences.speed),
           ),
           _PrefChips<double>(
@@ -878,6 +1027,92 @@ class SettingsSection extends StatelessWidget {
     );
   }
 
+  List<Widget> _advanced(BuildContext context) => [
+    SettingsCard(
+      children: [
+        SettingsTile(
+          title: tr('重置播放设置'),
+          subtitle: tr('倍速、画质、弹幕、手势、内核与解码恢复默认；历史、收藏、追剧不动'),
+          onTap: () => _confirmReset(context, playbackOnly: true),
+        ),
+        SettingsTile(
+          title: tr('重置全部设置'),
+          subtitle: tr('外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块、同步配置保留'),
+          onTap: () => _confirmReset(context, playbackOnly: false),
+        ),
+      ],
+    ),
+    _Note(tr('设置错了找不到时，先在设置页顶部搜索；还找不到就重置对应一档，不会删观看记录。')),
+  ];
+
+  Future<void> _confirmReset(
+    BuildContext context, {
+    required bool playbackOnly,
+  }) async {
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(playbackOnly ? tr('重置播放设置？') : tr('重置全部设置？')),
+        content: Text(
+          playbackOnly
+              ? tr('倍速、画质、弹幕、手势、播放内核与解码方式恢复默认。\n历史、收藏、追剧、接口和模块不受影响。')
+              : tr(
+                  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、同步码和用户。',
+                ),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('重置')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !context.mounted) return;
+    try {
+      if (playbackOnly) {
+        await store.resetPlaybackSettings();
+      } else {
+        // 代理/并发在资源设置里：读不到（非管理员或读取失败）时
+        // 先停下，不要只重置一半还报全部成功。
+        await editor.load();
+        if (editor.settings == null) {
+          throw StateError(tr('无法读取网络与下载设置'));
+        }
+        await store.resetAllSettings();
+        await editor.save(const ResourceSettings());
+        await setWindowOnTop(false);
+        await setMiniWindowOnTop(true);
+      }
+    } catch (failure) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('$failure')));
+      }
+      return;
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            playbackOnly ? tr('播放设置已重置为默认') : tr('全部设置已重置为默认，记录与接口已保留'),
+          ),
+        ),
+      );
+    }
+  }
+
   List<Widget> _about(BuildContext context) {
     final version = formatDisplayVersion(AppScope.of(context).version);
     return [
@@ -915,20 +1150,31 @@ class SettingsSection extends StatelessWidget {
             title: tr('追剧更新提醒'),
             subtitle: tr('追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次'),
             value: store.followNotifications,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setFollowNotifications(value)),
+            // 开关立即对齐系统定时提醒：关时清掉已排的预约闹钟
+            // （不等下一轮追剧检查，免得关了还弹），开时重排并申请权限。
+            onChanged: (value) => saveSetting(context, () async {
+              await store.setFollowNotifications(value);
+              await FollowNotifier.syncReservations(
+                store,
+                requestPermission: value,
+              );
+            }),
           ),
           SwitchTile(
             title: tr('崩溃上报'),
             subtitle: tr('应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录'),
             value: store.crashReports,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setCrashReports(value)),
+            // 关时立即停记并清掉待报记录，免得关闭期间的崩溃
+            // 在日后重新打开时被补报出去。
+            onChanged: (value) => saveSetting(context, () async {
+              await store.setCrashReports(value);
+              CrashReporter.setEnabled(value);
+            }),
           ),
           SettingsTile(
-            title: tr('播放调试日记'),
-            subtitle: tr('查看并复制应用运行与播放器的详细事件日志'),
-            onTap: () => open(tr('播放调试日记'), (_) => const DiaryView()),
+            title: tr('诊断'),
+            subtitle: tr('版本、平台、日志导出、播放诊断、引擎状态与崩溃记录'),
+            onTap: () => open(tr('诊断'), (_) => DiagnosticsView(store: store)),
           ),
         ],
       ),

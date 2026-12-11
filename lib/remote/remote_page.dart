@@ -78,9 +78,9 @@ class _RemotePageState extends State<RemotePage> {
             controller: controller,
             autofocus: true,
             keyboardType: TextInputType.number,
-            maxLength: 4,
+            maxLength: 6,
             decoration: InputDecoration(
-              labelText: tr('电视上显示的 4 位配对码'),
+              labelText: tr('电视上显示的 6 位配对码'),
               counterText: '',
             ),
             onSubmitted: (value) => Navigator.pop(context, value),

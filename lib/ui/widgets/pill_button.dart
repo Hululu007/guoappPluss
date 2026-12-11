@@ -241,8 +241,8 @@ class GlassChip extends StatelessWidget {
       duration: V3.short,
       curve: V3.ease,
       padding: EdgeInsets.symmetric(
-        horizontal: television ? 16 : 18,
-        vertical: television ? 8 : 9,
+        horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
+        vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
       ),
       decoration: BoxDecoration(
         color: bg,
@@ -264,8 +264,8 @@ class GlassChip extends StatelessWidget {
             label,
             maxLines: 1,
             style: TextStyle(
-              fontSize: television ? V3.fontChipTv : 14,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              fontSize: television ? V3.fontChipTv : V3.fontChip,
+              fontWeight: FontWeight.w600,
               color: fg,
             ),
           ),

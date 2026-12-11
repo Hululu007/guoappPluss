@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../app_language.dart';
-import '../../app_permissions.dart';
 import '../../current_playback.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -17,6 +16,7 @@ import '../../xiaozhi/xiaozhi_local.dart';
 import '../../xiaozhi/xiaozhi_memory.dart';
 import '../../xiaozhi/xiaozhi_store.dart';
 import '../../xiaozhi/xiaozhi_tools.dart';
+import '../../xiaozhi/xiaozhi_voice.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
@@ -98,8 +98,21 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
   bool _statusError = false;
   bool _ready = false;
   bool _busy = false;
-  bool _listening = false;
   String _pendingAfterBind = '';
+
+  // 长按说话状态：声纹电平历史、时长、上滑取消、松手等结果。
+  final _voice = XiaozhiVoice();
+  bool _voicePressing = false;
+  bool _recording = false;
+  bool _voiceFinishing = false;
+  bool _voiceCancelArmed = false;
+  double _voiceStartY = 0;
+  DateTime? _voiceStartedAt;
+  Duration _voiceElapsed = Duration.zero;
+  String _voicePartial = '';
+  final _voiceLevels = <double>[];
+  Timer? _voiceTimer;
+  Timer? _voiceFinishTimeout;
 
   bool get _bound => _device.bound;
 
@@ -111,7 +124,9 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
 
   @override
   void dispose() {
-    if (_listening) unawaited(SpeechInput.cancel());
+    _voiceTimer?.cancel();
+    _voiceFinishTimeout?.cancel();
+    _voice.dispose();
     unawaited(_agent?.close());
     _input.dispose();
     _scroll.dispose();
@@ -161,6 +176,8 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
         if (!mounted) return;
         if (result.startsWith('提示词同步失败')) {
           _setStatus('小智提示词没同步上：${result.substring(8)}', _connected, true);
+        } else if (result.startsWith('配置提醒')) {
+          _setStatus(result, _connected, true);
         }
         if (_agent == null) _connectAgent();
         setState(() {});
@@ -317,69 +334,6 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
     _memory.rememberViewing(session.detail.drama, session.episode.number);
   }
 
-  /// 语音输入：先确保麦克风权限（没给就申请，被拒引导去设置，
-  /// 授权回来自动继续听），识别出的文字直接当一句话发给小智。
-  Future<void> _toggleVoice() async {
-    if (_listening) {
-      await SpeechInput.stop();
-      return;
-    }
-    final allowed = await AppPermissions.ensure(
-      context,
-      AppPermission.microphone,
-      title: '需要麦克风权限',
-      reason:
-          '小智语音输入要用到麦克风：把你说的话转成文字找剧，不录音保存。'
-          '\n\n点「去开启」跳到系统设置，打开糖果的麦克风权限后返回，这里会自动继续听你说话。',
-    );
-    if (!mounted) return;
-    if (!allowed) {
-      _say(tr('没有麦克风权限就没法语音说话，打字也一样能找剧。'));
-      return;
-    }
-    if (!await SpeechInput.available()) {
-      if (mounted) _say(tr('这台设备没有语音识别服务，打字跟小智聊也行。'));
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _listening = true);
-    _setStatus(tr('正在听，你说…'), _connected, false);
-    try {
-      await SpeechInput.start(_onSpeechEvent);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _listening = false);
-      _say(tr('语音识别没启动起来，先打字也行。'));
-    }
-  }
-
-  void _onSpeechEvent(String type, String text, int code) {
-    if (!mounted) return;
-    switch (type) {
-      case 'partial':
-        if (text.isNotEmpty) {
-          _input.value = TextEditingValue(
-            text: text,
-            selection: TextSelection.collapsed(offset: text.length),
-          );
-        }
-      case 'final':
-        setState(() => _listening = false);
-        if (text.trim().isNotEmpty) {
-          unawaited(_send(text));
-        } else {
-          _say(tr('没听清，再说一遍试试'));
-        }
-      case 'error':
-        setState(() => _listening = false);
-        final message = SpeechInput.errorMessage(code);
-        if (message.isNotEmpty) _say(message);
-      case 'end':
-        // final/error 会紧跟其后，这里只等结果不抢先收尾。
-        break;
-    }
-  }
-
   Future<void> _send(String raw) async {
     final text = raw.trim();
     if (text.isEmpty || _busy) return;
@@ -533,6 +487,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
               if (_ready && !_bound) _activationCard(),
               Expanded(child: _chatList()),
               _chips(),
+              if (_recording || _voiceFinishing) _voiceOverlay(),
               _inputRow(),
             ],
           ),
@@ -566,7 +521,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
                 shape: BoxShape.circle,
               ),
               child: const Icon(
-                Icons.graphic_eq_rounded,
+                Icons.smart_toy_rounded,
                 size: 22,
                 color: Color(0xFFFF7A59),
               ),
@@ -620,9 +575,8 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
                   GestureDetector(
                     onTap: () => unawaited(_agent?.reconnectNow()),
                     child: Text(
-                      _device.deviceId.isEmpty
-                          ? _status
-                          : '${tr('设备 ID')}：${_device.deviceId} · $_status',
+                      '${_device.deviceId.isEmpty ? _status : '${tr('设备 ID')}：${_device.deviceId} · $_status'}'
+                      '${_xstore.secretsDegraded ? ' · ${tr('凭据未加密：系统凭据库不可用')}' : ''}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -956,27 +910,257 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
     ),
   );
 
+  // ---- 长按说话：按下录音（声纹+时长），上滑取消，松手转文字直接发送 ----
+
+  Future<void> _voiceDown(PointerDownEvent event) async {
+    if (_busy || _recording || _voiceFinishing) return;
+    _voicePressing = true;
+    _voiceStartY = event.position.dy;
+    _voiceCancelArmed = false;
+    final ok = await _voice.ensurePermission(
+      onDenied: (message, _) {
+        if (mounted) _setStatus(message, _connected, true);
+      },
+    );
+    if (!mounted || !ok) {
+      _voicePressing = false;
+      return;
+    }
+    if (!_voicePressing) {
+      // 申请权限期间已松手：这次不录，提示再按住说。
+      _setStatus(tr('按住麦克风说话，松开发送'), _connected, false);
+      return;
+    }
+    _voice.onLevel = (level) {
+      if (!mounted || !_recording) return;
+      setState(() {
+        _voiceLevels.add(level);
+        if (_voiceLevels.length > 28) _voiceLevels.removeAt(0);
+      });
+    };
+    _voice.onPartial = (text) {
+      if (mounted && _recording) setState(() => _voicePartial = text);
+    };
+    _voice.onFinal = _voiceFinal;
+    _voice.onError = _voiceError;
+    try {
+      await _voice.start();
+    } on PlatformException catch (e) {
+      _voicePressing = false;
+      if (mounted) {
+        _setStatus(e.message ?? tr('语音识别启动失败'), _connected, true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (!_voicePressing) {
+      await _voice.cancel();
+      return;
+    }
+    setState(() {
+      _recording = true;
+      _voicePartial = '';
+      _voiceLevels.clear();
+      _voiceElapsed = Duration.zero;
+      _voiceStartedAt = DateTime.now();
+    });
+    _voiceTimer?.cancel();
+    _voiceTimer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+      if (!mounted || !_recording || _voiceStartedAt == null) return;
+      setState(
+        () => _voiceElapsed = DateTime.now().difference(_voiceStartedAt!),
+      );
+      // 最长 60 秒自动松手发送，避免一直占着麦克风。
+      if (_voiceElapsed.inSeconds >= 60) _voiceUp();
+    });
+  }
+
+  void _voiceMove(PointerMoveEvent event) {
+    if (!_recording) return;
+    final armed = _voiceStartY - event.position.dy > 60;
+    if (armed != _voiceCancelArmed) {
+      setState(() => _voiceCancelArmed = armed);
+    }
+  }
+
+  void _voiceUp() {
+    final wasPressing = _voicePressing;
+    _voicePressing = false;
+    if (!_recording) return;
+    _voiceTimer?.cancel();
+    if (_voiceCancelArmed) {
+      setState(() {
+        _recording = false;
+        _voiceCancelArmed = false;
+        _voicePartial = '';
+      });
+      unawaited(_voice.cancel());
+      _setStatus(tr('已取消语音'), _connected, false);
+      return;
+    }
+    if (wasPressing && _voiceElapsed.inMilliseconds < 400) {
+      setState(() => _recording = false);
+      unawaited(_voice.cancel());
+      _setStatus(tr('按住麦克风说话，松开发送'), _connected, false);
+      return;
+    }
+    setState(() {
+      _recording = false;
+      _voiceFinishing = true;
+    });
+    unawaited(_voice.stop());
+    // 个别引擎松手后不回最终结果：超时用已识别的 partial 兜底。
+    _voiceFinishTimeout?.cancel();
+    _voiceFinishTimeout = Timer(const Duration(milliseconds: 2500), () {
+      if (!mounted || !_voiceFinishing) return;
+      _voiceFinal(_voicePartial);
+    });
+  }
+
+  void _voiceFinal(String text) {
+    _voiceFinishTimeout?.cancel();
+    if (!mounted) return;
+    final clean = text.trim();
+    setState(() {
+      _voiceFinishing = false;
+      _voicePartial = '';
+    });
+    if (clean.isEmpty) {
+      _setStatus(tr('没听清，再按住说一遍'), _connected, true);
+      return;
+    }
+    // 转好的文字先填输入框，再直接发送。
+    _input.text = clean;
+    unawaited(_send(clean));
+  }
+
+  void _voiceError(String message) {
+    _voiceFinishTimeout?.cancel();
+    if (!mounted) return;
+    final partial = _voicePartial.trim();
+    final finishing = _voiceFinishing;
+    setState(() {
+      _recording = false;
+      _voiceFinishing = false;
+      _voicePartial = '';
+    });
+    _voiceTimer?.cancel();
+    if (finishing && partial.isNotEmpty) {
+      _input.text = partial;
+      unawaited(_send(partial));
+      return;
+    }
+    _setStatus(message, _connected, true);
+  }
+
+  Widget _voiceOverlay() {
+    final seconds = (_voiceElapsed.inMilliseconds / 1000).toStringAsFixed(1);
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: _voiceCancelArmed
+            ? const Color(0xFF7F1D1D).withValues(alpha: 0.92)
+            : Colors.black.withValues(alpha: 0.55),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                _voiceCancelArmed
+                    ? Icons.delete_outline_rounded
+                    : Icons.mic_rounded,
+                size: 18,
+                color: _voiceCancelArmed
+                    ? const Color(0xFFFCA5A5)
+                    : const Color(0xFFFF7A59),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _voiceFinishing
+                    ? tr('正在转文字…')
+                    : _voiceCancelArmed
+                    ? tr('松手取消')
+                    : '${tr('正在聆听')} $seconds${tr('秒')} · ${tr('上滑取消')}',
+                style: const TextStyle(color: Colors.white, fontSize: 13),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          // 声纹：电平历史竖条，说话时跳动，没声音时贴底，一眼看出在录。
+          SizedBox(
+            height: 36,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                for (var i = 0; i < 28; i++) ...[
+                  if (i > 0) const SizedBox(width: 3),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 90),
+                    width: 3,
+                    height:
+                        4 +
+                        32 * (i < _voiceLevels.length ? _voiceLevels[i] : 0.04),
+                    decoration: BoxDecoration(
+                      color: _voiceCancelArmed
+                          ? const Color(0xFFFCA5A5)
+                          : const Color(0xFFFF7A59),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (_voicePartial.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(
+              _voicePartial,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: V3.textSecondary, fontSize: 13),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _micButton() => Listener(
+    onPointerDown: (event) => unawaited(_voiceDown(event)),
+    onPointerMove: _voiceMove,
+    onPointerUp: (_) => _voiceUp(),
+    onPointerCancel: (_) => _voiceUp(),
+    child: Container(
+      width: 46,
+      height: 46,
+      decoration: BoxDecoration(
+        color: _recording
+            ? const Color(0xFFFF7A59)
+            : Colors.white.withValues(alpha: 0.07),
+        shape: BoxShape.circle,
+      ),
+      child: Icon(
+        Icons.mic_rounded,
+        color: _recording ? Colors.white : V3.textSecondary,
+      ),
+    ),
+  );
+
   Widget _inputRow() => Padding(
     padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
     child: Row(
       children: [
-        if (SpeechInput.supported) ...[
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: _listening
-                  ? const Color(0xFFFF4D4F)
-                  : Colors.white.withValues(alpha: 0.07),
-              shape: BoxShape.circle,
-            ),
-            child: IconButton(
-              tooltip: _listening ? tr('停止听') : tr('语音输入'),
-              icon: Icon(
-                _listening ? Icons.stop_rounded : Icons.mic_rounded,
-                color: Colors.white,
-              ),
-              onPressed: () => unawaited(_toggleVoice()),
-            ),
-          ),
+        if (XiaozhiVoice.supported &&
+            AppScope.formFactorOf(context) != FormFactor.television) ...[
+          _micButton(),
           const SizedBox(width: 10),
         ],
         Expanded(
@@ -984,7 +1168,7 @@ class _XiaozhiPanelState extends State<XiaozhiPanel> {
             controller: _input,
             style: const TextStyle(color: V3.textPrimary),
             decoration: InputDecoration(
-              hintText: _listening ? tr('正在听，你说…') : tr('跟小智说一句，比如：推荐一部玄幻的'),
+              hintText: tr('跟小智说一句，比如：推荐一部玄幻的'),
               hintStyle: const TextStyle(color: V3.textTertiary),
               filled: true,
               fillColor: Colors.white.withValues(alpha: 0.07),

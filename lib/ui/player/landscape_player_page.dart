@@ -28,6 +28,7 @@ import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_home_button.dart';
 import 'player_lock.dart';
+import 'player_season_strip.dart';
 import 'player_status.dart';
 import 'fade_presence.dart';
 import 'player_surface.dart';
@@ -818,7 +819,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                       _icon(
                         Icons.skip_next_rounded,
                         tr('下一集'),
-                        session.hasNext
+                        session.hasNextOrSeason
                             ? () => unawaited(session.next())
                             : null,
                         size: 40,
@@ -956,6 +957,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             ],
           ),
         ),
+        if (session.detail.seasons.length > 1)
+          Positioned(
+            key: const ValueKey('seasons'),
+            left: left + 8,
+            right: right + 8,
+            bottom: bottom + (_v3 ? 92 : 86),
+            height: 36,
+            child: PlayerSeasonStrip(
+              session: session,
+              onInteract: _show,
+              onFailure: _say,
+            ),
+          ),
         Positioned(
           left: left + 8,
           right: right + 8,
@@ -987,7 +1001,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 _icon(
                   Icons.skip_next_rounded,
                   tr('下一集'),
-                  session.hasNext ? () => unawaited(session.next()) : null,
+                  session.hasNextOrSeason
+                      ? () => unawaited(session.next())
+                      : null,
                   size: 40,
                   iconSize: 26,
                   bare: _v3,
@@ -1425,7 +1441,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                                   session.switchingSeason ||
                                   season.drama.id == session.detail.drama.id
                               ? null
-                              : (_) => unawaited(session.playSeason(season)),
+                              : (_) => unawaited(
+                                  session.playSeason(season).then((ok) {
+                                    // 与竖屏/音频页一致：换季失败要出声，
+                                    // 不能点了没反应像按钮坏了。
+                                    if (!ok && mounted) {
+                                      _say(tr('{0}切换失败，请稍后重试', [season.label]));
+                                    }
+                                  }),
+                                ),
                         ),
                     ],
                   ),

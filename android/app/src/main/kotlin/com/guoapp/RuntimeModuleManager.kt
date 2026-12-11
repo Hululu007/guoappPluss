@@ -10,6 +10,7 @@ import android.net.Uri
 import android.os.Build
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.RuntimeModuleSpec
@@ -22,7 +23,7 @@ import java.util.zip.ZipFile
 
 /**
  * 运行时模块宿主侧管理（照 FongMi catalog 形态自建，通用接口）：
- * 两个引擎模块 python / js，装上即可兼容任意 FongMi/TVBox
+ * 三个引擎模块 python / js / jar，装上即可兼容任意 FongMi/TVBox
  * 接口，换接口只换站点脚本与 ext，引擎不变。流程：
  * 拉 catalog 清单 -> 按 id/packageName/compatibilityId/ABI/minSdk 选包 ->
  * 多加速源下载（国内/电视盒子 GitHub 直连常超时，失败自动换源、
@@ -58,6 +59,18 @@ class RuntimeModuleManager(context: Context) {
             listOf(
                 "com.jiaguoliang.candy.runtime.python.",
                 "com.chaquo.python.",
+            ),
+        ),
+        Spec(
+            RuntimeModuleSpec.JAR_MODULE_ID,
+            RuntimeModuleSpec.JAR_PACKAGE_NAME,
+            RuntimeModuleSpec.JAR_COMPATIBILITY_ID,
+            RuntimeModuleSpec.JAR_ENTRY_CLASS,
+            listOf(
+                "com.jiaguoliang.candy.runtime.jar.",
+                "com.github.catvod.",
+                "com.orhanobut.logger.",
+                "okhttp3.", "okio.", "com.google.gson.", "org.jsoup.",
             ),
         ),
         Spec(
@@ -262,16 +275,19 @@ class RuntimeModuleManager(context: Context) {
                                 mirror.takeIf { element ->
                                     element.isJsonPrimitive
                                 }?.asString?.takeIf { value ->
-                                    value.isNotBlank()
+                                    isHttpsUrl(value)
                                 }
                             }
                             ?: emptyList(),
                     )
                 }
                 .filter { candidate ->
+                    // 清单经加速镜像到达，不可信：只认 https、64 位
+                    // sha256 与有界大小（size<=0 时下载无上限填盘）。
                     candidate.minSdk <= Build.VERSION.SDK_INT &&
-                        candidate.url.isNotBlank() &&
-                        candidate.sha256.isNotBlank()
+                        isHttpsUrl(candidate.url) &&
+                        candidate.sha256.matches(Regex("[0-9a-fA-F]{64}")) &&
+                        candidate.size in 1..MAX_MODULE_BYTES
                 }
                 // 本机 ABI 优先序选包（SUPPORTED_ABIS 已按偏好排序），
                 // universal 兜底；Python 多 ABI artifact 靠这里选对。
@@ -332,13 +348,18 @@ class RuntimeModuleManager(context: Context) {
         val catalog = fetchCatalogModule(moduleId)
             ?: throw IllegalStateException("清单里没有与本机兼容的模块包")
         val dir = File(appContext.cacheDir, "runtime").apply { mkdirs() }
+        // versionName/abi 来自清单，拼文件名必须消毒防 ../ 穿越。
+        val safeVersion = catalog.versionName
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+        val safeAbi = catalog.artifact.abi
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
         val apk = File(
             dir,
-            "runtime-${catalog.id}-${catalog.versionName}" +
+            "runtime-${catalog.id}-$safeVersion" +
                 if (catalog.artifact.abi == RuntimeModuleSpec.ABI_UNIVERSAL) {
                     ".apk"
                 } else {
-                    "-${catalog.artifact.abi}.apk"
+                    "-$safeAbi.apk"
                 },
         )
         download(
@@ -459,6 +480,9 @@ class RuntimeModuleManager(context: Context) {
     fun jsEngineOrNull(): JsSpiderRuntime? =
         engineOrNull(RuntimeModuleSpec.JS_MODULE_ID) as JsSpiderRuntime?
 
+    fun jarEngineOrNull(): JarSpiderRuntime? =
+        engineOrNull(RuntimeModuleSpec.JAR_MODULE_ID) as JarSpiderRuntime?
+
     /**
      * 加载已安装的引擎模块；未装/不兼容/签名不受信任返回 null（走兜底）。
      * 已加载旧版而模块已更新时继续用旧版并标 restartRequired。
@@ -545,7 +569,21 @@ class RuntimeModuleManager(context: Context) {
             if (connection.responseCode !in 200..299) {
                 throw IllegalStateException("HTTP ${connection.responseCode}")
             }
-            return connection.inputStream.bufferedReader().readText()
+            // 清单大小封顶，防镜像返回无限大内容撑爆内存。
+            val bytes = connection.inputStream.use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(64 * 1024)
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    buffer.write(chunk, 0, read)
+                    if (buffer.size() > MAX_CATALOG_BYTES) {
+                        throw IllegalStateException("模块清单过大")
+                    }
+                }
+                buffer.toByteArray()
+            }
+            return String(bytes, Charsets.UTF_8)
         } finally {
             connection.disconnect()
         }
@@ -630,7 +668,9 @@ class RuntimeModuleManager(context: Context) {
                         if (read < 0) break
                         output.write(buffer, 0, read)
                         received += read
-                        if (expectedSize > 0 && received > expectedSize) {
+                        if (received > MAX_MODULE_BYTES ||
+                            (expectedSize > 0 && received > expectedSize)
+                        ) {
                             throw IllegalStateException("下载内容大于清单大小")
                         }
                         // 线路几乎跑不动就换源（.part 保留续传）：
@@ -693,6 +733,14 @@ class RuntimeModuleManager(context: Context) {
         /** 单条线路慢速判定：窗口内没跑够字节数就换源续传。 */
         private const val SLOW_ROUTE_WINDOW_MS = 15_000L
         private const val SLOW_ROUTE_MIN_BYTES = 256L * 1024
+        private const val MAX_MODULE_BYTES = 512L * 1024 * 1024
+        private const val MAX_CATALOG_BYTES = 2 * 1024 * 1024
+
+        fun isHttpsUrl(value: String): Boolean {
+            val url = runCatching { URL(value.trim()) }.getOrNull()
+                ?: return false
+            return url.protocol == "https" && url.host.isNotEmpty()
+        }
 
         /**
          * 一个 GitHub 地址的全部下载线路：catalog 自带 mirrors 在前，
@@ -703,13 +751,14 @@ class RuntimeModuleManager(context: Context) {
             url: String,
             mirrors: List<String> = emptyList(),
         ): List<String> {
+            val safeMirrors = mirrors.filter { isHttpsUrl(it) }
             val host = runCatching { URL(url).host.lowercase() }
-                .getOrNull() ?: return (mirrors + url).distinct()
+                .getOrNull() ?: return (safeMirrors + url).distinct()
             val onGitHub = host == "github.com" ||
                 host.endsWith(".github.com") ||
                 host.endsWith("githubusercontent.com")
-            if (!onGitHub) return (mirrors + url).distinct()
-            return (mirrors + MIRROR_PREFIXES.map { it + url } + url)
+            if (!onGitHub) return (safeMirrors + url).distinct()
+            return (safeMirrors + MIRROR_PREFIXES.map { it + url } + url)
                 .distinct()
         }
 

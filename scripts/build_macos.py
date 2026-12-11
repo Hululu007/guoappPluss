@@ -94,6 +94,14 @@ def main():
     repair_media_kit(env)
     run([flutter, 'build', 'macos', '--release', '--no-pub',
          *app.flutter_arguments], env)
+    # PC Python 爬虫内置离线运行时，放 .app/Contents/Resources/。
+    # universal 包暂按构建机架构带一份，另一架构 Mac 需模块中心补装。
+    import platform as _platform
+    _runtime_arch = 'macos-arm64' if _platform.machine() == 'arm64' else 'macos-x64'
+    run([sys.executable, root / 'scripts' / 'build_python_runtime.py',
+         '--platform', _runtime_arch,
+         '--out', root / 'build' / 'macos' / 'Build' / 'Products' / 'Release'
+         / 'duanju_app.app' / 'Contents' / 'Resources'], env)
     run([sys.executable, root / 'scripts' / 'package_release.py', '--platform', 'macos'], env)
 
 

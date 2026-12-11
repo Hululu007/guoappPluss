@@ -4,8 +4,8 @@ import 'package:flutter/services.dart';
 
 /// 运行时模块（引擎，不是站点）：照 FongMi catalog 形态自建，
 /// 通用接口/catalog，任意宿主（含上游小果）实现同一接口即可复用。
-/// 两个引擎模块：python（.py 爬虫，新旧版脚本同一引擎）、
-/// js（catvod .js 爬虫）。
+/// 三个引擎模块：python（.py 爬虫，新旧版脚本同一引擎）、
+/// js（catvod .js 爬虫）、jar（csp_ Java 爬虫）。
 /// 装上即可兼容任意 FongMi/TVBox 接口，换接口只换脚本与 ext。
 /// 宿主按清单下载校验后走系统安装，DexClassLoader 加载入口类；
 /// 模块未装时内置引擎兜底（JS 为 Go 核心），站点照常可用。
@@ -15,9 +15,16 @@ const pythonRuntimePackageName = 'com.jiaguoliang.candy.runtime.python';
 const jsRuntimeModuleId = 'js';
 const jsRuntimeCompatibilityId = 'candy-js-spider-v1';
 const jsRuntimePackageName = 'com.jiaguoliang.candy.runtime.js';
+const jarRuntimeModuleId = 'jar';
+const jarRuntimeCompatibilityId = 'candy-jar-spider-v1';
+const jarRuntimePackageName = 'com.jiaguoliang.candy.runtime.jar';
 
-/// 两个引擎模块 id（运行时页签/导入补装共用）。
-const runtimeModuleIds = [pythonRuntimeModuleId, jsRuntimeModuleId];
+/// 三个引擎模块 id（运行时页签/导入补装共用）。
+const runtimeModuleIds = [
+  pythonRuntimeModuleId,
+  jsRuntimeModuleId,
+  jarRuntimeModuleId,
+];
 const runtimeCatalogUrl =
     'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/catalog.json';
 
@@ -47,7 +54,7 @@ List<String> runtimeDownloadRoutes(
       host.endsWith('.github.com') ||
       host.endsWith('githubusercontent.com');
   final routes = <String>[
-    ...mirrors,
+    ...mirrors.where(_isHttpsUrl),
     if (onGitHub) ...runtimeMirrorPrefixes.map((prefix) => '$prefix$url'),
     url,
   ];
@@ -113,7 +120,16 @@ RuntimeCatalogModule? selectRuntimeCatalogModule(
       final minSdk = (artifact['minSdk'] as num?)?.toInt() ?? 0;
       final url = artifact['url'] as String? ?? '';
       final sha256 = artifact['sha256'] as String? ?? '';
-      if (minSdk > sdkInt || url.isEmpty || sha256.isEmpty) continue;
+      final size = (artifact['size'] as num?)?.toInt() ?? 0;
+      // 清单可经加速镜像到达，不可信：只认 https 地址、64 位
+      // sha256 与有界大小，防镜像把下载引向明文/内网或无限大包。
+      if (minSdk > sdkInt ||
+          !_isHttpsUrl(url) ||
+          !RegExp(r'^[0-9a-fA-F]{64}$').hasMatch(sha256) ||
+          size <= 0 ||
+          size > 512 * 1024 * 1024) {
+        continue;
+      }
       if (abi != 'universal' && !supportedAbis.contains(abi)) continue;
       return RuntimeCatalogModule(
         id: moduleId,
@@ -121,17 +137,22 @@ RuntimeCatalogModule? selectRuntimeCatalogModule(
         versionCode: (module['versionCode'] as num?)?.toInt() ?? 0,
         versionName: module['versionName'] as String? ?? '',
         abi: abi,
-        size: (artifact['size'] as num?)?.toInt() ?? 0,
+        size: size,
         sha256: sha256,
         url: url,
         mirrors: (artifact['mirrors'] as List? ?? const [])
             .whereType<String>()
-            .where((mirror) => mirror.isNotEmpty)
+            .where(_isHttpsUrl)
             .toList(),
       );
     }
   }
   return null;
+}
+
+bool _isHttpsUrl(String value) {
+  final uri = Uri.tryParse(value.trim());
+  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
 }
 
 /// 已安装运行时模块状态（原生侧查询，不联网）。

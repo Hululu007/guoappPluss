@@ -9,6 +9,7 @@ import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/playback_preferences.dart';
 import 'package:duanju_app/theme_color.dart';
+import 'package:duanju_app/webdav_sync_data.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 
@@ -317,9 +318,8 @@ void main() {
       final root = store.files.root;
 
       Directory('${root.path}.new').createSync();
-      File(
-        path.join('${root.path}.new', 'users', 'default', 'history.json'),
-      ).createSync(recursive: true);
+      File(path.join('${root.path}.new', 'users', 'default', 'history.json'))
+          .createSync(recursive: true);
       expect((await restartStore(store)).favorites.single.id, first.id);
       expect(Directory('${root.path}.new').existsSync(), isFalse);
 
@@ -523,13 +523,11 @@ void main() {
 
     test('the backed up module list is offered once after a restore', () async {
       final store = await _open();
-      final backup =
-          jsonDecode(
-                await store.exportBackup(
-                  modules: const ['hongguo', '../x', 'hongguo', 'guipian'],
-                ),
-              )
-              as Map;
+      final backup = jsonDecode(
+        await store.exportBackup(
+          modules: const ['hongguo', '../x', 'hongguo', 'guipian'],
+        ),
+      ) as Map;
       expect(backup['modules'], ['hongguo', 'guipian']);
       expect(store.takeRestoredModules(), isEmpty);
 
@@ -876,7 +874,10 @@ void main() {
 
       expect(store.favorites.single.cover, 'https://example.com/new-cover.jpg');
       expect(store.favorites.single.episodes, 99);
-      expect(store.watched(first.id)?.drama.cover, 'https://example.com/new-cover.jpg');
+      expect(
+        store.watched(first.id)?.drama.cover,
+        'https://example.com/new-cover.jpg',
+      );
       expect(store.watched(first.id)?.drama.episodes, 99);
     });
   });
@@ -922,12 +923,18 @@ void main() {
     final snapshot = await store.exportSyncSnapshot();
     await store.toggleFavorite(first);
     expect(store.favorites, isEmpty);
-    expect(await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch), isTrue);
+    expect(
+      await store.applySyncSnapshot(snapshot, epoch: store.profileEpoch),
+      isTrue,
+    );
     final restarted = await restartStore(store);
     expect(restarted.favorites.single.id, first.id);
     expect(restarted.following(first.id), isNotNull);
     final restored = await restarted.exportSyncSnapshot();
-    expect(restored.followStates[first.id]?.toJson(), snapshot.followStates[first.id]?.toJson());
+    expect(
+      restored.followStates[first.id]?.toJson(),
+      snapshot.followStates[first.id]?.toJson(),
+    );
   });
 
   test('erasing all data clears preferences and blocks later writes', () async {
@@ -940,5 +947,68 @@ void main() {
     expect(store.preferences.getKeys(), isEmpty);
     await store.setCheckUpdates(false);
     expect(store.files.root.existsSync(), isFalse);
+  });
+
+  test('reset settings keeps records, config and sync', () async {
+    final store = await _open();
+    await store.toggleFavorite(first);
+    await store.setPlaybackPreferences(
+      const PlaybackPreferences(speed: 2, directPlay: true),
+    );
+    await store.setThemeMode('dark');
+    await store.setVodConfigAddress('https://example.com/config.json');
+    await store.rememberSearch('剧名');
+    await store.resetPlaybackSettings();
+    expect(store.playbackPreferences.speed, 1);
+    expect(store.playbackPreferences.directPlay, isFalse);
+    expect(store.themeMode, 'dark');
+    await store.setPlaybackPreferences(const PlaybackPreferences(speed: 3));
+    await store.resetAllSettings();
+    expect(store.playbackPreferences.speed, 1);
+    expect(store.themeMode, 'system');
+    expect(store.favorites.single.id, first.id);
+    expect(store.vodConfigAddress, 'https://example.com/config.json');
+    expect(store.recentSearches, ['剧名']);
+  });
+
+  test('reset all keeps incognito browse privacy switch', () async {
+    final store = await _open();
+    await store.setIncognitoBrowse('adult');
+    await store.resetAllSettings();
+    expect(store.incognitoBrowse, 'adult');
+  });
+
+  test('watch after future history-clear tombstone survives merge', () async {
+    final store = await _open();
+    final future = DateTime.now().millisecondsSinceEpoch + 24 * 60 * 60 * 1000;
+    await store.applySyncSnapshot(
+      SyncSnapshot(
+        history: const [],
+        favorites: const [],
+        followStates: const {},
+        meta: SyncMeta(historyClearedAt: future),
+      ),
+      epoch: store.profileEpoch,
+    );
+    await store.saveWatch(
+      WatchEntry(
+        drama: first,
+        episode: 1,
+        position: 10,
+        duration: 100,
+        updatedAt: DateTime.now(),
+      ),
+    );
+    final local = await store.exportSyncSnapshot();
+    final merged = mergeSyncSnapshots(
+      local,
+      SyncSnapshot(
+        history: const [],
+        favorites: const [],
+        followStates: const {},
+        meta: SyncMeta(historyClearedAt: future),
+      ),
+    );
+    expect(merged.merged.history.single.drama.id, first.id);
   });
 }

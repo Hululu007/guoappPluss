@@ -39,5 +39,14 @@ subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'), '--pl
 subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 subprocess.run([flutter, 'build', 'linux', '--release', '--no-pub', *app.flutter_arguments],
                cwd=root, env=env, check=True)
+# PC Python 爬虫内置离线运行时，随包放 bundle/python-runtime/。
+_runtime_arch = {'x86_64': 'linux-x64', 'amd64': 'linux-x64',
+                 'aarch64': 'linux-arm64', 'arm64': 'linux-arm64'}.get(
+                     platform.machine().lower(), 'linux-x64')
+_bundle_arch = 'arm64' if _runtime_arch.endswith('arm64') else 'x64'
+subprocess.run([sys.executable, str(root / 'scripts' / 'build_python_runtime.py'),
+                '--platform', _runtime_arch,
+                '--out', str(root / 'build' / 'linux' / _bundle_arch / 'release' / 'bundle')],
+               cwd=root, env=env, check=True)
 subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'), '--platform', 'linux'],
                cwd=root, env=env, check=True)

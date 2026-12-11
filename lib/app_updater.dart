@@ -270,6 +270,10 @@ Future<File> _downloadInto(
       await for (final chunk in response.timeout(const Duration(seconds: 20))) {
         sink.add(chunk);
         received += chunk.length;
+        // 清单没给大小时也不能无限下：硬上限防镜像填盘。
+        if (received > 1024 * 1024 * 1024) {
+          throw AppFailure(tr('安装包校验失败'));
+        }
         onProgress(total > 0 ? received / total : -1, received, total);
         final elapsed = DateTime.now().difference(started);
         if (elapsed > _speedWindow &&

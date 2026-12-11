@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 
@@ -27,8 +28,20 @@ class AppBuild:
         return os.environ.get('PACKAGE_VERSION_SUFFIX', '').strip()
 
     @property
+    def base_build_number(self):
+        # pubspec 的 +构建号显式注入 Dart（GUOAPP_BASE_BUILD），更新比较
+        # 与展示直接用它，不再从各平台 buildNumber 反推编码——Android 旧
+        # split 前缀、iOS 预发布 base*1000+日序在构建号过 1000 后都会
+        # 回绕/歧义。解析不到明确失败，不静默注入 0。
+        text = (ROOT / 'pubspec.yaml').read_text(encoding='utf-8')
+        match = re.search(r'^version:\s*[\w.-]+\+(\d+)\s*$', text, re.MULTILINE)
+        if not match:
+            raise SystemExit('pubspec.yaml 的 version 缺少数字构建号（如 2.4.0+188）。')
+        return int(match.group(1))
+
+    @property
     def flutter_arguments(self):
-        arguments = []
+        arguments = [f'--dart-define=GUOAPP_BASE_BUILD={self.base_build_number}']
         for name in ENVIRONMENT_DEFINES:
             value = os.environ.get(name, '').strip()
             if value:

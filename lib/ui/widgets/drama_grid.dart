@@ -18,7 +18,7 @@ import 'motion/motion_widgets.dart';
 
 (int, double, double) _gridLayoutFor(FormFactor form, double width) =>
     switch (form) {
-      FormFactor.phone => (3, 10.0, 22.0),
+      FormFactor.phone => (3, V3.cardGap, 22.0),
       FormFactor.television => (
         ((width + 20) / 120).floor().clamp(3, 8),
         20.0,
@@ -457,11 +457,14 @@ class _SkeletonTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scaler = MediaQuery.textScalerOf(context);
-    final title = scaler.scale(DramaTile.titleStyle(context).fontSize!) * 1.3;
+    final title =
+        scaler.scale(DramaTile.titleStyle(context).fontSize!) *
+        V3.cardTitleLineHeight;
     final subtitle =
-        scaler.scale(DramaTile.subtitleStyle(context).fontSize!) * 1.3;
+        scaler.scale(DramaTile.subtitleStyle(context).fontSize!) *
+        V3.cardSubLineHeight;
     Widget bar(double height, double width) => Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+      padding: EdgeInsets.zero,
       child: SizedBox(
         height: height,
         child: FractionallySizedBox(
@@ -489,10 +492,10 @@ class _SkeletonTile extends StatelessWidget {
             ),
           ),
         ),
-        const SizedBox(height: 9),
+        const SizedBox(height: V3.coverCaptionGap),
         bar(title, .9),
         bar(title, .6),
-        const SizedBox(height: 4),
+        const SizedBox(height: V3.cardTitleSubGap),
         bar(subtitle, .4),
       ],
     );

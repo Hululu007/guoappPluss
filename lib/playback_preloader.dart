@@ -37,7 +37,14 @@ class PlaybackPreloader extends ChangeNotifier {
   final Map<String, _Slot> _slots = {};
   List<PreloadTarget> _queue = const [];
   Timer? _delay;
-  DateTime _retryAt = DateTime(2000);
+
+  /// 正在延迟/解析中的目标 key；目标集变化时据此取消旧预载，
+  /// 不能让已切走的集继续占槽位与带宽。
+  String? _activeKey;
+
+  /// 失败冷却按目标 key 记：下一集解析失败不能把排在后面的
+  /// 下一季首集一起堵 30 秒、反复失败就永远备不上。
+  final Map<String, DateTime> _retryByKey = {};
   int _generation = 0;
   bool _closed = false, loading = false;
   String error = '';
@@ -102,6 +109,24 @@ class PlaybackPreloader extends ChangeNotifier {
       );
       if (seen.add(key) && !_slots.containsKey(key)) queue.add(target);
     }
+    // 目标集之外的槽位与在途预载都是旧集的：释放/取消，
+    // 否则切集、改清晰度后旧计划还占着 2 个槽位，
+    // 新的下一集反而被淘汰或排不上。
+    _slots.removeWhere((key, slot) {
+      if (seen.contains(key)) return false;
+      _release(slot.plan);
+      return true;
+    });
+    if (_activeKey != null && !seen.contains(_activeKey)) {
+      _generation++;
+      _delay?.cancel();
+      _delay = null;
+      if (loading) {
+        unawaited(repository.cancelPreload().catchError((Object _) {}));
+      }
+      loading = false;
+      _activeKey = null;
+    }
     _queue = queue;
     if (_queue.isEmpty) {
       if (!loading && _delay == null) notifyListeners();
@@ -121,11 +146,6 @@ class PlaybackPreloader extends ChangeNotifier {
 
   void _pump() {
     if (_closed || loading || _delay != null || _queue.isEmpty) return;
-    if (!_now().isBefore(_retryAt)) {
-      _retryAt = DateTime(2000);
-    } else {
-      return;
-    }
     final pending = _queue.where((target) {
       final key = _key(
         target.drama,
@@ -133,15 +153,32 @@ class PlaybackPreloader extends ChangeNotifier {
         target.quality,
         target.online,
       );
-      return !_slots.containsKey(key);
+      if (_slots.containsKey(key)) return false;
+      final retryAt = _retryByKey[key];
+      return retryAt == null || !_now().isBefore(retryAt);
     }).toList();
     if (pending.isEmpty) {
-      _queue = const [];
-      notifyListeners();
+      // 全在冷却中时保留队列：播放进度 tick 会再 prepareMany
+      // 重新 _pump，冷却一过自动重试；全已入槽才清队列。
+      final allSlotted = _queue.every(
+        (target) => _slots.containsKey(
+          _key(target.drama, target.episode, target.quality, target.online),
+        ),
+      );
+      if (allSlotted) {
+        _queue = const [];
+        notifyListeners();
+      }
       return;
     }
-    _queue = pending;
     final target = pending.first;
+    final targetKey = _key(
+      target.drama,
+      target.episode,
+      target.quality,
+      target.online,
+    );
+    _activeKey = targetKey;
     final ticket = _generation;
     _delay = Timer(const Duration(milliseconds: 600), () async {
       _delay = null;
@@ -152,11 +189,6 @@ class PlaybackPreloader extends ChangeNotifier {
       );
       notifyListeners();
       try {
-        if (_slots.length >= capacity) {
-          final oldest = _slots.keys.first;
-          final slot = _slots.remove(oldest);
-          if (slot != null) _release(slot.plan);
-        }
         final plan = await repository.preload(
           target.drama,
           target.episode,
@@ -181,15 +213,15 @@ class PlaybackPreloader extends ChangeNotifier {
           _release(plan);
           throw AppFailure(tr('下一集播放凭证即将过期'));
         }
-        _slots[_key(
-          target.drama,
-          target.episode,
-          target.quality,
-          target.online,
-        )] = (
-          plan: plan,
-          expires: expires,
-        );
+        // 成功后才淘汰最旧槽位：解析失败不能把已备好的
+        // 下一集先丢掉。正常路径槽位只含目标集、不会超限，
+        // 这里只是上限兜底。
+        while (_slots.length >= capacity && !_slots.containsKey(targetKey)) {
+          final oldest = _slots.keys.first;
+          final slot = _slots.remove(oldest);
+          if (slot != null) _release(slot.plan);
+        }
+        _slots[targetKey] = (plan: plan, expires: expires);
         _queue = [
           for (final item in _queue)
             if (_key(item.drama, item.episode, item.quality, item.online) !=
@@ -202,6 +234,7 @@ class PlaybackPreloader extends ChangeNotifier {
               item,
         ];
         error = '';
+        _retryByKey.remove(targetKey);
         _record(
           target.drama.source,
           'preload ready episode=${target.episode.number} '
@@ -217,12 +250,13 @@ class PlaybackPreloader extends ChangeNotifier {
         );
         final retryAt = failure is AppFailure ? failure.retryAt : null;
         final now = _now();
-        _retryAt = retryAt != null && retryAt.isAfter(now)
+        _retryByKey[targetKey] = retryAt != null && retryAt.isAfter(now)
             ? retryAt
             : now.add(const Duration(seconds: 30));
       } finally {
         if (!_closed && ticket == _generation) {
           loading = false;
+          if (_activeKey == targetKey) _activeKey = null;
           notifyListeners();
           _pump();
         }
@@ -255,6 +289,7 @@ class PlaybackPreloader extends ChangeNotifier {
     _generation++;
     _delay?.cancel();
     _delay = null;
+    _activeKey = null;
     _queue = const [];
     if (loading) {
       unawaited(repository.cancelPreload().catchError((Object _) {}));
@@ -269,7 +304,7 @@ class PlaybackPreloader extends ChangeNotifier {
       _release(slot.plan);
     }
     _slots.clear();
-    _retryAt = DateTime(2000);
+    _retryByKey.clear();
     error = '';
     if (!_closed) notifyListeners();
   }

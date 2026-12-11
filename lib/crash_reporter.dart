@@ -28,6 +28,26 @@ abstract final class CrashReporter {
   static final _buffered = <Map<String, Object?>>[];
   static bool _installed = false;
 
+  /// 设置页开关的即时镜像。启动早期（还没读到设置）默认开，
+  /// 读到后由 flush/setEnabled 对齐；关时停记并清待报。
+  static bool _enabled = true;
+
+  static void setEnabled(bool enabled) {
+    _enabled = enabled;
+    if (enabled) return;
+    _buffered.clear();
+    unawaited(() async {
+      await _resolveDir();
+      final dir = _dir;
+      if (dir == null) return;
+      for (final file in _pendingFiles(dir)) {
+        try {
+          file.deleteSync();
+        } catch (_) {}
+      }
+    }());
+  }
+
   /// 在 runApp 之前调用。捕获框架错误与未处理异步错误，落盘后不打扰用户。
   static void install() {
     if (_installed) return;
@@ -53,11 +73,14 @@ abstract final class CrashReporter {
         _write(payload);
       }
       _buffered.clear();
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('[CrashReporter] 崩溃记录目录准备失败：$error');
+    }
   }
 
-  /// 记录一次崩溃。同步落盘（目录未就绪时先缓冲），任何失败都静默。
+  /// 记录一次崩溃。同步落盘（目录未就绪时先缓冲），失败只打日志不打扰用户。
   static void record(Object error, StackTrace? stack, {String source = ''}) {
+    if (!_enabled) return;
     try {
       final type = error.runtimeType.toString();
       final message = _scrub(error.toString());
@@ -108,7 +131,9 @@ abstract final class CrashReporter {
       for (final extra in files.skip(_maxPending)) {
         extra.deleteSync();
       }
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('[CrashReporter] 崩溃记录落盘失败：$error');
+    }
   }
 
   static List<File> _pendingFiles(Directory dir) {
@@ -130,6 +155,8 @@ abstract final class CrashReporter {
   /// [userEnabled] 为设置页开关。远端配置拉取失败时用上次缓存的配置；
   /// 从未成功拉取过则不上报（宁可不报，不可误报）。
   static Future<void> flush({required bool userEnabled}) async {
+    // 先对齐开关：关时清掉待报（含启动早期误记的），不留到日后补报。
+    setEnabled(userEnabled);
     try {
       if (!userEnabled) return;
       await _resolveDir();
@@ -291,7 +318,9 @@ ${payload['stack']}
       ledger.removeWhere((_, time) => time < cutoff);
       File(path.join(dir.path, 'reported.json'))
           .writeAsStringSync(jsonEncode(ledger));
-    } catch (_) {}
+    } catch (error) {
+      debugPrint('[CrashReporter] 已报账本落盘失败，可能重复上报：$error');
+    }
   }
 
   static String _fingerprint(String type, String frames) {

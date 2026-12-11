@@ -2,51 +2,197 @@ import 'dart:async';
 import 'dart:math';
 
 import '../local_store.dart';
+import 'xiaozhi_secrets.dart';
 
-/// 小智全部本机状态的持久化：设备身份、OTA endpoint、绑定状态、账号 token、
+/// 小智全部本机状态的持久化：设备身份、OTA endpoint、绑定状态、
 /// 会话记忆与聊天记录，统一落 `users/<id>/xiaozhi.json`。
 ///
 /// 不进 WebDAV 同步（设备身份本就不该跨设备）；写入走串行队列，
 /// 用户切换（profileEpoch 变化）或锁定后拒绝落盘，避免串号。
-/// token 一期明文存用户目录（与唐三果现状持平），二期补系统凭据加密。
+///
+/// 账号 token 与会话 token（[secretKeys]）不落明文文件，走系统凭据库
+/// （见 xiaozhi_secrets.dart），内存中以 [_secrets] 持有，文件里只留
+/// `secretStorage` 标记（secure / plaintext-degraded）。
+/// 旧版本明文 token 在 [load] 时自动迁移进凭据库并从文件删除
+/// （含 .bak 备份副本）。凭据库不可用（Linux 无 Secret Service、
+/// KeyStore 损坏等）时明确降级：token 暂以明文存文件、标记
+/// plaintext-degraded、[secretsDegraded] 为真供 UI 提示，
+/// 下次启动凭据库恢复后自动再迁移，不静默假装已加密。
 class XiaozhiStore {
-  XiaozhiStore(this.store);
+  XiaozhiStore(this.store, {XiaozhiSecretVault? vault})
+    : _vault = vault ?? const SystemXiaozhiSecretVault();
 
   final LocalStore store;
+  final XiaozhiSecretVault _vault;
   Map<String, Object?> _data = {};
-  bool _loaded = false;
+  final Map<String, String> _secrets = {};
+
+  /// 当前以明文存在文件里的 secret 键（降级状态），其余 secret 只在凭据库。
+  final Set<String> _plaintextSecrets = {};
+  Future<void>? _loading;
   Future<void> _queue = Future<void>.value();
   late final int _epoch = store.profileEpoch;
+  late final String _profileId = store.profile.id;
 
-  String get _file => 'users/${store.profile.id}/xiaozhi.json';
+  static const secretKeys = {'accountToken', 'wsToken'};
+  static const _storageMarker = 'secretStorage';
+  static const _tombstoneKey = 'secretDeleted';
+  static const _vaultTimeout = Duration(seconds: 10);
 
-  Future<void> load() async {
-    if (_loaded) return;
-    _loaded = true;
+  String get _file => 'users/$_profileId/xiaozhi.json';
+
+  String _vaultKey(String key) => 'xiaozhi.$_profileId.$key';
+
+  /// 有 token 正以明文落盘（凭据库不可用降级中），UI 应明确提示。
+  bool get secretsDegraded => _plaintextSecrets.isNotEmpty;
+
+  Future<void> load() => _loading ??= _load();
+
+  Future<void> _load() async {
     try {
       final raw = await store.files.read(_file);
       if (raw is Map) _data = Map<String, Object?>.from(raw);
+    } on FormatException {
+      // 主文件与 .bak 都损坏：改名保留原文件再从空开始，
+      // 不能让下一次 update 直接覆盖掉可恢复的 token/记录。
+      await store.files.quarantine(_file).catchError((Object _) {});
+      _data = {};
     } catch (_) {
       _data = {};
     }
+    if (store.locked || store.profileEpoch != _epoch) return;
+    await _loadSecrets();
   }
 
-  Object? get(String key) => _data[key];
+  /// 读凭据库、迁移旧明文、处理删除墓碑；文件有变化时落盘清理明文。
+  Future<void> _loadSecrets() async {
+    var fileChanged = false;
+    var scrubBackup = false;
+    final tombstones = _tombstones();
+    for (final key in secretKeys) {
+      final plaintext = _data[key] is String ? _data[key] as String : '';
+      if (tombstones.contains(key)) {
+        // 上次删除时凭据库不可用，旧 token 还在库里：重试删除且不读回，
+        // 避免已退出的账号在下次启动“复活”。
+        try {
+          await _vault.delete(_vaultKey(key)).timeout(_vaultTimeout);
+          tombstones.remove(key);
+          fileChanged = true;
+        } catch (_) {
+          // 仍删不掉就保留墓碑，下次再试；期间不暴露该 token。
+        }
+        if (_data.remove(key) != null) {
+          fileChanged = true;
+          scrubBackup = true;
+        }
+        continue;
+      }
+      if (plaintext.isNotEmpty) {
+        // 文件里有明文即为最新值（安全模式下文件不存 secret）：
+        // 旧版遗留或降级期间写入，迁移进凭据库后删明文。
+        _secrets[key] = plaintext;
+        try {
+          await _vault.write(_vaultKey(key), plaintext).timeout(_vaultTimeout);
+          final readBack = await _vault
+              .read(_vaultKey(key))
+              .timeout(_vaultTimeout);
+          if (readBack != plaintext) {
+            throw StateError('凭据库回读不一致');
+          }
+          _data.remove(key);
+          fileChanged = true;
+          scrubBackup = true;
+        } catch (_) {
+          _plaintextSecrets.add(key);
+        }
+        continue;
+      }
+      if (_data.containsKey(key)) {
+        _data.remove(key);
+        fileChanged = true;
+        scrubBackup = true;
+      }
+      try {
+        final value = await _vault.read(_vaultKey(key)).timeout(_vaultTimeout);
+        if (value != null && value.isNotEmpty) _secrets[key] = value;
+      } catch (_) {
+        // 凭据库读不了且文件无明文：token 暂不可用（表现为未登录），
+        // 不销毁库里的数据，凭据库恢复后下次启动自动读回。
+      }
+    }
+    _writeTombstones(tombstones);
+    final marker = secretsDegraded ? 'plaintext-degraded' : 'secure';
+    if (_data[_storageMarker] != marker) {
+      _data[_storageMarker] = marker;
+      fileChanged = true;
+    }
+    if (fileChanged) {
+      await _persist(scrubBackup: scrubBackup);
+    }
+  }
 
-  String text(String key) => _data[key] as String? ?? '';
+  Set<String> _tombstones() {
+    final raw = _data[_tombstoneKey];
+    return {
+      if (raw is List)
+        for (final item in raw)
+          if (item is String && secretKeys.contains(item)) item,
+    };
+  }
+
+  void _writeTombstones(Set<String> tombstones) {
+    if (tombstones.isEmpty) {
+      _data.remove(_tombstoneKey);
+    } else {
+      _data[_tombstoneKey] = tombstones.toList()..sort();
+    }
+  }
+
+  Object? get(String key) =>
+      secretKeys.contains(key) ? _secrets[key] : _data[key];
+
+  String text(String key) {
+    if (secretKeys.contains(key)) return _secrets[key] ?? '';
+    return _data[key] is String ? _data[key] as String : '';
+  }
 
   bool flag(String key) => _data[key] == true;
 
-  int number(String key) => (_data[key] as num?)?.toInt() ?? 0;
+  int number(String key) => _data[key] is num ? (_data[key] as num).toInt() : 0;
 
-  /// 串行写入；锁定或用户已切换时静默丢弃。
+  /// 串行写入；锁定或用户已切换时静默丢弃。patch 值传 null 表示删键。
+  /// secret 键先写凭据库、成功后才落文件（文件不含明文）；凭据库失败
+  /// 则明文降级落文件并标记，见类注释。
   Future<void> update(Map<String, Object?> patch) {
-    _data = {..._data, ...patch};
-    final snapshot = Map<String, Object?>.of(_data);
+    final secretPatch = <String, String>{};
+    for (final entry in patch.entries) {
+      if (secretKeys.contains(entry.key)) {
+        final value = entry.value is String ? entry.value as String : '';
+        secretPatch[entry.key] = value;
+        if (value.isEmpty) {
+          _secrets.remove(entry.key);
+        } else {
+          _secrets[entry.key] = value;
+        }
+      } else if (entry.value == null) {
+        _data.remove(entry.key);
+      } else {
+        _data[entry.key] = entry.value;
+      }
+    }
     _queue = _queue.then((_) async {
       if (store.locked || store.profileEpoch != _epoch) return;
+      var scrubBackup = false;
+      for (final entry in secretPatch.entries) {
+        scrubBackup = await _storeSecret(entry.key, entry.value) || scrubBackup;
+      }
+      if (secretPatch.isNotEmpty) {
+        _data[_storageMarker] = secretsDegraded
+            ? 'plaintext-degraded'
+            : 'secure';
+      }
       try {
-        await store.files.write(_file, snapshot);
+        await _persist(scrubBackup: scrubBackup);
       } catch (_) {
         // 落盘失败不阻塞对话，下次写入会带上最新快照。
       }
@@ -54,12 +200,56 @@ class XiaozhiStore {
     return _queue;
   }
 
-  Future<void> remove(List<String> keys) {
-    for (final key in keys) {
+  /// 把单个 secret 写进凭据库（空值即删除）；返回文件明文是否被
+  /// 移除/改动（需要连 .bak 一起清理）。
+  Future<bool> _storeSecret(String key, String value) async {
+    final oldPlaintext = _data[key] is String ? _data[key] as String : '';
+    final hadPlaintext = oldPlaintext.isNotEmpty;
+    if (value.isEmpty) {
       _data.remove(key);
+      _plaintextSecrets.remove(key);
+      try {
+        await _vault.delete(_vaultKey(key)).timeout(_vaultTimeout);
+        final tombstones = _tombstones()..remove(key);
+        _writeTombstones(tombstones);
+      } catch (_) {
+        // 删不掉就留墓碑，下次启动重试且不读回旧 token。
+        final tombstones = _tombstones()..add(key);
+        _writeTombstones(tombstones);
+      }
+      return hadPlaintext;
     }
-    return update(const {});
+    try {
+      await _vault.write(_vaultKey(key), value).timeout(_vaultTimeout);
+      _data.remove(key);
+      _plaintextSecrets.remove(key);
+      final tombstones = _tombstones()..remove(key);
+      _writeTombstones(tombstones);
+      return hadPlaintext;
+    } catch (_) {
+      // 凭据库不可用：明文降级并明确标记，不假装已加密。
+      _data[key] = value;
+      _plaintextSecrets.add(key);
+      return hadPlaintext && oldPlaintext != value;
+    }
   }
+
+  /// 落盘当前快照。安全模式的 secret 永不进文件（防御性剔除）；
+  /// [scrubBackup] 时连写两次，让 .bak 备份副本也不再含旧明文
+  /// （LocalFiles 每次写入把上一版改名为 .bak）。
+  Future<void> _persist({bool scrubBackup = false}) async {
+    final snapshot = Map<String, Object?>.of(_data);
+    for (final key in secretKeys) {
+      if (!_plaintextSecrets.contains(key)) snapshot.remove(key);
+    }
+    await store.files.write(_file, snapshot);
+    if (scrubBackup) {
+      await store.files.write(_file, snapshot);
+    }
+  }
+
+  Future<void> remove(List<String> keys) =>
+      update({for (final key in keys) key: null});
 
   // ---- 设备身份 ----
 

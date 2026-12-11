@@ -25,6 +25,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: native/go.mod
+          cache-dependency-path: native/go.sum
       - name: Sync and publish hongguo module
         run: python3 scripts/sync_hongguo_module.py
       - name: Commit if changed
@@ -37,5 +38,25 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add bundled-modules/hongguo docs/v1/modules/hongguo
+          # 同步脚本若改了这两个目录之外的文件，旧写法会静默丢弃
+          # （runner 销毁即消失）且照常提交半套结果；这里直接报错。
+          if [ -n "$(git status --porcelain)" ]; then
+            # 已暂存的预期改动也出现在 porcelain 里，只看未暂存部分。
+            if ! git diff --quiet || [ -n "$(git ls-files --others --exclude-standard)" ]; then
+              echo "::error::同步脚本改动了预期目录之外的文件，已停止提交："
+              git diff --name-only
+              git ls-files --others --exclude-standard
+              exit 1
+            fi
+          fi
           git commit -m "sync: 红果模块自动更新"
+          # 与 05:17 上游同步/手动提交撞车时 push 会 non-ff 失败；
+          # 本提交只动模块目录，rebase 到最新 main 后重试。
+          for attempt in 1 2 3; do
+            if git push; then
+              exit 0
+            fi
+            echo "推送被拒，rebase 到最新 main 后重试（第 $attempt 次）。"
+            git pull --rebase origin main
+          done
           git push

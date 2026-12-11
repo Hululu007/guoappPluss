@@ -1,4 +1,9 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as path_lib;
+import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -7,12 +12,71 @@ import '../../models.dart';
 import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
+import 'module_bundle.dart';
+
+/// 安装一个模块包字节：普通包直接装；整包（bundle）逐个拆包安装。
+/// 热加载、启动恢复、本地文件导入共用这一条，闭环不分叉。
+/// 返回成功个数；单包失败收集后统一报错，不中断其余。
+Future<int> installModuleArchiveBytes(
+  AppRepository repository,
+  LocalStore store,
+  Uint8List bytes, {
+  required String name,
+  bool Function()? canContinue,
+}) async {
+  final bundle = parseModuleBundle(bytes);
+  if (bundle != null) {
+    var succeeded = 0;
+    final failures = <String>[];
+    for (final item in bundle) {
+      if (canContinue != null && !canContinue()) break;
+      try {
+        succeeded += await installModuleArchiveBytes(
+          repository,
+          store,
+          item.bytes,
+          name: item.name,
+          canContinue: canContinue,
+        );
+      } catch (failure) {
+        failures.add('${item.name}：$failure');
+      }
+    }
+    if (failures.isNotEmpty && succeeded == 0) {
+      throw AppFailure(failures.join('；'));
+    }
+    return succeeded;
+  }
+  if (bytes.length > 8 * 1024 * 1024) {
+    throw AppFailure(tr('模块包超过 8MB，已跳过'));
+  }
+  final temp = File(
+    path_lib.join(
+      (await getApplicationCacheDirectory()).path,
+      'module-install-$name',
+    ),
+  );
+  await temp.writeAsBytes(bytes, flush: true);
+  try {
+    await applyModuleInstall(
+      repository,
+      store,
+      await repository.prepareModule(file: temp.path),
+    );
+    return 1;
+  } finally {
+    try {
+      await temp.delete();
+    } catch (_) {}
+  }
+}
 
 Future<String?> applyModuleInstall(
   AppRepository repository,
   LocalStore store,
   SourceModule module, {
   bool enable = true,
+  String indexUrl = '',
 }) async {
   final id = await repository.installModule(module.token);
   if (enable && !module.installed) {
@@ -49,6 +113,7 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
   LocalStore store,
   List<ModuleIndexEntry> entries, {
   bool enable = true,
+  String indexUrl = '',
   String? verb,
   bool Function()? canContinue,
 }) async {
@@ -62,6 +127,7 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
         repository,
         store,
         await repository.prepareModule(
+          url: indexUrl,
           indexed: entry.id,
           bundled: entry.bundled,
         ),

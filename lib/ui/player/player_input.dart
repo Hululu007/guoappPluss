@@ -69,6 +69,13 @@ class PlayerInputController {
         final direction = action == PlayerInputAction.nextEpisode ? 1 : -1;
         final index = playback.index + direction;
         if (index < 0 || index >= playback.detail.episodes.length) {
+          // 本季末集按下一集与按钮/自动连播同口径跨季，
+          // 不能报「已经是最后一集」把快捷键入口堵死。
+          if (direction > 0 && playback.hasNextOrSeason) {
+            unawaited(playback.next());
+            onHint?.call(tr('下一集'));
+            return;
+          }
           onHint?.call(index < 0 ? tr('已经是第一集') : tr('已经是最后一集'));
           return;
         }

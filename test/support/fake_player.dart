@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:duanju_app/android_exo_player.dart';
+import 'package:duanju_app/models.dart';
 import 'package:media_kit/media_kit.dart';
 
 class FakeSeamlessPlatform extends PlatformPlayer

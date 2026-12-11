@@ -1,4 +1,4 @@
-# 运行时模块发布：构建 python/js 两个引擎模块 APK（正式签名），
+# 运行时模块发布：构建 python/js/jar 三个引擎模块 APK（正式签名），
 # 生成合并 catalog.json，上传到 runtime tag 的 Release（宿主默认清单）。
 # 手动触发；模块版本改 android/runtime-<id>/build.gradle.kts 的
 # versionCode/versionName 与各自 assets/runtime.json，两处保持一致。
@@ -11,9 +11,15 @@ on:
 permissions:
   contents: write
 
+# 两次手动触发并发上传同一 runtime release 会互相 clobber。
+concurrency:
+  group: runtime-modules
+  cancel-in-progress: false
+
 jobs:
   modules:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -24,6 +30,11 @@ jobs:
         with:
           flutter-version: '3.47.9'
           cache: true
+      - uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
@@ -45,10 +56,11 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '9.3.1'
+          cache-read-only: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - name: Build runtime modules (python/js)
+      - name: Build runtime modules (python/js/jar)
         env:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
@@ -59,19 +71,39 @@ jobs:
           FLUTTER_SDK="$(dirname "$(dirname "$(command -v flutter)")")"
           printf 'sdk.dir=%s\nflutter.sdk=%s\n' "$ANDROID_HOME" "$FLUTTER_SDK" > android/local.properties
           cd android
-          gradle :runtime-python:assembleRelease :runtime-js:assembleRelease --no-daemon
+          gradle :runtime-python:assembleRelease :runtime-js:assembleRelease :runtime-jar:assembleRelease --no-daemon
       - name: Generate catalog
         run: |
           set -euo pipefail
           ENTRIES=()
-          for ID in python js; do
+          for ID in python js jar; do
             VC=$(grep -oP 'versionCode = \K[0-9]+' "android/runtime-$ID/build.gradle.kts" | head -1)
             VN=$(grep -oP 'versionName = "\K[^"]+' "android/runtime-$ID/build.gradle.kts" | head -1)
+            # gradle 与 assets/runtime.json 两处版本靠人工保持一致
+            # （见文件头注释），不一致时 catalog 与包内自报版本打架，
+            # 宿主更新判断会错乱；发布前机器校验。
+            python3 - "$ID" "$VC" "$VN" <<'PY'
+          import json, sys
+          module, vc, vn = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+          meta = json.load(open(f'android/runtime-{module}/src/main/assets/runtime.json'))
+          if meta.get('versionCode') != vc or meta.get('versionName') != vn:
+              raise SystemExit(
+                  f"模块 {module} 版本不一致: gradle {vn}({vc}) vs "
+                  f"runtime.json {meta.get('versionName')}({meta.get('versionCode')})")
+          PY
             # python 按 ABI flavor 出多包（outputs/apk/<flavor>/release），其余 universal 单包。
+            FOUND=0
             while IFS= read -r APK; do
               echo "module $ID $VN ($VC): $APK"
               ENTRIES+=(--entry "$ID:$VC:$VN:$APK")
+              FOUND=$((FOUND + 1))
             done < <(find "build/runtime-$ID/outputs/apk" -name '*.apk' | sort)
+            # 某个模块没产出 APK 时旧写法会静默生成缺模块的 catalog
+            # 并发布，宿主自动补装时才发现装不上；这里直接失败。
+            if [ "$FOUND" -eq 0 ]; then
+              echo "::error::模块 $ID 没有产出 APK，拒绝发布缺模块的 catalog。"
+              exit 1
+            fi
           done
           python3 scripts/runtime_catalog.py \
             "${ENTRIES[@]}" \
@@ -90,4 +122,9 @@ jobs:
               --title "运行时模块" \
               --notes "糖果运行时模块（引擎）清单与模块包，宿主按 catalog.json 自动补装/更新。"
           fi
-          gh release upload runtime runtime-dist/* --clobber
+          # 先传模块包、最后传 catalog：宿主按 catalog 拉包，若 catalog
+          # 先更新而 APK 还在 clobber 中途，自动补装会拿到 404/旧包。
+          for f in runtime-dist/*; do
+            case "$f" in */catalog.json) ;; *) gh release upload runtime "$f" --clobber ;; esac
+          done
+          gh release upload runtime runtime-dist/catalog.json --clobber

@@ -40,6 +40,170 @@ bool isPrivateIpv4(String address) {
   return false;
 }
 
+/// 局域网服务统一入口校验：只接受私网/回环来源。服务绑 anyIPv4，
+/// 设备有公网地址或端口被转发时不能只靠验证码兜底。
+bool isLanRemote(HttpRequest request) {
+  final remote = request.connectionInfo?.remoteAddress.address ?? '';
+  return isPrivateIpv4(remote) || remote == '127.0.0.1';
+}
+
+/// 令牌定长常量时间比较（长度不同直接不等）。
+bool lanTokenMatches(String submitted, String expected) {
+  if (submitted.length != expected.length) return false;
+  var difference = 0;
+  for (var i = 0; i < submitted.length; i++) {
+    difference |= submitted.codeUnitAt(i) ^ expected.codeUnitAt(i);
+  }
+  return difference == 0;
+}
+
+/// 上传类接口校验 Origin：浏览器跨站 POST 必带 Origin（且
+/// SameSite=Strict 的会话 Cookie 也不会随跨站请求发出），
+/// 来源与 Host 不一致直接拒。无 Origin 的非浏览器请求放行，
+/// 仍须过下面的会话 Cookie。
+bool lanOriginOk(HttpRequest request) {
+  final fetchSite = request.headers.value('sec-fetch-site');
+  if (fetchSite != null && fetchSite != 'same-origin' && fetchSite != 'none') {
+    return false;
+  }
+  final origin = request.headers.value('origin');
+  if (origin == null || origin.isEmpty) return true;
+  final uri = Uri.tryParse(origin);
+  final host = request.headers.value(HttpHeaders.hostHeader);
+  return uri != null &&
+      uri.scheme == 'http' &&
+      host != null &&
+      uri.authority.toLowerCase() == host.toLowerCase();
+}
+
+enum LanUnlockResult { ok, badCode, locked }
+
+/// 局域网页面访问门：地址（二维码/链接）不带任何令牌，
+/// 设备屏幕另行显示 6 位验证码，用户在页面填码换取
+/// HttpOnly 会话 Cookie 后才能看表单/提交。验证码在服务
+/// 存续期内可重复使用（Cookie 丢失刷新重填即可，不成死路），
+/// 失败按来源分桶计数、5 次锁 60 秒，防局域网内批量猜码。
+class LanAccessGate {
+  LanAccessGate(this.cookieName)
+    : code = List.generate(
+        6,
+        (_) => Random.secure().nextInt(10),
+      ).join(),
+      _session = List.generate(
+        24,
+        (_) => Random.secure().nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ).join();
+
+  final String cookieName;
+
+  /// 设备屏幕显示、用户在网页填写的 6 位验证码。
+  final String code;
+  final String _session;
+  final _failures = <String, int>{};
+  final _lockedUntil = <String, DateTime>{};
+
+  bool authorized(HttpRequest request) {
+    final header = request.headers.value(HttpHeaders.cookieHeader) ?? '';
+    for (final part in header.split(';')) {
+      final pair = part.trim();
+      if (pair.startsWith('$cookieName=')) {
+        return lanTokenMatches(
+          pair.substring(cookieName.length + 1),
+          _session,
+        );
+      }
+    }
+    return false;
+  }
+
+  LanUnlockResult tryUnlock(HttpRequest request, String submitted) {
+    final remote = request.connectionInfo?.remoteAddress.address ?? '';
+    final lockedUntil = _lockedUntil[remote];
+    if (lockedUntil != null) {
+      if (DateTime.now().isBefore(lockedUntil)) {
+        return LanUnlockResult.locked;
+      }
+      _lockedUntil.remove(remote);
+    }
+    if (lanTokenMatches(submitted.trim(), code)) {
+      _failures.remove(remote);
+      return LanUnlockResult.ok;
+    }
+    if (!_failures.containsKey(remote) && _failures.length >= 128) {
+      _failures.removeWhere((host, _) => !_lockedUntil.containsKey(host));
+    }
+    final failures = (_failures[remote] ?? 0) + 1;
+    if (failures >= 5) {
+      _failures.remove(remote);
+      _lockedUntil[remote] = DateTime.now().add(const Duration(seconds: 60));
+    } else {
+      _failures[remote] = failures;
+    }
+    return LanUnlockResult.badCode;
+  }
+
+  void applyCookie(HttpHeaders headers) {
+    headers.add(
+      HttpHeaders.setCookieHeader,
+      '$cookieName=$_session; HttpOnly; SameSite=Strict; Path=/; Max-Age=1800',
+    );
+  }
+}
+
+/// 未验证时只给填码页：不预填任何配置、不暴露表单内容。
+String lanUnlockPageHtml(String title) =>
+    '''<!doctype html>
+<html lang="${englishActive ? 'en' : 'zh-CN'}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>$title</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:24px 16px;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:#f5f5f7;color:#1d1d1f}
+main{max-width:460px;margin:0 auto;display:grid;gap:16px}
+h1{margin:0;font-size:22px}
+.card{background:#fff;border-radius:16px;padding:18px;box-shadow:0 1px 4px rgba(0,0,0,.06);display:grid;gap:12px}
+input{width:100%;padding:12px;border:1px solid #d2d2d7;border-radius:10px;font-size:20px;letter-spacing:6px;text-align:center;background:#fff}
+button{width:100%;padding:12px;border:0;border-radius:10px;background:#0071e3;color:#fff;font-size:15px;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#msg{min-height:24px;font-size:14px;color:#d70015}
+.hint{margin:0;font-size:13px;color:#6e6e73}
+</style>
+</head>
+<body>
+<main>
+<h1>$title</h1>
+<p class="hint">${tr('请输入设备上显示的 6 位验证码')}</p>
+<section class="card">
+<input id="code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="------">
+<button id="unlock" type="button">${tr('验证')}</button>
+</section>
+<div id="msg" role="status"></div>
+</main>
+<script>
+const btn = document.getElementById('unlock');
+const msg = document.getElementById('msg');
+async function unlock() {
+  const value = document.getElementById('code').value.trim();
+  if (!value) { msg.textContent = ${jsonEncode(tr('请输入设备上显示的 6 位验证码'))}; return; }
+  btn.disabled = true;
+  try {
+    const res = await fetch('/unlock', { method: 'POST', headers: { 'Content-Type': 'text/plain; charset=utf-8' }, body: value });
+    if (res.ok) { location.reload(); return; }
+    msg.textContent = await res.text();
+  } catch (e) {
+    msg.textContent = ${jsonEncode(tr('发送失败，请确认与目标设备在同一局域网'))};
+  }
+  btn.disabled = false;
+}
+btn.onclick = unlock;
+document.getElementById('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
+</script>
+</body>
+</html>
+''';
+
 Future<List<String>> localLanAddresses() async {
   final interfaces = await NetworkInterface.list(
     type: InternetAddressType.IPv4,
@@ -63,23 +227,29 @@ Future<List<String>> localLanAddresses() async {
 }
 
 class LanModuleServer {
-  LanModuleServer._(this._server, this.token, this.addresses, this._directory) {
+  LanModuleServer._(this._server, this.addresses, this._directory)
+    : _gate = LanAccessGate('candy_lan_module') {
     _server.listen(_handle, onError: (_, _) {});
   }
 
   final HttpServer _server;
-  final String token;
+  final LanAccessGate _gate;
+
+  /// 设备屏幕显示的 6 位验证码，网页填码换会话 Cookie。
+  String get code => _gate.code;
   final List<String> addresses;
   final Directory _directory;
   final _received = Completer<LanModulePayload>();
   var _closed = false;
+  var _uploadClaimed = false;
 
   int get port => _server.port;
 
   Future<LanModulePayload> get received => _received.future;
 
+  /// 地址不带令牌：扫码/打开后在页面填 [code] 验证。
   List<String> get urls => [
-    for (final host in addresses) 'http://$host:$port/$token/',
+    for (final host in addresses) 'http://$host:$port/',
   ];
 
   static Future<LanModuleServer> start({
@@ -92,16 +262,7 @@ class LanModuleServer {
       bindAddress ?? InternetAddress.anyIPv4,
       0,
     );
-    final token = _randomToken();
-    return LanModuleServer._(server, token, addresses, cacheDirectory);
-  }
-
-  static String _randomToken() {
-    final random = Random.secure();
-    return List.generate(
-      12,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+    return LanModuleServer._(server, addresses, cacheDirectory);
   }
 
   Future<void> close() async {
@@ -112,29 +273,54 @@ class LanModuleServer {
 
   Future<void> _handle(HttpRequest request) async {
     try {
-      final segments = request.uri.pathSegments
-          .where((s) => s.isNotEmpty)
-          .toList();
-      if (segments.isEmpty || segments.first != token) {
-        await _respond(request, HttpStatus.notFound, tr('页面不存在'));
+      if (!isLanRemote(request)) {
+        await _respond(request, HttpStatus.forbidden, tr('仅限局域网内使用'));
         return;
       }
-      final route = segments.length == 1 ? '' : segments.sublist(1).join('/');
+      final route = request.uri.pathSegments
+          .where((s) => s.isNotEmpty)
+          .join('/');
       if (request.method == 'GET' && route.isEmpty) {
         await _respond(
           request,
           HttpStatus.ok,
-          _pageHtml(token),
+          _gate.authorized(request)
+              ? _pageHtml()
+              : lanUnlockPageHtml(tr('局域网安装模块')),
           contentType: ContentType.html,
         );
         return;
       }
-      if (request.method == 'POST' && route == 'url') {
-        await _handleUrl(request);
+      if (request.method == 'POST' && route == 'unlock') {
+        await _handleUnlock(request);
         return;
       }
-      if (request.method == 'POST' && route == 'upload') {
-        await _handleUpload(request);
+      if (request.method == 'POST' && (route == 'url' || route == 'upload')) {
+        if (!lanOriginOk(request)) {
+          await _respond(
+            request,
+            HttpStatus.forbidden,
+            tr('请求来源无效，请从扫码打开的页面操作'),
+          );
+          return;
+        }
+        if (!_gate.authorized(request)) {
+          await _respond(
+            request,
+            HttpStatus.unauthorized,
+            tr('请先输入设备上显示的 6 位验证码'),
+          );
+          return;
+        }
+        if (route == 'url') {
+          await _handleUrl(request);
+        } else {
+          await _handleUpload(request);
+        }
+        return;
+      }
+      if (route.isNotEmpty) {
+        await _respond(request, HttpStatus.notFound, tr('页面不存在'));
         return;
       }
       await _respond(request, HttpStatus.methodNotAllowed, tr('不支持的请求'));
@@ -145,12 +331,54 @@ class LanModuleServer {
     }
   }
 
+  Future<void> _handleUnlock(HttpRequest request) async {
+    if (!lanOriginOk(request)) {
+      await _respond(
+        request,
+        HttpStatus.forbidden,
+        tr('请求来源无效，请从扫码打开的页面操作'),
+      );
+      return;
+    }
+    final bytes = await _readLimited(
+      request,
+      64,
+    ).timeout(const Duration(seconds: 15));
+    final submitted = bytes == null
+        ? ''
+        : utf8.decode(bytes, allowMalformed: true);
+    switch (_gate.tryUnlock(request, submitted)) {
+      case LanUnlockResult.ok:
+        await _respond(
+          request,
+          HttpStatus.ok,
+          tr('验证通过'),
+          headers: _gate.applyCookie,
+        );
+      case LanUnlockResult.locked:
+        await _respond(
+          request,
+          HttpStatus.tooManyRequests,
+          tr('尝试次数过多，请稍后再试'),
+        );
+      case LanUnlockResult.badCode:
+        await _respond(
+          request,
+          HttpStatus.unauthorized,
+          tr('验证码不对，请核对设备上显示的数字'),
+        );
+    }
+  }
+
   Future<void> _handleUrl(HttpRequest request) async {
     if (_received.isCompleted) {
       await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
       return;
     }
-    final bytes = await _readLimited(request, _maxUrlLength * 4);
+    final bytes = await _readLimited(
+      request,
+      _maxUrlLength * 4,
+    ).timeout(const Duration(seconds: 15));
     if (bytes == null) {
       await _respond(request, HttpStatus.requestEntityTooLarge, tr('地址过长'));
       return;
@@ -180,9 +408,12 @@ class LanModuleServer {
       );
       return;
     }
-    if (!_received.isCompleted) {
-      _received.complete(LanModuleUrl(trimmed));
+    // 并发提交只有一个能赢：读 body 期间可能已被另一请求抢先。
+    if (_received.isCompleted) {
+      await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
+      return;
     }
+    _received.complete(LanModuleUrl(trimmed));
     await _respond(request, HttpStatus.ok, tr('已发送下载地址，请在设备屏幕上确认安装'));
   }
 
@@ -200,7 +431,10 @@ class LanModuleServer {
       );
       return;
     }
-    final bytes = await _readLimited(request, _maxUploadBytes);
+    final bytes = await _readLimited(
+      request,
+      _maxUploadBytes,
+    ).timeout(const Duration(seconds: 60));
     if (bytes == null) {
       await _respond(
         request,
@@ -213,14 +447,23 @@ class LanModuleServer {
       await _respond(request, HttpStatus.badRequest, tr('请选择有效的 .zip 模块安装包'));
       return;
     }
+    // 写文件前同步占位，防并发上传同名文件互踩、后到者冒充已收。
+    if (_received.isCompleted || _uploadClaimed) {
+      await _respond(request, HttpStatus.conflict, tr('已收到安装包，请在目标设备确认'));
+      return;
+    }
+    _uploadClaimed = true;
     if (!await _directory.exists()) {
       await _directory.create(recursive: true);
     }
-    final file = File(path.join(_directory.path, 'module-lan-$token.zip'));
+    final file = File(
+      path.join(
+        _directory.path,
+        'module-lan-${DateTime.now().microsecondsSinceEpoch}.zip',
+      ),
+    );
     await file.writeAsBytes(bytes, flush: true);
-    if (!_received.isCompleted) {
-      _received.complete(LanModuleFile(file.path));
-    }
+    _received.complete(LanModuleFile(file.path));
     await _respond(request, HttpStatus.ok, tr('已上传安装包，请在设备屏幕上确认安装'));
   }
 
@@ -238,7 +481,9 @@ class LanModuleServer {
     int status,
     String body, {
     ContentType? contentType,
+    void Function(HttpHeaders headers)? headers,
   }) async {
+    headers?.call(request.response.headers);
     request.response
       ..statusCode = status
       ..headers.contentType = contentType ?? ContentType.text
@@ -248,7 +493,7 @@ class LanModuleServer {
   }
 }
 
-String _pageHtml(String token) =>
+String _pageHtml() =>
     '''<!doctype html>
 <html lang="${englishActive ? 'en' : 'zh-CN'}">
 <head>
@@ -287,7 +532,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="msg" role="status"></div>
 </main>
 <script>
-const base = '/$token/';
+const base = '/';
 const msg = document.getElementById('msg');
 const urlBtn = document.getElementById('sendUrl');
 const fileBtn = document.getElementById('sendFile');

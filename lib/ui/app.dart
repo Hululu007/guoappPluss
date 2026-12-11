@@ -68,6 +68,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   var _phone = false;
   (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
+  (bool, int)? _coverBlurKey;
   late (ThemeData, ThemeData) _themes;
   WebDavSyncController? _webDavSync;
   SyncCodeController? _syncCode;
@@ -378,9 +379,23 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           translating,
           onMissingModel: store == null
               ? null
-              : () => unawaited(
-                  store.setTranslateContent(false).catchError((_) {}),
-                ),
+              : () {
+                  // 模型被删/同步来的开关无模型：自动关掉要出声，
+                  // 不能让用户对着自己没动过的开关猜。
+                  unawaited(
+                    store.setTranslateContent(false).catchError((_) {}),
+                  );
+                  final context = _navigator.currentContext;
+                  if (context != null) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          tr('翻译模型不存在，已关闭「翻译站源内容」，可在设置中重新开启下载'),
+                        ),
+                      ),
+                    );
+                  }
+                },
         ),
       );
     }
@@ -438,9 +453,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       );
     }
     if (store != null) {
-      _coverBlur ??= store.blurCoversButton
-          ? CoverBlur.values.byName(store.blurCoversLaunch)
-          : CoverBlur.off;
+      // 关掉「显示模糊按钮」即清掉当前模糊态，重新打开按开屏设置
+      // 起步；否则旧的手动模糊会在重开按钮时无声复活。换用户同理。
+      final key = (store.blurCoversButton, store.profileEpoch);
+      if (key != _coverBlurKey) {
+        _coverBlurKey = key;
+        _coverBlur = store.blurCoversButton
+            ? CoverBlur.values.byName(store.blurCoversLaunch)
+            : CoverBlur.off;
+      }
     }
     final coverBlur = _coverBlur ?? CoverBlur.off;
     final systemColor = (store?.followSystemColor ?? true)

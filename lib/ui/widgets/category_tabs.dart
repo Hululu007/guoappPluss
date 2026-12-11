@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
+import '../v3/v3_tokens.dart';
 import 'bar_button.dart';
 import 'choice_panel.dart';
 import 'focus_ring.dart';
@@ -238,8 +239,10 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     _keys.removeWhere(
       (value, _) => !widget.options.any((option) => option.value == value),
     );
+    final television = AppScope.formFactorOf(context) == FormFactor.television;
+    // 与首页分类行同高同距：手机 38 / TV 42，胶囊间距走令牌。
     return SizedBox(
-      height: 52,
+      height: television ? 42 : 38,
       child: Row(
         children: [
           Expanded(
@@ -248,18 +251,22 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
               child: SingleChildScrollView(
                 controller: _scroll,
                 scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
                     for (final option in widget.options)
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                        padding: EdgeInsets.only(
+                          right: television ? V3.chipGapTv : V3.chipGap,
+                        ),
                         child: KeyedSubtree(
                           key: _keys.putIfAbsent(option.value, GlobalKey.new),
                           child: FocusRing(
                             radius: 999,
                             child: GlassChip(
                               label: option.label,
+                              television: television,
                               selected: option.value == widget.selected,
                               onTap: () => widget.onSelected(option.value),
                             ),
@@ -279,6 +286,8 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                 builder: (anchor) => BarButton(
                   icon: Icons.grid_view_rounded,
                   tooltip: tr('全部分类'),
+                  // 分类行高 38/42，钮收进行高内不溢出。
+                  size: television ? 40 : 36,
                   onPressed: () => onShowAll(anchor),
                 ),
               ),

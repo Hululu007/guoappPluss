@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../app_scope.dart';
 import '../theme/app_skin.dart';
 import '../theme/glass_surface.dart';
 import '../v3/v3_tokens.dart';
@@ -15,17 +14,21 @@ class BarButton extends StatelessWidget {
     required this.icon,
     required this.tooltip,
     required this.onPressed,
+    this.size = V3.headerCircleSize,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
 
+  /// 默认与首页顶栏圆钮同尺寸；分类行等矮行可传小一号。
+  final double size;
+
   @override
   Widget build(BuildContext context) {
     final skin = appSkinOf(context);
     final dark = glassDarkOf(context);
-    final television = AppScope.of(context).television;
-    final size = television ? 40.0 : 38.0;
+    // 与首页 V3CircleButton 同尺寸，顶栏圆钮不分叉。
+    final size = this.size;
     return FocusRing(
       radius: 999,
       child: GlassBackdrop(
@@ -33,7 +36,7 @@ class BarButton extends StatelessWidget {
         child: IconButton(
           tooltip: tooltip,
           onPressed: onPressed,
-          icon: Icon(icon, size: 20),
+          icon: Icon(icon, size: size * 0.52),
           style: IconButton.styleFrom(
             fixedSize: Size.square(size),
             minimumSize: Size.square(size),

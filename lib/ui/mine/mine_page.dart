@@ -6,6 +6,7 @@ import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../listen/listen_page.dart';
+import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../remote/remote_page.dart';
@@ -121,14 +122,26 @@ class MinePage extends StatelessWidget {
       (
         tr('我的'),
         [
-          if (store.canDownload)
+          // V3 手机「我的」无最近观看排（靠底栏 tab）；关掉历史 tab
+          // 后这里补入口，否则设置里承诺的「我的」里打开无处可点。
+          if (_v3 && phone && !store.historyTab)
             _Entry(
-              icon: Icons.download_rounded,
-              title: _v3 ? tr('我的下载') : tr('下载'),
-              color: const Color(0xFF8B5CF6),
+              icon: Icons.history_rounded,
+              title: tr('最近观看'),
+              color: const Color(0xFF0EA5E9),
               v3: _v3,
-              onTap: () => _openDownloads(context),
+              onTap: () => _openHistory(context),
             ),
+          // 无下载权限也保留入口（标注无权限，点进去有明确说明），
+          // 与用户编辑里「下载入口置灰」的说法一致，不让入口凭空消失。
+          _Entry(
+            icon: Icons.download_rounded,
+            title: _v3 ? tr('我的下载') : tr('下载'),
+            color: const Color(0xFF8B5CF6),
+            v3: _v3,
+            trailing: store.canDownload ? null : tr('无权限'),
+            onTap: () => _openDownloads(context),
+          ),
           _Entry(
             icon: Icons.show_chart_rounded,
             title: tr('观看统计'),
@@ -158,12 +171,16 @@ class MinePage extends StatelessWidget {
               onTap: () => _openVodConfig(context),
             ),
           if (store.profile.admin)
-            _Entry(
-              icon: Icons.extension_outlined,
-              title: tr('模块'),
-              color: const Color(0xFF6366F1),
-              v3: _v3,
-              onTap: () => _openModules(context),
+            ValueListenableBuilder<int>(
+              valueListenable: LinkDiagnostics.brokenCount,
+              builder: (context, broken, _) => _Entry(
+                icon: Icons.extension_outlined,
+                title: tr('模块'),
+                color: const Color(0xFF6366F1),
+                v3: _v3,
+                trailing: broken > 0 ? tr('{0} 条坏链', [broken]) : null,
+                onTap: () => _openModules(context),
+              ),
             ),
           _Entry(
             icon: Icons.notifications_active_outlined,

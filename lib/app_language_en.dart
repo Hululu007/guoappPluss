@@ -1,20 +1,111 @@
 const englishTexts = <String, String>{
-  '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。': 'Audio only, no screen needed: keeps playing when locked or in the background; control playback from the status-bar notification and the bottom mini bar after minimising. Progress is shared with normal viewing.',
+  '当前在线仓库': 'Current online repository',
+  '选择在线仓库': 'Choose online repository',
+  '第三方在线仓库（公开索引，来源自负）：点仓库列模块，逐个安装/更新，不影响已有站点。加密模块需服务端解密，客户端会明确报错。':
+      'Third-party online repositories (public indexes, use at your own risk): tap a repository to list modules and install/update individually without affecting existing sites. Encrypted modules need server-side decryption and will report an error.',
+  '添加仓库索引地址': 'Add repository index URL',
+  'spiders_v2.json 或 FongMi 接口地址': 'spiders_v2.json or a FongMi config URL',
+  '仓库 {0}：{1} 个模块': 'Repository {0}: {1} modules',
+  '该模块为加密形态（secspider），需 alist-tvbox 服务端解密，客户端不能直接安装':
+      'This module is encrypted (secspider) and needs alist-tvbox server-side decryption; it cannot be installed directly in the client',
+  '高级': 'Advanced',
+  '同步与备份': 'Sync & backup',
+  '网络与代理': 'Network & proxy',
+  '重置播放设置': 'Reset playback settings',
+  '重置全部设置': 'Reset all settings',
+  '重置播放设置？': 'Reset playback settings?',
+  '重置全部设置？': 'Reset all settings?',
+  '重置': 'Reset',
+  '播放设置已重置为默认': 'Playback settings reset to defaults',
+  '全部设置已重置为默认，记录与接口已保留': 'All settings reset; records and configs kept',
+  '搜索设置，如：倍速、详情页、重置': 'Search settings, e.g. speed, details, reset',
+  '没有找到相关设置': 'No matching settings',
+  '换个词试试，或到「高级」里重置': 'Try another word, or reset under Advanced',
+  '全季': 'Seasons',
+  '诊断': 'Diagnostics',
+  '平台': 'Platform',
+  '引擎': 'Engines',
+  'Python / JS / type4 / jar（安卓）模块状态见模块中心':
+      'See Module Center for Python / JS / type4 / jar (Android) status',
+  '播放诊断': 'Playback diagnostics',
+  '暂无播放记录': 'No playback records yet',
+  '崩溃记录': 'Crash records',
+  '暂无崩溃记录': 'No crash records yet',
+  '日志已复制': 'Log copied',
+  '导出日志（复制）': 'Export log (copy)',
+  '版本、平台、日志导出、播放诊断、引擎状态与崩溃记录':
+      'Version, platform, log export, playback diagnostics, engine status and crashes',
+  '重置设置': 'Reset settings',
+  'WebDAV 配置已变更，请重试': 'WebDAV settings changed; please retry',
+  '导出与恢复备份': 'Export & restore backup',
+  '下载目录': 'Download folder',
+  '用户与密码': 'Users & passwords',
+  '点开剧集直接播放（不进入详情页）': 'Tap episode to play directly (skip details)',
+  '跳过详情页直接进入播放，返回时回到列表；全季/相关季在播放页选集面板顶部切换':
+      'Skips the details page and plays directly; switch seasons at the top of the episode panel in the player',
+  '倍速、画质、弹幕、手势、内核与解码恢复默认；历史、收藏、追剧不动':
+      'Speed, quality, danmaku, gestures, engine and decoding return to defaults; history, favorites and follows are kept',
+  '外观、播放、下载、通知等偏好全部恢复默认；历史、收藏、追剧、接口、模块、同步配置保留':
+      'Appearance, playback, download and notification preferences return to defaults; history, favorites, follows, configs, modules and sync are kept',
+  '设置错了找不到时，先在设置页顶部搜索；还找不到就重置对应一档，不会删观看记录。':
+      'If you changed something and cannot find it, search at the top of Settings first; otherwise reset the matching tier. Watch records are not deleted.',
+  '重置播放设置、重置全部设置': 'Reset playback or all settings',
+  '倍速、画质、弹幕、手势、播放内核与解码方式恢复默认。\n历史、收藏、追剧、接口和模块不受影响。':
+      'Speed, quality, danmaku, gestures, engine and decoding return to defaults.\nHistory, favorites, follows, configs and modules are unaffected.',
+  '外观、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发也恢复默认。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、同步码和用户。':
+      'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules, sync code and users.',
+  '只留声音，不占屏幕：锁屏、切后台都能继续听，缩小后在状态栏通知和底部小条控制播放。进度与正常观看共用。':
+      'Audio only, no screen needed: keeps playing when locked or in the background; control playback from the status-bar notification and the bottom mini bar after minimising. Progress is shared with normal viewing.',
   '爬虫引擎模块已安装': 'Spider engine module installed',
   '有新版 {0} 模块 {1}，点安装更新': 'New {0} module {1} available; tap Install to update',
   '{0} 模块已是最新': '{0} module is up to date',
   '正在下载 {0} 模块…': 'Downloading the {0} module…',
-  '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。': 'This is a standalone runtime module (separate package) that can be installed, updated and removed without waiting for an app release. Once installed it works with any FongMi config; switching configs only changes the sites. Without it the built-in engine runs sites as usual. Installation uses the system confirmation dialog, and only trusted-signed modules are loaded.',
+  '这是独立运行时模块（单独的安装包），可单独安装、更新、卸载，不用等应用发版；装上即可兼容任意 FongMi 接口，换接口只换站点内容。没装模块时用内置引擎兜底，站点照常可用。安装走系统确认框，模块签名受信任才会被加载。':
+      'This is a standalone runtime module (separate package) that can be installed, updated and removed without waiting for an app release. Once installed it works with any FongMi config; switching configs only changes the sites. Without it the built-in engine runs sites as usual. Installation uses the system confirmation dialog, and only trusted-signed modules are loaded.',
   '补装爬虫引擎模块？': 'Install the spider engine module?',
   'Python 爬虫引擎': 'Python spider engine',
-  'Java 爬虫（csp_）已不支持，已跳过该站点':
-      'Java (csp_) spiders are no longer supported; site skipped',
-  '不是 Python 爬虫站点': 'Not a Python spider site',
-  '该站点播放地址依赖本地代理（已移除），暂不支持': 'This site\'s playback URL relies on the removed local proxy and is not supported',
-  '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。': 'This is a FongMi Python spider (Android only): third-party code with network and file access. Only install trusted sources.',
+  'Java jar 爬虫引擎': 'Java jar spider engine',
+  '引擎模块都已是最新': 'All engine modules are up to date',
+  '不是 Python/Java 爬虫站点': 'Not a Python/Java spider site',
+  'Java 爬虫仅安卓支持，本机跳过': 'Java spiders are Android-only; skipped on this device',
+  'Python 爬虫仅安卓支持，本机跳过':
+      'Python spiders are Android-only; skipped on this device',
+  '本机缺少 Python 运行时，请在模块中心安装 Python 运行时后重试':
+      'Python runtime missing on this device; install it from the module center and retry',
+  'Python 运行时启动失败，请重装 Python 运行时模块':
+      'Python runtime failed to start; reinstall the Python runtime module',
+  'Python 运行时启动超时，请重装 Python 运行时模块':
+      'Python runtime start timed out; reinstall the Python runtime module',
+  'Python 运行时已退出，请重试': 'Python runtime exited; please retry',
+  'Python 爬虫执行失败': 'Python spider execution failed',
+  'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
+  '未发现同网 Python 引擎：请在安卓/PC 糖果开启借力引擎并保持同一局域网，或本机跳过该站点':
+      'No Python engine found on this network: enable the engine on Android/PC Candy on the same LAN, or skip this site',
+  '借力引擎配对码不正确，请重新配对': 'Engine pairing code is incorrect; pair again',
+  '借力引擎调用失败，请检查同网设备': 'Engine call failed; check the device on this network',
+  '借力引擎调用超时，请检查同网设备': 'Engine call timed out; check the device on this network',
+  '无法连接借力引擎，请确认同网设备在线':
+      'Cannot connect to the engine; make sure the device is online',
+  '借力引擎需要配对码，未启动': 'Engine needs a pairing code; not started',
+  'Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过':
+      'Java (csp_) spider has no jar address (config spider or site jar field); skipped',
+  'Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）':
+      'Java spider jar address is not an http(s) link (import via config URL or local file for relative paths)',
+  'jar 文件校验失败（md5 不符），已拒绝安装':
+      'Jar verification failed (md5 mismatch); install refused',
+  'jar 文件无效（不是 zip/dex 包），已拒绝安装':
+      'Invalid jar file (not a zip/dex package); install refused',
+  'FongMi Java 爬虫 · {0}': 'FongMi Java spider · {0}',
+  'FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。':
+      'FongMi Java spider (Android jar channel). Third-party code with network and file access. Only install trusted sources.',
+  '该站点播放地址依赖旧本地代理，暂不支持':
+      'This site\'s playback URL relies on the old local proxy and is not supported',
+  '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。':
+      'This is a FongMi Python spider (Android only): third-party code with network and file access. Only install trusted sources.',
   '运行配置里的 .py 爬虫，新旧版脚本同一引擎':
       'Runs .py spiders from configs; old and new scripts share one engine',
-  '运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块': 'Runs JS spiders and type4 API sites; built-in on all platforms, standalone module available on Android',
+  '运行 JS 爬虫与 type4 接口站，全平台内置引擎可用，安卓可另装独立模块':
+      'Runs JS spiders and type4 API sites; built-in on all platforms, standalone module available on Android',
   '模块安装未完成：{0}': 'Module install not finished: {0}',
   '已提交系统安装，请在系统确认框完成':
       'Submitted to the system installer; please confirm there',
@@ -23,7 +114,8 @@ const englishTexts = <String, String>{
   '独立模块 {0} 运行中': 'Standalone module {0} in use',
   '模块已装但不兼容，内置引擎兜底中':
       'Module installed but incompatible; using the built-in engine',
-  '未装独立模块，内置引擎兜底中，可单独安装更新': 'No standalone module; using the built-in engine. Install it to update separately',
+  '未装独立模块，内置引擎兜底中，可单独安装更新':
+      'No standalone module; using the built-in engine. Install it to update separately',
   '模块 {0}': 'Module {0}',
   '内置兜底': 'Built-in',
   '卸载模块': 'Uninstall module',
@@ -32,16 +124,21 @@ const englishTexts = <String, String>{
   '用内置引擎继续': 'Continue with built-in engine',
   '模块补装失败，用内置引擎继续：{0}':
       'Module install failed; continuing with the built-in engine: {0}',
-  '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。': 'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
+  '这个目录就是「热加载」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。':
+      'This is exactly the folder the Hot-load tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '运行时': 'Runtimes',
-  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。': 'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
-  '还没有已安装的站源模块，去在线仓库、内置或热加载里装。': 'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
+  '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。':
+      'Manage installed source modules here: turning one off hides it from source lists (records are kept); uninstalling requires reinstalling to use it again. FongMi config sites are managed in Me › Video config, not here.',
+  '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
+      'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
   '内置站源': 'Bundled source',
   '当前站源': 'Current source',
   '已禁用': 'Disabled',
   '卸载 {0}？': 'Uninstall {0}?',
-  '卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。': 'This source will stop working after uninstalling. Follows, watch history and downloads are kept and reappear after reinstalling.',
-  '这是内置站源，卸载后会恢复随包内置的版本。': 'This is a bundled source; uninstalling restores the version shipped with the app.',
+  '卸载后这个站源就不能用了，追剧、观看记录和已下载视频保留，重新安装后恢复显示。':
+      'This source will stop working after uninstalling. Follows, watch history and downloads are kept and reappear after reinstalling.',
+  '这是内置站源，卸载后会恢复随包内置的版本。':
+      'This is a bundled source; uninstalling restores the version shipped with the app.',
   '{0} 已卸载': '{0} uninstalled',
   '站点': 'Sites',
   '配置': 'Configs',
@@ -60,17 +157,41 @@ const englishTexts = <String, String>{
   '已装 {0} 个站点在用': '{0} installed sites use it',
   '已内置': 'Built in',
   '本平台未包含': 'Not on this platform',
-  '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。': 'This engine is only included in the Android build; use JS spiders and type4 API sites on this platform.',
+  '这个引擎只在安卓版包含，本平台的站点请用 JS 爬虫与 type4 接口站。':
+      'This engine is only included in the Android build; use JS spiders and type4 API sites on this platform.',
   '一键导出全部': 'Export all',
-  '已安装站点在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们。': 'Installed sources live in the app-internal folder {0}, not as .zip packages, so the Hot-load tab does not find them.',
-  '已安装站点在应用内部目录里，不是 .zip 包，热加载页签扫不到它们。': 'Installed sources live in the app-internal folder, not as .zip packages, so the Hot-load tab does not find them.',
-  '扫描目录里还没有 .zip 模块包。已安装的 {0} 个站点在应用内部目录，不在这里，所以扫不到。': 'No .zip module packages in the scan folders yet. The {0} installed sources live in the app-internal folder, not here, so they are not found.',
-  '这里只扫描下面这一个 .zip 模块包目录：把包放进去，进这个页签会自动扫描，可单个安装，也可全选装。已安装的站点在应用内部目录里（不是 zip），不会出现在这里。': 'This tab scans only the one .zip module package folder below: put packages in it and they are found automatically for single or batch install. Installed sources live in the app-internal folder (not zips) and do not appear here.',
-  '这个目录就是「热加载」页签扫描的目录：回到热加载页签就能扫到并安装，也可以用「选择本地文件」安装。': 'This is the folder scanned by the Hot-load tab: go back there to find and install it, or install via Choose local file.',
+  '重装': 'Reinstall',
+  '已安装 {0}': 'Installed {0}',
+  '可更新 {0} → {1}': 'Update {0} → {1}',
+  '未安装': 'Not installed',
+  '在线仓库共 {0} 个，已装 {1} 个': '{0} in repository, {1} installed',
+  '已安装 {0} 个模块打成一个整包，落热加载目录，重装换机自动恢复':
+      'Pack {0} installed modules into one bundle in the hot-load folder for reinstall/new-device restore',
+  '整包已落热加载目录，重装或换机后自动恢复。':
+      'Bundle saved to the hot-load folder; it restores automatically after reinstall or on a new device.',
+  '已导出 {0} 个模块': 'Exported {0} modules',
+  '整包已落热加载目录，热加载页签可一键安装，换机拷此文件即可恢复。':
+      'Bundle saved to the hot-load folder; install it from the Hot-load tab or copy it to another device to restore.',
+  '已打包 {0} 个模块': 'Packed {0} modules',
+  '整仓 {0} 个模块打成一个整包落热加载目录，换机拷一个文件恢复':
+      'Pack all {0} modules into one bundle in the hot-load folder; copy one file to restore on another device',
+  '一键下载打包': 'Download and pack all',
+  '已安装站点在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们。':
+      'Installed sources live in the app-internal folder {0}, not as .zip packages, so the Hot-load tab does not find them.',
+  '已安装站点在应用内部目录里，不是 .zip 包，热加载页签扫不到它们。':
+      'Installed sources live in the app-internal folder, not as .zip packages, so the Hot-load tab does not find them.',
+  '扫描目录里还没有 .zip 模块包。已安装的 {0} 个站点在应用内部目录，不在这里，所以扫不到。':
+      'No .zip module packages in the scan folders yet. The {0} installed sources live in the app-internal folder, not here, so they are not found.',
+  '这里只扫描下面这一个 .zip 模块包目录：把包放进去，进这个页签会自动扫描，可单个安装，也可全选装。已安装的站点在应用内部目录里（不是 zip），不会出现在这里。':
+      'This tab scans only the one .zip module package folder below: put packages in it and they are found automatically for single or batch install. Installed sources live in the app-internal folder (not zips) and do not appear here.',
+  '这个目录就是「热加载」页签扫描的目录：回到热加载页签就能扫到并安装，也可以用「选择本地文件」安装。':
+      'This is the folder scanned by the Hot-load tab: go back there to find and install it, or install via Choose local file.',
   '删除全部': 'Delete all',
-  '全部已安装站源都会被卸载，重新使用需重新安装或导入。追剧、观看记录和已下载视频都会保留；内置站源卸载后恢复随包内置版本。想留备份请先一键导出全部。': 'All installed sources will be uninstalled and must be reinstalled or re-imported to use again. Follows, watch history and downloads are kept; bundled sources revert to the built-in version. Export all first if you want a backup.',
+  '全部已安装站源都会被卸载，重新使用需重新安装或导入。追剧、观看记录和已下载视频都会保留；内置站源卸载后恢复随包内置版本。想留备份请先一键导出全部。':
+      'All installed sources will be uninstalled and must be reinstalled or re-imported to use again. Follows, watch history and downloads are kept; bundled sources revert to the built-in version. Export all first if you want a backup.',
   '已导出 {0} 个模块包': 'Exported {0} module packages',
-  '{0} 个安卓爬虫站源没有可导出的模块包，换设备时重新导入其配置地址即可：': '{0} Android spider sources have no exportable module file; re-import their config addresses on another device:',
+  '{0} 个安卓爬虫站源没有可导出的模块包，换设备时重新导入其配置地址即可：':
+      '{0} Android spider sources have no exportable module file; re-import their config addresses on another device:',
   '{0} 个导出失败：{1}': '{0} failed to export: {1}',
   '没有可导出的模块': 'No modules to export',
   '没有导出任何模块包，{0} 个失败': 'No module packages exported, {0} failed',
@@ -81,12 +202,14 @@ const englishTexts = <String, String>{
   '文件完整路径': 'Full file path',
   '无法打开目录，请按上面路径在文件管理器里找':
       'Could not open the folder; use the path above in your file manager',
-  '安卓保存在公共下载目录 Download/Candy/modules，系统文件管理器里打开「下载」就能看到；也可以拷到另一台手机或电视，用「选择本地文件」安装。': 'On Android it is in the public Download/Candy/modules folder; open Downloads in your file manager to see it. You can also copy it to another phone or TV and install via Choose local file.',
+  '安卓保存在公共下载目录 Download/Candy/modules，系统文件管理器里打开「下载」就能看到；也可以拷到另一台手机或电视，用「选择本地文件」安装。':
+      'On Android it is in the public Download/Candy/modules folder; open Downloads in your file manager to see it. You can also copy it to another phone or TV and install via Choose local file.',
   '路径已复制': 'Path copied',
   '配置地址已复制': 'Config address copied',
   '复制配置地址': 'Copy config address',
   '导出 {0}': 'Export {0}',
-  '这是安卓爬虫站源，没有可导出的模块包文件。换设备时重新导入下面这个配置地址即可：': 'This is an Android spider source with no exportable module file. On another device, re-import this config address:',
+  '这是安卓爬虫站源，没有可导出的模块包文件。换设备时重新导入下面这个配置地址即可：':
+      'This is an Android spider source with no exportable module file. On another device, re-import this config address:',
   '（粘贴导入的配置，没有地址记录）': '(Pasted config, no address recorded)',
   '听歌': 'Music',
   '歌单': 'Playlists',
@@ -119,7 +242,8 @@ const englishTexts = <String, String>{
   '后台下载和媒体处理进度': 'Background download and media processing progress',
   '正在准备后台任务': 'Preparing background tasks',
   '暂停下载': 'Pause downloads',
-  '后台下载服务启动失败，请确认已允许通知、系统没有限制本应用后台运行，或保持应用在前台后重试。': 'The background download service failed to start. Make sure notifications are allowed and the system isn\'t restricting this app in the background, or keep the app in the foreground and try again.',
+  '后台下载服务启动失败，请确认已允许通知、系统没有限制本应用后台运行，或保持应用在前台后重试。':
+      'The background download service failed to start. Make sure notifications are allowed and the system isn\'t restricting this app in the background, or keep the app in the foreground and try again.',
   '{0} 集下载中 · {1} MB': 'Downloading {0} episodes · {1} MB',
   '{0} 集正在处理': 'Processing {0} episodes',
   '正在合并或迁移本地视频': 'Merging or moving local videos',
@@ -159,10 +283,12 @@ const englishTexts = <String, String>{
   '操作超时，请重试': 'The operation timed out. Please try again',
   '本地核心加载失败，请使用完整安装包重新安装':
       'The local core failed to load. Reinstall using the full installer',
-  '应用内部出错，请重试；反复出现时请带上日记反馈': 'Something went wrong inside the app. Try again; if it keeps happening, send feedback with the logs',
+  '应用内部出错，请重试；反复出现时请带上日记反馈':
+      'Something went wrong inside the app. Try again; if it keeps happening, send feedback with the logs',
   '海报暂不可用': 'Poster unavailable',
   '每批请选择 1 至 500 个任务': 'Select 1 to 500 tasks per batch',
-  '部分任务已删除或当前用户无权操作，请刷新': 'Some tasks were deleted or the current user can\'t manage them. Please refresh',
+  '部分任务已删除或当前用户无权操作，请刷新':
+      'Some tasks were deleted or the current user can\'t manage them. Please refresh',
   '当前用户没有此下载任务权限': 'The current user doesn\'t have access to this download',
   '海报缓存已失效，请重试': 'The poster cache expired. Please try again',
   '海报正在处理，请稍后重试': 'The poster is being processed. Try again later',
@@ -216,7 +342,8 @@ const englishTexts = <String, String>{
   '读取分集': 'Reading episodes',
   '至少选择 2 集': 'Select at least 2 episodes',
   '第 {0} 集没有完整的本地文件': 'Episode {0} has no complete local file',
-  '第 {0} 集的画面或声音格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。': 'Episode {0} has a different video or audio format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
+  '第 {0} 集的画面或声音格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
+      'Episode {0} has a different video or audio format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
   '合并视频': 'Merged videos',
   '已取消合并': 'Merge cancelled',
   '自动 · 优先高清': 'Auto · prefer HD',
@@ -243,7 +370,8 @@ const englishTexts = <String, String>{
   '已上传安装包，请在设备屏幕上确认安装':
       'Package uploaded. Confirm the installation on the device screen',
   '局域网安装模块': 'Install Module over LAN',
-  '提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。': 'Send a module download URL or a local .zip package, then confirm the installation on the target device.',
+  '提交模块下载地址或本地 .zip 安装包，提交后请在目标设备确认安装。':
+      'Send a module download URL or a local .zip package, then confirm the installation on the target device.',
   '发送下载地址': 'Send download URL',
   '发送地址': 'Send URL',
   '上传本地安装包': 'Upload local package',
@@ -264,12 +392,15 @@ const englishTexts = <String, String>{
   '关闭悬浮窗': 'Close floating player',
   '仅限制级': 'Restricted only',
   '全部': 'All',
-  '本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。': 'Local user profiles are corrupted, so access is locked. The original records are kept; reload them or restore from a backup.',
-  '读写本地记录时系统报错，已锁定访问，原有记录已保留。请稍后重新读取；反复出现时请查看日记里的报错内容。': 'The system reported an error reading or writing local records, so access is locked. Existing records are kept. Reload later; if it keeps happening, check the error in the logs.',
+  '本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。':
+      'Local user profiles are corrupted, so access is locked. The original records are kept; reload them or restore from a backup.',
+  '读写本地记录时系统报错，已锁定访问，原有记录已保留。请稍后重新读取；反复出现时请查看日记里的报错内容。':
+      'The system reported an error reading or writing local records, so access is locked. Existing records are kept. Reload later; if it keeps happening, check the error in the logs.',
   '已有用户配置缺失': 'Existing user profiles are missing',
   '管理员': 'Admin',
   '配置待恢复': 'Settings pending restore',
-  '未能保存，原有记录已保留；请检查存储空间和权限后重试': 'Couldn\'t save; existing records are kept. Check storage space and permissions, then try again',
+  '未能保存，原有记录已保留；请检查存储空间和权限后重试':
+      'Couldn\'t save; existing records are kept. Check storage space and permissions, then try again',
   '站源无效': 'Invalid source',
   '当前用户已变更，请重试': 'The current user has changed. Please try again',
   '当前用户没有此站源权限': 'The current user doesn\'t have access to this source',
@@ -282,7 +413,8 @@ const englishTexts = <String, String>{
   '最多支持 20 个本地用户': 'Up to 20 local users are supported',
   '密码需要 6 至 128 个字符': 'Password must be 6 to 128 characters',
   '不能删除管理员': 'The admin can\'t be deleted',
-  '备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件': 'The backup exceeds the 8 MiB limit. Clean up records first; no backup file was written',
+  '备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件':
+      'The backup exceeds the 8 MiB limit. Clean up records first; no backup file was written',
   '备份文件过大': 'Backup file is too large',
   '不支持的备份格式': 'Unsupported backup format',
   '备份主题设置无效': 'Invalid theme setting in backup',
@@ -298,7 +430,8 @@ const englishTexts = <String, String>{
   '备份追剧状态无效': 'Invalid follow state in backup',
   '备份搜索记录无效': 'Invalid search history in backup',
   '请从设置中恢复备份': 'Restore the backup from Settings',
-  '无法验证管理员身份，请使用包含管理员密码的备份恢复': 'Can\'t verify the admin. Restore using a backup that includes the admin password',
+  '无法验证管理员身份，请使用包含管理员密码的备份恢复':
+      'Can\'t verify the admin. Restore using a backup that includes the admin password',
   '请从设置中导出备份': 'Export the backup from Settings',
   '无法读取本地视频信息，请检查文件完整性。':
       'Can\'t read the local video info. Check that the file is complete.',
@@ -307,7 +440,8 @@ const englishTexts = <String, String>{
       'Local media processing failed ({0}); the original episodes are kept.',
   '无法读取媒体处理结果，原分集已保留。':
       'Can\'t read the processing result; the original episodes are kept.',
-  '生成的文件时长或音视频轨不完整，原分集已保留。': 'The output file\'s duration or tracks are incomplete; the original episodes are kept.',
+  '生成的文件时长或音视频轨不完整，原分集已保留。':
+      'The output file\'s duration or tracks are incomplete; the original episodes are kept.',
   '等待合并': 'Waiting to merge',
   '已保存到 {0}': 'Saved to {0}',
   '已保存到「文件」App 里本应用的「合并视频」文件夹':
@@ -364,8 +498,10 @@ const englishTexts = <String, String>{
   '视频提前结束': 'The video ended early',
   '视频打开失败': 'Failed to open the video',
   '播放器报错': 'Player error',
-  '{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。': '{0}. The local video couldn\'t be played. Retry, re-download, or play online instead.',
-  '{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。': '{0}. Automatic recovery failed. Retry, pick another episode, or choose a different quality.',
+  '{0}，本地视频没能播放。可重试或重新下载，也可以改为在线播放。':
+      '{0}. The local video couldn\'t be played. Retry, re-download, or play online instead.',
+  '{0}，自动恢复未成功。可重试、换一集或选择其他清晰度。':
+      '{0}. Automatic recovery failed. Retry, pick another episode, or choose a different quality.',
   '正在切换备用线路': 'Switching to a backup route',
   '正在重新获取播放地址': 'Fetching the playback URL again',
   '站源未返回播放地址，请重试': 'The source returned no playback URL. Please try again',
@@ -399,6 +535,9 @@ const englishTexts = <String, String>{
   '站源可能只提供试看或限制播放。':
       'The source may only offer a preview or restrict playback.',
   '取消': 'Cancel',
+  '恢复热加载模块？': 'Restore hot-load modules?',
+  '热加载目录里有 {0} 个未安装的模块，确认后才会安装：\n{1}':
+      'The hot-load folder has {0} modules that are not installed. They will only be installed after you confirm:\n{1}',
   '尝试播放': 'Try to play',
   '当前用户无权访问': 'The current user doesn\'t have access',
   '请返回剧库后重新选择。': 'Go back to the library and choose again.',
@@ -408,8 +547,10 @@ const englishTexts = <String, String>{
   '自动换线': 'Auto switch line',
   '自动换站': 'Auto switch source',
   '正在自动换站': 'Switching source automatically',
-  '自动先换本剧其他线路，仍失败再换其他站点的同名剧同集续播；也可只换线、只换站或关闭': 'Auto tries other lines of this drama first, then the same episode of the same title on another source. You can also switch lines only, sources only, or turn it off',
-  '{0}，自动换线/换站已关闭。可重试、手动换线或换源。': '{0}. Auto line/source switching is off. Retry, or switch line or source manually.',
+  '自动先换本剧其他线路，仍失败再换其他站点的同名剧同集续播；也可只换线、只换站或关闭':
+      'Auto tries other lines of this drama first, then the same episode of the same title on another source. You can also switch lines only, sources only, or turn it off',
+  '{0}，自动换线/换站已关闭。可重试、手动换线或换源。':
+      '{0}. Auto line/source switching is off. Retry, or switch line or source manually.',
   '{0}，全部线路和站源都试过了。可重试或换一集。':
       '{0}. All lines and sources were tried. Retry or pick another episode.',
   '正在其他站源搜索「{0}」… {1}/{2}': 'Searching other sources for “{0}”… {1}/{2}',
@@ -428,7 +569,8 @@ const englishTexts = <String, String>{
   '搜索中 {0}/{1} 个站源': 'Searching {0}/{1} sources',
   '{0} 个站源搜索失败，换个关键词试试': '{0} sources failed; try another keyword',
   '{0} 个站源可看': 'Available on {0} sources',
-  '{0}，全部线路都试过了。可重试、换源或换一集。': '{0}. All lines were tried. Retry, switch source, or pick another episode.',
+  '{0}，全部线路都试过了。可重试、换源或换一集。':
+      '{0}. All lines were tried. Retry, switch source, or pick another episode.',
   '下载选集': 'Download episodes',
   '共 {0} 集': '{0} episodes',
   '评分 {0}': 'Rating {0}',
@@ -457,6 +599,8 @@ const englishTexts = <String, String>{
   '看至第{0}集': 'Watched to ep. {0}',
   '待上线': 'Coming soon',
   '系列多季': 'Multiple seasons',
+  '相关季': 'Seasons',
+  '{0} · {1}集': '{0} · {1} eps',
   '共 {0} 季': '{0} seasons',
   '左右滑动切换': 'Swipe left or right to switch',
   '当前': 'Current',
@@ -496,7 +640,8 @@ const englishTexts = <String, String>{
   '设备注册未完成，请重试': 'Device registration didn\'t finish. Please try again',
   '正在注册设备...': 'Registering device...',
   '设备注册失败': 'Device registration failed',
-  '正在注册{0}的设备，完成后自动进入': 'Registering the device for {0}; you\'ll continue automatically when done',
+  '正在注册{0}的设备，完成后自动进入':
+      'Registering the device for {0}; you\'ll continue automatically when done',
   '{0}\n\n可以直接重试，或在网络设置中修改代理后重试。':
       '{0}\n\nRetry now, or change the proxy in network settings and retry.',
   '网络设置': 'Network settings',
@@ -519,7 +664,8 @@ const englishTexts = <String, String>{
   '已导出到 Movies/{0}': 'Exported to Movies/{0}',
   '{0} 集未能导出：{1}': '{0} episodes couldn\'t be exported: {1}',
   '更新弹幕': 'Update danmaku',
-  '已下载的 {0} 集都已缓存弹幕，重新拉取将覆盖更新为最新弹幕。': 'All {0} downloaded episodes already have cached danmaku. Fetching again will replace them with the latest.',
+  '已下载的 {0} 集都已缓存弹幕，重新拉取将覆盖更新为最新弹幕。':
+      'All {0} downloaded episodes already have cached danmaku. Fetching again will replace them with the latest.',
   '更新全部': 'Update all',
   '缓存弹幕': 'Cache danmaku',
   '共有 {0} 集尚未缓存弹幕，其余 {1} 集已有缓存。':
@@ -547,9 +693,11 @@ const englishTexts = <String, String>{
   '另有 {0} 集在下载中': '{0} more downloading',
   '没有已下载的剧集': 'No downloaded dramas',
   '正在读取最新分集…': 'Loading the latest episodes…',
-  '\n另有 {0} 集 VIP，下载设置里没有包含 VIP 集，不会加入。': '\n{0} more episodes are VIP and won\'t be added because the download settings exclude VIP episodes.',
+  '\n另有 {0} 集 VIP，下载设置里没有包含 VIP 集，不会加入。':
+      '\n{0} more episodes are VIP and won\'t be added because the download settings exclude VIP episodes.',
   '本剧已全部下载，没有需要补齐的集。{0}': 'Every episode is downloaded; nothing to fill in.{0}',
-  '本剧还有 {0} 集没有下载，确认后加入下载。{1}': '{0} episodes aren\'t downloaded yet. Confirm to add them to downloads.{1}',
+  '本剧还有 {0} 集没有下载，确认后加入下载。{1}':
+      '{0} episodes aren\'t downloaded yet. Confirm to add them to downloads.{1}',
   '知道了': 'OK',
   '立即切换': 'Switch now',
   '已切换到 {0}': 'Switched to {0}',
@@ -581,7 +729,8 @@ const englishTexts = <String, String>{
   '失败': 'Failed',
   '集下载': 'episode downloads',
   '没有合并任务': 'No merge tasks',
-  '在已下载的剧集里选择多集，或在「已下载」点「编辑」合并整部剧': 'Select several episodes in a downloaded drama, or tap "Edit" in "Downloaded" to merge whole dramas',
+  '在已下载的剧集里选择多集，或在「已下载」点「编辑」合并整部剧':
+      'Select several episodes in a downloaded drama, or tap "Edit" in "Downloaded" to merge whole dramas',
   '没有下载完成的剧集': 'No finished downloads',
   '{0} 集 · {1}': '{0} eps · {1}',
   '{0} 集下载中': '{0} episodes downloading',
@@ -595,7 +744,8 @@ const englishTexts = <String, String>{
   '已取消': 'Cancelled',
   '取消合并': 'Cancel merge',
   '至少要有 2 集才能合并': 'At least 2 episodes are needed to merge',
-  '已加入合并队列，{0} 部不足 2 集已跳过，可在下载 › 合并查看进度': 'Added to the merge queue; {0} dramas with fewer than 2 episodes were skipped. Check progress in Downloads › Merge',
+  '已加入合并队列，{0} 部不足 2 集已跳过，可在下载 › 合并查看进度':
+      'Added to the merge queue; {0} dramas with fewer than 2 episodes were skipped. Check progress in Downloads › Merge',
   '已加入合并队列，可在下载 › 合并查看进度':
       'Added to the merge queue. Check progress in Downloads › Merge',
   '未获得存储权限，无法保存合并视频':
@@ -631,7 +781,8 @@ const englishTexts = <String, String>{
   '取消追剧 {0} 部？': 'Unfollow {0} dramas?',
   '取消追剧该系列（共 {0} 季）？': 'Unfollow this series ({0} seasons)?',
   '取消追剧 {0} 项（共 {1} 季）？': 'Unfollow {0} items ({1} seasons)?',
-  '将取消所选系列中全部已追季，观看记录会保留。': 'All followed seasons in the selected series will be unfollowed. Watch history will be kept.',
+  '将取消所选系列中全部已追季，观看记录会保留。':
+      'All followed seasons in the selected series will be unfollowed. Watch history will be kept.',
   '观看记录会保留。': 'Watch history will be kept.',
   '在看第{0}季': 'Watching S{0}',
   '共{0}季': '{0} seasons',
@@ -676,27 +827,46 @@ const englishTexts = <String, String>{
   '{0} · 轻点切换用户': '{0} · Tap to switch user',
   '{0} 部': '{0} dramas',
   '无法启动局域网接收服务：{0}': 'Can\'t start the LAN receiver: {0}',
-  '未检测到局域网地址，请确认设备已连接 Wi-Fi 或有线网络后重试。': 'No LAN address found. Make sure the device is connected to Wi-Fi or Ethernet and try again.',
-  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可发送模块下载地址或上传本地 .zip 安装包。': 'Scan the code with a phone or computer on the same LAN, or open the address below in a browser, to send a module download URL or upload a local .zip package.',
-  '传输完成后会在此界面弹出确认，关闭窗口将停止接收。': 'A confirmation appears here when the transfer finishes. Closing this window stops receiving.',
+  '未检测到局域网地址，请确认设备已连接 Wi-Fi 或有线网络后重试。':
+      'No LAN address found. Make sure the device is connected to Wi-Fi or Ethernet and try again.',
+  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，再输入验证码，即可发送模块下载地址或上传本地 .zip 安装包。':
+      'Scan the code with a phone or computer on the same LAN, or open the address below in a browser, then enter the verification code to send a module download URL or upload a local .zip package.',
+  '验证码：{0}': 'Code: {0}',
+  '请输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device',
+  '验证': 'Verify',
+  '验证通过': 'Verified',
+  '验证码不对，请核对设备上显示的数字': 'Wrong code. Check the digits shown on the device.',
+  '尝试次数过多，请稍后再试': 'Too many attempts. Try again later.',
+  '请求来源无效，请从扫码打开的页面操作':
+      'Invalid request origin. Use the page opened from the QR code.',
+  '请先输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device first',
+  '电视上显示的 6 位配对码': '6-digit pairing code shown on the TV',
+  '传输完成后会在此界面弹出确认，关闭窗口将停止接收。':
+      'A confirmation appears here when the transfer finishes. Closing this window stops receiving.',
   '局域网传输安装': 'Install over LAN',
   '切换地址 ({0}/{1})': 'Switch address ({0}/{1})',
   '设备注册未完成': 'Device registration incomplete',
-  '{0} 已安装，但{1}；下次打开应用时会再次注册': '{0} is installed, but {1}. It will register again next time the app opens',
+  '{0} 已安装，但{1}；下次打开应用时会再次注册':
+      '{0} is installed, but {1}. It will register again next time the app opens',
   '游客账号注册未完成': 'Guest account registration incomplete',
-  '{0} 已安装，但{1}；稍后可在模块页手动登录': '{0} is installed, but {1}. You can sign in manually from the Modules page later',
+  '{0} 已安装，但{1}；稍后可在模块页手动登录':
+      '{0} is installed, but {1}. You can sign in manually from the Modules page later',
   '{0}：{1}': '{0}: {1}',
   '站源{0}失败：{1}': 'Source {0} failed: {1}',
   '安装': 'Install',
   '；': '; ',
   '已{0} {1} 个站源': '{0}: {1} sources done',
   '{0} 个失败：{1}': '{0} failed: {1}',
-  '无法读取模块仓库，备份里的模块未安装：{0}': 'Can\'t read the module repository; modules in the backup weren\'t installed: {0}',
+  '无法读取模块仓库，备份里的模块未安装：{0}':
+      'Can\'t read the module repository; modules in the backup weren\'t installed: {0}',
   '安装备份里的模块？': 'Install modules from the backup?',
-  '备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。': 'The backup has {0} modules not installed on this device. Once installed, they\'re enabled according to the backup\'s source switches.',
-  '另有 {0} 个模块不在仓库里，需要手动安装。': '{0} more modules aren\'t in the repository and must be installed manually.',
+  '备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。':
+      'The backup has {0} modules not installed on this device. Once installed, they\'re enabled according to the backup\'s source switches.',
+  '另有 {0} 个模块不在仓库里，需要手动安装。':
+      '{0} more modules aren\'t in the repository and must be installed manually.',
   '正在安装 {0} 个模块': 'Installing {0} modules',
-  '各站源可访问的域名和功能，安装后可在「已安装」里查看。': 'Each source\'s accessible domains and features can be viewed under "Installed" after installation.',
+  '各站源可访问的域名和功能，安装后可在「已安装」里查看。':
+      'Each source\'s accessible domains and features can be viewed under "Installed" after installation.',
   '限制级': 'Restricted',
   '包含 {0} 个限制级站源。': 'Includes {0} restricted sources.',
   '安装失败的会跳过，完成后提示结果。':
@@ -704,7 +874,8 @@ const englishTexts = <String, String>{
   '全部安装': 'Install all',
   '站源有新版本': 'Source updates available',
   '{0} 个已安装站源可以更新。': '{0} installed sources can be updated.',
-  '站源更新可能修复播放、搜索等问题，建议及时更新。': 'Source updates may fix playback, search and other issues. Updating is recommended.',
+  '站源更新可能修复播放、搜索等问题，建议及时更新。':
+      'Source updates may fix playback, search and other issues. Updating is recommended.',
   '此版本不再提醒': 'Don\'t remind for this version',
   '这些版本不再提醒': 'Don\'t remind for these versions',
   '稍后': 'Later',
@@ -722,10 +893,12 @@ const englishTexts = <String, String>{
   '{0} 已安装': '{0} installed',
   '安装 {0} 个站源？': 'Install {0} sources?',
   '这些站源会逐个安装并启用。': 'These sources will be installed and enabled one by one.',
-  '当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」': 'This device has no system file manager. Use "Install over LAN" or "Enter download URL"',
+  '当前设备没有系统文件管理器，请使用「局域网传输安装」或「输入下载地址」':
+      'This device has no system file manager. Use "Install over LAN" or "Enter download URL"',
   '安装包过大或无法读取': 'The package is too large or can\'t be read',
   '卸载': 'Uninstall',
-  '还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。': 'No modules installed yet. Sources are provided as modules and can be installed from the online repository, built-ins, or manually.',
+  '还没有安装模块。站源以模块的形式提供，可以从在线仓库、内置或手动安装。':
+      'No modules installed yet. Sources are provided as modules and can be installed from the online repository, built-ins, or manually.',
   '安装全部站源': 'Install all sources',
   '在线仓库里还有 {0} 个未安装': '{0} more not installed in the online repository',
   '这个安装包没有内置模块。': 'This package has no built-in modules.',
@@ -750,9 +923,12 @@ const englishTexts = <String, String>{
       'Public {1} domains discovered from {0} (up to {2})',
   '由 {0} 动态发现的 {1} 公网域名及子域名（最多 {2} 个）':
       'Public {1} domains and subdomains discovered from {0} (up to {2})',
-  '模块可自行注册任意 {0} 公网域名（最多 {1} 个），请仅安装信任来源的模块': 'Module can register any public {0} domain (up to {1}). Only install from trusted sources',
-  '模块可自行注册任意 {0} 公网域名及子域名（最多 {1} 个），请仅安装信任来源的模块': 'Module can register any public {0} domain and its subdomains (up to {1}). Only install from trusted sources',
-  '注意：该模块支持账号登录，账号凭证可能发往动态域名': 'Warning: This module supports account login; credentials may be sent to dynamic domains',
+  '模块可自行注册任意 {0} 公网域名（最多 {1} 个），请仅安装信任来源的模块':
+      'Module can register any public {0} domain (up to {1}). Only install from trusted sources',
+  '模块可自行注册任意 {0} 公网域名及子域名（最多 {1} 个），请仅安装信任来源的模块':
+      'Module can register any public {0} domain and its subdomains (up to {1}). Only install from trusted sources',
+  '注意：该模块支持账号登录，账号凭证可能发往动态域名':
+      'Warning: This module supports account login; credentials may be sent to dynamic domains',
   '无': 'None',
   '提供的功能': 'Features',
   '目录、详情和播放': 'Catalog, details and playback',
@@ -782,15 +958,18 @@ const englishTexts = <String, String>{
   '弹幕设置': 'Danmaku settings',
   '选择投屏设备': 'Choose a cast device',
   '重新搜索': 'Search again',
-  '没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。': 'No cast devices found.\nMake sure the TV or box is on and connected to the same Wi-Fi as this device, then search again.',
+  '没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。':
+      'No cast devices found.\nMake sure the TV or box is on and connected to the same Wi-Fi as this device, then search again.',
   '正在结束投屏…': 'Stopping cast…',
   '正在连接「{0}」…': 'Connecting to "{0}"…',
   '投屏没有成功': 'Casting failed',
   '电视正在加载…': 'TV is loading…',
   '已停止': 'Stopped',
   '结束投屏': 'Stop casting',
-  '投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。': 'While casting you can switch away or turn off the screen, but don\'t swipe the app away from recents: video is relayed to the TV through this device, and auto-next and watch progress need the app running.',
-  '投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。': 'Keep the app running while casting: video is relayed to the TV through this device, and auto-next and watch progress need the app running.',
+  '投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。':
+      'While casting you can switch away or turn off the screen, but don\'t swipe the app away from recents: video is relayed to the TV through this device, and auto-next and watch progress need the app running.',
+  '投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。':
+      'Keep the app running while casting: video is relayed to the TV through this device, and auto-next and watch progress need the app running.',
   '黄色': 'Yellow',
   '青色': 'Cyan',
   '粉色': 'Pink',
@@ -815,7 +994,8 @@ const englishTexts = <String, String>{
   '相近时间的相同弹幕合为一条并计数':
       'Identical danmaku close in time merge into one with a count',
   '含屏蔽词的弹幕将不显示': 'Danmaku with blocked words are hidden',
-  '时间相近、文字完全相同的弹幕并成一条，后面标上出现的次数。': 'Identical danmaku close in time are merged into one, followed by a count.',
+  '时间相近、文字完全相同的弹幕并成一条，后面标上出现的次数。':
+      'Identical danmaku close in time are merged into one, followed by a count.',
   '显示区域': 'Display area',
   '屏蔽词': 'Blocked words',
   '没有屏蔽词，含屏蔽词的弹幕会直接不显示。':
@@ -858,7 +1038,8 @@ const englishTexts = <String, String>{
   '离开应用或锁屏后继续播放': 'Keep playing after leaving the app or locking the screen',
   '最小化后继续播放': 'Keep playing when minimized',
   '退出播放页后继续播放': 'Keep playing after leaving player',
-  '播放中返回主界面时保持音频播放，在底部显示控制条': 'Keep audio playing when returning to the main screen, with a mini control bar at the bottom',
+  '播放中返回主界面时保持音频播放，在底部显示控制条':
+      'Keep audio playing when returning to the main screen, with a mini control bar at the bottom',
   '播放中返回主界面时继续播放': 'Keep playing when returning to the main screen',
   '播放失败': 'Playback failed',
   '正在加载 · {0}': 'Loading · {0}',
@@ -931,19 +1112,27 @@ const englishTexts = <String, String>{
   '关闭「跟随系统取色」后可选': 'Available after turning off "Use system colors"',
   '选一个种子色生成整套配色': 'Pick a seed color to generate the color scheme',
   '发现页显示横幅卡片': 'Show banner on Discover',
-  '关闭后不显示发现页顶部的继续观看与今日推荐横幅': 'When off, the Continue watching and Today\'s pick banner is hidden on Discover',
-  '在主页底栏显示历史': 'Show History in the bottom bar',
+  '关闭后不显示发现页顶部的继续观看与今日推荐横幅':
+      'When off, the Continue watching and Today\'s pick banner is hidden on Discover',
+  '在主页导航显示历史': 'Show History in the main navigation',
   '关闭后仍可在「我的」里打开观看记录': 'When off, watch history is still available in "Mine"',
   '在主页显示模糊封面按钮': 'Show blur covers button on home',
-  '发现页站源按钮左边显示眼睛按钮，点一下模糊封面，再点恢复': 'Shows an eye button left of the source button on Discover; tap to blur covers, tap again to restore',
+  '首页顶栏显示眼睛按钮，点一下模糊封面，再点恢复':
+      'Shows an eye button in the home header; tap to blur covers, tap again to restore',
+  '短剧之家风固定暖黑底，此项只在原版深色时生效':
+      'The short-drama style uses a fixed warm-black background; this only applies to the classic dark theme',
+  '只控制原版发现页横幅；短剧之家风首页大图不受此项影响':
+      'Only controls the classic Discover banner; the short-drama style home hero is unaffected',
   '模糊所有界面的封面': 'Blur covers everywhere',
   '关闭后只模糊发现页的封面': 'When off, only covers on Discover are blurred',
   '需先打开在主页显示模糊封面按钮': 'Turn on "Show blur covers button on home" first',
   '开屏自动模糊封面': 'Blur covers on launch',
   '搜索用字母键盘': 'Letter keyboard for search',
-  '开启后按确认键弹出字母键盘，可按拼音首字母搜；关闭时使用系统输入法': 'When on, pressing OK opens a letter keyboard for pinyin-initial search; when off, the system keyboard is used',
+  '开启后按确认键弹出字母键盘，可按拼音首字母搜；关闭时使用系统输入法':
+      'When on, pressing OK opens a letter keyboard for pinyin-initial search; when off, the system keyboard is used',
   '界面模式': 'Interface mode',
-  '当前设备没有系统文件管理器，无法选择或保存文件': 'This device has no system file manager, so files can\'t be chosen or saved',
+  '当前设备没有系统文件管理器，无法选择或保存文件':
+      'This device has no system file manager, so files can\'t be chosen or saved',
   '无法读取已安装模块，尚未写出备份文件：{0}':
       'Can\'t read installed modules; no backup file was written: {0}',
   '备份已保存': 'Backup saved',
@@ -951,27 +1140,34 @@ const englishTexts = <String, String>{
   '恢复备份？': 'Restore backup?',
   '包含 {0} 个用户、{1} 个模块。': 'Contains {0} users and {1} modules. ',
   '包含 {0} 个用户。': 'Contains {0} users. ',
-  '将替换本机的用户、追剧、观看记录、偏好设置和站源开关；已下载视频保留。': 'This replaces the users, follows, watch history, preferences and source switches on this device; downloaded videos are kept. ',
-  '恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。': 'After restoring, sign in with the admin password from the backup, and optionally install modules missing on this device.',
+  '将替换本机的用户、追剧、观看记录、偏好设置和站源开关；已下载视频保留。':
+      'This replaces the users, follows, watch history, preferences and source switches on this device; downloaded videos are kept. ',
+  '恢复后使用备份内的管理员密码登录，并可选择安装本机缺少的模块。':
+      'After restoring, sign in with the admin password from the backup, and optionally install modules missing on this device.',
   '恢复后使用备份内的管理员密码登录。':
       'After restoring, sign in with the admin password from the backup.',
   '恢复': 'Restore',
   '从备份恢复用户与记录？': 'Restore users and records from backup?',
-  '将使用这份备份替换损坏的用户配置、追剧、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。': 'This backup will replace the corrupted user profiles, follows, watch history and preferences; downloaded videos are kept. Exporting the original settings first is recommended.',
+  '将使用这份备份替换损坏的用户配置、追剧、观看记录和偏好设置；已下载视频保留。建议先导出原始配置。':
+      'This backup will replace the corrupted user profiles, follows, watch history and preferences; downloaded videos are kept. Exporting the original settings first is recommended.',
   '继续恢复': 'Continue restoring',
   '验证管理员': 'Verify admin',
   '原配置或备份中的管理员密码': 'Admin password from the original settings or the backup',
   '原始配置已保存': 'Original settings saved',
   '老板键': 'Boss key',
-  '在任何程序里按下快捷键，隐藏或恢复窗口，隐藏时暂停播放': 'Press the shortcut in any program to hide or restore the window; playback pauses while hidden',
+  '在任何程序里按下快捷键，隐藏或恢复窗口，隐藏时暂停播放':
+      'Press the shortcut in any program to hide or restore the window; playback pauses while hidden',
   '未设置': 'Not set',
-  '全局快捷键：{0}，按下后隐藏或恢复窗口并暂停播放': 'Global shortcut: {0}. Press it to hide or restore the window and pause playback',
-  '按下新的快捷键：字母、数字或 F1~F12，可搭配修饰键。': 'Press a new shortcut: a letter, number or F1–F12, optionally with modifiers.',
+  '全局快捷键：{0}，按下后隐藏或恢复窗口并暂停播放':
+      'Global shortcut: {0}. Press it to hide or restore the window and pause playback',
+  '按下新的快捷键：字母、数字或 F1~F12，可搭配修饰键。':
+      'Press a new shortcut: a letter, number or F1–F12, optionally with modifiers.',
   '当前：{0}': 'Current: {0}',
   '清除': 'Clear',
   '缓存已清理': 'Cache cleared',
   '删除全部数据？': 'Delete all data?',
-  '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。': 'This deletes all users, follows, watch history, settings, installed modules, cache and downloaded videos, and can\'t be undone. Videos exported to the gallery are kept. The app will quit when done.',
+  '将删除所有用户、追剧、观看记录、设置、已安装模块、缓存和已下载的视频，无法恢复。已导出到相册的视频保留。完成后应用会退出。':
+      'This deletes all users, follows, watch history, settings, installed modules, cache and downloaded videos, and can\'t be undone. Videos exported to the gallery are kept. The app will quit when done.',
   '正在删除，请保持应用运行…': 'Deleting. Keep the app running…',
   '数据已删除': 'Data deleted',
   '以下文件没能删除，请退出后手动删除：\n{0}':
@@ -982,7 +1178,8 @@ const englishTexts = <String, String>{
   '已用 {0}': '{0} used',
   '海报、目录和榜单会重新加载': 'Posters, catalogs and rankings will reload',
   '删除全部数据': 'Delete all data',
-  '删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用': 'Deletes users, records, settings, modules, cache and downloaded videos, then quits the app',
+  '删除用户、记录、设置、模块、缓存和已下载的视频，完成后退出应用':
+      'Deletes users, records, settings, modules, cache and downloaded videos, then quits the app',
   '需要管理员': 'Admin required',
   '日记已复制': 'Logs copied',
   '复制全部': 'Copy all',
@@ -992,11 +1189,13 @@ const englishTexts = <String, String>{
   '全屏仅支持按键或鼠标侧键，请重新录入':
       'Fullscreen only supports keys or mouse side buttons. Record again',
   '该功能另一键位已使用此输入': 'This input is already used by this action\'s other slot',
-  '已用于“{0}”，请先移除该功能的绑定或选择其他输入': 'Already used for "{0}". Remove that binding first or choose another input',
+  '已用于“{0}”，请先移除该功能的绑定或选择其他输入':
+      'Already used for "{0}". Remove that binding first or choose another input',
   '默认输入已用于“{0}”，请先移除该功能的绑定':
       'The default input is used for "{0}". Remove that binding first',
   '设置{0}': 'Set {0}',
-  '选择键位后，在下方录入区域按键、滚动鼠标或按鼠标中键/侧键，支持组合键。': 'Pick a slot, then press a key, scroll, or press the middle/side mouse button in the area below. Key combinations are supported.',
+  '选择键位后，在下方录入区域按键、滚动鼠标或按鼠标中键/侧键，支持组合键。':
+      'Pick a slot, then press a key, scroll, or press the middle/side mouse button in the area below. Key combinations are supported.',
   '键位 {0}': 'Slot {0}',
   '正在录入键位 {0}：请按下按键、滚动鼠标或按鼠标侧键…':
       'Recording slot {0}: press a key, scroll, or press a mouse side button…',
@@ -1041,54 +1240,77 @@ const englishTexts = <String, String>{
   '长按倍速': 'Hold-to-speed',
   '按住画面或方向键时临时使用的倍速': 'Temporary speed while holding the screen or arrow keys',
   '默认清晰度': 'Default quality',
-  '指定清晰度不可用时，使用源站可用画质': 'If the chosen quality isn\'t available, the source\'s available quality is used',
+  '指定清晰度不可用时，使用源站可用画质':
+      'If the chosen quality isn\'t available, the source\'s available quality is used',
   '自动（优先高清）': 'Auto (prefer HD)',
   '播放内核': 'Player engine',
-  'ExoPlayer 占用更低、支持单实例无感连播；播放失败会自动改用 mpv，也可手动切换，下次打开视频时生效': 'ExoPlayer uses fewer resources and supports seamless single-instance playback; it falls back to mpv automatically on failure, or you can switch manually. Takes effect next time a video opens',
+  'ExoPlayer 占用更低、支持单实例无感连播；播放失败会自动改用 mpv，也可手动切换，下次打开视频时生效':
+      'ExoPlayer uses fewer resources and supports seamless single-instance playback; it falls back to mpv automatically on failure, or you can switch manually. Takes effect next time a video opens',
   '解码方式': 'Decoding',
-  '默认和硬解直通支持画中画，遇到播放问题可切换兼容模式。下次打开视频时生效': 'Default and hardware passthrough support picture-in-picture. Switch to a compatible mode if playback has problems. Takes effect next time a video opens',
-  '硬解失败会自动回退系统软解，画面异常时可手动切换软解。下次打开视频时生效': 'Hardware decoding falls back to software automatically on failure; switch to software manually if the picture looks wrong. Takes effect next time a video opens',
-  '有声音没画面或卡顿时可换兼容方式，下次打开视频时生效': 'If there\'s sound but no picture, or playback stutters, try a compatible mode. Takes effect next time a video opens',
+  '默认和硬解直通支持画中画，遇到播放问题可切换兼容模式。下次打开视频时生效':
+      'Default and hardware passthrough support picture-in-picture. Switch to a compatible mode if playback has problems. Takes effect next time a video opens',
+  '硬解失败会自动回退系统软解，画面异常时可手动切换软解。下次打开视频时生效':
+      'Hardware decoding falls back to software automatically on failure; switch to software manually if the picture looks wrong. Takes effect next time a video opens',
+  '有声音没画面或卡顿时可换兼容方式，下次打开视频时生效':
+      'If there\'s sound but no picture, or playback stutters, try a compatible mode. Takes effect next time a video opens',
   '自动播放下一集': 'Auto-play next episode',
   '本集播完后自动连播下一集': 'Automatically plays the next episode when finished',
+  '看完自动推荐': 'Auto-recommend when finished',
+  '整部或整季看完后直接接着播同类同风格的剧，无限连播；关闭后看完就停':
+      'When a show or season ends, keeps playing similar shows back to back; turn off to stop at the end',
+  '需同时开启自动播放下一集；关闭后看完就停，不自动推荐':
+      'Also needs auto-play next episode on; when off, playback stops at the end with no auto-recommendation',
   '预加载下一集': 'Preload next episode',
   '播放中提前解析并缓冲下一集': 'Resolves and buffers the next episode while playing',
   '提前就绪下一集，切集更快': 'Gets the next episode ready for faster switching',
   '需先开启预加载下一集': 'Turn on "Preload next episode" first',
   '预开下一集': 'Preopen next episode',
   '过滤 HLS 插播广告': 'Filter HLS mid-roll ads',
-  '播放和下载时跳过 m3u8 中的插播广告切片；如个别视频缺段可关闭，下次打开或新建下载时生效': 'Skips inserted ad segments in m3u8 playlists during playback and downloads. Turn off if a video is missing scenes; takes effect next time a video opens or downloads',
+  '播放和下载时跳过 m3u8 中的插播广告切片；如个别视频缺段可关闭，下次打开或新建下载时生效':
+      'Skips inserted ad segments in m3u8 playlists during playback and downloads. Turn off if a video is missing scenes; takes effect next time a video opens or downloads',
   '横屏视频也使用竖屏样式': 'Portrait style for landscape videos',
-  '竖屏观看横屏视频时画面居中，上下滑动切集，点选集右边的按钮进入全屏': 'Landscape videos are centered in portrait mode; swipe up or down to switch episodes, and tap the button next to Episodes for fullscreen',
-  '窗口竖长时横屏视频画面居中，滚轮切集，点选集右边的按钮进入全屏': 'Landscape videos are centered in tall windows; scroll to switch episodes, and click the button next to Episodes for fullscreen',
+  '竖屏观看横屏视频时画面居中，上下滑动切集，点选集右边的按钮进入全屏':
+      'Landscape videos are centered in portrait mode; swipe up or down to switch episodes, and tap the button next to Episodes for fullscreen',
+  '窗口竖长时横屏视频画面居中，滚轮切集，点选集右边的按钮进入全屏':
+      'Landscape videos are centered in tall windows; scroll to switch episodes, and click the button next to Episodes for fullscreen',
   '点开剧集直接播放': 'Play directly from the list',
-  '跳过详情页直接进入播放，返回时回到列表': 'Skips the details page and starts playing; going back returns to the list',
+  '跳过详情页直接进入播放，返回时回到列表':
+      'Skips the details page and starts playing; going back returns to the list',
   '双击快退/快进': 'Double-tap to rewind/forward',
-  '左侧双击快退，右侧双击快进，关闭时均为暂停': 'Double-tap left to rewind and right to forward; when off, double-tap pauses',
+  '左侧双击快退，右侧双击快进，关闭时均为暂停':
+      'Double-tap left to rewind and right to forward; when off, double-tap pauses',
   '滑动调节亮度/音量': 'Swipe for brightness/volume',
-  '左侧上下滑动调整亮度，右侧上下滑动调整音量':
-      'Swipe up or down on the left for brightness and on the right for volume',
+  '横屏全屏时左侧上下滑动调整亮度，右侧上下滑动调整音量':
+      'In landscape fullscreen, swipe up or down on the left for brightness and on the right for volume',
+  '新打开的视频按这个倍速起播；播放页修改后成为新的默认倍速':
+      'New videos start at this speed; changing it in the player updates the default',
   '上下滑动切换剧集': 'Swipe up/down to switch episodes',
-  '横屏全屏时在画面中间上滑下一集、下滑上一集，左右两侧仍调亮度/音量；滑够距离松手才切换，防误触': 'In landscape fullscreen, swipe up in the center for the next episode and down for the previous one; the sides still adjust brightness/volume. Release after a long enough swipe to switch',
-  '横屏全屏时上滑下一集、下滑上一集；滑够距离松手才切换，防误触': 'In landscape fullscreen, swipe up for the next episode and down for the previous one. Release after a long enough swipe to switch',
+  '横屏全屏时在画面中间上滑下一集、下滑上一集，左右两侧仍调亮度/音量；滑够距离松手才切换，防误触':
+      'In landscape fullscreen, swipe up in the center for the next episode and down for the previous one; the sides still adjust brightness/volume. Release after a long enough swipe to switch',
+  '横屏全屏时上滑下一集、下滑上一集；滑够距离松手才切换，防误触':
+      'In landscape fullscreen, swipe up for the next episode and down for the previous one. Release after a long enough swipe to switch',
   '继续上滑播放下一集': 'Keep swiping up for the next episode',
   '继续下滑播放上一集': 'Keep swiping down for the previous episode',
   '竖屏自动隐藏播控': 'Auto-hide controls in portrait',
-  '竖屏播放几秒后隐藏标题、进度条和选集，单击暂停时重新显示': 'Hides the title, progress bar and episodes a few seconds into portrait playback; they reappear when you tap to pause',
+  '竖屏播放几秒后隐藏标题、进度条和选集，单击暂停时重新显示':
+      'Hides the title, progress bar and episodes a few seconds into portrait playback; they reappear when you tap to pause',
   '状态栏跟随播控隐藏': 'Hide status bar with controls',
   '播控隐藏时一起收起系统状态栏和导航栏':
       'Hides the system status and navigation bars along with the controls',
   '需先打开竖屏自动隐藏播控': 'Turn on "Auto-hide controls in portrait" first',
   '横屏底部进度线': 'Bottom progress line in landscape',
-  '横屏全屏播控隐藏后，在画面底边保留一条细进度线': 'Keeps a thin progress line at the bottom when landscape fullscreen controls are hidden',
+  '横屏全屏播控隐藏后，在画面底边保留一条细进度线':
+      'Keeps a thin progress line at the bottom when landscape fullscreen controls are hidden',
   '全屏显示时间': 'Show time in fullscreen',
   '全屏播放时在画面顶部显示当前时间':
       'Shows the current time at the top during fullscreen playback',
   '全屏显示网速': 'Show network speed in fullscreen',
   '全屏播放时在画面顶部显示当前下载速度':
       'Shows the current download speed at the top during fullscreen playback',
-  '离开应用或锁屏后继续播放，可在通知栏、锁屏和耳机上控制': 'Keeps playing after leaving the app or locking the screen; control it from notifications, the lock screen and headphones',
-  '最小化后继续播放，可用键盘媒体键和系统媒体控件控制': 'Keeps playing when minimized; control it with media keys and system media controls',
+  '离开应用或锁屏后继续播放，可在通知栏、锁屏和耳机上控制':
+      'Keeps playing after leaving the app or locking the screen; control it from notifications, the lock screen and headphones',
+  '最小化后继续播放，可用键盘媒体键和系统媒体控件控制':
+      'Keeps playing when minimized; control it with media keys and system media controls',
   '离开应用时自动小窗': 'Auto picture-in-picture on leave',
   '播放中回到桌面时自动进入画中画':
       'Enters picture-in-picture when you go home during playback',
@@ -1100,38 +1322,51 @@ const englishTexts = <String, String>{
   '退出小窗': 'Exit mini player',
   '可在右下角任务栏托盘图标中开关鼠标穿透或退出小窗':
       'Toggle click-through or exit the mini player from the taskbar tray icon',
-  '进入小窗播放时自动置顶窗口，关闭后小窗不再强制置顶': 'Keeps the mini player above other windows; when off, the mini player is not forced on top',
+  '进入小窗播放时自动置顶窗口，关闭后小窗不再强制置顶':
+      'Keeps the mini player above other windows; when off, the mini player is not forced on top',
   '小窗贴边隐藏': 'Hide mini player at edges',
-  '小窗拖到屏幕边缘时自动收起，鼠标移到边缘展开': 'The mini player tucks away when dragged to a screen edge and expands when the mouse reaches the edge',
+  '小窗拖到屏幕边缘时自动收起，鼠标移到边缘展开':
+      'The mini player tucks away when dragged to a screen edge and expands when the mouse reaches the edge',
   '贴边自动暂停': 'Pause when tucked away',
-  '小窗贴边收起时暂停播放，展开后继续': 'Pauses while the mini player is tucked at the edge and resumes when expanded',
+  '小窗贴边收起时暂停播放，展开后继续':
+      'Pauses while the mini player is tucked at the edge and resumes when expanded',
   '默认画质': 'Default quality',
-  '指定画质不可用时，使用源站可用画质': 'If the chosen quality isn\'t available, the source\'s available quality is used',
+  '指定画质不可用时，使用源站可用画质':
+      'If the chosen quality isn\'t available, the source\'s available quality is used',
   '默认包含 VIP 集': 'Include VIP episodes by default',
-  'VIP 集可能仅提供试看内容，下载前仍可调整选择': 'VIP episodes may only provide a preview; you can still adjust the selection before downloading',
+  'VIP 集可能仅提供试看内容，下载前仍可调整选择':
+      'VIP episodes may only provide a preview; you can still adjust the selection before downloading',
   '下载时同时缓存弹幕': 'Cache danmaku with downloads',
-  '支持弹幕的站源在视频下载完成后自动缓存弹幕，离线播放时优先使用': 'For sources with danmaku, caches them after the video downloads and uses them first offline',
+  '支持弹幕的站源在视频下载完成后自动缓存弹幕，离线播放时优先使用':
+      'For sources with danmaku, caches them after the video downloads and uses them first offline',
   '同时下载数量': 'Concurrent downloads',
   '按站源分类保存': 'Save by source',
-  '新任务放入各站源的子目录，已有下载继续使用原位置': 'New tasks go into per-source subfolders; existing downloads stay where they are',
+  '新任务放入各站源的子目录，已有下载继续使用原位置':
+      'New tasks go into per-source subfolders; existing downloads stay where they are',
   '下载完成后自动导出': 'Auto export after download',
-  '导出到 Movies/剧名/，相册和文件管理器可见，卸载后保留': 'Exports to Movies/<title>/, visible in the gallery and file manager and kept after uninstalling',
+  '导出到 Movies/剧名/，相册和文件管理器可见，卸载后保留':
+      'Exports to Movies/<title>/, visible in the gallery and file manager and kept after uninstalling',
   '自动导出后删除 App 内副本': 'Delete in-app copy after auto export',
   '删除后 App 内不能再离线播放': 'Once deleted, it can\'t be played offline in the app',
   '手动导出后删除 App 内副本': 'Delete in-app copy after manual export',
   '在已下载剧页「编辑」里点「导出」后删除':
       'Deletes after tapping "Export" under "Edit" on a downloaded drama',
-  'iOS 下载和媒体处理需要保持应用在前台；切到后台会暂停，回到前台后可继续。': 'On iOS, downloads and media processing need the app in the foreground; they pause in the background and resume when you return.',
+  'iOS 下载和媒体处理需要保持应用在前台；切到后台会暂停，回到前台后可继续。':
+      'On iOS, downloads and media processing need the app in the foreground; they pause in the background and resume when you return.',
   '未获得存储权限，无法自动导出': 'Storage permission not granted; can\'t auto export',
   '连接方式': 'Connection mode',
-  '使用系统静态代理；未配置时使用环境变量或直连': 'Uses the system\'s static proxy; falls back to environment variables or a direct connection',
+  '使用系统静态代理；未配置时使用环境变量或直连':
+      'Uses the system\'s static proxy; falls back to environment variables or a direct connection',
   '代理地址': 'Proxy address',
-  '支持 HTTP、HTTPS、SOCKS5；仅保存在本机，不进入配置备份': 'Supports HTTP, HTTPS and SOCKS5; stored only on this device and not included in backups',
+  '支持 HTTP、HTTPS、SOCKS5；仅保存在本机，不进入配置备份':
+      'Supports HTTP, HTTPS and SOCKS5; stored only on this device and not included in backups',
   '已设置': 'Set',
-  '站源单独设置后，该站源的请求、播放与下载优先使用这里的方式': 'When set per source, that source\'s requests, playback and downloads use this mode first',
+  '站源单独设置后，该站源的请求、播放与下载优先使用这里的方式':
+      'When set per source, that source\'s requests, playback and downloads use this mode first',
   '{0} · 代理地址': '{0} · Proxy address',
   '启动时检查更新': 'Check for updates on launch',
-  '应用或已安装站源有新版本时启动提示，可忽略指定版本': 'Notifies on launch when the app or installed sources have updates; specific versions can be ignored',
+  '应用或已安装站源有新版本时启动提示，可忽略指定版本':
+      'Notifies on launch when the app or installed sources have updates; specific versions can be ignored',
   '匿名使用统计': 'Anonymous usage stats',
   '启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数':
       'Sends a random ID, version, platform and build on launch to count users',
@@ -1141,16 +1376,20 @@ const englishTexts = <String, String>{
   '检查更新': 'Check for updates',
   '检查中': 'Checking',
   '导出备份': 'Export backup',
-  '包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件': 'Includes local users, follows, watch history, settings, source switches and installed modules, but not video files',
+  '包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件':
+      'Includes local users, follows, watch history, settings, source switches and installed modules, but not video files',
   '恢复备份': 'Restore backup',
-  '替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块': 'Replaces users, follows, watch history, settings and source switches on this device; downloaded videos are kept, and you can install the backup\'s modules afterwards',
+  '替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块':
+      'Replaces users, follows, watch history, settings and source switches on this device; downloaded videos are kept, and you can install the backup\'s modules afterwards',
   '开启兼容渲染模式？': 'Turn on compatible rendering?',
   '关闭兼容渲染模式？': 'Turn off compatible rendering?',
-  '需要重启应用才能生效，正在进行的下载会中断。': 'The app must restart for this to take effect; ongoing downloads will be interrupted.',
+  '需要重启应用才能生效，正在进行的下载会中断。':
+      'The app must restart for this to take effect; ongoing downloads will be interrupted.',
   '立即重启': 'Restart now',
   '兼容渲染模式未能保存，请重试': 'Couldn\'t save compatible rendering. Please try again',
   '兼容渲染模式': 'Compatible rendering',
-  '改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备': 'Uses Skia rendering (Impeller off) for devices that still show no picture after changing decoders',
+  '改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备':
+      'Uses Skia rendering (Impeller off) for devices that still show no picture after changing decoders',
   '支持 HTTP、HTTPS、SOCKS5': 'Supports HTTP, HTTPS and SOCKS5',
   '退出登录': 'Sign out',
   '登录': 'Sign in',
@@ -1162,7 +1401,8 @@ const englishTexts = <String, String>{
   '用户名或邮箱': 'Username or email',
   '密码': 'Password',
   '没有账号？在浏览器中注册': 'No account? Sign up in the browser',
-  '按左右方向键移动拼图块，对齐后按确定键': 'Use the left and right keys to move the puzzle piece, then press OK when aligned',
+  '按左右方向键移动拼图块，对齐后按确定键':
+      'Use the left and right keys to move the puzzle piece, then press OK when aligned',
   '拖动下方滑块，让拼图块与缺口重合': 'Drag the slider so the puzzle piece fits the gap',
   '登录{0}': 'Sign in to {0}',
   '换一张': 'Another one',
@@ -1175,11 +1415,13 @@ const englishTexts = <String, String>{
   '选择下载位置': 'Choose download location',
   '应用默认目录': 'App default folder',
   '迁移已下载内容？': 'Move downloaded content?',
-  '将下载目录里的全部内容迁移到：\n{0}\n\n下载会先暂停，复制成功后清理旧目录。请保证目标有足够空间，并在完成后继续下载。': 'Everything in the download folder will be moved to:\n{0}\n\nDownloads pause first, and the old folder is cleaned up after copying. Make sure there\'s enough space, and resume downloads when done.',
+  '将下载目录里的全部内容迁移到：\n{0}\n\n下载会先暂停，复制成功后清理旧目录。请保证目标有足够空间，并在完成后继续下载。':
+      'Everything in the download folder will be moved to:\n{0}\n\nDownloads pause first, and the old folder is cleaned up after copying. Make sure there\'s enough space, and resume downloads when done.',
   '迁移': 'Move',
   '正在迁移，请保持应用运行…': 'Moving. Keep the app running…',
   '旧下载目录没有删干净': 'The old download folder wasn\'t fully deleted',
-  '下载内容已迁移到新位置，但旧目录没能删除，仍然占用空间：\n{0}\n\n系统报错：{1}\n\n常见原因是文件被其他程序占用、只读或没有权限，处理后请手动删除该文件夹。': 'Downloads were moved to the new location, but the old folder couldn\'t be deleted and still takes up space:\n{0}\n\nSystem error: {1}\n\nUsually a file is in use by another program, read-only, or lacks permission. Fix that, then delete the folder manually.',
+  '下载内容已迁移到新位置，但旧目录没能删除，仍然占用空间：\n{0}\n\n系统报错：{1}\n\n常见原因是文件被其他程序占用、只读或没有权限，处理后请手动删除该文件夹。':
+      'Downloads were moved to the new location, but the old folder couldn\'t be deleted and still takes up space:\n{0}\n\nSystem error: {1}\n\nUsually a file is in use by another program, read-only, or lacks permission. Fix that, then delete the folder manually.',
   '无法读取下载目录': 'Can\'t read the download folder',
   '已使用 {0}': '{0} used',
   '剩余 {0} · {1} 个下载文件': '{0} free · {1} downloaded files',
@@ -1200,17 +1442,28 @@ const englishTexts = <String, String>{
   '再按一次返回退出应用': 'Press back again to quit',
   '收起侧栏': 'Collapse sidebar',
   '展开侧栏': 'Expand sidebar',
-  '{0} 是开源软件，框架与模块商店中的站源模块代码公开，仅供个人学习与技术研究，**不收费，不提供任何付费服务**。': '{0} is open-source software. The framework and the source module code in the module store are public, for personal learning and technical research only. **It is free and offers no paid services.**',
-  '{0} 与红果短剧及其他各站源的运营方**无任何关联**，未获得其授权或认可；文中提到的名称和商标归各自权利人所有。': '{0} is **not affiliated in any way** with Hongguo Short Drama or the operators of any other source, and is not authorized or endorsed by them; names and trademarks mentioned belong to their respective owners.',
-  '{0} 本身**不存储、不上传、不分发任何影视内容**，所有内容均来自第三方站点，版权归原权利人所有；应用不解除源站 VIP 或其他授权限制。': '{0} itself **does not store, upload or distribute any video content**. All content comes from third-party sites and copyright belongs to the original owners; the app does not bypass VIP or other authorization restrictions of the sources.',
-  '除内置的红果外，站源以模块形式由你自行安装，模块会访问安装时列出的第三方站点；**从文件或地址安装的模块未经模块商店收录，请只安装可信来源的模块，由此产生的后果由你自行承担**。': 'Apart from the built-in Hongguo, sources are modules you install yourself, and they access the third-party sites listed at installation. **Modules installed from a file or URL are not listed in the module store. Only install modules from trusted sources; you bear any consequences.**',
-  '通过本应用观看或下载的内容仅供试看和个人学习交流，**请于下载后 24 小时内删除**；如喜欢相关作品，请支持正版。': 'Content watched or downloaded through this app is for preview and personal learning only. **Delete downloads within 24 hours.** If you like a work, please support the official release.',
-  '**不得在任何公开平台（如社交媒体、短视频平台、论坛、公开群组等）宣传、分享本应用及其安装包、下载链接或通过本应用获取的内容**。': '**Do not promote or share this app, its installers, download links, or content obtained through it on any public platform (such as social media, short-video platforms, forums or public groups).**',
-  '站源内容（包括其中的广告、链接、二维码、联系方式等）均由第三方提供，**请自行鉴别真伪，切勿轻信其中的充值、投资、博彩、兼职等信息**；**由此造成的任何财产损失，作者不承担任何责任**。': 'Source content (including ads, links, QR codes and contact details) is provided by third parties. **Judge its authenticity yourself and never trust top-up, investment, gambling or side-job offers in it.** **The author is not responsible for any financial loss this causes.**',
-  '观看记录、追剧和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。': 'Watch history, follows, downloads and other data are stored only on this device. With "Anonymous usage stats" on, a random ID, version and platform are sent on launch to count users; you can turn this off in Settings › About.',
-  '你应遵守所在地法律法规及各站点的服务条款，**不得将本应用用于违法或商业用途**；**因使用本应用产生的一切后果由你自行承担**。': 'You must comply with local laws and each site\'s terms of service. **Do not use this app for illegal or commercial purposes.** **You bear all consequences of using this app.**',
-  '本应用按「现状」提供，不对可用性、稳定性或适用性作任何保证，**作者不承担由此造成的任何直接或间接损失**。': 'This app is provided "as is" without any warranty of availability, stability or fitness. **The author is not liable for any direct or indirect loss arising from it.**',
-  '如不同意本条款，**请立即停止使用并卸载本应用**。': 'If you don\'t agree to these terms, **stop using and uninstall this app immediately.**',
+  '{0} 是开源软件，框架与模块商店中的站源模块代码公开，仅供个人学习与技术研究，**不收费，不提供任何付费服务**。':
+      '{0} is open-source software. The framework and the source module code in the module store are public, for personal learning and technical research only. **It is free and offers no paid services.**',
+  '{0} 与红果短剧及其他各站源的运营方**无任何关联**，未获得其授权或认可；文中提到的名称和商标归各自权利人所有。':
+      '{0} is **not affiliated in any way** with Hongguo Short Drama or the operators of any other source, and is not authorized or endorsed by them; names and trademarks mentioned belong to their respective owners.',
+  '{0} 本身**不存储、不上传、不分发任何影视内容**，所有内容均来自第三方站点，版权归原权利人所有；应用不解除源站 VIP 或其他授权限制。':
+      '{0} itself **does not store, upload or distribute any video content**. All content comes from third-party sites and copyright belongs to the original owners; the app does not bypass VIP or other authorization restrictions of the sources.',
+  '除内置的红果外，站源以模块形式由你自行安装，模块会访问安装时列出的第三方站点；**从文件或地址安装的模块未经模块商店收录，请只安装可信来源的模块，由此产生的后果由你自行承担**。':
+      'Apart from the built-in Hongguo, sources are modules you install yourself, and they access the third-party sites listed at installation. **Modules installed from a file or URL are not listed in the module store. Only install modules from trusted sources; you bear any consequences.**',
+  '通过本应用观看或下载的内容仅供试看和个人学习交流，**请于下载后 24 小时内删除**；如喜欢相关作品，请支持正版。':
+      'Content watched or downloaded through this app is for preview and personal learning only. **Delete downloads within 24 hours.** If you like a work, please support the official release.',
+  '**不得在任何公开平台（如社交媒体、短视频平台、论坛、公开群组等）宣传、分享本应用及其安装包、下载链接或通过本应用获取的内容**。':
+      '**Do not promote or share this app, its installers, download links, or content obtained through it on any public platform (such as social media, short-video platforms, forums or public groups).**',
+  '站源内容（包括其中的广告、链接、二维码、联系方式等）均由第三方提供，**请自行鉴别真伪，切勿轻信其中的充值、投资、博彩、兼职等信息**；**由此造成的任何财产损失，作者不承担任何责任**。':
+      'Source content (including ads, links, QR codes and contact details) is provided by third parties. **Judge its authenticity yourself and never trust top-up, investment, gambling or side-job offers in it.** **The author is not responsible for any financial loss this causes.**',
+  '观看记录、追剧和下载等数据只保存在本设备。开启「匿名使用统计」时，启动时发送随机编号、版本号和平台用于统计使用人数，可在设置 › 关于中关闭。':
+      'Watch history, follows, downloads and other data are stored only on this device. With "Anonymous usage stats" on, a random ID, version and platform are sent on launch to count users; you can turn this off in Settings › About.',
+  '你应遵守所在地法律法规及各站点的服务条款，**不得将本应用用于违法或商业用途**；**因使用本应用产生的一切后果由你自行承担**。':
+      'You must comply with local laws and each site\'s terms of service. **Do not use this app for illegal or commercial purposes.** **You bear all consequences of using this app.**',
+  '本应用按「现状」提供，不对可用性、稳定性或适用性作任何保证，**作者不承担由此造成的任何直接或间接损失**。':
+      'This app is provided "as is" without any warranty of availability, stability or fitness. **The author is not liable for any direct or indirect loss arising from it.**',
+  '如不同意本条款，**请立即停止使用并卸载本应用**。':
+      'If you don\'t agree to these terms, **stop using and uninstall this app immediately.**',
   '保存失败：{0}': 'Save failed: {0}',
   '{0} 使用条款': '{0} Terms of Use',
   '请逐条阅读并勾选，全部勾选后才能继续。':
@@ -1222,7 +1475,8 @@ const englishTexts = <String, String>{
   '已是最新版本': 'You\'re up to date',
   '发现新版本 {0}': 'New version {0} available',
   '当前版本 {0}。': 'Current version {0}.',
-  '当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。': 'Current version {0}. After choosing "Don\'t remind", you can turn update checks back on in Settings › About.',
+  '当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。':
+      'Current version {0}. After choosing "Don\'t remind", you can turn update checks back on in Settings › About.',
   '不再提醒': 'Don\'t remind',
   '忽略此版本': 'Ignore this version',
   '忽略': 'Ignore',
@@ -1239,7 +1493,8 @@ const englishTexts = <String, String>{
   '重新读取': 'Reload',
   '两次输入的密码不一致': 'The passwords don\'t match',
   '删除 {0}？': 'Delete {0}?',
-  '会同时删除该用户的追剧和观看记录，下载文件保留。': 'This user\'s follows and watch history will also be deleted; downloaded files are kept.',
+  '会同时删除该用户的追剧和观看记录，下载文件保留。':
+      'This user\'s follows and watch history will also be deleted; downloaded files are kept.',
   '设置密码（可选）': 'Set password (optional)',
   '不设密码时切换到该用户无需验证':
       'Without a password, switching to this user needs no verification',
@@ -1255,10 +1510,13 @@ const englishTexts = <String, String>{
   '允许访问的站源': 'Allowed sources',
   '已选 {0} 个': '{0} selected',
   '允许浏览发现与搜索': 'Allow Explore and Search',
-  '关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集': 'Hides Explore and Search when off; only followed dramas and watch history can be viewed',
+  '关闭后隐藏发现页与搜索，仅可观看追剧和观看记录中的剧集':
+      'Hides Explore and Search when off; only followed dramas and watch history can be viewed',
   '允许下载': 'Allow downloads',
-  '可下载和管理本机视频；关闭后仅在线观看，下载入口置灰': 'Can download and manage videos on this device; when off, online only and download options are disabled',
-  '管理员可以访问全部站源和功能；如需限制其他用户切回管理员，可为管理员设置密码。': 'The admin can access all sources and features. Set an admin password if you want to prevent other users from switching back.',
+  '可下载和管理本机视频；关闭后仅在线观看，下载入口置灰':
+      'Can download and manage videos on this device; when off, online only and download options are disabled',
+  '管理员可以访问全部站源和功能；如需限制其他用户切回管理员，可为管理员设置密码。':
+      'The admin can access all sources and features. Set an admin password if you want to prevent other users from switching back.',
   '删除用户': 'Delete user',
   '正在保存…': 'Saving…',
   '管理员 · 全部权限': 'Admin · Full access',
@@ -1270,7 +1528,8 @@ const englishTexts = <String, String>{
   '未开放此站源': 'Source not allowed',
   '可下载': 'Can download',
   '仅在线观看': 'Online only',
-  '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。': 'Explore and Search are disabled for this user; an admin can add follows from any drama\'s detail page via "Follow for other users".',
+  '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。':
+      'Explore and Search are disabled for this user; an admin can add follows from any drama\'s detail page via "Follow for other users".',
   '登录 {0}': 'Sign in as {0}',
   '添加用户': 'Add user',
   '编辑管理员': 'Edit admin',
@@ -1279,13 +1538,16 @@ const englishTexts = <String, String>{
   '最多 {0} 个用户': 'Up to {0} users',
   '启动时需要登录': 'Require sign-in on launch',
   '无痕浏览': 'Incognito browsing',
-  '不保存观看记录、搜索记录与本地缓存，退出或关闭后回到原站源': 'Does not save watch history, search history, or local cache; returns to the previous source when closed or restarted',
+  '不保存观看记录、搜索记录与本地缓存，退出或关闭后回到原站源':
+      'Does not save watch history, search history, or local cache; returns to the previous source when closed or restarted',
   '备份无痕浏览设置无效': 'Invalid incognito browsing setting in backup',
-  '每次打开应用先选择用户，有密码的用户需验证': 'Choose a user every time the app opens; users with a password must verify',
+  '每次打开应用先选择用户，有密码的用户需验证':
+      'Choose a user every time the app opens; users with a password must verify',
   '锁定当前用户': 'Lock current user',
   '回到登录页，再次使用需要输入密码':
       'Returns to the sign-in page; a password is required to continue',
-  '各用户的追剧和观看记录独立保存，下载文件由本机共享。轻点用户即可切换，有密码的用户需要先验证。': 'Each user\'s follows and watch history are kept separately; downloads are shared on this device. Tap a user to switch; users with a password must verify first.',
+  '各用户的追剧和观看记录独立保存，下载文件由本机共享。轻点用户即可切换，有密码的用户需要先验证。':
+      'Each user\'s follows and watch history are kept separately; downloads are shared on this device. Tap a user to switch; users with a password must verify first.',
   '管理员当前未设置密码，其他用户可直接切回管理员。':
       'The admin has no password; other users can switch back directly.',
   '有密码': 'Has password',
@@ -1313,14 +1575,17 @@ const englishTexts = <String, String>{
   'WebDAV 云同步': 'WebDAV cloud sync',
   'WebDAV 已配置 · 导出与恢复备份': 'WebDAV configured · Export and restore backups',
   'WebDAV 云同步、导出与恢复备份': 'WebDAV cloud sync, export and restore backups',
-  'WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。': 'WebDAV only syncs the current user\'s follows, update statuses, watch history, and search history. Passwords are stored locally only and are never included in backup files.',
+  'WebDAV 仅同步当前用户的追剧、追剧更新状态、观看记录和搜索历史，密码仅保存在本机，不会进入备份文件。':
+      'WebDAV only syncs the current user\'s follows, update statuses, watch history, and search history. Passwords are stored locally only and are never included in backup files.',
   '已清除 WebDAV 配置': 'WebDAV configuration cleared',
   '配置已保存，但首次同步失败：{0}': 'Configuration saved, but initial sync failed: {0}',
   'WebDAV 配置已保存': 'WebDAV configuration saved',
   '用本机覆盖云端？': 'Overwrite cloud with local data?',
   '用云端覆盖本机？': 'Overwrite local data with cloud?',
-  '将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。': 'This will replace the cloud file with the current user\'s local follows, update statuses, watch history, and search history. Unmerged changes from other devices will be overwritten.',
-  '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。': 'This will replace the current user\'s local follows, update statuses, watch history, and search history with the cloud file. Unsynced local changes will be lost.',
+  '将使用当前用户本机的追剧、更新状态、观看记录和搜索历史直接替换云端文件，其他设备未合并的改动会被覆盖。':
+      'This will replace the cloud file with the current user\'s local follows, update statuses, watch history, and search history. Unmerged changes from other devices will be overwritten.',
+  '将使用云端文件直接替换当前用户本机的追剧、更新状态、观看记录和搜索历史，本机未同步的改动会丢失。':
+      'This will replace the current user\'s local follows, update statuses, watch history, and search history with the cloud file. Unsynced local changes will be lost.',
   '覆盖云端': 'Overwrite cloud',
   '覆盖本机': 'Overwrite local',
   '已用本机记录覆盖云端': 'Cloud overwritten with local records',
@@ -1328,17 +1593,31 @@ const englishTexts = <String, String>{
   '正在双向合并同步…': 'Syncing and merging…',
   '上次失败：{0}': 'Last error: {0}',
   '上次同步：{0}': 'Last synced: {0}',
-  '点击立即与云端双向合并追剧、观看记录与搜索历史': 'Tap to sync and merge follows, watch history, and search history with the cloud now',
+  '上次同步失败（{0}）：{1}': 'Last sync failed ({0}): {1}',
+  '这是旧版 10 位同步码，仍可继续同步；建议点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对，强度更高。':
+      'This is a legacy 10-character sync code and still works. For stronger protection, generate a new 13-character code and re-pair your other devices with it.',
+  '输入同步码（如 ABCDE-FGHJ-KMNP）': 'Enter sync code (e.g. ABCDE-FGHJ-KMNP)',
+  '同步码格式不对，应为 13 位字母数字（旧版 10 位也可）':
+      'Invalid sync code: expected 13 characters (legacy 10 also accepted)',
+  '对方设备版本过旧，请将两台设备都升级到最新版后再同步':
+      'The other device is on an old version. Update both devices to the latest version, then sync again.',
+  '同步请求已过期，请确认两台设备时间准确后重试':
+      'Sync request expired. Check that both devices have the correct time, then try again.',
+  '点击立即与云端双向合并追剧、观看记录与搜索历史':
+      'Tap to sync and merge follows, watch history, and search history with the cloud now',
   '刚刚': 'Just now',
   '{0} 分钟前': '{0} min ago',
   '今天 {0}': 'Today {0}',
-  '同步追剧、更新状态、观看记录与搜索历史，多端自动双向合并': 'Sync follows, update statuses, watch history, and search history across devices automatically',
+  '同步追剧、更新状态、观看记录与搜索历史，多端自动双向合并':
+      'Sync follows, update statuses, watch history, and search history across devices automatically',
   '已配置': 'Configured',
   '未配置': 'Not configured',
   '局域网扫码配置': 'LAN QR code setup',
-  '同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端': 'Scan a QR code from a phone or computer on the same LAN to enter server details and password, ideal for TV',
+  '同一局域网下用手机或电脑扫码填写服务器与密码，适合电视端':
+      'Scan a QR code from a phone or computer on the same LAN to enter server details and password, ideal for TV',
   '自动同步': 'Auto sync',
-  '启动、切回前台以及追剧和播放进度变化时自动双向合并': 'Automatically sync on launch, resume, and when follows or watch progress change',
+  '启动、切回前台以及追剧和播放进度变化时自动双向合并':
+      'Automatically sync on launch, resume, and when follows or watch progress change',
   '立即同步': 'Sync now',
   '覆盖同步': 'Overwrite sync',
   '用本机直接覆盖云端，或用云端直接覆盖本机':
@@ -1357,10 +1636,13 @@ const englishTexts = <String, String>{
   '选填，仅保存在本机': 'Optional, stored locally only',
   '测试中…': 'Testing…',
   '测试连接': 'Test connection',
-  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，即可填写并发送 WebDAV 配置。': 'Scan the QR code with a phone or computer on the same LAN, or open the URL below in a browser to send your WebDAV configuration.',
-  '提交后会在此界面弹出确认，配置仅在当前局域网内传输；关闭窗口将停止接收。': 'A confirmation dialog will appear here once submitted. Data stays on your local network; closing this window stops receiving.',
+  '用同一局域网下的手机或电脑扫码，或在浏览器打开下方地址，再输入验证码，即可填写并发送 WebDAV 配置。':
+      'Scan the QR code with a phone or computer on the same LAN, or open the URL below in a browser, then enter the verification code to send your WebDAV configuration.',
+  '提交后会在此界面弹出确认，配置仅在当前局域网内传输；关闭窗口将停止接收。':
+      'A confirmation dialog will appear here once submitted. Data stays on your local network; closing this window stops receiving.',
   '局域网配置 WebDAV': 'LAN WebDAV setup',
-  '填写 WebDAV 服务器信息后发送到目标设备，数据仅在当前局域网内传输。': 'Enter your WebDAV server details and send them to the target device. Data is transferred over your local network only.',
+  '填写 WebDAV 服务器信息后发送到目标设备，数据仅在当前局域网内传输。':
+      'Enter your WebDAV server details and send them to the target device. Data is transferred over your local network only.',
   '选填，如邮箱或账号': 'Optional, e.g. email or account',
   '留空则保持设备原有密码': 'Leave blank to keep the existing password on the device',
   '选填，如坚果云应用密码': 'Optional, e.g. app-specific password',
@@ -1413,24 +1695,29 @@ const englishTexts = <String, String>{
   '云端追剧状态无效': 'Invalid cloud follow status',
   '云端搜索记录无效': 'Invalid cloud search history',
   '统一音频': 'Normalizing audio',
-  '第 {0} 集的画面格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。': 'Episode {0} has a different video format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
-  '第 {0} 集的音轨有无状态和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。': 'Episode {0} differs from the others in whether it has an audio track and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
+  '第 {0} 集的画面格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
+      'Episode {0} has a different video format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
+  '第 {0} 集的音轨有无状态和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
+      'Episode {0} differs from the others in whether it has an audio track and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
   '翻译站源内容': 'Translate source content',
-  '在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型': 'Shows on-device translations under titles and synopses. The first time downloads a translation model of about 30 MB',
+  '在标题和简介下方显示设备端翻译，首次开启需下载约 30 MB 翻译模型':
+      'Shows on-device translations under titles and synopses. The first time downloads a translation model of about 30 MB',
   '翻译模型下载失败，请检查网络后重试':
       'Translation model download failed. Check your network and try again',
+  '翻译模型不存在，已关闭「翻译站源内容」，可在设置中重新开启下载':
+      'Translation model is missing, so content translation was turned off. Turn it on again in Settings to download it.',
   '翻译模型已就绪': 'Translation model ready',
   '正在下载翻译模型': 'Downloading translation model',
   '正在下载翻译模型（约 30 MB），已用时 {0}':
       'Downloading translation model (about 30 MB), {0} elapsed',
-  '约 30 MB，用时取决于网络速度。下载完成后会自动开启翻译，可以先关闭此窗口。': 'About 30 MB; how long it takes depends on your network. Translation turns on automatically when it finishes, so you can close this window.',
+  '约 30 MB，用时取决于网络速度。下载完成后会自动开启翻译，可以先关闭此窗口。':
+      'About 30 MB; how long it takes depends on your network. Translation turns on automatically when it finishes, so you can close this window.',
   '已用时 {0}': '{0} elapsed',
   '后台下载': 'Run in background',
   '按订阅配置刷新已装 JS 爬虫，有新版自动更新':
       'Refresh installed JS spiders from their subscription config',
   '一键安装全部': 'Install all',
   '刷新模块更新': 'Refresh module updates',
-  '两个引擎模块都已是最新': 'Both engine modules are up to date',
   '有 {0} 个引擎模块可更新：{1}': '{0} engine module updates available: {1}',
   '有 {0} 个引擎模块可更新': '{0} engine module updates available',
   '模块更新检查失败，请检查网络后重试':
@@ -1469,8 +1756,27 @@ const englishTexts = <String, String>{
   '已预约': 'Reserved',
   '云预约': 'Cloud reserve',
   '等下一季': 'Waiting for next season',
+  '松手播放下一季': 'Release to play next season',
+  '继续上滑播放下一季': 'Keep swiping for next season',
   '已取消预约（追剧保留）': 'Reservation cancelled (watchlist kept)',
+  '无痕模式下不保存预约，关闭无痕后再预约':
+      'Reservations aren\'t saved in incognito mode; turn it off first',
+  '不可安装': 'Not installable',
+  '无权限': 'No access',
+  '站源都关掉了，在 我的 › 影视配置 或 模块 › 已安装 开启一个再回来':
+      'All sources are off. Enable one in Me › Video config or Modules › Installed.',
+  '请在 我的 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。':
+      'Enable a site in Me › Video config or Modules › Installed, or ask an admin for access.',
   '已预约「{0}」，更新后会提醒你': 'Reserved “{0}”; we will remind you on updates',
+  '看完了，正在为你挑同类好剧': 'Finished — finding a similar show for you',
+  '看完了，为你接着播同类剧': 'Finished — up next, a similar show',
+  '第 {0} 季待上线，已预约，上线提醒你': 'Season {0} is coming; reserved — we will notify you',
+  '第 {0} 季待上线': 'Season {0} coming soon',
+  '暂时没找到同类剧': 'No similar show found right now',
+  '已预约「{0}」，暂时没找到同类剧': 'Reserved “{0}”; no similar show found right now',
+  '{0} 秒后自动播放「{1}」': 'Playing “{1}” in {0}s',
+  '换一部': 'Another one',
+  '推荐的剧暂时播不了': 'The recommended show cannot play right now',
   '全 {0} 季': '{0} seasons',
   '第 {0} 季': 'Season {0}',
   '正在查看': 'Viewing',
@@ -1486,21 +1792,27 @@ const englishTexts = <String, String>{
   '加入下载 · {0} 集': 'Add to downloads · {0} episodes',
   '选集 · 共 {0} 集': 'Episodes · {0} total',
   '画质': 'Quality',
-  '保存源站原始视频；指定画质不可用时使用可用版本。下载时请保持应用运行。': 'Saves the original source video; if the chosen quality is unavailable, an available version is used. Keep the app running while downloading.',
+  '保存源站原始视频；指定画质不可用时使用可用版本。下载时请保持应用运行。':
+      'Saves the original source video; if the chosen quality is unavailable, an available version is used. Keep the app running while downloading.',
   '包含 VIP 集': 'Include VIP episodes',
   '下载弹幕': 'Download danmaku',
   '清空选择': 'Clear selection',
   '安装超时，已跳过': 'Install timed out, skipped',
   '爬虫校验超时，已跳过该站点': 'Spider validation timed out, site skipped',
-  '这里扫描的是 .zip 模块包目录：把包放进下面的扫描目录，进这个页签会自动扫描，可单个安装，也可全选装。已安装的模块在应用内部目录里（不是 zip），不会出现在这里；想拷走已安装的，先在「对比在线与本地」里勾选导出成 zip。': 'This tab scans .zip module packages: put packages in the scan folder below and they appear here for installing. Installed modules live in the app internal folder (not zips), so they never show here; to copy one out, export it as a zip from Compare online and local first.',
+  '这里扫描的是 .zip 模块包目录：把包放进下面的扫描目录，进这个页签会自动扫描，可单个安装，也可全选装。已安装的模块在应用内部目录里（不是 zip），不会出现在这里；想拷走已安装的，先在「对比在线与本地」里勾选导出成 zip。':
+      'This tab scans .zip module packages: put packages in the scan folder below and they appear here for installing. Installed modules live in the app internal folder (not zips), so they never show here; to copy one out, export it as a zip from Compare online and local first.',
   '热加载扫描目录（点按复制）': 'Hot-load scan folder (tap to copy)',
   '扫描目录里还没有 .zip 模块包。': 'No .zip module packages in the scan folder yet.',
-  '扫描目录里还没有 .zip 模块包。已安装的 {0} 个模块在应用内部目录，不在这里，所以扫不到；导出成 zip 后才会出现。': 'No .zip module packages in the scan folder yet. The {0} installed modules are in the app internal folder, not here, so they are not scanned; export them as zips and they will appear.',
+  '扫描目录里还没有 .zip 模块包。已安装的 {0} 个模块在应用内部目录，不在这里，所以扫不到；导出成 zip 后才会出现。':
+      'No .zip module packages in the scan folder yet. The {0} installed modules are in the app internal folder, not here, so they are not scanned; export them as zips and they will appear.',
   '在线 {0} 个，已安装 {1} 个，版本一致 {2} 个':
       '{0} online, {1} installed, {2} on the same version',
-  '默认只勾还没安装的模块；冲突和「在线已移除」不会自动处理，勾选后才写盘。': 'Only not-yet-installed modules are checked by default; conflicts and removed-online ones are only written when checked.',
-  '已安装模块在应用内部目录里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。': 'Installed modules are in the app internal folder, not .zip packages, so the hot-load tab cannot scan them; exported zips land in the hot-load scan folder.',
-  '已安装模块在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。': 'Installed modules are in the app internal folder {0}, not .zip packages, so the hot-load tab cannot scan them; exported zips land in the hot-load scan folder.',
+  '默认只勾还没安装的模块；冲突和「在线已移除」不会自动处理，勾选后才写盘。':
+      'Only not-yet-installed modules are checked by default; conflicts and removed-online ones are only written when checked.',
+  '已安装模块在应用内部目录里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。':
+      'Installed modules are in the app internal folder, not .zip packages, so the hot-load tab cannot scan them; exported zips land in the hot-load scan folder.',
+  '已安装模块在应用内部目录 {0} 里，不是 .zip 包，热加载页签扫不到它们；勾选导出后 zip 会落到热加载扫描目录。':
+      'Installed modules are in the app internal folder {0}, not .zip packages, so the hot-load tab cannot scan them; exported zips land in the hot-load scan folder.',
   '在线新增（还没安装）': 'New online (not installed yet)',
   '已安装更新（已安装版本更高）': 'Installed is newer',
   '在线已移除（已安装保留）': 'Removed online (installed kept)',
@@ -1511,37 +1823,57 @@ const englishTexts = <String, String>{
       'Checking overwrites the installed one with the online version',
   '已安装 {0} / 在线 {1}，勾选会覆盖已安装的改动':
       'Installed {0} / online {1}; checking overwrites installed changes',
-  '这个目录就是「热加载模块」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。': 'This is exactly the folder the Hot-load modules tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
+  '这个目录就是「热加载模块」页签扫描的目录：导出的包回到热加载页签就能扫到并再安装；拷到另一台设备放进同一目录也一样，也可以用「选择本地文件」安装。':
+      'This is exactly the folder the Hot-load modules tab scans: exported packages show up there for reinstalling, and the same applies on another device; you can also install via Choose local file.',
   '路径已复制：{0}': 'Path copied: {0}',
   '默认扫描目录（点按复制完整路径）': 'Default scan folder (tap to copy full path)',
   '热加载扫描目录（点按复制完整路径）': 'Hot-load scan folder (tap to copy full path)',
   '安装所选': 'Install selected',
   '导出压缩包': 'Export as zip',
   '分享': 'Share',
-  '当前平台不支持直接分享，已复制 {0} 个模块包的路径': 'Direct sharing is not supported on this platform; copied paths of {0} module packages',
+  '当前平台不支持直接分享，已复制 {0} 个模块包的路径':
+      'Direct sharing is not supported on this platform; copied paths of {0} module packages',
   '删除这 {0} 个模块包？': 'Delete these {0} module packages?',
-  '只删除目录里的 .zip 文件，已安装的模块不受影响。\n{0}': 'Only the .zip files in the folder are deleted; installed modules are unaffected.\n{0}',
+  '只删除目录里的 .zip 文件，已安装的模块不受影响。\n{0}':
+      'Only the .zip files in the folder are deleted; installed modules are unaffected.\n{0}',
   '已删除 {0} 个模块包': 'Deleted {0} module packages',
   '影视配置': 'Video config',
   '输入接口 · 站点启禁': 'Enter interface · enable/disable sites',
   'Python / JS 运行时引擎': 'Python / JS runtime engines',
   '这个接口没有站点，已保留当前接口': 'This interface has no sites; current interface kept',
-  '这个接口没有本机可运行的站点，已保留当前接口': 'No sites in this interface can run on this device; current interface kept',
+  '这个接口没有本机可运行的站点，已保留当前接口':
+      'No sites in this interface can run on this device; current interface kept',
   '接口载入失败，已保留当前接口：{0}': 'Failed to load interface; current interface kept: {0}',
   '已载入 {0} 个站点': 'Loaded {0} sites',
   '旧接口 {0} 个站点已消失': '{0} sites from the old interface are gone',
-  '这个接口含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常载入。': 'This interface has {0} sites. The engine is a separate runtime module you can install and update on its own; installing now opens the system confirmation. You can also skip it and use the built-in engine; sites still load.',
-  '已提交系统安装，请在系统确认框完成；站点继续载入': 'Submitted to system installer; finish in the confirmation dialog. Sites keep loading',
+  '这个接口含 {0} 站点。引擎是独立运行时模块，可单独安装更新，装上即可兼容任意 FongMi 接口；现在补装会走系统确认框。不装也可以，内置引擎兜底，站点照常载入。':
+      'This interface has {0} sites. The engine is a separate runtime module you can install and update on its own; installing now opens the system confirmation. You can also skip it and use the built-in engine; sites still load.',
+  '已提交系统安装，请在系统确认框完成；站点继续载入':
+      'Submitted to system installer; finish in the confirmation dialog. Sites keep loading',
   '清除影视配置？': 'Clear video config?',
-  '当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。': 'The current interface and its {0} sites will disappear. Follows, history and downloads are kept.',
+  '当前接口和它的 {0} 个站点都会消失，追剧、观看记录和已下载视频保留。':
+      'The current interface and its {0} sites will disappear. Follows, history and downloads are kept.',
   '影视配置已清除': 'Video config cleared',
   'Python 爬虫': 'Python spider',
   'JS 爬虫 / 接口站': 'JS spider / API site',
   '刷新接口': 'Refresh interface',
-  '输入 FongMi 影视接口，站点由内置 Python / JS 引擎运行。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。Python 爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。Java（csp_）爬虫已不支持，会跳过并标注原因。': 'Enter a FongMi video interface; sites run on the built-in Python / JS engines. Switching interfaces removes the old sites. Below you can only enable or disable sites. Python spiders are third-party code with network and file access; only load interfaces you trust. Java (csp_) spiders are no longer supported and are skipped with a reason.',
-  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。': 'Enter a FongMi video interface; sites run on the built-in JS engine (Python spiders are Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
+  '输入 FongMi 影视接口，站点由内置 Python / JS / Java jar 引擎运行（Java 仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。爬虫是第三方代码，可访问网络与本机文件，仅载入信任的接口。':
+      'Enter a FongMi video interface; sites run on the built-in Python / JS / Java jar engines (Java is Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Spiders are third-party code with network and file access; only load interfaces you trust.',
+  '输入 FongMi 影视接口，站点由内置 JS 引擎运行（Python 爬虫仅安卓）。换接口后旧接口的站点消失、不保留；下面只能启用或禁止站点。仅载入信任的接口。':
+      'Enter a FongMi video interface; sites run on the built-in JS engine (Python spiders are Android-only). Switching interfaces removes the old sites. Below you can only enable or disable sites. Only load interfaces you trust.',
   '点播接口': 'VOD interface',
-  'https://…/config.json 或粘贴 JSON': 'https://…/config.json or paste JSON',
+  'https://…/config.json、本地文件路径或粘贴 JSON':
+      'https://…/config.json, a local file path, or paste JSON',
+  '选本地文件': 'Pick local file',
+  '拿不到本地文件路径，请把配置放到本机存储后重试':
+      'Could not get the local file path; put the config in local storage and retry',
+  '当前设备没有系统文件管理器，请改用接口地址或粘贴 JSON':
+      'No system file manager on this device; use an interface URL or paste JSON',
+  'Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）':
+      'Python spider address is not an http(s) link (relative paths need import by URL or local file)',
+  '远程接口不能读取本机文件，已拒绝该站点':
+      'Remote interfaces cannot read local files; site rejected',
+  '读取本地文件失败：{0}': 'Failed to read local file: {0}',
   '停止载入': 'Stop loading',
   '读取中…': 'Reading…',
   '载入接口': 'Load interface',
@@ -1551,14 +1883,18 @@ const englishTexts = <String, String>{
   '站点（{0} 个）': 'Sites ({0})',
   '还没有站点，输入接口后点「载入接口」。':
       'No sites yet. Enter an interface and tap Load interface.',
-  '模块是爬虫运行时引擎，只有 Python、JS 两个，全部装上即可兼容任意 FongMi 接口（Java csp_ 爬虫已不支持）。接口与站点在「我的 › 影视配置」里管。': 'Modules are spider runtime engines: Python and JS only. Install both to run any FongMi interface (Java csp_ spiders are no longer supported). Interfaces and sites are managed in Me › Video config.',
-  '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。': 'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Me › Video config.',
-  '站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。': 'Sources come as modules. Load an interface in Me › Video config, or install from Modules.',
+  '模块是爬虫运行时引擎，Python、JS、Java jar 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。':
+      'Modules are spider runtime engines: Python, JS and Java jar. Install all to run any FongMi interface. Interfaces and sites are managed in Me › Video config.',
+  '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「我的 › 影视配置」里禁止。':
+      'Built into the app and updated with it; cannot be downloaded or uninstalled separately. Disable unused sites in Me › Video config.',
+  '站源以模块的形式提供，请在 我的 › 影视配置 载入接口，或在模块页安装。':
+      'Sources come as modules. Load an interface in Me › Video config, or install from Modules.',
   '请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。':
       'Enable a site in Me › Video config, or ask an admin for access.',
   '站源都关掉了，在 我的 › 影视配置 开启一个再回来':
       'All sources are off. Enable one in Me › Video config.',
-  '有 {0} {1}来自未安装的站源，在 我的 › 影视配置 载入接口后恢复显示': '{0} {1} come from uninstalled sources; load the interface in Me › Video config to restore them',
+  '有 {0} {1}来自未安装的站源，在 我的 › 影视配置 载入接口后恢复显示':
+      '{0} {1} come from uninstalled sources; load the interface in Me › Video config to restore them',
   '当前环境不支持载入影视接口': 'Loading video interfaces is not supported here',
   '启用老板键': 'Enable boss key',
   '已关闭，可用下方开关重新开启': 'Off — turn it back on with the switch below',
@@ -1604,28 +1940,161 @@ const englishTexts = <String, String>{
   '周六': 'Sat',
   '周日': 'Sun',
   '需先打开小窗贴边隐藏': 'Turn on mini-window edge hide first',
-  '需要麦克风权限': 'Microphone permission needed',
-  '小智语音输入要用到麦克风：把你说的话转成文字找剧，不录音保存。\n\n点「去开启」跳到系统设置，打开糖果的麦克风权限后返回，这里会自动继续听你说话。': 'Xiaozhi voice input needs the microphone to turn what you say into text for finding dramas. Nothing is recorded or saved.\n\nTap "Open settings", allow microphone access for Candy, then come back and it will start listening automatically.',
   '去开启': 'Open settings',
   '稍后再说': 'Later',
-  '没有麦克风权限就没法语音说话，打字也一样能找剧。': 'Without microphone access you can\'t talk by voice, but typing works just as well.',
-  '这台设备没有语音识别服务，打字跟小智聊也行。': 'This device has no speech recognition service; typing to Xiaozhi works too.',
-  '正在听，你说…': 'Listening, go ahead…',
-  '语音识别没启动起来，先打字也行。': 'Voice recognition didn\'t start; typing works too.',
-  '没听清，再说一遍试试': 'Didn\'t catch that, try saying it again',
-  '还没有麦克风权限，点麦克风按钮授权后就能说话': 'Microphone access is not granted yet; tap the mic button to allow it and talk',
-  '语音识别正忙，稍等一下再试': 'Speech recognition is busy, try again in a moment',
-  '语音识别服务连不上，检查网络或先打字':
-      'Can\'t reach the speech service; check your network or type instead',
-  '麦克风没声音，检查一下是不是被别的软件占着':
-      'No sound from the microphone; check whether another app is using it',
-  '语音识别没成功，先打字也行': 'Voice recognition didn\'t work; typing works too',
-  '语音输入': 'Voice input',
-  '停止听': 'Stop listening',
-  '无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。同 Wi-Fi 走局域网直连，不在同一网络走中继。': 'No sign-up: enter the same sync code on each device to sync history, follows and favorites both ways, including deletions. Same Wi-Fi syncs directly; otherwise it uses the relay.',
-  '手机扫码或在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。': 'Scan with your phone, or enter this code under Settings → Backup → Sync code on the other device. The code is a key; do not share it.',
+  '无需注册：各设备输入同一同步码，观看记录、追剧与收藏自动双向同步，删除也会同步。同 Wi-Fi 走局域网直连，不在同一网络走中继。':
+      'No sign-up: enter the same sync code on each device to sync history, follows and favorites both ways, including deletions. Same Wi-Fi syncs directly; otherwise it uses the relay.',
+  '手机扫码或在其他设备打开「设置 → 备份 → 全端同步码」输入此码。同步码等于钥匙，请勿外传。':
+      'Scan with your phone, or enter this code under Settings → Backup → Sync code on the other device. The code is a key; do not share it.',
   '启动、回前台、记录变更和定时自动同步，电视无需手动操作':
       'Syncs on launch, resume, changes and on a timer; no manual steps on TV',
   '自动同步已开启': 'Auto sync on',
   '自动同步已关闭': 'Auto sync off',
+  // 高频缺译补齐（直播/听剧/遥控/统计/音乐等新功能文案）；
+  // 全表仍有数百条长尾缺译，英文界面下回退中文，待分批补。
+  '直播': 'Live TV',
+  '听剧': 'Listen',
+  '继续听': 'Keep listening',
+  '手机遥控': 'Phone remote',
+  '观看统计': 'Watch stats',
+  '热门剧': 'Popular dramas',
+  '为你推荐': 'For you',
+  '追剧速递': 'Follow updates',
+  '追剧更新': 'Follow updates',
+  '追剧中': 'Following',
+  '预约下一季': 'Reserve next season',
+  '取消预约': 'Cancel reservation',
+  '已收藏': 'Favorited',
+  '取消收藏': 'Remove favorite',
+  '加入收藏': 'Add to favorites',
+  '收藏': 'Favorites',
+  '收藏频道': 'Favorite channels',
+  '本地文件': 'Local files',
+  '本地播放': 'Local playback',
+  '本地 / 网址播放': 'Local / URL playback',
+  '网址播放': 'Play from URL',
+  '界面风格': 'Interface style',
+  '换机迁移': 'Device migration',
+  '链接导入': 'Import from link',
+  '全端同步码': 'Sync code',
+  '同步数据过大': 'Sync data too large',
+  '同步数据无效': 'Invalid sync data',
+  '，中继已同步': ', synced via relay',
+  '仅限局域网内使用': 'LAN only',
+  '糖果设备': 'Candy device',
+  '糖果电视': 'Candy TV',
+  '小智 · 找剧搭子': 'Xiaozhi · drama buddy',
+  '片源': 'Source',
+  '爬虫站源': 'Spider source',
+  '红果': 'Hongguo',
+  '本机': 'This device',
+  '手动设备': 'Manual device',
+  '手动连接': 'Connect manually',
+  '配对': 'Pair',
+  '配对码': 'Pairing code',
+  '已绑定': 'Bound',
+  '凭据未加密：系统凭据库不可用':
+      'Credentials not encrypted: system credential store unavailable',
+  '连接': 'Connect',
+  '断开': 'Disconnect',
+  '寻找中': 'Searching',
+  '重新寻找': 'Search again',
+  '节目单': 'Program guide',
+  '歌单名称': 'Playlist name',
+  '歌曲': 'Songs',
+  '{0} 首': '{0} songs',
+  '已添加 {0} 个直播订阅': 'Added {0} live subscriptions',
+  '正在读取…': 'Reading…',
+  '换一换': 'Shuffle',
+  '未分组': 'Ungrouped',
+  '未知': 'Unknown',
+  '娱乐': 'Entertainment',
+  '片头': 'Intro',
+  '片尾': 'Outro',
+  '原版': 'Original',
+  '日均': 'Daily avg',
+  '没看': 'Not watched',
+  '已更新': 'Updated',
+  '开': 'On',
+  '关': 'Off',
+  '好': 'OK',
+  '部': ' titles',
+  '天': ' days',
+  '小时': ' hours',
+  '分钟': ' min',
+  '0分钟': '0 min',
+  '不到1': 'Under 1',
+  '音量加': 'Volume up',
+  '音量减': 'Volume down',
+  '音量 {0}% · 增强': 'Volume {0}% · boost',
+  '{0}月{1}日 · {2}': '{0}/{1} · {2}',
+  '去发现页，挑一部喜欢的短剧。': 'Head to Discover and pick a drama you like.',
+  '安卓爬虫配置尚未初始化': 'Android spider config not initialized yet',
+  '当前环境不支持落雪音源': 'LX music sources are not supported here',
+  '爬虫站源内容暂不支持下载': 'Downloads are not supported for spider sources yet',
+  '下载文件超过大小上限，已拒绝安装': 'Download exceeds the size limit; install refused',
+  '订阅配置不是有效的 JSON，保留现有版本':
+      'Subscription config is not valid JSON; keeping the current version',
+  '影视接口': 'Video config',
+  '运行时目录': 'Runtime catalog',
+  '连接超时': 'Connection timed out',
+  '无法连接（DNS 或网络不通）': 'Cannot connect (DNS or network)',
+  '请求失败：{0}': 'Request failed: {0}',
+  '返回的是网页而非数据（可能被拦截或地址已变更）':
+      'Returned a web page instead of data (blocked or address changed)',
+  '返回内容为空': 'Empty response',
+  '需要登录或无权限（HTTP {0}）': 'Login required or no permission (HTTP {0})',
+  '地址不存在（HTTP 404，仓库或文件可能已删除/改名）':
+      'Not found (HTTP 404; repo or file may be deleted/renamed)',
+  '服务器错误（HTTP {0}）': 'Server error (HTTP {0})',
+  'HTTP {0}': 'HTTP {0}',
+  '原地址不可用，已找到可用镜像/备用地址，可一键切换':
+      'Original address is down; a working mirror/backup was found',
+  '换一个在线仓库，或在模块中心删除该仓库后重新添加':
+      'Switch repository, or delete and re-add it in Modules',
+  '到在线仓库检查更新，或卸载后从其他仓库重装':
+      'Check for updates, or reinstall from another repository',
+  '接口可能已失效，换一条影视接口地址重新载入':
+      'Config may be dead; load a different config address',
+  '运行时目录不可达时用内置引擎兜底，稍后再查更新':
+      'Built-in engines cover runtime catalog outages; retry later',
+  '链接诊断 {0}': 'Link diagnostics {0}',
+  '链接诊断': 'Link diagnostics',
+  '检测在线仓库、已安装模块与影视接口是否还活着，坏链自动试镜像与备用地址':
+      'Check repositories, installed modules and video config links; mirrors and backups are tried automatically',
+  '共 {0} 条，{1} 条坏链': '{0} links, {1} broken',
+  '重新检测': 'Re-check',
+  '诊断结果已复制': 'Diagnostics copied',
+  '导出诊断（复制）': 'Export diagnostics (copy)',
+  '状态 {0} · {1}ms · {2}': 'Status {0} · {1}ms · {2}',
+  '可用地址：{0}': 'Working address: {0}',
+  '一键切换': 'Switch',
+  '已切换到可用地址': 'Switched to the working address',
+  '{0} 条链接已失效，点开看原因与可用镜像': '{0} links are down; tap for reasons and mirrors',
+  '检测仓库、模块与影视接口链接，坏链自动试镜像与备用地址':
+      'Check repository, module and config links with mirror fallback',
+  '{0} 条仓库/模块/接口链接已失效': '{0} repository/module/config links are down',
+  '检测在线仓库、模块与影视接口链接，坏链自动试镜像':
+      'Check repository, module and config links with mirror fallback',
+  '{0} 条坏链': '{0} broken links',
+  'TLS 握手失败（证书或被拦截）': 'TLS handshake failed (certificate or blocked)',
+  '该站源需登录，已下线，请切换其他站源':
+      'This source requires login and is retired; switch to another source',
+  '显示需登录模块': 'Show login-required modules',
+  '{0} 个需登录模块已显示，标注已下线、不可安装':
+      '{0} login-required modules shown, marked retired and not installable',
+  '{0} 个需登录模块已隐藏': '{0} login-required modules hidden',
+  '这里的模块都需登录，已隐藏；打开上面的开关可查看。':
+      'All modules here require login and are hidden; turn on the switch above to view them.',
+  '需登录 · 已下线': 'Login required · retired',
+  '需登录': 'Login required',
+  '按住麦克风说话，松开发送': 'Hold the mic to talk, release to send',
+  '已取消语音': 'Voice cancelled',
+  '没听清，再按住说一遍': 'Didn\'t catch that, hold and try again',
+  '正在转文字…': 'Transcribing…',
+  '松手取消': 'Release to cancel',
+  '正在聆听': 'Listening',
+  '秒': 's',
+  '上滑取消': 'slide up to cancel',
+  '语音识别启动失败': 'Voice recognition failed to start',
 };

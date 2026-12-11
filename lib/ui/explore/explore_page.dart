@@ -238,7 +238,9 @@ class ExplorePageState extends State<ExplorePage> {
                         )
                       : StatusView(
                           title: tr('暂无可用站源'),
-                          message: tr('请在 我的 › 影视配置 中开启站点，或联系管理员开放权限。'),
+                          message: tr(
+                            '请在 我的 › 影视配置 或 模块 › 已安装 中开启站点，或联系管理员开放权限。',
+                          ),
                           icon: Icons.public_off_rounded,
                           action: widget.store.profile.admin
                               ? tr('管理站源')
@@ -332,6 +334,7 @@ class ExplorePageState extends State<ExplorePage> {
                                           : tr('模糊封面'),
                                       onPressed: blur.onToggle,
                                     ),
+                                const SizedBox(width: 5),
                                 BarButton(
                                   icon: Icons.leaderboard_rounded,
                                   tooltip: tr('排行榜'),
@@ -342,6 +345,7 @@ class ExplorePageState extends State<ExplorePage> {
                                     ),
                                   ),
                                 ),
+                                const SizedBox(width: 5),
                                 BarButton(
                                   icon: Icons.shuffle_rounded,
                                   tooltip: tr('刷一刷'),
@@ -392,6 +396,16 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                             ],
                             actions: [
+                              // 小智不能只在 V3 首页有入口：切原版后
+                              // 全站无处打开，这里与 V3 顶栏对齐补上。
+                              BarButton(
+                                icon: Icons.smart_toy_rounded,
+                                tooltip: tr('小智 · 找剧搭子'),
+                                onPressed: () => showXiaozhiPanel(
+                                  context,
+                                  store: widget.store,
+                                ),
+                              ),
                               BarButton(
                                 icon: Icons.leaderboard_rounded,
                                 tooltip: tr('排行榜'),

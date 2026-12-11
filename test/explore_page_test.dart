@@ -131,6 +131,8 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 250));
     },
+    // CI 上此测试挂死过 10 分钟默认超时；封顶 90 秒让 checks 能跑完。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets(

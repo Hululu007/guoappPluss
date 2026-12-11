@@ -8,23 +8,26 @@ import 'package:flutter/services.dart';
 
 import 'app_language.dart';
 import 'models.dart';
+import 'python_spider_host.dart';
 import 'source_modules.dart';
 import 'web_sniff.dart';
 
-/// 安卓 Python 爬虫（FongMi .py）：仅安卓支持。
+/// 爬虫站点服务（FongMi .py 与 csp_ Java jar）。
 ///
-/// JS（type3）与 type4 站点全端走 Go 核心；.py Python 爬虫在安卓上
-/// 由本服务下载脚本、持久化站点记录，运行时经 MethodChannel
-/// `com.guoapp/spider` 交安卓原生通道（Chaquopy）执行五入口。
-/// Java（csp_）爬虫已不支持：prepare 明确报错跳过并标注原因，
-/// 不静默丢站。非安卓平台 prepare 直接报错说明跳过，不落任何数据。
+/// JS（type3）与 type4 站点全端走 Go 核心；.py Python 爬虫安卓经
+/// MethodChannel `com.guoapp/spider` 交 Chaquopy、PC（Windows/
+/// macOS/Linux）交内置离线 Python 子进程宿主、iOS/iPad 同网借力
+/// 安卓/PC 引擎服务（无引擎明确标注跳过）；csp_ Java jar 仅安卓
+/// DexClassLoader。本服务负责下载脚本/jar（jar 按配置 md5 校验）、
+/// 持久化站点记录与五入口分发。
 ///
 /// 通道契约（与安卓侧约定，勿单方改）：
 /// - method `validate`：args 与 `call` 相同（method/args 可空），
 ///   原生侧加载脚本并 init(ext) 成功即返回任意值，失败抛
 ///   PlatformException（message 为可读原因）。
 /// - method `call`：args 为 {kind, siteId, scriptPath,
-///   ext, method, args}，返回 JSON 字符串（爬虫原始
+///   ext, method, args}（java 另带 api=csp_类名、configUrl），
+///   返回 JSON 字符串（爬虫原始
 ///   返回值序列化）；method 取 homeContent/homeVideoContent/
 ///   categoryContent/detailContent/searchContent/playerContent，
 ///   args 分别为 [true]/[]/[tid, pg, true, extendMap]/[[id]]/
@@ -40,9 +43,13 @@ class AndroidSpiderFailure implements Exception {
 const androidSpiderChannelName = 'com.guoapp/spider';
 const androidSpiderTokenPrefix = 'android-spider:';
 const androidSpiderPythonRuntime = 'catvod-python';
+const androidSpiderJavaRuntime = 'catvod-java';
 
 /// 脚本 / 封面大小上限，防配置塞超大文件撑爆存储与内存。
 const androidSpiderScriptMaxBytes = 4 << 20;
+
+/// jar 上限：成品 jar 常带 .so 资产（如 yt-dlp 21MB），给 64MB。
+const androidSpiderJarMaxBytes = 64 << 20;
 const androidSpiderCoverMaxBytes = 8 << 20;
 
 /// 接口导入 UA 轮换表（与 Go 核心 catvodUserAgents 对齐）：饭太硬/摸鱼/
@@ -341,14 +348,43 @@ List<int>? _aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
   return plain.sublist(0, plain.length - padding);
 }
 
-/// 站点种类：'java'（csp_*，已不支持，仅用于明确标注跳过）/
-/// 'python'（.py）/ ''（非安卓爬虫）。与 Go 核心 catvodSiteKind 对齐。
+/// 站点种类：'java'（csp_*，安卓 jar 引擎）/ 'python'（.py）/
+/// ''（非安卓爬虫）。与 Go 核心 catvodSiteKind 对齐。
 String androidSpiderKindOf(Map<String, dynamic> raw) {
   final api = '${raw['api'] ?? ''}'.trim();
   if (api.startsWith('csp_')) return 'java';
   final path = api.split('?').first.toLowerCase();
-  if (path.endsWith('.py')) return 'python';
+  if (path.endsWith('.py') ||
+      ((path.contains('/py/') || path.startsWith('py/')) &&
+          path.endsWith('.txt')))
+    return 'python';
   return '';
+}
+
+/// jar 规格解析（url;md5;hash / url;hash / 纯 url），相对地址按
+/// 配置地址补全。与 Go parseCatvodJarSpec 对齐，Dart 刷新路径用。
+({String url, String md5}) parseJarSpec(String spec, String configUrl) {
+  final parts = spec.split(';');
+  if (parts.isEmpty || parts.first.trim().isEmpty) return (url: '', md5: '');
+  var url = parts.first.trim();
+  if (!url.contains('://')) {
+    final localPath = androidSpiderLocalPath(configUrl);
+    final base = localPath != null
+        ? Uri.file(localPath)
+        : Uri.tryParse(configUrl);
+    if (base != null) {
+      final resolved = base.resolve(url);
+      url = resolved.scheme == 'file'
+          ? resolved.toFilePath()
+          : resolved.toString();
+    }
+  }
+  var md5Value = '';
+  for (final part in parts.skip(1)) {
+    final value = part.trim().toLowerCase();
+    if (RegExp(r'^[0-9a-f]{32}$').hasMatch(value)) md5Value = value;
+  }
+  return (url: url, md5: md5Value);
 }
 
 /// 是否安卓爬虫站点（导入分流用，与平台无关）。
@@ -416,6 +452,57 @@ bool isRelativeSpiderExtPath(String ext) {
     if (path.endsWith(suffix) && path.length > suffix.length) return true;
   }
   return false;
+}
+
+/// 本地文件地址（file:// 或本机路径）转文件系统路径；非本地返回 null。
+/// 本地影视配置的相对 api/ext 以配置文件所在目录为基准解析后，
+/// Python 脚本地址是 file://，下载环节直接读本机文件。
+String? androidSpiderLocalPath(String address) {
+  final text = address.trim();
+  if (text.startsWith('file://')) {
+    final uri = Uri.tryParse(text);
+    if (uri == null || uri.path.isEmpty) return null;
+    try {
+      return uri.toFilePath();
+    } catch (_) {
+      return null;
+    }
+  }
+  if (text.startsWith('/') ||
+      text.startsWith('./') ||
+      text.startsWith('../') ||
+      RegExp(r'^[A-Za-z]:[\\/]').hasMatch(text)) {
+    return text;
+  }
+  return null;
+}
+
+/// ext 对象/数组里明确的相对路径字符串（./ ../ / 开头）按配置
+/// 基准解析，与 Go resolveCatvodExt 对齐；其余字符串不动。
+Object? resolveSpiderExtRelative(Object? ext, Uri base) {
+  if (ext is String) {
+    final text = ext.trim();
+    if (text.startsWith('./') ||
+        text.startsWith('../') ||
+        (text.startsWith('/') && !text.startsWith('//'))) {
+      final resolved = base.resolve(text);
+      // 本地基准给爬虫文件系统绝对路径，可直接 open。
+      return resolved.scheme == 'file'
+          ? resolved.toFilePath()
+          : resolved.toString();
+    }
+    return ext;
+  }
+  if (ext is Map) {
+    return {
+      for (final entry in ext.entries)
+        entry.key: resolveSpiderExtRelative(entry.value, base),
+    };
+  }
+  if (ext is List) {
+    return [for (final item in ext) resolveSpiderExtRelative(item, base)];
+  }
+  return ext;
 }
 
 /// 分类 id 里的筛选编码解码：基础分类~f~base64url(JSON)。
@@ -621,16 +708,18 @@ DramaDetail spiderDetail(
   );
 }
 
-/// 是否指向已移除的本地代理服务（旧配置/脚本硬编码的回环地址）。
-/// 配置里的 wallpaper/danmaku 等字段本就不被读取，指向该地址
-/// 不会崩；播放/封面地址指向它时明确报错降级。
+/// 是否指向不存在的旧本地代理（无端口回环 /proxy）。
+/// Python/JS 爬虫经 getProxyUrl/proxyUrl 起随机端口真代理，
+/// Java jar 引擎在 9978 起本地代理服务（FongMi 约定端口），
+/// 带端口的回环 /proxy 都是活服务，放行播放/封面；
+/// 只有无端口（默认 80，无服务）才是死地址，明确报错降级。
 bool isRemovedLocalProxyAddress(String address) {
   final uri = Uri.tryParse(address.trim());
   if (uri == null) return false;
   final host = uri.host.toLowerCase();
-  // 回环地址 + /proxy 路径即旧本地代理形态（端口不限）。
   return (host == '127.0.0.1' || host == 'localhost') &&
-      (uri.path == '/proxy' || uri.path.startsWith('/proxy/'));
+      (uri.path == '/proxy' || uri.path.startsWith('/proxy/')) &&
+      !uri.hasPort;
 }
 
 /// playerContent 结果拆解：播放地址 + header + 是否需网页嗅探。
@@ -656,7 +745,7 @@ spiderPlaybackTarget(Map<String, dynamic> result) {
   if (isRemovedLocalProxyAddress(address)) {
     // 脚本硬编码旧本地代理地址（不经 getProxyUrl 降级）：
     // 明确报错，不拿指向不存在服务的地址去播。
-    throw AndroidSpiderFailure(tr('该站点播放地址依赖本地代理（已移除），暂不支持'));
+    throw AndroidSpiderFailure(tr('该站点播放地址依赖旧本地代理，暂不支持'));
   }
   final headers = <String, String>{};
   // header/headers 对象与 "Key: Value" 多行文本都全量透传
@@ -717,6 +806,8 @@ class AndroidSpiderSite {
     this.configUrl = '',
     this.updatedAt = '',
     this.failure = '',
+    this.jarUrl = '',
+    this.jarMd5 = '',
   });
 
   /// 站源 id（catvod-<key>），与 Go 模块 id 同规则。
@@ -724,10 +815,10 @@ class AndroidSpiderSite {
   final String siteKey;
   final String name;
 
-  /// 恒为 'python'（旧记录里的 java 站点 load 时滤掉并清理文件）。
+  /// 'python'（.py）或 'java'（csp_ jar）。
   final String kind;
 
-  /// .py 地址。
+  /// .py 地址，或 csp_类名（java）。
   final String api;
   final Object? ext;
   final int searchable;
@@ -736,21 +827,28 @@ class AndroidSpiderSite {
   final String playUrl;
   final List<String> categories;
 
-  /// 已下载的 .py 本地绝对路径。
+  /// 已下载的 .py / .jar 本地绝对路径。
   final String scriptPath;
+
+  /// java 站点的 jar 下载地址与配置声明的 md5（刷新/自愈用）。
+  final String jarUrl;
+  final String jarMd5;
   final String configUrl;
   final String updatedAt;
 
   /// 校验失败原因（空=正常，保留字段兼容旧记录）。
   final String failure;
 
-  String get runtime => androidSpiderPythonRuntime;
+  String get runtime =>
+      kind == 'java' ? androidSpiderJavaRuntime : androidSpiderPythonRuntime;
 
   SourceSite get site => SourceSite(
     id,
     name,
     [
-      tr('FongMi Python 爬虫 · {0}', [api]),
+      kind == 'java'
+          ? tr('FongMi Java 爬虫 · {0}', [api])
+          : tr('FongMi Python 爬虫 · {0}', [api]),
       if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
     ].join(' · '),
     group: 'catvod-android',
@@ -767,7 +865,9 @@ class AndroidSpiderSite {
         name: name,
         version: '1.0.0',
         description: [
-          tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
+          kind == 'java'
+              ? tr('FongMi Java 爬虫（安卓 jar 通道）。第三方代码可访问网络与本机文件，仅装信任来源。')
+              : tr('FongMi Python 爬虫（安卓 Python 通道）。第三方代码可访问网络与本机文件，仅装信任来源。'),
           if (failure.isNotEmpty) tr('校验失败：{0}', [failure]),
         ].join(' '),
         error: failure,
@@ -792,6 +892,8 @@ class AndroidSpiderSite {
     String? api,
     String? updatedAt,
     String? failure,
+    String? jarUrl,
+    String? jarMd5,
   }) => AndroidSpiderSite(
     id: id,
     siteKey: siteKey,
@@ -808,6 +910,8 @@ class AndroidSpiderSite {
     configUrl: configUrl ?? this.configUrl,
     updatedAt: updatedAt ?? this.updatedAt,
     failure: failure ?? this.failure,
+    jarUrl: jarUrl ?? this.jarUrl,
+    jarMd5: jarMd5 ?? this.jarMd5,
   );
 
   Map<String, dynamic> toJson() => {
@@ -826,6 +930,8 @@ class AndroidSpiderSite {
     'configUrl': configUrl,
     'updatedAt': updatedAt,
     'failure': failure,
+    'jarUrl': jarUrl,
+    'jarMd5': jarMd5,
   };
 
   factory AndroidSpiderSite.fromJson(Map<String, dynamic> json) =>
@@ -847,6 +953,8 @@ class AndroidSpiderSite {
         configUrl: _text(json['configUrl']),
         updatedAt: _text(json['updatedAt']),
         failure: _text(json['failure']),
+        jarUrl: _text(json['jarUrl']),
+        jarMd5: _text(json['jarMd5']),
       );
 }
 
@@ -854,15 +962,39 @@ class AndroidSpiderService {
   AndroidSpiderService({
     MethodChannel? channel,
     bool? android,
+    bool? desktop,
+    bool? appleMobile,
+    DesktopPythonSpiderHost? desktopHost,
+    PythonEngineBorrowClient? borrowClient,
     Future<List<int>> Function(String url, int maxBytes)? downloader,
     Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
        _android = android ?? Platform.isAndroid,
+       _desktop = desktop ?? isDesktopPlatform,
+       _appleMobile = appleMobile ?? isAppleMobilePlatform,
+       _desktopHost = desktopHost,
+       _borrowClient = borrowClient,
        _downloader = downloader,
        _sniffer = sniffer;
 
   final MethodChannel _channel;
   final bool _android;
+  final bool _desktop;
+  final bool _appleMobile;
+  DesktopPythonSpiderHost? _desktopHost;
+  PythonEngineBorrowClient? _borrowClient;
+  String? _supportDirectory;
+
+  /// iOS/iPad 借力配对码设置后注入客户端（设置页/配对流程调用）。
+  set borrowToken(String token) {
+    _borrowClient = token.trim().isEmpty
+        ? null
+        : PythonEngineBorrowClient(token: token.trim());
+  }
+
+  DesktopPythonSpiderHost get _host => _desktopHost ??= DesktopPythonSpiderHost(
+    supportDirectory: _supportDirectory,
+  );
   final Future<List<int>> Function(String url, int maxBytes)? _downloader;
   final Future<String?> Function(String url, Map<String, String> headers)?
   _sniffer;
@@ -899,6 +1031,7 @@ class AndroidSpiderService {
   }
 
   Future<void> load(Directory supportDirectory) async {
+    _supportDirectory = supportDirectory.path;
     _file = File('${supportDirectory.path}/android-spiders.json');
     _directory = Directory('${supportDirectory.path}/android-spiders');
     try {
@@ -911,10 +1044,15 @@ class AndroidSpiderService {
           if (row is Map)
             AndroidSpiderSite.fromJson(Map<String, dynamic>.from(row)),
       ];
-      // 只保留 Python 站点：旧版 Java 站点记录滤掉，落盘并回收
-      // 其文件（_pruneFiles 按引用清理），不留死站占位。
+      // 保留 Python 与 Java jar 站点；旧版无 jar 地址的 Java 记录
+      // （jar 引擎删除期遗留）滤掉，落盘并回收其文件，不留死站。
       _sites = loaded
-          .where((site) => site.id.isNotEmpty && site.kind == 'python')
+          .where(
+            (site) =>
+                site.id.isNotEmpty &&
+                (site.kind == 'python' ||
+                    (site.kind == 'java' && site.jarUrl.isNotEmpty)),
+          )
           .toList();
       if (_sites.length != loaded.length) {
         await _save();
@@ -942,20 +1080,23 @@ class AndroidSpiderService {
   }
 
   /// 导入单个站点（raw 为 Go catvodSites 下发的站点 JSON）：
-  /// 下载 .py（上限 4MB），存 support/android-spiders/，
-  /// 经通道 validate 校验后暂存，返回带 token 的 SourceModule
-  /// 待用户确认 install。Java（csp_）明确报错不支持、跳过标注；
-  /// 非安卓直接报错说明跳过。
+  /// 下载 .py（上限 4MB）或 jar（上限 64MB，md5 校验），存
+  /// support/android-spiders/，经通道 validate 校验后暂存，返回
+  /// 带 token 的 SourceModule 待用户确认 install。非安卓直接报错
+  /// 说明跳过。
   Future<SourceModule> prepare(Map<String, dynamic> raw) async {
     final kind = androidSpiderKindOf(raw);
-    if (kind == 'java') {
-      throw AndroidSpiderFailure(tr('Java 爬虫（csp_）已不支持，已跳过该站点'));
-    }
     if (kind.isEmpty) {
-      throw AndroidSpiderFailure(tr('不是 Python 爬虫站点'));
+      throw AndroidSpiderFailure(tr('不是 Python/Java 爬虫站点'));
     }
-    if (!_android) {
+    if (kind == 'java' && !_android) {
+      throw AndroidSpiderFailure(tr('Java 爬虫仅安卓支持，本机跳过'));
+    }
+    if (kind == 'python' && !_android && !_desktop && !_appleMobile) {
       throw AndroidSpiderFailure(tr('Python 爬虫仅安卓支持，本机跳过'));
+    }
+    if (kind == 'python' && _desktop && !_host.available) {
+      throw AndroidSpiderFailure(tr('本机缺少 Python 运行时，请在模块中心安装 Python 运行时后重试'));
     }
     final site = await _download(raw);
     await _validate(site);
@@ -1038,16 +1179,64 @@ class AndroidSpiderService {
     await directory.create(recursive: true);
     final siteKey = _text(raw['key']);
     final id = androidSpiderSiteId(siteKey);
-    final url = _text(raw['api']).trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null ||
-        (uri.scheme != 'http' && uri.scheme != 'https') ||
-        uri.host.isEmpty) {
-      throw AndroidSpiderFailure(tr('Python 爬虫地址不是 http(s) 链接'));
+    final kind = androidSpiderKindOf(raw);
+    final isJava = kind == 'java';
+    // java 站点 api 是 csp_类名，下载地址在 jarUrl（Go 分类透传）；
+    // 刷新路径 raw 由 _rawOf 组装，同样带 jarUrl/jarMd5。
+    final url = isJava ? _text(raw['jarUrl']).trim() : _text(raw['api']).trim();
+    if (isJava && url.isEmpty) {
+      throw AndroidSpiderFailure(
+        tr('Java 爬虫（csp_）缺少 jar 地址（配置顶层 spider 或站点 jar 字段），已跳过'),
+      );
     }
-    final bytes = await _fetch(url, androidSpiderScriptMaxBytes);
+    final uri = Uri.tryParse(url);
+    final localPath = androidSpiderLocalPath(url);
+    // file:// 只许来自本地文件配置，远程配置塞 file:// 读本机
+    // 文件一律拒绝（与 Go classify 对齐）。
+    final fromLocalConfig =
+        androidSpiderLocalPath(_text(raw['configUrl'])) != null;
+    if (localPath == null &&
+        (uri == null ||
+            (uri.scheme != 'http' && uri.scheme != 'https') ||
+            uri.host.isEmpty)) {
+      throw AndroidSpiderFailure(
+        isJava
+            ? tr('Java 爬虫 jar 地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）')
+            : tr('Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）'),
+      );
+    }
+    if (localPath != null && !fromLocalConfig) {
+      throw AndroidSpiderFailure(tr('远程接口不能读取本机文件，已拒绝该站点'));
+    }
+    final maxBytes = isJava
+        ? androidSpiderJarMaxBytes
+        : androidSpiderScriptMaxBytes;
+    final bytes = localPath != null
+        ? await _readLocal(localPath, maxBytes)
+        : await _fetch(url, maxBytes);
+    final jarMd5 = isJava ? _text(raw['jarMd5']).trim().toLowerCase() : '';
+    if (jarMd5.isNotEmpty && md5.convert(bytes).toString() != jarMd5) {
+      throw AndroidSpiderFailure(tr('jar 文件校验失败（md5 不符），已拒绝安装'));
+    }
+    if (!isJava) {
+      final head = String.fromCharCodes(bytes.take(4096));
+      if (head.contains('secspider/') || head.contains('payload.base64:')) {
+        throw AndroidSpiderFailure(
+          tr('该模块为加密形态（secspider），需 alist-tvbox 服务端解密，客户端不能直接安装'),
+        );
+      }
+    }
+    if (isJava && (bytes.length < 4 || bytes[0] != 0x50 || bytes[1] != 0x4b)) {
+      throw AndroidSpiderFailure(tr('jar 文件无效（不是 zip/dex 包），已拒绝安装'));
+    }
     final digest = sha256.convert(bytes).toString().substring(0, 32);
-    final file = File('${directory.path}/$id-$digest.py');
+    // jar 按内容命名多站共用同一文件（同一接口几十个 csp_ 站
+    // 共用一个 jar，不重复下载落盘）；.py 按站点命名。
+    final file = File(
+      isJava
+          ? '${directory.path}/jar-$digest.jar'
+          : '${directory.path}/$id-$digest.py',
+    );
     if (!await file.exists() || await file.length() == 0) {
       await file.writeAsBytes(bytes, flush: true);
     }
@@ -1057,9 +1246,9 @@ class AndroidSpiderService {
       id: id,
       siteKey: siteKey,
       name: _text(raw['name']).isEmpty ? siteKey : _text(raw['name']),
-      kind: 'python',
-      api: url,
-      ext: raw['ext'],
+      kind: isJava ? 'java' : 'python',
+      api: _text(raw['api']).trim(),
+      ext: _rewriteLocalFileExt(raw['ext'], _text(raw['configUrl'])),
       // FongMi 缺省 searchable/filterable 为 1（与 JS 站点缺省不同）。
       searchable: flag('searchable', 1),
       quickSearch: flag('quickSearch', 0),
@@ -1071,7 +1260,57 @@ class AndroidSpiderService {
       scriptPath: file.path,
       configUrl: _text(raw['configUrl']),
       updatedAt: DateTime.now().toUtc().toIso8601String(),
+      jarUrl: isJava ? url : '',
+      jarMd5: jarMd5,
     );
+  }
+
+  /// ext 里 FongMi 本地服务文件地址（127.0.0.1:9978/file/<path>）
+  /// 重写为本机文件路径：成品包本地导入时按配置文件目录及其上级
+  /// 查找（包根/lz/xxx 形态），找到才重写，找不到原样透传由
+  /// 爬虫报错。远程配置不重写（本机无此文件）。
+  Object? _rewriteLocalFileExt(Object? ext, String configUrl) {
+    final configPath = androidSpiderLocalPath(configUrl);
+    if (configPath == null) return ext;
+    final configDir = File(configPath).parent.path;
+    Object? rewrite(Object? value) {
+      if (value is String) {
+        final match = RegExp(
+          r'^https?://(?:127\.0\.0\.1|localhost):9978/file/(.+)$',
+        ).firstMatch(value.trim());
+        if (match == null) return value;
+        final relative = Uri.decodeComponent(match.group(1)!);
+        for (final root in [configDir, File(configDir).parent.path]) {
+          final candidate = File('$root/$relative');
+          if (candidate.existsSync()) return candidate.path;
+        }
+        return value;
+      }
+      if (value is Map) {
+        return {
+          for (final entry in value.entries) entry.key: rewrite(entry.value),
+        };
+      }
+      if (value is List) return [for (final item in value) rewrite(item)];
+      return value;
+    }
+
+    return rewrite(ext);
+  }
+
+  Future<List<int>> _readLocal(String path, int maxBytes) async {
+    final file = File(path);
+    try {
+      final length = await file.length();
+      if (length > maxBytes) {
+        throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
+      }
+      return await file.readAsBytes();
+    } on AndroidSpiderFailure {
+      rethrow;
+    } catch (_) {
+      throw AndroidSpiderFailure(tr('读取本地文件失败：{0}', [path]));
+    }
   }
 
   Future<List<int>> _fetch(String url, int maxBytes) async {
@@ -1137,15 +1376,31 @@ class AndroidSpiderService {
   }) => {
     'kind': site.kind,
     'siteId': site.id,
-    // 配置里的站点 key：Python 侧注入 siteKey（缓存隔离）。
+    // 配置里的站点 key：Python 侧注入 siteKey（缓存隔离），
+    // Java 侧作代理分发 siteKey。
     'siteKey': site.siteKey,
     'scriptPath': site.scriptPath,
+    // java 站点 api 是 csp_类名，原生侧据此定位 Spider 子类。
+    if (site.kind == 'java') 'api': site.api,
+    if (site.kind == 'java') 'configUrl': site.configUrl,
     'ext': spiderExtText(site.ext),
     'method': method,
     'args': args,
   };
 
   Future<void> _validate(AndroidSpiderSite site) async {
+    if (site.kind == 'python' && !_android) {
+      try {
+        if (_desktop) {
+          await _host.validate(site.scriptPath);
+        } else {
+          await _borrowCall(site, 'validate', '', const []);
+        }
+      } on PythonSpiderHostFailure catch (failure) {
+        throw AndroidSpiderFailure(failure.message);
+      }
+      return;
+    }
     try {
       // 原生侧单次 60 秒超时；Dart 侧再兜一层，通道无响应时
       // 该站按失败跳过，不拖住整批安装。
@@ -1222,12 +1477,56 @@ class AndroidSpiderService {
     }
   }
 
+  /// iOS/iPad 借力：脚本内容随请求下发同网引擎执行。
+  Future<String> _borrowCall(
+    AndroidSpiderSite site,
+    String op,
+    String method,
+    List<Object?> args,
+  ) async {
+    final client = _borrowClient;
+    if (client == null) {
+      throw AndroidSpiderFailure(
+        tr('未发现同网 Python 引擎：请在安卓/PC 糖果开启借力引擎并保持同一局域网，或本机跳过该站点'),
+      );
+    }
+    final script = await File(site.scriptPath).readAsString();
+    try {
+      return await client.call(
+        op: op,
+        script: script,
+        ext: spiderExtText(site.ext),
+        method: method,
+        args: args,
+        siteKey: site.siteKey,
+      );
+    } on PythonSpiderHostFailure catch (failure) {
+      throw AndroidSpiderFailure(failure.message);
+    }
+  }
+
   Future<Map<String, dynamic>> _callOnce(
     AndroidSpiderSite site,
     String method,
     List<Object?> args,
   ) async {
     final String? raw;
+    if (site.kind == 'python' && !_android) {
+      try {
+        raw = _desktop
+            ? await _host.call(
+                site.scriptPath,
+                ext: spiderExtText(site.ext),
+                method: method,
+                args: args,
+                siteKey: site.siteKey,
+              )
+            : await _borrowCall(site, 'call', method, args);
+      } on PythonSpiderHostFailure catch (failure) {
+        throw AndroidSpiderFailure(failure.message);
+      }
+      return _decodeCallResult(raw);
+    }
     try {
       raw = await _channel.invokeMethod<String>(
         'call',
@@ -1242,6 +1541,10 @@ class AndroidSpiderService {
     } on MissingPluginException {
       throw AndroidSpiderFailure(tr('当前版本缺少安卓爬虫通道'));
     }
+    return _decodeCallResult(raw);
+  }
+
+  Map<String, dynamic> _decodeCallResult(String? raw) {
     if (raw == null || raw.trim().isEmpty) return const {};
     final Object? decoded;
     try {
@@ -1465,7 +1768,10 @@ class AndroidSpiderService {
       await _validate(refreshed);
       return _replace(site, refreshed);
     }
-    final bytes = await _fetch(site.configUrl, 4 << 20);
+    final localConfig = androidSpiderLocalPath(site.configUrl);
+    final bytes = localConfig != null
+        ? await _readLocal(localConfig, 4 << 20)
+        : await _fetch(site.configUrl, 4 << 20);
     final Object? decoded;
     try {
       // 订阅配置可能是 base64/图片伪装格式，统一还原后再解析。
@@ -1493,8 +1799,16 @@ class AndroidSpiderService {
     matched['configUrl'] = site.configUrl;
     final kind = androidSpiderKindOf(matched);
     if (kind != site.kind) {
-      // 含变为 Java（csp_）已不支持：保留现有版本并说明。
       throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
+    }
+    if (kind == 'java') {
+      // jar 规格：站点 jar 字段优先，缺失用顶层 spider。
+      final spec = _text(matched['jar']).trim().isNotEmpty
+          ? _text(matched['jar'])
+          : _text(config['spider']);
+      final parsed = parseJarSpec(spec, site.configUrl);
+      matched['jarUrl'] = parsed.url;
+      matched['jarMd5'] = parsed.md5;
     }
     _resolveRelative(matched, site.configUrl);
     final refreshed = await _download(matched);
@@ -1513,22 +1827,37 @@ class AndroidSpiderService {
     'playUrl': site.playUrl,
     'categories': site.categories,
     'configUrl': site.configUrl,
+    'jarUrl': site.jarUrl,
+    'jarMd5': site.jarMd5,
   };
 
   /// 订阅配置里的相对地址（api/ext）按配置地址补全，
   /// 与 Go classifyCatvodSite 行为对齐（Dart 刷新不经 Go 分类）。
   void _resolveRelative(Map<String, dynamic> raw, String configUrl) {
-    final base = Uri.tryParse(configUrl);
+    final localPath = androidSpiderLocalPath(configUrl);
+    final base = localPath != null
+        ? Uri.file(localPath)
+        : Uri.tryParse(configUrl);
     if (base == null) return;
     String resolve(String value) {
       if (value.isEmpty || value.contains('://')) return value;
       return base.resolve(value).toString();
     }
 
-    raw['api'] = resolve(_text(raw['api']).trim());
+    if (androidSpiderKindOf(raw) != 'java') {
+      raw['api'] = resolve(_text(raw['api']).trim());
+    }
+    if (_text(raw['jarUrl']).trim().isNotEmpty) {
+      raw['jarUrl'] = resolve(_text(raw['jarUrl']).trim());
+    }
     final ext = raw['ext'];
     if (ext is String && isRelativeSpiderExtPath(ext)) {
-      raw['ext'] = base.resolve(ext.trim()).toString();
+      final resolved = base.resolve(ext.trim());
+      raw['ext'] = resolved.scheme == 'file'
+          ? resolved.toFilePath()
+          : resolved.toString();
+    } else if (ext is Map || ext is List) {
+      raw['ext'] = resolveSpiderExtRelative(ext, base);
     }
   }
 

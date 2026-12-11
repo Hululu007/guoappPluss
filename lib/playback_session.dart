@@ -360,6 +360,7 @@ class PlaybackSession extends ChangeNotifier {
   /// 换线/重试时清空。
   final _triedSources = <String>{};
   bool _switchingSource = false;
+  Object? _switchSourceOwner;
 
   PlaybackFailureMode get _failureMode =>
       preview ? PlaybackFailureMode.off : store.playbackPreferences.failureMode;
@@ -383,6 +384,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _advancingSeason = false;
   Future<void> _operations = Future<void>.value();
   Future<void> _rates = Future<void>.value();
+  Future<void> _speedWrites = Future<void>.value();
   int _index;
   int _openedIndex = -1;
   int _generation = 0;
@@ -432,6 +434,10 @@ class PlaybackSession extends ChangeNotifier {
   DateTime _standbyAt = DateTime(2000);
   PlaybackPlan? _queuedPlan;
   int _queuedIndex = -1;
+
+  /// 队列里排的是下一季首集时，它的整季详情；切过去时整表换成新季，
+  /// 这样跨季与同季切集一样无缝，后续集数/选集也都是新季的。
+  DramaDetail? _queuedSeasonDetail;
   String _queuedTag = '';
   DateTime _queuedAt = DateTime(2000);
   int _queueSequence = 0;
@@ -451,6 +457,12 @@ class PlaybackSession extends ChangeNotifier {
   double _openedAt = 0;
   double _speed = 1;
   int _quality = 0;
+
+  /// 本会话刚改过倍速/画质且尚未落盘：落盘前保存其他偏好时
+  /// 以会话值为准；其余时候以设置页的默认值准，避免活会话
+  /// 把设置页新改的默认倍速/画质写回旧值。
+  bool _speedDirty = false;
+  bool _qualityDirty = false;
   bool _danmakuEnabled = true;
   Size? _videoSize;
   VideoFit _videoFit = VideoFit.auto;
@@ -523,7 +535,14 @@ class PlaybackSession extends ChangeNotifier {
   bool get sleepAtEpisodeEnd => _sleepAtEpisodeEnd;
   int get quality => _quality;
   bool get local => _plan?.local == true;
-  List<int> get qualities => _plan?.qualities ?? const [];
+
+  /// 可选清晰度：当前档不在本集档位表里时也补进去，
+  /// 否则菜单里没有任何一项是选中态、看不出当前画质。
+  List<int> get qualities {
+    final available = _plan?.qualities ?? const <int>[];
+    if (_quality <= 0 || available.contains(_quality)) return available;
+    return [...available, _quality]..sort((a, b) => b.compareTo(a));
+  }
   bool get danmakuSupported =>
       _plan?.hasDanmaku == true || SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
@@ -549,6 +568,9 @@ class PlaybackSession extends ChangeNotifier {
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
   bool get hasPrevious => _index > 0;
   bool get hasNext => _index + 1 < detail.episodes.length;
+
+  /// 本季没下一集但有可连播的下一季时，下一集入口仍可用（跨季连播）。
+  bool get hasNextOrSeason => hasNext || detail.nextSeason != null;
   String get qualityLabel {
     final plan = _plan;
     if (plan != null && plan.local) {
@@ -585,8 +607,8 @@ class PlaybackSession extends ChangeNotifier {
   bool _current(int ticket) => _usable && ticket == _generation;
 
   PlaybackPreferences get _preferences => store.playbackPreferences.copyWith(
-    speed: _speed,
-    quality: _quality,
+    speed: _speedDirty ? _speed : store.playbackPreferences.speed,
+    quality: _qualityDirty ? _quality : store.playbackPreferences.quality,
     danmaku: _danmakuEnabled,
     videoFit: _videoFit,
   );
@@ -744,7 +766,8 @@ class PlaybackSession extends ChangeNotifier {
         duration: opened ? state.duration : Duration.zero,
         rate: state.rate,
         hasPrevious: hasPrevious,
-        hasNext: hasNext,
+        // 系统媒体下一集走 next()，本季末集也要能跨季，不能只看 hasNext。
+        hasNext: hasNextOrSeason,
       ),
       _mediaCommand,
     );
@@ -837,6 +860,12 @@ class PlaybackSession extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// 闸门暂时不满足时停排队，但不取消已在解析/预取的下一集：
+  /// 取消会浪费已花的解析与流量，缓冲抖动时还会形成取消-重排循环。
+  void _pausePreloadUnlessLoading() {
+    if (!_preloader.loading) _preloader.pause();
+  }
+
   void _syncPreload() {
     if (_closed || preview) return;
     // 直连播放无站源解析，下一集切集时直接构造计划，不预载。
@@ -869,10 +898,19 @@ class PlaybackSession extends ChangeNotifier {
     // 流量与播放凭证；拖进度条到中后段自然满足，不再等累计播放时长。
     if (duration > 0 && position * 20 < duration) {
       _tracePreload('warmup');
+      // 拖回 5% 以内也要停掉已排的预载，不能只挡新排队、
+      // 让旧的继续解析预取。已备好的槽位保留（pause 不清槽）。
+      _preloader.pause();
       return;
     }
     final ahead = state.buffer.inMilliseconds - position;
     final localReady = !state.buffering && !state.completed;
+    // 参考 FongMi 播满 15 秒准备下一集；但短剧一集常只有 30-90 秒，
+    // 等满 15 秒再解析+预取，慢站源赶不上片尾，切集就要加载。
+    // 短集按片长五分之一提前（5% 闸门仍在），长集仍是 15 秒。
+    final prepareAt = duration > 0 && duration ~/ 5 < 15000
+        ? duration ~/ 5
+        : 15000;
     if (_standby != null) {
       if (_standbyOpen &&
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
@@ -880,10 +918,14 @@ class PlaybackSession extends ChangeNotifier {
       }
       // 参考 FongMi：播满 15 秒就准备下一集（只预一集），不挤在片尾
       // 45 秒内突发解析+预取与当前播放抢带宽/解码。
-      if (_standbyIndex >= 0 ||
-          duration <= 0 ||
-          position < 15000 ||
+      if (_standbyIndex >= 0) return;
+      if (duration <= 0 ||
+          position < prepareAt ||
           (local ? !localReady : ahead < 3000)) {
+        // 缓冲领先掉到 3 秒内/拖回触发点前：不再新排预载。
+        // 但已在解析/预取的不能取消——缓冲领先在 3 秒线上下抖动时
+        // 反复取消重排，下一集永远备不好，看几集就加载一次。
+        _pausePreloadUnlessLoading();
         return;
       }
     } else if (_queuePlayer != null) {
@@ -904,11 +946,14 @@ class PlaybackSession extends ChangeNotifier {
           : local
           ? localReady
           : ahead >= 3000;
-      if (_queuedIndex >= 0 ||
-          duration <= 0 ||
-          position < 15000 ||
-          !canPrepare) {
-        _tracePreload(_queuedIndex >= 0 ? 'queued' : 'wait');
+      if (_queuedIndex >= 0) {
+        _tracePreload('queued');
+        return;
+      }
+      if (duration <= 0 || position < prepareAt || !canPrepare) {
+        _tracePreload('wait');
+        // 同 standby 分支：闸门掉下来只挡新排队，不取消在途预载。
+        _pausePreloadUnlessLoading();
         return;
       }
     } else {
@@ -922,6 +967,7 @@ class PlaybackSession extends ChangeNotifier {
           position < 2000 ||
           duration - position > 90000 ||
           (!local && ahead < 5000)) {
+        _preloader.pause();
         return;
       }
     }
@@ -1119,10 +1165,13 @@ class PlaybackSession extends ChangeNotifier {
     if (platform is IOSMpvQueuePlayer && platform.hasQueuedNext) return;
     final duration = player.state.duration;
     final position = player.state.position;
-    final autoAdvance = _autoAdvance;
-    if (duration <= Duration.zero
-        ? position <= Duration.zero
-        : position < duration - const Duration(seconds: 2)) {
+    // 暂停中拖到片尾触发 completed 不能擅自连播/恢复：
+    // 播放意图为假时只走停播分支（与 _checkSkip 同口径）。
+    final autoAdvance = _autoAdvance && _playIntent;
+    if (_playIntent &&
+        (duration <= Duration.zero
+            ? position <= Duration.zero
+            : position < duration - const Duration(seconds: 2))) {
       _queueRecovery('early_completion');
     } else if (_foreground && autoAdvance && hasNext && !_sleepAtEpisodeEnd) {
       unawaited(play(_index + 1));
@@ -1168,6 +1217,10 @@ class PlaybackSession extends ChangeNotifier {
       playLines: detail.playLines,
       lineId: detail.lineId,
     );
+    // 季表是异步到的：不通知的话，directPlay 跳过详情页后
+    // 播放页的相关季条/选集面板全季入口要等下一次无关通知
+    // 才出现，暂停或加载中可能一直没有。
+    _notify();
   }
 
   /// 切换播放线路：保持当前集号与进度，地址随新线路重新解析。
@@ -1187,6 +1240,10 @@ class PlaybackSession extends ChangeNotifier {
     final position = currentPosition;
     var index = line.episodes.indexWhere((episode) => episode.number == number);
     if (index < 0) index = _index.clamp(0, line.episodes.length - 1);
+    // 先按旧线路集号存进度再换表：play() 内的 saveProgress
+    // 此时 detail 已是新线路、_openedIndex 还是旧下标，
+    // 线路集号错位时会把进度存到错误集上。
+    unawaited(saveProgress());
     detail = DramaDetail(
       detail.drama,
       line.episodes,
@@ -1195,6 +1252,7 @@ class PlaybackSession extends ChangeNotifier {
       playLines: detail.playLines,
       lineId: line.id,
     );
+    _openedIndex = -1;
     _dropStandby();
     // 队列里排的是旧线路的下一集，不丢会串到旧线路续播，
     // 且下标错位时还可能被 play() 当成本集 commit。
@@ -1334,7 +1392,13 @@ class PlaybackSession extends ChangeNotifier {
     final ticket = _generation;
     final position = player.state.position;
     _errorTimer = Timer(const Duration(milliseconds: 900), () {
-      if (!_current(ticket) || !_foreground || !_acceptErrors) return;
+      if (!_foreground) return;
+      if (!_current(ticket) || !_acceptErrors) {
+        // 已切集/已进入恢复：这个 pending 不能留着，
+        // 否则下次切前台会对新集误触发一次恢复。
+        _pendingError = false;
+        return;
+      }
       _pendingError = false;
       final state = player.state;
       if (state.playing &&
@@ -1482,6 +1546,8 @@ class PlaybackSession extends ChangeNotifier {
       return false;
     }
     _switchingSource = true;
+    final owner = Object();
+    _switchSourceOwner = owner;
     _loading = true;
     _loadingMessage = tr('正在自动换站');
     _error = null;
@@ -1539,6 +1605,14 @@ class PlaybackSession extends ChangeNotifier {
         _preloader.clear();
         _resetSkip();
         _notify();
+        // 先释放换站守卫再 play：新站解析失败时 play 内部会
+        // 再走自动换线/换站，守卫还占着会让换站直接返回
+        // false、停在报错，剩下的候选站永远试不到。
+        // 已试站点记录防来回跳。
+        if (identical(_switchSourceOwner, owner)) {
+          _switchSourceOwner = null;
+          _switchingSource = false;
+        }
         // 暂停中自动换站只换地址不擅自开播。
         await play(
           index,
@@ -1550,7 +1624,10 @@ class PlaybackSession extends ChangeNotifier {
       }
       return false;
     } finally {
-      _switchingSource = false;
+      if (identical(_switchSourceOwner, owner)) {
+        _switchSourceOwner = null;
+        _switchingSource = false;
+      }
     }
   }
 
@@ -1707,13 +1784,22 @@ class PlaybackSession extends ChangeNotifier {
         !_online) {
       final queue = _queuePlayer;
       if (queue != null) {
+        final entryGeneration = _generation;
+        final queuedTag = _queuedTag;
         final advanced = await queue
             .advanceNextItem(play: _foreground && playWhenReady)
             .catchError((Object _) => false);
         if (advanced) {
-          _commitQueuedTransition(index: index, playWhenReady: playWhenReady);
+          // await 期间已有别的切集接管（队列已丢/已提交）时
+          // 不能再 commit 一次，把新集状态覆盖回去。
+          if (_generation == entryGeneration && _queuedTag == queuedTag) {
+            _commitQueuedTransition(index: index, playWhenReady: playWhenReady);
+          }
           return;
         }
+        // 连点下一集：第一次已 commit 到本集，第二次 advance
+        // 失败后不能落到下面把本集从头重开。
+        if (_generation != entryGeneration && _index == index) return;
       }
     }
     _dropStandby();
@@ -2016,11 +2102,81 @@ class PlaybackSession extends ChangeNotifier {
     );
   }
 
-  /// 本季最后一集时，把下一季第 1 集直接开在 standby 播放器里，
-  /// 播完后 swap 即可，省掉换季时的整段黑屏等待。
+  /// 本季最后一集时，把下一季第 1 集提前备好：一口气跨季连播，
+  /// 播完直接接上，不走换季加载。队列播放器（Exo/iOS）排进播放
+  /// 队列，standby 播放器（mpv）预开，两种都与同季切集同路。
   void _primeNextSeason() {
     final season = detail.nextSeason;
     final cached = _nextSeasonDetail;
+    if (season == null ||
+        cached == null ||
+        cached.drama.id != season.drama.id ||
+        cached.episodes.isEmpty ||
+        !ready ||
+        _openedIndex != _index) {
+      return;
+    }
+    // 记住的播放线路优先，与手动换季一致；排队的首集必须来自该线路。
+    final remembered = store.playLineOf(season.drama.id);
+    final line = cached.playLines
+        .where((item) => item.id == remembered)
+        .firstOrNull;
+    final seasonDetail = DramaDetail(
+      cached.drama,
+      line?.episodes ?? cached.episodes,
+      warning: cached.warning,
+      seasons: detail.seasons,
+      playLines: cached.playLines,
+      lineId: line?.id ?? cached.lineId,
+    );
+    if (seasonDetail.episodes.isEmpty) return;
+    final queue = _queuePlayer;
+    if (queue != null) {
+      // 队列项可以早排：播放器自己决定何时缓冲下一项，不占解码器，
+      // 不必等片尾 90 秒（等太晚计划槽位 2 分钟过期还要重解析）。
+      if (_queuedIndex >= 0 ||
+          _sleepAtEpisodeEnd ||
+          !_autoAdvance ||
+          store.playbackPreferences.preopen == false) {
+        return;
+      }
+      final plan = _preloader.take(
+        seasonDetail.drama,
+        seasonDetail.episodes.first,
+        quality: _quality,
+        online: _online,
+      );
+      if (plan == null) return;
+      final tag = 'season:${season.drama.id}:0:${++_queueSequence}';
+      _queuedIndex = 0;
+      _queuedPlan = plan;
+      _queuedTag = tag;
+      _queuedAt = DateTime.now();
+      _queuedSeasonDetail = seasonDetail;
+      _diary('[Play] ${season.label}首集已排入队列，跨季连播');
+      unawaited(
+        (queue is IOSMpvQueuePlayer
+                ? queue.setNextPlan(plan, tag: tag)
+                : queue.setNextItem(
+                    _mediaUrl(player, plan),
+                    headers: plan.headers,
+                    tag: tag,
+                    cacheKey: _cacheKey(
+                      seasonDetail.drama,
+                      seasonDetail.episodes.first,
+                    ),
+                    preCache: store.playbackPreferences.preload,
+                    subtitles: plan.subtitles,
+                  ))
+            .catchError((Object error) {
+              if (_queuedTag == tag) {
+                _queueRetryAt = DateTime.now().add(const Duration(seconds: 30));
+                _dropQueuedNext();
+              }
+            }),
+      );
+      return;
+    }
     final standby = _standby;
     final state = player.state;
     if (!state.playing ||
@@ -2029,22 +2185,15 @@ class PlaybackSession extends ChangeNotifier {
         state.position < state.duration - const Duration(seconds: 90)) {
       return;
     }
-    if (season == null ||
-        cached == null ||
-        cached.drama.id != season.drama.id ||
-        cached.episodes.isEmpty ||
-        standby == null ||
+    if (standby == null ||
         _standbyIndex >= 0 ||
-        store.playbackPreferences.preopen == false ||
-        _queuePlayer != null ||
-        !ready ||
-        _openedIndex != _index) {
+        store.playbackPreferences.preopen == false) {
       return;
     }
     _standbyIndex = 0;
     final plan = _preloader.take(
-      cached.drama,
-      cached.episodes.first,
+      seasonDetail.drama,
+      seasonDetail.episodes.first,
       quality: _quality,
       online: _online,
     );
@@ -2055,7 +2204,12 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = plan;
     _standbySeasonId = season.drama.id;
     unawaited(
-      _open(standby, plan, drama: cached.drama, episode: cached.episodes.first),
+      _open(
+        standby,
+        plan,
+        drama: seasonDetail.drama,
+        episode: seasonDetail.episodes.first,
+      ),
     );
   }
 
@@ -2087,6 +2241,17 @@ class PlaybackSession extends ChangeNotifier {
     _queuedPlan = null;
     _queuedIndex = -1;
     _queuedTag = '';
+    final seasonDetail = _queuedSeasonDetail;
+    _queuedSeasonDetail = null;
+    if (seasonDetail != null) {
+      // 跨季：整表换成新季，后续预载/选集/进度都按新季走。
+      detail = seasonDetail;
+      _nextSeasonDetail = null;
+      _nextSeasonLoading = false;
+      _triedLines.clear();
+      _triedSources.clear();
+      _diary('[Play] 已跨季连播到 ${seasonDetail.drama.title}');
+    }
     _preloader.pause();
     ++_generation;
     _seekSequence++;
@@ -2117,6 +2282,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _dropQueuedNext() {
+    _queuedSeasonDetail = null;
     final plan = _queuedPlan;
     final hadQueued =
         _queuedIndex >= 0 || plan != null || _queuedTag.isNotEmpty;
@@ -2344,9 +2510,44 @@ class PlaybackSession extends ChangeNotifier {
     return retry();
   }
 
+  /// 报错浮层能不能给手动换源入口：本地/直连/直播/需登录
+  /// 换站没意义，其余（包括失败模式关闭时）都给——手动点
+  /// 就是明确同意，不受自动换线/换站开关限制。
+  bool get canSwitchSourceManually =>
+      !preview &&
+      !directPlayback &&
+      !_localFailure &&
+      !_loginRequired &&
+      detail.drama.source != 'live';
+
+  /// 手动换源：聚搜同名剧换到其他站点同集续播（与自动换站
+  /// 同一路径）。找不到可用站点时恢复报错态，不留空白页。
+  Future<void> switchSourceManually() async {
+    if (!canSwitchSourceManually || _switchingSource) return;
+    final error = _error;
+    _triedLines.clear();
+    _triedSources.clear();
+    final ok = await _switchSourceAuto(currentPosition, _generation);
+    if (ok || _closed) return;
+    _loading = false;
+    _error = error ?? tr('其他站源没有找到同名剧');
+    _notify();
+  }
+
   Future<bool> next() async {
-    if (!hasNext) return false;
-    await play(_index + 1);
+    if (hasNext) {
+      await play(_index + 1);
+      return true;
+    }
+    // 本季最后一集：下一集就是下一季首集。已排进队列时 play(0)
+    // 会命中队列无缝切过去；没排上则走换季加载。
+    if (detail.nextSeason == null) return false;
+    if (_queuedSeasonDetail != null && _queuedIndex == 0 && !_online) {
+      await play(0);
+    } else {
+      // standby 已预开下一季首集时 _switchSeason 会保留它直接 swap。
+      await _playNextSeason();
+    }
     return true;
   }
 
@@ -2356,7 +2557,18 @@ class PlaybackSession extends ChangeNotifier {
     return true;
   }
 
-  void togglePlayback() => _setPlaying(!player.state.playing, toggle: true);
+  void togglePlayback() {
+    // 加载中 player.state.playing 还不是意图：点暂停/播放要翻
+    // _playIntent，open 时按意图决定播停。此前 toggle 在
+    // !ready 时被静默吞掉，加载完仍擅自开播。
+    if (!ready && _loading && _error == null) {
+      if (!_usable) return;
+      _playIntent = !_playIntent;
+      _notify();
+      return;
+    }
+    _setPlaying(!player.state.playing, toggle: true);
+  }
 
   void setPlaying(bool playing) => _setPlaying(playing);
 
@@ -2453,38 +2665,51 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> _reopen(Duration target) async {
     final position = target.inMilliseconds / 1000;
-    _resumePosition = position;
-    _seekAllowDropUntil = null;
+    final generation = _generation;
+    final index = _index;
     final plan = _plan;
     if (plan == null || plan.local || plan.url.isEmpty) {
-      if (!local) await play(_index, position: position);
+      if (!local) await play(index, position: position);
       return;
     }
-    try {
-      _health.reset();
-      _staleAudio = false;
-      await player.open(
-        Media(
-          _mediaUrl(player, plan),
-          httpHeaders: plan.headers,
-          start: position > 0
-              ? Duration(milliseconds: (position * 1000).round())
-              : null,
-          extras: _mediaExtras(
-            'ep:$_index:${++_queueSequence}',
-            detail.drama,
-            detail.episodes[_index],
-            plan: plan,
+    var failed = false;
+    // 与 play() 的 open 同走 _serialize 且核对 generation：
+    // 看门狗触发重开时用户可能已切集，不串行会与新集 open
+    // 交错、把旧集画面盖回新集，_openedIndex 还错记成新集。
+    await _serialize(() async {
+      if (!_current(generation) || !identical(_plan, plan)) return;
+      _resumePosition = position;
+      _seekAllowDropUntil = null;
+      try {
+        _health.reset();
+        _staleAudio = false;
+        await player.open(
+          Media(
+            _mediaUrl(player, plan),
+            httpHeaders: plan.headers,
+            start: position > 0
+                ? Duration(milliseconds: (position * 1000).round())
+                : null,
+            extras: _mediaExtras(
+              'ep:$index:${++_queueSequence}',
+              detail.drama,
+              detail.episodes[index],
+              plan: plan,
+            ),
           ),
-        ),
-        play: _foreground && _playIntent,
-      );
-      await _applySubtitles(player, plan);
-      _dropQueuedNext();
-      _openedIndex = _index;
-    } catch (_) {
-      if (_closed) return;
-      await play(_index, position: position);
+          play: _foreground && _playIntent,
+        );
+        if (!_current(generation)) return;
+        await _applySubtitles(player, plan);
+        _dropQueuedNext();
+        _openedIndex = index;
+      } catch (_) {
+        failed = true;
+      }
+    });
+    // play() 内部也要 _serialize，必须在串行段外调用防自锁。
+    if (failed && _current(generation)) {
+      await play(index, position: position);
     }
   }
 
@@ -2717,10 +2942,33 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> setSpeed(double rawValue) async {
     final value = clampCustomSpeed(rawValue);
     if (value == _speed) return;
-    await _savePreferences(_preferences.copyWith(speed: value));
+    if (!_usable) throw StateError(tr('当前用户已变更'));
+    // 先乐观生效再落盘：TV 左右键连发/滑杆连点时下一档的
+    // 基数必须是刚设的值，等落盘完成才更新 _speed 会让
+    // 快速连按全部算在同一档上、步进丢失。落盘串行化，
+    // 避免两次写盘完成顺序颠倒把旧值写回去。
+    final previous = _speed;
     _speed = value;
+    _speedDirty = true;
     _notify();
-    if (!_boosting) await _setRate(value);
+    if (!_boosting) unawaited(_setRate(value));
+    final preferences = _preferences;
+    final write = _speedWrites
+        .catchError((Object _) {})
+        .then((_) => _savePreferences(preferences));
+    _speedWrites = write;
+    try {
+      await write;
+      if (_speed == value) _speedDirty = false;
+    } catch (_) {
+      if (!_closed && _speed == value) {
+        _speed = previous;
+        _speedDirty = false;
+        _notify();
+        if (!_boosting) unawaited(_setRate(previous));
+      }
+      rethrow;
+    }
   }
 
   Future<void> setVideoFit(VideoFit value) async {
@@ -2741,8 +2989,15 @@ class PlaybackSession extends ChangeNotifier {
 
   Future<void> setQuality(int value) async {
     if (value == _quality) return;
-    await _savePreferences(_preferences.copyWith(quality: value));
+    _qualityDirty = true;
+    try {
+      await _savePreferences(_preferences.copyWith(quality: value));
+    } catch (_) {
+      _qualityDirty = false;
+      rethrow;
+    }
     _quality = value;
+    _qualityDirty = false;
     _preloader.clear();
     if (_plan?.local == true) {
       _dropStandby();
@@ -2754,7 +3009,9 @@ class PlaybackSession extends ChangeNotifier {
     await play(
       _index,
       position: currentPosition,
-      playWhenReady: _error != null || player.state.playing,
+      // 按播放意图而非瞬时 playing：加载中/缓冲中改清晰度
+      // 不能把自动播放意图弄丢，暂停中也不能擅自开播。
+      playWhenReady: _error != null || _playIntent,
     );
   }
 

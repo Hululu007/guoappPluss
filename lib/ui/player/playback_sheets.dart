@@ -439,6 +439,21 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
                 ),
               ),
           ],
+          if (!session.danmakuSupported) ...[
+            const SizedBox(height: 8),
+            // 入口不消失：明确说是本集不支持，而不是开关坏了。
+            SwitchListTile(
+              key: _keys[PlaybackSettingsSection.danmaku],
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('弹幕')),
+              subtitle: Text(
+                tr('本集暂不支持弹幕'),
+                style: TextStyle(fontSize: 12, color: label.color),
+              ),
+              value: session.danmakuEnabled,
+              onChanged: null,
+            ),
+          ],
           if (session.danmakuSupported) ...[
             const SizedBox(height: 8),
             SwitchListTile(
@@ -471,7 +486,6 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
           ],
           if (MediaControls.backgroundToggleSupported ||
               !AppScope.of(context).television) ...[
-            if (!session.danmakuSupported) const SizedBox(height: 8),
             if (MediaControls.backgroundToggleSupported)
               SwitchListTile(
                 activeThumbColor: V3.switchOn,

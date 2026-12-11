@@ -62,7 +62,7 @@ IconData settingsIconFor(String title) {
     (['模糊', '封面', '海报'], Icons.visibility_off_rounded),
     (['直播'], Icons.live_tv_rounded),
     (['音乐', '歌'], Icons.music_note_rounded),
-    (['小智', '语音'], Icons.mic_rounded),
+    (['小智'], Icons.smart_toy_rounded),
     (['播放', '连播', '预开'], Icons.play_arrow_rounded),
   ];
   for (final (keywords, icon) in rules) {

@@ -494,6 +494,8 @@ class FollowUpdater extends ChangeNotifier {
     try {
       await FollowNotifier(store.preferences)
           .notifyUpdates(_currentNotices(), enabled: store.followNotifications);
+      // 预计上线日的系统定时提醒与账本对齐（改期/取消/开关变化）。
+      await FollowNotifier.syncReservations(store);
     } catch (_) {}
   }
 

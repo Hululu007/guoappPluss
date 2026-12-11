@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'app_build.dart';
@@ -12,17 +11,16 @@ import 'webdav_sync_data.dart';
 const _maxBodyBytes = 16 * 1024;
 
 class LanWebDavServer {
-  LanWebDavServer._(
-    this._server,
-    this.token,
-    this.addresses,
-    this._initial,
-  ) {
+  LanWebDavServer._(this._server, this.addresses, this._initial)
+    : _gate = LanAccessGate('candy_lan_webdav') {
     _server.listen(_handle, onError: (_, _) {});
   }
 
   final HttpServer _server;
-  final String token;
+  final LanAccessGate _gate;
+
+  /// 设备屏幕显示的 6 位验证码，网页填码换会话 Cookie。
+  String get code => _gate.code;
   final List<String> addresses;
   final WebDavConfig _initial;
   final _received = Completer<WebDavConfig>();
@@ -32,8 +30,10 @@ class LanWebDavServer {
 
   Future<WebDavConfig> get received => _received.future;
 
+  /// 地址不带令牌：扫码/打开后在页面填 [code] 验证，
+  /// 未验证前不下发预填了原配置的表单页。
   List<String> get urls => [
-    for (final host in addresses) 'http://$host:$port/$token/',
+    for (final host in addresses) 'http://$host:$port/',
   ];
 
   static Future<LanWebDavServer> start({
@@ -46,16 +46,7 @@ class LanWebDavServer {
       bindAddress ?? InternetAddress.anyIPv4,
       0,
     );
-    final token = _randomToken();
-    return LanWebDavServer._(server, token, addresses, initial);
-  }
-
-  static String _randomToken() {
-    final random = Random.secure();
-    return List.generate(
-      12,
-      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-    ).join();
+    return LanWebDavServer._(server, addresses, initial);
   }
 
   Future<void> close() async {
@@ -66,25 +57,50 @@ class LanWebDavServer {
 
   Future<void> _handle(HttpRequest request) async {
     try {
-      final segments = request.uri.pathSegments
-          .where((s) => s.isNotEmpty)
-          .toList();
-      if (segments.isEmpty || segments.first != token) {
-        await _respond(request, HttpStatus.notFound, tr('页面不存在'));
+      if (!isLanRemote(request)) {
+        await _respond(request, HttpStatus.forbidden, tr('仅限局域网内使用'));
         return;
       }
-      final route = segments.length == 1 ? '' : segments.sublist(1).join('/');
+      final route = request.uri.pathSegments
+          .where((s) => s.isNotEmpty)
+          .join('/');
       if (request.method == 'GET' && route.isEmpty) {
         await _respond(
           request,
           HttpStatus.ok,
-          _pageHtml(token, _initial),
+          _gate.authorized(request)
+              ? _pageHtml(_initial)
+              : lanUnlockPageHtml(tr('局域网配置 WebDAV')),
           contentType: ContentType.html,
         );
         return;
       }
+      if (request.method == 'POST' && route == 'unlock') {
+        await _handleUnlock(request);
+        return;
+      }
       if (request.method == 'POST' && route == 'config') {
+        if (!lanOriginOk(request)) {
+          await _respond(
+            request,
+            HttpStatus.forbidden,
+            tr('请求来源无效，请从扫码打开的页面操作'),
+          );
+          return;
+        }
+        if (!_gate.authorized(request)) {
+          await _respond(
+            request,
+            HttpStatus.unauthorized,
+            tr('请先输入设备上显示的 6 位验证码'),
+          );
+          return;
+        }
         await _handleConfig(request);
+        return;
+      }
+      if (route.isNotEmpty) {
+        await _respond(request, HttpStatus.notFound, tr('页面不存在'));
         return;
       }
       await _respond(request, HttpStatus.methodNotAllowed, tr('不支持的请求'));
@@ -95,12 +111,54 @@ class LanWebDavServer {
     }
   }
 
+  Future<void> _handleUnlock(HttpRequest request) async {
+    if (!lanOriginOk(request)) {
+      await _respond(
+        request,
+        HttpStatus.forbidden,
+        tr('请求来源无效，请从扫码打开的页面操作'),
+      );
+      return;
+    }
+    final bytes = await _readLimited(
+      request,
+      64,
+    ).timeout(const Duration(seconds: 15));
+    final submitted = bytes == null
+        ? ''
+        : utf8.decode(bytes, allowMalformed: true);
+    switch (_gate.tryUnlock(request, submitted)) {
+      case LanUnlockResult.ok:
+        await _respond(
+          request,
+          HttpStatus.ok,
+          tr('验证通过'),
+          headers: _gate.applyCookie,
+        );
+      case LanUnlockResult.locked:
+        await _respond(
+          request,
+          HttpStatus.tooManyRequests,
+          tr('尝试次数过多，请稍后再试'),
+        );
+      case LanUnlockResult.badCode:
+        await _respond(
+          request,
+          HttpStatus.unauthorized,
+          tr('验证码不对，请核对设备上显示的数字'),
+        );
+    }
+  }
+
   Future<void> _handleConfig(HttpRequest request) async {
     if (_received.isCompleted) {
       await _respond(request, HttpStatus.conflict, tr('已收到配置，请在目标设备确认'));
       return;
     }
-    final bytes = await _readLimited(request, _maxBodyBytes);
+    final bytes = await _readLimited(
+      request,
+      _maxBodyBytes,
+    ).timeout(const Duration(seconds: 15));
     if (bytes == null) {
       await _respond(request, HttpStatus.requestEntityTooLarge, tr('提交内容过大'));
       return;
@@ -116,7 +174,9 @@ class LanWebDavServer {
       await _respond(request, HttpStatus.badRequest, tr('提交格式无效'));
       return;
     }
-    final url = decoded['url'] is String ? (decoded['url'] as String).trim() : '';
+    final url = decoded['url'] is String
+        ? (decoded['url'] as String).trim()
+        : '';
     final directory = decoded['directory'] is String
         ? (decoded['directory'] as String).trim()
         : appSlug;
@@ -127,7 +187,20 @@ class LanWebDavServer {
         ? decoded['password'] as String
         : '';
     final keepPassword = decoded['keepPassword'] == true;
-    final password = keepPassword && rawPassword.isEmpty
+    // 保留旧密码只在服务器地址与用户名都没变时成立：改地址又留空
+    // 密码等于把原密码送去新服务器（Basic 鉴权），必须当作无密码。
+    // 按规范化地址比较：末尾斜杠/主机大小写/默认端口差异
+    // 不应让「留空保留密码」失效、把密码悄悄清掉。
+    bool sameAddress() {
+      try {
+        return WebDavConfig(url: url).baseUri() == _initial.baseUri();
+      } catch (_) {
+        return false;
+      }
+    }
+
+    final sameServer = sameAddress() && username == _initial.username.trim();
+    final password = keepPassword && rawPassword.isEmpty && sameServer
         ? _initial.password
         : rawPassword;
     final config = WebDavConfig(
@@ -143,9 +216,11 @@ class LanWebDavServer {
       await _respond(request, HttpStatus.badRequest, error.message);
       return;
     }
-    if (!_received.isCompleted) {
-      _received.complete(config);
+    if (_received.isCompleted) {
+      await _respond(request, HttpStatus.conflict, tr('已收到配置，请在目标设备确认'));
+      return;
     }
+    _received.complete(config);
     await _respond(request, HttpStatus.ok, tr('已发送到设备，请在设备屏幕上确认保存'));
   }
 
@@ -163,7 +238,9 @@ class LanWebDavServer {
     int status,
     String body, {
     ContentType? contentType,
+    void Function(HttpHeaders headers)? headers,
   }) async {
+    headers?.call(request.response.headers);
     request.response
       ..statusCode = status
       ..headers.contentType = contentType ?? ContentType.text
@@ -179,7 +256,7 @@ String _escapeAttr(String value) => value
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
 
-String _pageHtml(String token, WebDavConfig initial) {
+String _pageHtml(WebDavConfig initial) {
   final hasPassword = initial.password.isNotEmpty;
   final dir = initial.directory.isEmpty && !initial.configured
       ? appSlug
@@ -227,7 +304,7 @@ button:disabled{opacity:.5;cursor:default}
 <div id="msg" role="status"></div>
 </main>
 <script>
-const base = '/$token/';
+const base = '/';
 const hasOldPassword = ${hasPassword ? 'true' : 'false'};
 const form = document.getElementById('form');
 const btn = document.getElementById('submit');

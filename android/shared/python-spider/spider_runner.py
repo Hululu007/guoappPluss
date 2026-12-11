@@ -12,7 +12,7 @@
   scriptPath+ext+siteKey（+文件 mtime/大小）缓存已 init 的实例，
   init 前注入 siteKey/缓存目录，调用入口，dict/str 结果统一转 JSON。
 本地代理服务已移除：不再有 proxy 分发入口，依赖
-proxy/localProxy 的站点由 base.spider 明确报错降级。
+proxy/localProxy 由 base.spider 本地代理服务分发。
 
 args 形态（与 Dart 契约一致）：
 homeContent[true]、homeVideoContent[]、categoryContent[tid,pg,true,extendMap]、
@@ -40,7 +40,7 @@ _ENTRY_METHODS = (
     "searchContent",
     "playerContent",
     # 新版 FongMi 扩展入口；proxy/localProxy 放行供直调，
-    # 基类默认明确报错（本地代理已移除）。
+    # 本地代理服务在 base.spider 内分发。
     "action",
     "liveContent",
     "danmaku",
@@ -209,7 +209,17 @@ def validate(script_path):
     return True
 
 
+def _ext_text(ext):
+    """ext 对象/数组转 JSON 字符串传 init（新版契约）；字符串原样。"""
+    if ext is None:
+        return ""
+    if isinstance(ext, str):
+        return ext
+    return json.dumps(ext, ensure_ascii=False)
+
+
 def _instance(script_path, ext, site_key=""):
+    ext = _ext_text(ext)
     try:
         stat = os.stat(script_path)
         stamp = "%d|%d" % (int(stat.st_mtime), stat.st_size)

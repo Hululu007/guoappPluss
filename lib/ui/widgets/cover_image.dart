@@ -133,7 +133,11 @@ class DramaCover extends StatelessWidget {
                 drama.badge.isNotEmpty
                     ? drama.badge
                     : tr('共 {0} 集', [drama.episodes]),
-                style: const TextStyle(color: Colors.white, fontSize: 12),
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: V3.fontCardSub,
+                  height: V3.cardSubLineHeight,
+                ),
               ),
             ),
           if (details && showScore && drama.score.isNotEmpty)

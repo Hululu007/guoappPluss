@@ -86,8 +86,12 @@ func (credentials *MediaCredentials) apply(request *http.Request) error {
 	}
 	if credentials.Referer != "" {
 		request.Header.Set("Referer", credentials.Referer)
-		if address, err := url.Parse(credentials.Referer); err == nil {
-			request.Header.Set("Origin", ProviderMediaOrigin(address))
+		// 站源显式给了 Origin 头就以它为准，不能被
+		// Referer 推导值覆盖。
+		if _, explicit := credentials.Headers["Origin"]; !explicit {
+			if address, err := url.Parse(credentials.Referer); err == nil {
+				request.Header.Set("Origin", ProviderMediaOrigin(address))
+			}
 		}
 	}
 	if ProviderMediaOrigin(request.URL) == credentials.Origin {

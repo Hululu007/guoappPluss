@@ -177,7 +177,7 @@ class _BarContent extends StatelessWidget {
                           );
                         },
                       ),
-                      if (session.hasNext)
+                      if (session.hasNextOrSeason)
                         IconButton(
                           tooltip: tr('下一集'),
                           onPressed: () => unawaited(session.next()),

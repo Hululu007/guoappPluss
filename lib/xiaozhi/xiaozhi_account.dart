@@ -166,9 +166,17 @@ class XiaozhiAccount {
         : <String, dynamic>{};
     final current = agent['character']?.toString().trim() ?? '';
     final memory = agent['memory_type']?.toString().trim() ?? '';
+    // 智能体没配模型/音色是“傻/没声音”的头号原因，同步时一并体检提醒，
+    // 不擅自改用户在控制台选的模型与音色。
+    final health = <String>[
+      if ((agent['llm_model']?.toString().trim() ?? '').isEmpty)
+        '智能体还没选大模型，去 xiaozhi.me 配置里选一个，不然小智会很傻',
+      if ((agent['tts_voice']?.toString().trim() ?? '').isEmpty)
+        '智能体还没配音色，只有文字没有声音',
+    ];
     if (current.contains(XiaozhiPersona.version) &&
         (memory == 'LONG_TERM' || memory == 'SHORT_TERM')) {
-      return '提示词已是最新';
+      return health.isEmpty ? '提示词已是最新' : '配置提醒：${health.join('；')}';
     }
     final payload = <String, Object?>{};
     for (final key in const [
@@ -190,7 +198,7 @@ class XiaozhiAccount {
     if (response['success'] == false) {
       throw XiaozhiHttpError(response['message']?.toString() ?? '控制台拒绝保存提示词');
     }
-    return '提示词已同步';
+    return health.isEmpty ? '提示词已同步' : '配置提醒：${health.join('；')}';
   }
 
   Future<List<({int id, String name})>> _agents() async {
@@ -230,6 +238,8 @@ class XiaozhiAccount {
       ..connectionTimeout = const Duration(seconds: 12);
     try {
       final request = await client.openUrl(method, Uri.parse('$_base$path'));
+      // 不跟随重定向：防账号 token 被转去第三方地址。
+      request.followRedirects = false;
       request.headers.set('Authorization', 'Bearer $token');
       if (body != null) {
         request.headers.contentType = ContentType(

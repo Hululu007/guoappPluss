@@ -180,7 +180,7 @@ void main() {
 
   group('提示词', () {
     test('什么剧都能聊、调侃、按口味不盲推', () {
-      expect(XiaozhiPersona.version, 'candy-v6');
+      expect(XiaozhiPersona.version, 'candy-v7');
       expect(XiaozhiPersona.prompt, contains('什么剧都能聊'));
       expect(XiaozhiPersona.prompt, contains('风趣幽默的推荐高手'));
       expect(XiaozhiPersona.prompt, contains('推荐绝不盲目'));

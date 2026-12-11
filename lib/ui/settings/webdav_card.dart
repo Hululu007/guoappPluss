@@ -233,8 +233,9 @@ class WebDavCard extends StatelessWidget {
               ),
               SettingsTile(
                 title: tr('覆盖同步'),
-                subtitle: tr('用本机直接覆盖云端，或用云端直接覆盖本机'),
-                enabled: !busy,
+                // 覆盖是破坏性操作，只给管理员；普通用户仍可立即同步合并。
+                subtitle: admin ? tr('用本机直接覆盖云端，或用云端直接覆盖本机') : adminOnly,
+                enabled: admin && !busy,
                 onTap: () async {
                   final choice = await showOptionDialog<String>(
                     context,

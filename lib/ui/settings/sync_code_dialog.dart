@@ -47,7 +47,12 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
   void dispose() {
     _input.dispose();
     _relay.dispose();
-    // 监听由自动同步控制器常驻持有，关页面不停——电视零操作靠它。
+    // 自动同步开着时监听由控制器常驻持有，关页面不停——电视零操作靠它；
+    // 关着时监听只是本页手动配对的会合点，关页必须停，否则关了自动
+    // 同步、同码设备仍能连进来交换记录。
+    if (!widget.store.syncCodeConfig.autoSync) {
+      unawaited(_service.stopListening());
+    }
     super.dispose();
   }
 
@@ -71,6 +76,10 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
       widget.store.syncCodeConfig.copyWith(
         code: code,
         relayUrl: _relay.text.trim(),
+        // 换码/新配对后，旧配对的上次同步与失败不再算数。
+        lastSyncAt: 0,
+        lastErrorAt: 0,
+        lastError: '',
       ),
     );
     await _service.startListening();
@@ -154,6 +163,9 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                               autoSync: value,
                             ),
                           );
+                          // 关自动同步时控制器会停监听；本页还开着，
+                          // 重新拉起作手动配对会合点，关页时再停（见 dispose）。
+                          if (!value) await _service.startListening();
                           if (mounted) setState(() {});
                           return value ? tr('自动同步已开启') : tr('自动同步已关闭');
                         }),
@@ -171,6 +183,32 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                     textAlign: TextAlign.center,
                   ),
                 ],
+                if (config.lastError.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    tr('上次同步失败（{0}）：{1}', [
+                      DateTime.fromMillisecondsSinceEpoch(config.lastErrorAt)
+                          .toLocal()
+                          .toString()
+                          .substring(0, 16),
+                      config.lastError,
+                    ]),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+                if (isLegacySyncCode(config.code)) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tr('这是旧版 10 位同步码，仍可继续同步；建议点「换一个码」生成 13 位新码，再在其他设备输入新码重新配对，强度更高。'),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.error,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
               ] else
                 Text(
                   tr('尚未配对：生成一个同步码，或输入其他设备显示的同步码。'),
@@ -184,7 +222,7 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
                 textInputAction: TextInputAction.done,
                 inputFormatters: [LengthLimitingTextInputFormatter(512)],
                 decoration: InputDecoration(
-                  labelText: tr('输入同步码（如 ABCDE-FGHJK）'),
+                  labelText: tr('输入同步码（如 ABCDE-FGHJ-KMNP）'),
                 ),
                 onSubmitted: (_) => _busy ? null : _join(),
               ),
@@ -288,7 +326,7 @@ class _SyncCodeDialogState extends State<_SyncCodeDialog> {
   void _join() {
     final pairing = parseSyncPairing(_input.text);
     if (pairing == null) {
-      setState(() => _message = tr('同步码格式不对，应为 10 位字母数字'));
+      setState(() => _message = tr('同步码格式不对，应为 13 位字母数字（旧版 10 位也可）'));
       return;
     }
     if (pairing.relayUrl.isNotEmpty) _relay.text = pairing.relayUrl;

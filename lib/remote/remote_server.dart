@@ -7,7 +7,8 @@ import 'package:flutter/foundation.dart';
 
 import '../app_language.dart';
 import '../current_playback.dart';
-import '../lan_module_server.dart' show isPrivateIpv4, localLanAddresses;
+import '../lan_module_server.dart'
+    show isPrivateIpv4, lanTokenMatches, localLanAddresses;
 import '../local_store.dart';
 import '../models.dart';
 import 'remote_protocol.dart';
@@ -36,9 +37,14 @@ class RemoteReceiver extends ChangeNotifier {
   String _deviceName = '';
   List<String> _addresses = const [];
   String? _pairedHost;
-  var _pairFailures = 0;
-  DateTime? _pairLockedUntil;
+  // 配对失败按来源分桶：一个来源猜码被锁不能连带锁死正常手机，
+  // 正常手机配对成功也不能清掉攻击者的计数。
+  final _pairFailures = <String, int>{};
+  final _pairLockedUntil = <String, DateTime>{};
   var _starting = false;
+  // 最近一次 sync 的期望状态：启动途中被关掉时，启动完成必须自关，
+  // 否则已关闭/已锁定的接收器仍在局域网监听。
+  var _desired = false;
 
   bool get running => _server != null;
   String get pin => _pin;
@@ -63,6 +69,7 @@ class RemoteReceiver extends ChangeNotifier {
     _store = store;
     _openDrama = openDrama;
     final want = store != null && shouldRun(store, television: television);
+    _desired = want;
     if (want && !running) {
       await _start();
     } else if (!want && running) {
@@ -87,16 +94,20 @@ class RemoteReceiver extends ChangeNotifier {
     try {
       _addresses = await localLanAddresses();
       final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      if (!_desired) {
+        await server.close(force: true);
+        return;
+      }
       _server = server;
       final random = Random.secure();
-      _pin = List.generate(4, (_) => random.nextInt(10)).join();
+      _pin = List.generate(6, (_) => random.nextInt(10)).join();
       _token = List.generate(
         24,
         (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[random.nextInt(36)],
       ).join();
       _pairedHost = null;
-      _pairFailures = 0;
-      _pairLockedUntil = null;
+      _pairFailures.clear();
+      _pairLockedUntil.clear();
       final host = Platform.localHostname.trim();
       _deviceName = host.isEmpty ? tr('糖果电视') : host;
       server.listen(_handle, onError: (_, _) {});
@@ -104,13 +115,19 @@ class RemoteReceiver extends ChangeNotifier {
       notifyListeners();
     } catch (_) {
       // 端口/网络不可用时静默失败，遥控页会显示未开启。
+      // 已绑定的 socket 必须关掉，不能只丢引用留裸监听。
+      final server = _server;
       _server = null;
+      _pin = '';
+      _token = '';
+      await server?.close(force: true);
     } finally {
       _starting = false;
     }
   }
 
   Future<void> stop() async {
+    _desired = false;
     _beaconTimer?.cancel();
     _beaconTimer = null;
     _beaconSocket?.close();
@@ -118,6 +135,11 @@ class RemoteReceiver extends ChangeNotifier {
     final server = _server;
     _server = null;
     _pairedHost = null;
+    // 停用即作废配对码与令牌，界面不再显示旧码、旧令牌不可复用。
+    _pin = '';
+    _token = '';
+    _pairFailures.clear();
+    _pairLockedUntil.clear();
     await server?.close(force: true);
     notifyListeners();
   }
@@ -219,25 +241,53 @@ class RemoteReceiver extends ChangeNotifier {
   }
 
   bool _authorized(HttpRequest request) =>
-      _token.isNotEmpty && request.headers.value('x-remote-token') == _token;
+      _token.isNotEmpty &&
+      lanTokenMatches(request.headers.value('x-remote-token') ?? '', _token);
+
+  bool _pairLocked(String remote) {
+    final lockedUntil = _pairLockedUntil[remote];
+    if (lockedUntil == null) return false;
+    if (DateTime.now().isBefore(lockedUntil)) return true;
+    _pairLockedUntil.remove(remote);
+    return false;
+  }
 
   Future<void> _pair(HttpRequest request, String remote) async {
-    final lockedUntil = _pairLockedUntil;
-    if (lockedUntil != null && DateTime.now().isBefore(lockedUntil)) {
+    if (_pairLocked(remote)) {
       await _respond(request, HttpStatus.tooManyRequests, {'error': 'locked'});
       return;
     }
     final body = await _readJson(request);
-    if (body?['pin']?.toString() != _pin) {
-      _pairFailures++;
-      if (_pairFailures >= 5) {
-        _pairFailures = 0;
-        _pairLockedUntil = DateTime.now().add(const Duration(seconds: 60));
+    // 并发配对都在读 body 时通过了锁定检查：读完按同一来源复查，
+    // 防在途请求绕过失败锁定批量猜 6 位 PIN。
+    if (_pairLocked(remote)) {
+      await _respond(request, HttpStatus.tooManyRequests, {'error': 'locked'});
+      return;
+    }
+    // 只接受字符串 PIN（非法类型直接判错，不 toString 兜底），
+    // 与令牌一样走常量时间比较。
+    final submitted = body?['pin'];
+    if (_pin.isEmpty ||
+        submitted is! String ||
+        !lanTokenMatches(submitted, _pin)) {
+      // 分桶表防无界增长：来源数异常多时清掉未锁定的旧桶。
+      if (!_pairFailures.containsKey(remote) && _pairFailures.length >= 128) {
+        _pairFailures.removeWhere((host, _) => !_pairLocked(host));
+      }
+      final failures = (_pairFailures[remote] ?? 0) + 1;
+      if (failures >= 5) {
+        _pairFailures.remove(remote);
+        _pairLockedUntil[remote] = DateTime.now().add(
+          const Duration(seconds: 60),
+        );
+      } else {
+        _pairFailures[remote] = failures;
       }
       await _respond(request, HttpStatus.unauthorized, {'error': 'bad pin'});
       return;
     }
-    _pairFailures = 0;
+    _pairFailures.remove(remote);
+    _pairLockedUntil.remove(remote);
     _pairedHost = remote;
     notifyListeners();
     await _respond(request, HttpStatus.ok, {
@@ -260,6 +310,11 @@ class RemoteReceiver extends ChangeNotifier {
       return;
     }
     if (command.command == RemoteCommand.open) {
+      // 推剧也要过当前用户的站源权限/开关，不能绕过本地限制。
+      if (!store.allowsSource(command.drama!.source)) {
+        await _respond(request, HttpStatus.forbidden, {'error': 'source'});
+        return;
+      }
       final open = _openDrama;
       if (open == null) {
         await _respond(request, HttpStatus.notImplemented, {
@@ -291,7 +346,9 @@ class RemoteReceiver extends ChangeNotifier {
       case RemoteCommand.seekBy:
         session.seekBy(value.round().clamp(-600, 600));
       case RemoteCommand.seekTo:
-        unawaited(session.seekTo(Duration(seconds: value.round())));
+        unawaited(
+          session.seekTo(Duration(seconds: value.round().clamp(0, 86400))),
+        );
       case RemoteCommand.episode:
         final index = value.round();
         if (index >= 0 && index < session.detail.episodes.length) {
@@ -313,7 +370,7 @@ class RemoteReceiver extends ChangeNotifier {
 
   Future<Map<String, dynamic>?> _readJson(HttpRequest request) async {
     final bytes = <int>[];
-    await for (final chunk in request) {
+    await for (final chunk in request.timeout(const Duration(seconds: 15))) {
       bytes.addAll(chunk);
       if (bytes.length > 64 * 1024) return null;
     }

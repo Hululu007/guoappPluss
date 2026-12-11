@@ -4,7 +4,7 @@ import '../models.dart';
 ///
 /// 发现：电视端每 2 秒 UDP 广播到 [remoteBeaconPort]，
 /// 载荷 {app:'candy-remote', v:1, name, port}。
-/// 配对：电视屏幕显示 4 位配对码，手机 POST /pair 换取令牌；
+/// 配对：电视屏幕显示 6 位配对码，手机 POST /pair 换取令牌；
 /// 之后 GET /state、POST /cmd 都带 x-remote-token 头。
 /// 仅限局域网私网地址，配对失败多次会短暂锁定。
 const remoteBeaconPort = 48766;
@@ -116,20 +116,26 @@ class RemoteRequest {
   };
 
   static RemoteRequest? fromJson(Map<String, dynamic> json) {
-    final command = RemoteCommand.byName(json['cmd'] as String?);
+    final command = RemoteCommand.byName(
+      json['cmd'] is String ? json['cmd'] as String : null,
+    );
     if (command == null) return null;
     Drama? drama;
     final rawDrama = json['drama'];
     if (rawDrama is Map) {
-      drama = Drama.fromJson(Map<String, dynamic>.from(rawDrama));
+      try {
+        drama = Drama.fromJson(Map<String, dynamic>.from(rawDrama));
+      } catch (_) {
+        return null;
+      }
       if (drama.id.isEmpty) drama = null;
     }
     if (command == RemoteCommand.open && drama == null) return null;
-    return RemoteRequest(
-      command: command,
-      value: (json['value'] as num?)?.toDouble(),
-      drama: drama,
-    );
+    final rawValue = json['value'];
+    final value = rawValue is num ? rawValue.toDouble() : null;
+    // 1e999 等会解成 Infinity，后续 round/clamp 直接抛错。
+    if (value != null && !value.isFinite) return null;
+    return RemoteRequest(command: command, value: value, drama: drama);
   }
 }
 

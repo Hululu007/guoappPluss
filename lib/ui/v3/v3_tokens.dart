@@ -111,6 +111,13 @@ abstract final class V3 {
   static const fontCardTitle = 15.0;
   static const fontCardTitleTv = 18.0;
   static const fontCardSub = 12.0;
+  static const fontCardSubTv = 13.0;
+  // 卡片文字行高/间距（首页 _PosterCard 基准，网格 DramaTile 共用，防分叉）
+  static const cardTitleLineHeight = 1.28;
+  static const cardSubLineHeight = 1.28;
+  static const coverCaptionGap = 8.0;
+  static const cardTitleSubGap = 2.0;
+  static const headerCircleSize = 40.0;
   static const fontChip = 13.0;
   static const fontChipTv = 15.0;
   static const fontCaption = 12.0;
@@ -122,9 +129,13 @@ abstract final class V3 {
   static const sectionGap = 26.0;
 
   // ---- 胶囊 Chip（片源/清晰度/分类）----
-  static const chipPaddingH = 14.0;
-  static const chipPaddingV = 7.0;
-  static const chipGap = 8.0;
+  // 分类胶囊以首页 _CategoryRow 为准：内边距 15/8、间距 9。
+  static const chipPaddingH = 15.0;
+  static const chipPaddingV = 8.0;
+  static const chipGap = 9.0;
+  static const chipPaddingHTv = 18.0;
+  static const chipPaddingVTv = 9.0;
+  static const chipGapTv = 12.0;
 
   /// TV/PC 观看距离远，字号整体放大一档。
   static double textScale(FormFactor form) => switch (form) {

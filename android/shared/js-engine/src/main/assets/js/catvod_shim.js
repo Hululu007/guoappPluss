@@ -716,16 +716,174 @@ function __cvCookieJar(local) {
 function __cvFormEncode(data) {
   var pairs = [];
   for (var key in data || {}) {
-    if (Object.prototype.hasOwnProperty.call(data, key)) {
+    if (!Object.prototype.hasOwnProperty.call(data, key)) continue;
+    var value = data[key];
+    if (value === null || value === undefined) continue;
+    var items = Array.isArray(value) ? value : [value];
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] === null || items[i] === undefined) continue;
       pairs.push(encodeURIComponent(key) + "=" +
-        encodeURIComponent(__cvStr(data[key])));
+        encodeURIComponent(__cvStr(items[i])));
     }
   }
   return pairs.join("&");
 }
+
+// ---- WebSocket（net.ws 单次 / net.connect 持续，与 Go/Python 同口径）----
+// 宿主 __host.wsConnect/wsSend/wsClose/wsPoll：事件排队，引擎泵
+// __catvodPumpWs 投递；无入口调用在跑时排队，下次调用泵出。
+var __cvWsSockets = {};
+function __cvWsInitial(value) {
+  if (value === undefined || value === null) return [];
+  var items = Array.isArray(value) ? value : [value];
+  return items.map(function (item) {
+    if (typeof item === "string") return {text: item};
+    if (typeof Uint8Array !== "undefined" && item instanceof Uint8Array ||
+        typeof ArrayBuffer !== "undefined" && item instanceof ArrayBuffer) {
+      return {base64: __host.hexToBase64(__cvHexOf(item))};
+    }
+    return {text: JSON.stringify(item)};
+  });
+}
+function __cvWsOptions(url, options, jar) {
+  var opts = __cvObj(options) ? options : {};
+  var target = __cvStr(url);
+  var params = __cvObj(opts.params) ? opts.params
+    : (__cvObj(opts.query) ? opts.query : null);
+  if (params) {
+    var query = __cvFormEncode(params);
+    if (query) target += (target.indexOf("?") >= 0 ? "&" : "?") + query;
+  }
+  var headers = {};
+  var given = __cvObj(opts.headers || opts.header)
+    ? (opts.headers || opts.header) : {};
+  for (var key in given) {
+    if (Object.prototype.hasOwnProperty.call(given, key)) {
+      headers[key] = __cvStr(given[key]);
+    }
+  }
+  function hasHeader(name) {
+    for (var k in headers) {
+      if (Object.prototype.hasOwnProperty.call(headers, k) &&
+          k.toLowerCase() === name) return true;
+    }
+    return false;
+  }
+  if (!hasHeader("user-agent")) headers["User-Agent"] = __cvUserAgent;
+  var cookie = jar.header(target.replace(/^ws/, "http"));
+  if (cookie && !hasHeader("cookie")) headers["Cookie"] = cookie;
+  var heartbeatMs = 0;
+  var heartbeatMessage = __cvStr(opts.pingMessage || "");
+  var heartbeat = opts.heartbeat !== undefined ? opts.heartbeat
+    : opts.pingInterval;
+  if (typeof heartbeat === "number") heartbeatMs = heartbeat;
+  else if (__cvObj(heartbeat)) {
+    heartbeatMs = Number(heartbeat.interval || heartbeat.ms) || 0;
+    heartbeatMessage = __cvStr(heartbeat.message || heartbeat.data ||
+      heartbeatMessage);
+  } else if (heartbeat === false) heartbeatMs = -1;
+  var reconnect = false;
+  var reconnectDelayMs = 0;
+  var reconnectMaxDelayMs = 0;
+  var reconnectMaxAttempts = 0;
+  if (opts.reconnect === true) {
+    reconnect = true;
+    reconnectDelayMs = Number(opts.reconnectDelayMs ||
+      opts.reconnectDelay) || 0;
+    reconnectMaxDelayMs = Number(opts.reconnectMaxDelayMs) || 0;
+    reconnectMaxAttempts = Number(opts.reconnectMaxAttempts) || 0;
+  }
+  else if (__cvObj(opts.reconnect)) {
+    reconnect = opts.reconnect.enabled !== false;
+    reconnectDelayMs = Number(opts.reconnect.delay ||
+      opts.reconnect.delayMs || opts.reconnect.interval) || 0;
+    reconnectMaxDelayMs = Number(opts.reconnect.maxDelay ||
+      opts.reconnect.maxDelayMs) || 0;
+    reconnectMaxAttempts = Number(opts.reconnect.maxAttempts ||
+      opts.reconnect.attempts) || 0;
+  }
+  var protocols = Array.isArray(opts.protocols)
+    ? opts.protocols.map(function (v) { return __cvStr(v); })
+    : (opts.protocol || opts.subprotocol
+      ? [__cvStr(opts.protocol || opts.subprotocol)] : []);
+  var initial = __cvWsInitial(opts.data !== undefined ? opts.data
+    : opts.body !== undefined ? opts.body
+    : opts.message !== undefined ? opts.message : opts.send);
+  return {target: target, normalized: {
+    headers: headers,
+    timeoutMs: Number(opts.callTimeout || opts.timeout) || 0,
+    heartbeatMs: heartbeatMs, heartbeatMessage: heartbeatMessage,
+    reconnect: reconnect, reconnectDelayMs: reconnectDelayMs,
+    reconnectMaxDelayMs: reconnectMaxDelayMs,
+    reconnectMaxAttempts: reconnectMaxAttempts,
+    protocols: protocols, initial: initial
+  }};
+}
+function __cvWsConnect(url, options, jar, listener) {
+  if (!__host.wsConnect) throw new Error("JS 引擎暂不支持 WebSocket");
+  var prepared = __cvWsOptions(url, options, jar);
+  var socket = {
+    id: 0, readyState: 0, listener: listener,
+    send: function (data) {
+      if (typeof data === "string") return __host.wsSend(socket.id, data, "");
+      if (typeof Uint8Array !== "undefined" && data instanceof Uint8Array ||
+          typeof ArrayBuffer !== "undefined" && data instanceof ArrayBuffer) {
+        return __host.wsSend(socket.id, "",
+          __host.hexToBase64(__cvHexOf(data)));
+      }
+      return __host.wsSend(socket.id, JSON.stringify(data), "");
+    },
+    close: function () {
+      socket.readyState = 3;
+      delete __cvWsSockets[socket.id];
+      __host.wsClose(socket.id);
+    }
+  };
+  socket.cancel = socket.close;
+  socket.id = __host.wsConnect(prepared.target,
+    JSON.stringify(prepared.normalized));
+  __cvWsSockets[socket.id] = socket;
+  return socket;
+}
+function __cvWsCloseAll() {
+  for (var id in __cvWsSockets) {
+    if (Object.prototype.hasOwnProperty.call(__cvWsSockets, id)) {
+      __cvWsSockets[id].close();
+    }
+  }
+}
+// 引擎泵：投递排队事件，返回仍活跃连接数。
+function __catvodPumpWs() {
+  if (!__host.wsPoll) return 0;
+  var events = JSON.parse(__host.wsPoll() || "[]");
+  for (var i = 0; i < events.length; i++) {
+    var raw = events[i];
+    var socket = __cvWsSockets[raw.id];
+    if (!socket) continue;
+    var event = {type: raw.type, code: raw.code, reason: raw.reason,
+      error: raw.error, attempt: raw.attempt, delayMs: raw.delayMs};
+    if (raw.type === "open") socket.readyState = 1;
+    if (raw.type === "message") {
+      event.content = raw.binary
+        ? __cvBytesOfHex(__host.base64ToHex(__cvStr(raw.contentBase64)))
+        : raw.content;
+      event.data = event.content;
+    }
+    if (raw.type === "close") {
+      socket.readyState = 3;
+      delete __cvWsSockets[raw.id];
+    }
+    if (typeof socket.listener === "function") {
+      socket.listener(socket, event);
+    }
+  }
+  return __host.wsActive ? __host.wsActive() : 0;
+}
+
 function __cvMakeNet(local) {
   var jar = __cvCookieJar(local);
   var cache = {};
+  var netSockets = [];
   var net = {
     getUserAgent: function () { return __cvUserAgent; },
     sleep: function (ms) {
@@ -804,7 +962,7 @@ function __cvMakeNet(local) {
       }
       var timeoutMs = Number(opts.callTimeout || opts.timeout) || 0;
       var raw = __host.http(method, target, JSON.stringify(headers),
-        bodyText, hasBody, timeoutMs, opts.redirect !== false);
+        bodyText, hasBody, timeoutMs, opts.redirect !== false && opts.redirect !== 0);
       var response = JSON.parse(raw);
       var responseHeaders = __cvObj(response.headers) ? response.headers : {};
       jar.store(response.url || target, response.setCookie || []);
@@ -813,7 +971,7 @@ function __cvMakeNet(local) {
       if (mode === 1) {
         var bytes = __cvBytesOfHex(
           __host.base64ToHex(__cvStr(response.contentBase64)));
-        content = Array.prototype.slice.call(bytes);
+        content = Array.prototype.slice.call(bytes).map(function (b) { return b > 127 ? b - 256 : b; });
       } else if (mode === 2) {
         content = __cvStr(response.contentBase64);
       } else if (mode === 3) {
@@ -915,20 +1073,273 @@ function __cvMakeNet(local) {
       if (response.error) throw new Error(response.error);
       return response;
     },
-    ws: function () { throw new Error("JS 引擎暂不支持 WebSocket"); },
-    connect: function () { throw new Error("JS 引擎暂不支持 WebSocket"); }
+    openStream: function (url, options) {
+      var opts = {};
+      var given = __cvObj(options) ? options : {};
+      for (var k in given) {
+        if (Object.prototype.hasOwnProperty.call(given, k)) opts[k] = given[k];
+      }
+      opts.buffer = 3;
+      var response = net.req(url, opts);
+      if (response.error) throw new Error(response.error);
+      var bytes = new Uint8Array(response.content);
+      var offset = 0;
+      return {
+        code: response.code, headers: response.headers,
+        contentType: response.contentType,
+        read: function (size) {
+          if (offset >= bytes.length) return null;
+          var n = Math.max(1, Math.min(1048576, Number(size) || 65536));
+          var chunk = bytes.slice(offset, offset + n);
+          offset += chunk.length;
+          return chunk.buffer.slice(chunk.byteOffset,
+            chunk.byteOffset + chunk.byteLength);
+        },
+        close: function () { offset = bytes.length; }
+      };
+    },
+    stream: function (source, options) {
+      if (typeof source !== "string") {
+        throw new Error("JS 引擎暂不支持生成器 stream");
+      }
+      var reader = net.openStream(source, options);
+      var chunks = [];
+      var chunk;
+      var total = 0;
+      while ((chunk = reader.read()) !== null) {
+        var part = new Uint8Array(chunk);
+        chunks.push(part);
+        total += part.length;
+      }
+      var bytes = new Uint8Array(total);
+      var at = 0;
+      for (var i = 0; i < chunks.length; i++) {
+        bytes.set(chunks[i], at);
+        at += chunks[i].length;
+      }
+      return {code: reader.code, contentType: reader.contentType,
+        headers: reader.headers, stream: bytes};
+    },
+    close: function () {
+      for (var i = 0; i < netSockets.length; i++) netSockets[i].close();
+      netSockets = [];
+    },
+    connect: function (url, options, listener) {
+      var socket = __cvWsConnect(url, options, jar, listener);
+      netSockets.push(socket);
+      return socket;
+    },
+    ws: function (url, options) {
+      // 单次交换：同步引擎直接泵事件等首个消息（上限 timeout）。
+      var opts = __cvObj(options) ? options : {};
+      var timeoutMs = Number(opts.callTimeout || opts.timeout) || 15000;
+      var merged = {};
+      for (var k in opts) {
+        if (Object.prototype.hasOwnProperty.call(opts, k)) merged[k] = opts[k];
+      }
+      merged.reconnect = false;
+      var outcome = null;
+      var socket = net.connect(url, merged, function (sock, event) {
+        if (outcome) return;
+        if (event.type === "message") {
+          outcome = {code: 101, content: event.content};
+        } else if (event.type === "error") {
+          outcome = {code: event.code || 0, content: "",
+            error: event.error || "WebSocket 失败"};
+        } else if (event.type === "close") {
+          outcome = {code: event.code || 0, content: "",
+            error: "WebSocket 已关闭" +
+              (event.reason ? "：" + event.reason : "")};
+        }
+      });
+      var deadline = Date.now() + timeoutMs;
+      while (!outcome && Date.now() < deadline) {
+        __catvodPumpWs();
+        if (!outcome) __host.sleep(20);
+      }
+      socket.close();
+      if (!outcome) {
+        return {code: 0, content: "", headers: {}, url: __cvStr(url),
+          error: "WebSocket 超时"};
+      }
+      var content = outcome.content;
+      var mode = Number(opts.buffer) || 0;
+      if (mode === 3 && typeof content === "string") {
+        content = __cvBytesOfHex(__host.utf8ToHex(content)).buffer;
+      } else if (mode === 1) {
+        var bytes = typeof content === "string"
+          ? __cvBytesOfHex(__host.utf8ToHex(content)) : content;
+        content = Array.prototype.slice.call(bytes).map(function (b) {
+          return b > 127 ? b - 256 : b;
+        });
+      } else if (mode === 2) {
+        content = typeof content === "string"
+          ? __host.hexToBase64(__host.utf8ToHex(content))
+          : __host.hexToBase64(__cvHexOf(content));
+      }
+      var result = {code: outcome.code, content: content, headers: {},
+        url: __cvStr(url)};
+      if (outcome.error) result.error = outcome.error;
+      return result;
+    }
   };
   return net;
+}
+
+// dialog：新版可调用 this.dialog(options, callback)，旧版 .show；
+ // 无交互界面按取消返回 null。
+var __cvDialog = function (options, callback) { return null; };
+__cvDialog.show = function () { return null; };
+
+
+// ---- 本地代理（proxyUrl/getProxyUrl/js2Proxy + proxy 分发）----
+// 宿主 __host.proxyPort() 懒启动 127.0.0.1 随机端口服务，请求
+// 分发回爬虫 proxy/proxy2/localProxy（与 Python/Go 核心同口径）。
+function __cvProxyPort() {
+  if (!__host.proxyPort) throw new Error("JS 引擎暂不支持本机代理");
+  var port = __host.proxyPort();
+  if (!port) throw new Error("JS 引擎本机代理启动失败");
+  return port;
+}
+function __cvProxyUrl(params, local) {
+  var merged = {};
+  if (__cvObj(params)) {
+    for (var key in params) {
+      if (Object.prototype.hasOwnProperty.call(params, key) &&
+          params[key] !== undefined && params[key] !== null) {
+        merged[key] = __cvStr(params[key]);
+      }
+    }
+  } else if (params !== undefined && params !== null &&
+      typeof params !== "boolean") {
+    merged.url = __cvStr(params);
+  }
+  if (merged.do === undefined) merged.do = "js";
+  var siteKey = typeof __cvSiteKey === "string" ? __cvSiteKey : "";
+  if (merged.siteKey === undefined && siteKey) merged.siteKey = siteKey;
+  var parts = [];
+  for (var name in merged) {
+    if (Object.prototype.hasOwnProperty.call(merged, name)) {
+      parts.push(encodeURIComponent(name) + "=" +
+        encodeURIComponent(merged[name]));
+    }
+  }
+  var base = "http://127.0.0.1:" + __cvProxyPort() + "/proxy";
+  if (local === false && __host.proxyBase) {
+    var lan = JSON.parse(__host.proxyBase(false) || "{}");
+    if (lan && lan.base) {
+      base = lan.base;
+      if (lan.token) {
+        parts.push("__cvToken=" + encodeURIComponent(lan.token));
+      }
+    }
+  }
+  return base + "?" + parts.join("&");
+}
+// 旧 js2Proxy 形态容错：js2Proxy(params) / js2Proxy(url) /
+// js2Proxy(local, siteKey, key, value, ...) / js2Proxy(siteKey, k, v...)。
+function __cvJs2Proxy() {
+  var args = Array.prototype.slice.call(arguments);
+  if (args.length === 0) return __cvProxyUrl();
+  if (__cvObj(args[0])) return __cvProxyUrl(args[0]);
+  var index = 0;
+  var local = true;
+  if (typeof args[0] === "boolean") { local = args[0]; index = 1; }
+  if (typeof args[index] === "string" && args.length - index > 1 &&
+      (args.length - index) % 2 === 1) {
+    index++;
+  }
+  var rest = args.slice(index);
+  if (rest.length === 1) return __cvProxyUrl(rest[0], local);
+  var params = {};
+  for (var i = 0; i + 1 < rest.length; i += 2) {
+    params[__cvStr(rest[i])] = rest[i + 1];
+  }
+  return __cvProxyUrl(params, local);
+}
+function __cvDanmakuUrl(id) {
+  return __cvProxyUrl({type: "danmu", id: __cvStr(id)});
+}
+// proxy 返回归一化：新数组 [status,mime,body,headers]、旧五格
+// （第五格 base64 旗标）、Res 对象 {code,type,content,header}、
+// net.stream 的 {code,contentType,stream,headers}、裸 string/bytes。
+// body 统一成 body（文本）或 bodyBase64（二进制），供宿主写回。
+function __cvNormalizeProxy(result) {
+  var status = 200;
+  var mime = "application/octet-stream";
+  var body = result;
+  var headers = {};
+  var base64Flag = false;
+  if (Array.isArray(result)) {
+    if (result.length > 0 && result[0] !== undefined) {
+      status = Number(result[0]) || 200;
+    }
+    if (result.length > 1 && result[1]) mime = __cvStr(result[1]);
+    body = result.length > 2 ? result[2] : "";
+    if (result.length > 3 && __cvObj(result[3])) headers = result[3];
+    base64Flag = result.length > 4 && !!result[4];
+  } else if (__cvObj(result) && (result.stream !== undefined ||
+      result.content !== undefined || result.body !== undefined ||
+      result.data !== undefined || result.code !== undefined ||
+      result.status !== undefined)) {
+    status = Number(result.code !== undefined ? result.code
+      : result.status) || 200;
+    mime = __cvStr(result.contentType || result.type || result.mime || mime);
+    body = result.stream !== undefined ? result.stream
+      : result.content !== undefined ? result.content
+      : result.body !== undefined ? result.body : result.data;
+    headers = result.headers || result.header || {};
+    base64Flag = !!result.base64;
+  }
+  if (body !== null && typeof body === "object" &&
+      typeof body.read === "function") {
+    var chunks = [];
+    var chunk;
+    var total = 0;
+    while ((chunk = body.read()) !== null && chunk !== undefined) {
+      var part = new Uint8Array(chunk);
+      chunks.push(part);
+      total += part.length;
+    }
+    if (typeof body.close === "function") body.close();
+    var joined = new Uint8Array(total);
+    var at = 0;
+    for (var i = 0; i < chunks.length; i++) {
+      joined.set(chunks[i], at);
+      at += chunks[i].length;
+    }
+    body = joined;
+  }
+  var outHeaders = {};
+  if (__cvObj(headers)) {
+    for (var key in headers) {
+      if (Object.prototype.hasOwnProperty.call(headers, key)) {
+        var value = headers[key];
+        outHeaders[key] = Array.isArray(value)
+          ? value.map(function (v) { return __cvStr(v); })
+          : [__cvStr(value)];
+      }
+    }
+  }
+  var out = {status: status, mime: mime, body: "", bodyBase64: "",
+    headers: outHeaders};
+  if (body === undefined || body === null) return out;
+  if (typeof body === "string") {
+    if (base64Flag) out.bodyBase64 = body.replace(/\s+/g, "");
+    else out.body = body;
+    return out;
+  }
+  out.bodyBase64 = __host.hexToBase64(__cvHexOf(body));
+  return out;
 }
 
 // ---- Spider 基类（class 形态经变换后 extends 本函数）----
 function Spider() {
   this.local = __cvMakeLocal();
   this.net = __cvMakeNet(this.local);
-  this.dialog = {
-    // 降级：无交互界面，同步返回 null 让爬虫走默认分支。
-    show: function () { return null; }
-  };
+  this.dialog = __cvDialog;
+  this.js = __catvod.js;
+  this.siteKey = typeof __cvSiteKey === "string" ? __cvSiteKey : "";
 }
 Spider.prototype.init = function (extend) {};
 Spider.prototype.fetch = function (url, options) {
@@ -952,9 +1363,31 @@ Spider.prototype.playerContent = function (flag, id, vipFlags) {
   return {parse: 0, url: ""};
 };
 Spider.prototype.action = function (value) { return {}; };
+Spider.prototype.liveContent = function (url) { return ""; };
+Spider.prototype.proxy = function (params) { return [404, "text/plain", ""]; };
+Spider.prototype.danmaku = function (id, emit) { return function () {}; };
+Spider.prototype.manualVideoCheck = function () { return false; };
+Spider.prototype.isVideoFormat = function (url) {
+  return /\.(m3u8|mp4|flv|mkv|avi|mov|ts|mpd|webm)(\?|#|$)/i.test(__cvStr(url));
+};
 Spider.prototype.destroy = function () {};
-Spider.prototype.proxyUrl = function (params) { return __catvod.proxyUrl(params); };
-Spider.prototype.danmakuUrl = function (id) { return ""; };
+Spider.prototype.proxyUrl = function (params, local) {
+  return __cvProxyUrl(params, local);
+};
+Spider.prototype.getProxyUrl = function (params, local) {
+  return __cvProxyUrl(params, local);
+};
+Spider.prototype.getProxy = function (local) {
+  return __cvProxyUrl(null, local !== false);
+};
+Spider.prototype.js2Proxy = function () {
+  return __cvJs2Proxy.apply(undefined, arguments);
+};
+Spider.prototype.danmakuUrl = function (id) { return __cvDanmakuUrl(id); };
+Spider.prototype.getDanmakuUrl = function (id) {
+  return __cvDanmakuUrl(id);
+};
+Spider.prototype.getPort = function () { return __cvProxyPort(); };
 
 var __catvodLocal = __cvMakeLocal();
 var __catvod = {
@@ -972,17 +1405,20 @@ var __catvod = {
     md5: md5X, sha256: sha256X, aes: aesX, random: randomX,
     CryptoJS: CryptoJS
   },
-  dialog: {
-    show: function () { return null; }
-  },
+  dialog: __cvDialog,
   js: {
     eval: function (code) { return (0, eval)(__cvStr(code)); }
   },
-  proxyUrl: function (params) {
-    // 降级：无本机代理，直接回原始地址。
-    var raw = params && (params.url || params.src || params.link);
-    if (raw) return __cvStr(raw);
-    throw new Error("JS 引擎暂不支持本机代理");
+  proxyUrl: __cvProxyUrl,
+  getProxyUrl: function (params, local) { return __cvProxyUrl(params, local); },
+  getProxy: function (local) { return __cvProxyUrl(null, local !== false); },
+  js2Proxy: __cvJs2Proxy,
+  danmakuUrl: __cvDanmakuUrl,
+  getDanmakuUrl: __cvDanmakuUrl,
+  getPort: __cvProxyPort,
+  joinUrl: function (parent, child) {
+    try { return new URL(__cvStr(child), __cvStr(parent)).href; }
+    catch (e) { return __cvStr(child); }
   }
 };
 
@@ -992,6 +1428,14 @@ var local = __catvod.local;
 globalThis.req = req;
 globalThis.local = local;
 globalThis.Spider = Spider;
+globalThis.ws = function (url, options) { return __catvod.net.ws(url, options); };
+globalThis.connect = function (url, options, listener) {
+  return __catvod.net.connect(url, options, listener);
+};
+globalThis.getProxyUrl = function (params, local) { return __cvProxyUrl(params, local); };
+globalThis.js2Proxy = __cvJs2Proxy;
+globalThis.getPort = __cvProxyPort;
+globalThis.getDanmakuUrl = __cvDanmakuUrl;
 globalThis.__catvod = __catvod;
 
 // ---- 入口适配：默认导出类 / 对象 / __jsEvalReturn 工厂 -> 五入口 ----
@@ -1073,7 +1517,8 @@ function __catvodAdapt(defaultExport, extend) {
         : missing("detailContent"),
     searchContent: hasNew && entries.searchContent
       ? function (key, quick, pg) {
-          return entries.searchContent(key, quick, pg);
+          return entries.searchContent(key, quick,
+            pg === undefined || pg === null ? "1" : pg);
         }
       : hasOld && entries.search
         ? function (key, quick, pg) {
@@ -1088,7 +1533,52 @@ function __catvodAdapt(defaultExport, extend) {
         ? function (flag, id, vipFlags) {
             return __cvParseEntry(entries.play(flag, id));
           }
-        : missing("playerContent")
+        : missing("playerContent"),
+    liveContent: function (url) {
+      return entries.liveContent ? entries.liveContent(url) : "";
+    },
+    proxy: function (params) {
+      var fn = null;
+      if (typeof entries.proxy === "function" &&
+          entries.proxy !== Spider.prototype.proxy) {
+        fn = entries.proxy;
+      } else if (typeof entries.proxy2 === "function") {
+        fn = entries.proxy2;
+      } else if (typeof entries.localProxy === "function") {
+        fn = entries.localProxy;
+      } else if (typeof entries.proxy === "function") {
+        fn = entries.proxy;
+      }
+      var result = fn ? fn.call(entries, params || {})
+        : [404, "text/plain", ""];
+      if (result !== null &&
+          (typeof result === "object" || typeof result === "function") &&
+          typeof result.then === "function") {
+        return result.then(__cvNormalizeProxy);
+      }
+      return __cvNormalizeProxy(result);
+    },
+    danmaku: function (id, emit) {
+      return entries.danmaku ? entries.danmaku(id, emit)
+        : function () {};
+    },
+    action: function (value) {
+      return entries.action ? __cvParseEntry(entries.action(value)) : {};
+    },
+    manualVideoCheck: function () {
+      if (entries.manualVideoCheck) return !!entries.manualVideoCheck();
+      if (entries.sniffer) return !!entries.sniffer();
+      return false;
+    },
+    isVideoFormat: function (url) {
+      if (entries.isVideoFormat) return !!entries.isVideoFormat(url);
+      if (entries.isVideo) return !!entries.isVideo(url);
+      return false;
+    },
+    destroy: function () {
+      __cvWsCloseAll();
+      if (entries.destroy) return entries.destroy();
+    }
   };
   if (typeof entries.init === "function") {
     var initResult = entries.init(extend);
@@ -1144,6 +1634,19 @@ function __cvAdaptArgs(method, args) {
     return [__cvStr(at(0, "")), __cvStr(at(1, "")),
       vipFlags.map(function (item) { return __cvStr(item); })];
   }
+  if (method === "liveContent") return [__cvStr(at(0, ""))];
+  if (method === "proxy") {
+    var params = at(0, {});
+    return [__cvObj(params) ? params : {}];
+  }
+  if (method === "action") return [__cvStr(at(0, ""))];
+  if (method === "isVideoFormat") return [__cvStr(at(0, ""))];
+  if (method === "manualVideoCheck" || method === "destroy") return [];
+  if (method === "danmaku") {
+    var collected = [];
+    return [__cvStr(at(0, "")), function (item) { collected.push(item); },
+      collected];
+  }
   throw new Error("不支持的爬虫方法：" + method);
 }
 // 引擎调用入口：返回 marker {__pending,__value,__error}，
@@ -1152,7 +1655,11 @@ function __catvodCall(spider, method, argsJson) {
   var args = [];
   try { args = argsJson ? JSON.parse(argsJson) : []; } catch (e) { args = []; }
   var values = __cvAdaptArgs(method, args);
-  var result = spider[method].apply(spider, values);
+  var result = spider[method].apply(spider, values.slice(0, 2));
+  if (method === "danmaku" && !Array.isArray(result) &&
+      !__cvObj(result)) {
+    result = values[2] || [];
+  }
   if (result !== null &&
       (typeof result === "object" || typeof result === "function") &&
       typeof result.then === "function") {

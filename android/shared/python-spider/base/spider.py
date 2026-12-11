@@ -17,8 +17,8 @@
 - 入口：homeContent/homeVideoContent/categoryContent/detailContent/
   searchContent/playerContent，另有新版 FongMi 的 action/liveContent
   默认实现；子类只覆写需要的，参数个数差异由 spider_runner 截断容忍。
-  本地代理服务已移除：proxy/localProxy 不再有宿主分发，
-  getProxyUrl 明确降级（见下）。
+  本地代理：getProxyUrl/proxyUrl 起 127.0.0.1 随机端口服务，
+  请求分发回 proxy/localProxy（旧壳 9978 同语义）。
 - 生命周期：init(extend) 与 init() 都可（runner 按签名传参），
   getName/getDependence/loadModule/setExtendInfo/isVideoFormat/
   manualVideoCheck/destroy 都有默认实现，老脚本不覆写也不会缺方法。
@@ -36,9 +36,7 @@
   getCache/setCache/delCache 与 local.get/set/delete（按站点隔离的
   持久缓存，落脚本目录旁 .spider-cache/）、dialog（无交互界面时
   降级返回 None，让爬虫走默认分支，不中断流程）。
-  getProxyUrl/proxyUrl/getProxy 已降级：参数里带原始地址
-  （url/src/link）时直接回该地址，其余明确抛错说明本地代理
-  已移除，不拼指向不存在服务的地址。
+  getProxyUrl/proxyUrl/getProxy/danmakuUrl/getPort 齐全。
 
 入口返回值可以是 dict/list 或 JSON 字符串，spider_runner 会统一转
 JSON。requests 只在真正发请求时才 import，validate/加载类不依赖它。
@@ -227,6 +225,405 @@ class _NetResult(dict):
     __getattr__ = dict.get
 
 
+
+# ---- WebSocket（net.ws 单次 / net.connect 持续，与 JS 两侧同口径）----
+# 标准库实现（socket+ssl 握手与帧编解码），Chaquopy 无新依赖。
+# options 容错同 JS：headers/header、params、timeout/callTimeout(毫秒)、
+# data/body/message/send 初始消息、heartbeat/pingInterval、pingMessage、
+# reconnect(bool 或 dict)、protocols/protocol。事件 dict
+# {type,content,code,reason,error,attempt}，content 文本 str/二进制 bytes。
+
+
+def _ws_options(url, options, cookie=""):
+    from urllib.parse import urlencode, urlparse, urlunparse
+    opts = options if isinstance(options, dict) else {}
+    target = str(url or "")
+    params = opts.get("params") or opts.get("query")
+    if isinstance(params, dict) and params:
+        parts = urlparse(target)
+        query = (parts.query + "&" if parts.query else "") + \
+            urlencode(params, doseq=True)
+        target = urlunparse(parts._replace(query=query))
+    headers = _normalize_headers(
+        opts.get("headers") or opts.get("header")) or {}
+    lowered = {k.lower() for k in headers}
+    if "user-agent" not in lowered:
+        headers["User-Agent"] = DEFAULT_UA
+    if cookie and "cookie" not in lowered:
+        headers["Cookie"] = cookie
+    heartbeat = opts.get("heartbeat", opts.get("pingInterval"))
+    heartbeat_ms, heartbeat_message = 0, str(opts.get("pingMessage") or "")
+    if isinstance(heartbeat, (int, float)):
+        heartbeat_ms = heartbeat
+    elif isinstance(heartbeat, dict):
+        heartbeat_ms = heartbeat.get("interval") or heartbeat.get("ms") or 0
+        heartbeat_message = str(heartbeat.get("message") or
+                                heartbeat.get("data") or heartbeat_message)
+    elif heartbeat is False:
+        heartbeat_ms = -1
+    reconnect = opts.get("reconnect")
+    rec = {"enabled": reconnect is True,
+           "delay": opts.get("reconnectDelayMs") or
+           opts.get("reconnectDelay") or 1000,
+           "max_delay": opts.get("reconnectMaxDelayMs") or 30000,
+           "max_attempts": opts.get("reconnectMaxAttempts") or 0}
+    if isinstance(reconnect, dict):
+        rec["enabled"] = reconnect.get("enabled", True) is not False
+        rec["delay"] = reconnect.get("delay") or \
+            reconnect.get("delayMs") or reconnect.get("interval") or 1000
+        rec["max_delay"] = reconnect.get("maxDelay") or \
+            reconnect.get("maxDelayMs") or 30000
+        rec["max_attempts"] = reconnect.get("maxAttempts") or \
+            reconnect.get("attempts") or 0
+    protocols = opts.get("protocols") or opts.get("protocol") or \
+        opts.get("subprotocol") or []
+    if isinstance(protocols, str):
+        protocols = [protocols]
+    initial_raw = None
+    for key in ("data", "body", "message", "send"):
+        if opts.get(key) is not None:
+            initial_raw = opts[key]
+            break
+    initial = []
+    if initial_raw is not None:
+        for item in (initial_raw if isinstance(initial_raw, list)
+                     else [initial_raw]):
+            if isinstance(item, (bytes, bytearray)):
+                initial.append((2, bytes(item)))
+            elif isinstance(item, str):
+                initial.append((1, item.encode("utf-8")))
+            else:
+                initial.append((1, json.dumps(
+                    item, ensure_ascii=False).encode("utf-8")))
+    timeout_ms = opts.get("callTimeout") or opts.get("timeout") or 15000
+    return target, {
+        "headers": headers, "timeout": max(1.0, float(timeout_ms) / 1000.0),
+        "heartbeat_ms": heartbeat_ms,
+        "heartbeat_message": heartbeat_message,
+        "reconnect": rec, "protocols": [str(x) for x in protocols],
+        "initial": initial,
+    }
+
+
+class _WsSocket:
+    """net.connect 返回的持续连接；listener(socket, event) 在读线程回调。"""
+
+    def __init__(self, url, options, listener=None, cookie=""):
+        self._url, self._options = _ws_options(url, options, cookie)
+        self._listener = listener
+        self._conn = None
+        self._closed = False
+        self._send_lock = threading.Lock()
+        self.readyState = 0
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    @property
+    def isOpen(self):
+        return self.readyState == 1
+
+    def _emit(self, event):
+        if self._listener:
+            try:
+                self._listener(self, event)
+            except Exception:
+                pass
+
+    def send(self, data):
+        if isinstance(data, (bytes, bytearray)):
+            return self._send_frame(2, bytes(data))
+        if not isinstance(data, str):
+            data = json.dumps(data, ensure_ascii=False)
+        return self._send_frame(1, data.encode("utf-8"))
+
+    def _send_frame(self, opcode, payload):
+        conn = self._conn
+        if conn is None or self._closed:
+            return False
+        import os as _os
+        mask = _os.urandom(4)
+        length = len(payload)
+        if length < 126:
+            head = bytes([0x80 | opcode, 0x80 | length])
+        elif length < 65536:
+            head = bytes([0x80 | opcode, 0x80 | 126]) + \
+                length.to_bytes(2, "big")
+        else:
+            head = bytes([0x80 | opcode, 0x80 | 127]) + \
+                length.to_bytes(8, "big")
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        try:
+            with self._send_lock:
+                conn.sendall(head + mask + masked)
+            return True
+        except Exception:
+            return False
+
+    def close(self):
+        if self._closed:
+            return
+        self._closed = True
+        self.readyState = 3
+        conn, self._conn = self._conn, None
+        if conn is not None:
+            try:
+                self._conn = conn
+                self._send_frame(8, (1000).to_bytes(2, "big"))
+            except Exception:
+                pass
+            self._conn = None
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    cancel = close
+
+    def _run(self):
+        rec = self._options["reconnect"]
+        delay = max(0.05, float(rec["delay"]) / 1000.0)
+        max_delay = max(delay, float(rec["max_delay"]) / 1000.0)
+        attempt = 0
+        while True:
+            attempt += 1
+            code, reason, error = self._session()
+            if self._closed:
+                self._emit({"type": "close", "code": code,
+                            "reason": reason})
+                break
+            if error:
+                self._emit({"type": "error", "error": error, "code": code})
+            if not rec["enabled"] or (rec["max_attempts"] and
+                                      attempt > rec["max_attempts"]):
+                self._emit({"type": "close", "code": code,
+                            "reason": reason})
+                break
+            # retry：心跳已随 session 停止，旧连接残包随连接丢弃。
+            self._emit({"type": "retry", "attempt": attempt,
+                        "delayMs": int(delay * 1000)})
+            time.sleep(delay)
+            if self._closed:
+                self._emit({"type": "close", "code": code})
+                break
+            delay = min(max_delay, delay * 2)
+        self.readyState = 3
+
+    def _session(self):
+        import socket as _socket
+        import ssl as _ssl
+        from urllib.parse import urlparse
+        opts = self._options
+        parts = urlparse(self._url)
+        secure = parts.scheme in ("wss", "https")
+        host = parts.hostname or ""
+        port = parts.port or (443 if secure else 80)
+        path = parts.path or "/"
+        if parts.query:
+            path += "?" + parts.query
+        try:
+            raw = _socket.create_connection((host, port),
+                                            timeout=opts["timeout"])
+            conn = _ssl.create_default_context().wrap_socket(
+                raw, server_hostname=host) if secure else raw
+        except Exception as exc:
+            return 0, "", str(exc)
+        self._conn = conn
+        try:
+            import os as _os
+            key = base64.b64encode(_os.urandom(16)).decode()
+            lines = [
+                "GET %s HTTP/1.1" % path,
+                "Host: %s" % (parts.netloc or host),
+                "Upgrade: websocket", "Connection: Upgrade",
+                "Sec-WebSocket-Key: %s" % key,
+                "Sec-WebSocket-Version: 13",
+            ]
+            if opts["protocols"]:
+                lines.append("Sec-WebSocket-Protocol: " +
+                             ", ".join(opts["protocols"]))
+            for name, value in opts["headers"].items():
+                if name.lower() not in ("host", "upgrade", "connection",
+                                        "sec-websocket-key",
+                                        "sec-websocket-version",
+                                        "sec-websocket-protocol"):
+                    lines.append("%s: %s" % (name, value))
+            conn.sendall(("\r\n".join(lines) + "\r\n\r\n")
+                         .encode("utf-8"))
+            buffer = b""
+            while b"\r\n\r\n" not in buffer:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    return 0, "", "WebSocket 握手被关闭"
+                buffer += chunk
+                if len(buffer) > 65536:
+                    return 0, "", "WebSocket 握手响应过大"
+            head, _, rest = buffer.partition(b"\r\n\r\n")
+            status = int(head.split(b" ", 2)[1])
+            if status != 101:
+                return status, "", "WebSocket 握手失败 HTTP %d" % status
+            self.readyState = 1
+            self._emit({"type": "open", "code": 101})
+            for opcode, payload in opts["initial"]:
+                if not self._send_frame(opcode, payload):
+                    return 0, "", "WebSocket 初始消息发送失败"
+            stop_heartbeat = self._heartbeat()
+            try:
+                return self._read_loop(conn, rest)
+            finally:
+                stop_heartbeat.set()
+        except Exception as exc:
+            if self._closed:
+                return 1000, "", None
+            return 0, "", str(exc)
+        finally:
+            if self._conn is conn:
+                self._conn = None
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    def _heartbeat(self):
+        stop = threading.Event()
+        interval_ms = self._options["heartbeat_ms"]
+        if interval_ms < 0:
+            return stop
+        interval = (interval_ms or 30000) / 1000.0
+        message = self._options["heartbeat_message"]
+
+        def beat():
+            while not stop.wait(interval):
+                if message:
+                    ok = self._send_frame(1, message.encode("utf-8"))
+                else:
+                    ok = self._send_frame(9, b"")
+                if not ok:
+                    conn = self._conn
+                    if conn is not None:
+                        try:
+                            conn.close()
+                        except Exception:
+                            pass
+                    return
+        threading.Thread(target=beat, daemon=True).start()
+        return stop
+
+    def _read_loop(self, conn, buffer):
+        fragments = []
+        fragment_opcode = None
+        while True:
+            while len(buffer) < 2:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return (1000, "", None) if self._closed else \
+                        (0, "", "WebSocket 连接被关闭")
+                buffer += chunk
+            first, second = buffer[0], buffer[1]
+            fin, opcode = bool(first & 0x80), first & 0x0F
+            masked, length = bool(second & 0x80), second & 0x7F
+            offset = 2
+            if length == 126:
+                while len(buffer) < offset + 2:
+                    buffer += conn.recv(65536)
+                length = int.from_bytes(buffer[offset:offset + 2], "big")
+                offset += 2
+            elif length == 127:
+                while len(buffer) < offset + 8:
+                    buffer += conn.recv(65536)
+                length = int.from_bytes(buffer[offset:offset + 8], "big")
+                offset += 8
+            if length > 64 * 1024 * 1024:
+                return 1009, "", "WebSocket 消息过大"
+            mask = b""
+            if masked:
+                while len(buffer) < offset + 4:
+                    buffer += conn.recv(65536)
+                mask = buffer[offset:offset + 4]
+                offset += 4
+            while len(buffer) < offset + length:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return 0, "", "WebSocket 连接被关闭"
+                buffer += chunk
+            payload = buffer[offset:offset + length]
+            buffer = buffer[offset + length:]
+            if masked:
+                payload = bytes(b ^ mask[i % 4]
+                                for i, b in enumerate(payload))
+            if opcode == 8:
+                code = int.from_bytes(payload[:2], "big") \
+                    if len(payload) >= 2 else 1005
+                reason = payload[2:].decode("utf-8", "replace") \
+                    if len(payload) > 2 else ""
+                return code, reason, None
+            if opcode == 9:
+                self._send_frame(10, payload)
+                continue
+            if opcode == 10:
+                continue
+            if opcode in (1, 2):
+                fragment_opcode = opcode
+                fragments = [payload]
+            elif opcode == 0:
+                fragments.append(payload)
+            else:
+                continue
+            if not fin:
+                continue
+            data = b"".join(fragments)
+            is_text = fragment_opcode == 1 or opcode == 1
+            fragments, fragment_opcode = [], None
+            content = data.decode("utf-8", "replace") if is_text else data
+            self._emit({"type": "message", "content": content,
+                        "data": content})
+
+
+def _ws_once(url, options, cookie=""):
+    """net.ws 单次交换：code=101、首个完整消息后关闭。"""
+    done = threading.Event()
+    outcome = {}
+
+    def listener(socket, event):
+        if event["type"] == "message" and not done.is_set():
+            outcome.update(code=101, content=event["content"])
+            done.set()
+        elif event["type"] in ("error", "close") and not done.is_set():
+            outcome.update(code=event.get("code") or 0, content="",
+                           error=event.get("error") or
+                           "WebSocket 已关闭" +
+                           (("：" + event["reason"])
+                            if event.get("reason") else ""))
+            done.set()
+
+    opts = dict(options or {})
+    opts["reconnect"] = False
+    timeout = float(opts.get("callTimeout") or opts.get("timeout")
+                    or 15000) / 1000.0
+    socket = _WsSocket(url, opts, listener, cookie)
+    if not done.wait(timeout):
+        socket.close()
+        return _NetResult(code=0, content="", headers={}, url=str(url),
+                          error="WebSocket 超时")
+    socket.close()
+    content = outcome.get("content", "")
+    mode = int(opts.get("buffer") or 0)
+    if mode == 3 and isinstance(content, str):
+        content = content.encode("utf-8")
+    elif mode == 1:
+        raw = content if isinstance(content, bytes) else \
+            str(content).encode("utf-8")
+        content = [b - 256 if b > 127 else b for b in raw]
+    elif mode == 2:
+        raw = content if isinstance(content, bytes) else \
+            str(content).encode("utf-8")
+        content = base64.b64encode(raw).decode()
+    result = _NetResult(code=outcome.get("code", 0), content=content,
+                        headers={}, url=str(url))
+    if outcome.get("error"):
+        result["error"] = outcome["error"]
+    return result
+
+
 class _NetSession:
     """net.session()：隔离 Cookie 的会话，with 用法，close 后不可用。"""
 
@@ -261,6 +658,14 @@ class _NetSession:
 
     def setCookie(self, url, cookie):
         return _set_cookie_header(self._session, cookie)
+
+    def ws(self, url, options=None):
+        return _ws_once(url, options, self.getCookie(url))
+
+    def connect(self, url, options=None, callback=None):
+        socket = _WsSocket(url, options, callback, self.getCookie(url))
+        self._spider._ws_sockets().add(socket)
+        return socket
 
 
 def _set_cookie_header(session, cookie):
@@ -400,10 +805,16 @@ class _Net:
         return source
 
     def ws(self, url, options=None):
-        raise IOError("Python net.ws 未接宿主 WebSocket，请用 connect 降级或自带实现")
+        return _ws_once(url, options, self.getCookie(url))
 
     def connect(self, url, options=None, callback=None):
-        raise IOError("Python net.connect 未接宿主 WebSocket")
+        socket = _WsSocket(url, options, callback, self.getCookie(url))
+        self._spider._ws_sockets().add(socket)
+        return socket
+
+    def close(self):
+        for socket in list(self._spider._ws_sockets()):
+            socket.close()
 
 
 class _StreamReader:
@@ -677,6 +1088,48 @@ class Spider:
     # 蛇形别名，个别脚本写法。
     load_module = loadModule
 
+    def loadSpider(self, name):
+        """新版：加载子爬虫类并实例化，共享本站 net/local/siteKey，
+        不自动 init（父爬虫在 init 里自行 child.init(extend)）。"""
+        module = self.loadModule(name)
+        clazz = None
+        for value in vars(module).values():
+            if (inspect.isclass(value) and value is not Spider
+                    and issubclass(value, Spider)):
+                if value.__name__ == "Spider":
+                    clazz = value
+                    break
+                clazz = clazz or value
+        if clazz is None:
+            raise ImportError("子爬虫 %s 中未找到 Spider 子类" % name)
+        child = clazz()
+        for attr in ("siteKey", "_cache_dir", "_script_path", "_script_dir",
+                     "_local_store", "_net", "_dialog", "_js"):
+            try:
+                setattr(child, attr, getattr(self, attr, None))
+            except Exception:
+                pass
+        return child
+
+    # 旧版工具别名（新版已移除，兼容旧爬虫保留）。
+    def str2json(self, text):
+        return json.loads(text)
+
+    def json2str(self, obj):
+        return json.dumps(obj, ensure_ascii=False)
+
+    def removeHtmlTags(self, src):
+        return re.sub(r"<[^>]*>", "", str(src or ""))
+
+    def cleanText(self, src):
+        return re.sub(
+            "[\U0001F600-\U0001F64F\U0001F300-\U0001F5FF"
+            "\U0001F680-\U0001F6FF\U0001F1E0-\U0001F1FF]",
+            "", str(src or ""))
+
+    def getDanmakuUrl(self, id):
+        return self.danmakuUrl(id)
+
     def isVideoFormat(self, url):
         """直链判定默认：常见流媒体/视频扩展名（去 query 后）。
 
@@ -692,14 +1145,11 @@ class Spider:
         return False
 
     def localProxy(self, param=None):
-        """旧版本地代理入口默认：明确报错。
-
-        本地代理服务已移除，宿主不再把任何请求分发到
-        proxy/localProxy；脚本若在入口里直调它，抛错说明原因，
-        不静默返回假成功。依赖本地代理分发的站点（播放/图片
-        地址靠 proxy 回调生成）暂不支持，其余入口不受影响。
-        """
-        raise IOError("本地代理已移除，该站点依赖 proxy/localProxy 分发，暂不支持")
+        """旧版本地代理入口默认：转 proxy（子类只写新名时）。"""
+        if getattr(type(self), "proxy", None) is not getattr(
+                Spider, "proxy", None):
+            return self.proxy(param)
+        raise IOError("spider has no proxy/localProxy")
 
     # 新版 FongMi 面：proxy/action/liveContent，默认同上游基类语义。
     def proxy(self, params=None):
@@ -716,9 +1166,7 @@ class Spider:
         return lambda: None
 
     def danmakuUrl(self, id):
-        # 弹幕地址原走本地代理分发；服务已移除，降级为空串
-        # （无弹幕不挡播放，与 JS shim 的 danmakuUrl 同口径）。
-        return ""
+        return self.getProxyUrl({"type": "danmu", "id": str(id)})
 
     def getActivity(self):
         return None
@@ -744,7 +1192,19 @@ class Spider:
         """超链接标记（演员/导演等可点条目）。"""
         return {"name": name, "value": value}
 
+    def _ws_sockets(self):
+        sockets = getattr(self, "_ws_socket_set", None)
+        if sockets is None:
+            sockets = set()
+            self._ws_socket_set = sockets
+        return sockets
+
     def destroy(self):
+        for socket in list(getattr(self, "_ws_socket_set", ()) or ()):
+            try:
+                socket.close()
+            except Exception:
+                pass
         session = getattr(self, "_session", None)
         if session is not None:
             try:
@@ -784,6 +1244,12 @@ class Spider:
             self._session = requests.Session()
             self._session.headers.update({"User-Agent": DEFAULT_UA})
         return self._session
+
+    @session.setter
+    def session(self, value):
+        # 老脚本 __init__ 里 self.session = requests.Session()：
+        # FongMi 基类无此只读属性冲突，糖果必须容忍赋值。
+        self._session = value
 
     def _wrap(self, response):
         response.encoding = response.apparent_encoding or response.encoding
@@ -883,33 +1349,210 @@ class Spider:
                               cookies=cookies, timeout=timeout)
         return BeautifulSoup(text, "html.parser")
 
-    def getProxyUrl(self, params=None, **kwargs):
-        """本地代理已移除：明确降级，不拼指向不存在服务的地址。
+    def _proxy_handler(self):
+        """代理请求处理器（回环/局域网共用同一分发逻辑）。"""
+        import threading
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from urllib.parse import parse_qsl, urlparse
 
-        参数里带原始地址（url/src/link，常见于图片/播放直链
-        借代理拼法）时直接回该地址，站点照常可用；其余拼法
-        （靠宿主把请求分发回 proxy/localProxy 生成内容）明确
-        抛错，调用方能看到原因，不拿死地址去播。与 JS shim
-        的 proxyUrl 同口径。
-        """
+        spider = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def _handle(self):
+                parsed = urlparse(self.path)
+                params = dict(parse_qsl(parsed.query))
+                remote = self.client_address[0] if self.client_address else ""
+                if remote not in ("127.0.0.1", "::1"):
+                    # 局域网投屏：只接受私网来源+令牌+本站 siteKey。
+                    import ipaddress
+                    import hmac
+                    token = getattr(spider, "_proxy_token", "")
+                    site_key = getattr(spider, "siteKey", "") or ""
+                    try:
+                        octets = [int(x) for x in remote.split(".")]
+                        private = octets[0] == 10 or \
+                            (octets[0] == 172 and 16 <= octets[1] <= 31) or \
+                            (octets[0] == 192 and octets[1] == 168)
+                    except Exception:
+                        private = False
+                    if not private or not token or not hmac.compare_digest(
+                            params.get("__cvToken", ""), token) or \
+                            (site_key and params.get("siteKey") != site_key):
+                        self.send_response(403)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                        return
+                params.pop("__cvToken", None)
+                params.update({k: v for k, v in self.headers.items()})
+                try:
+                    fn = None
+                    for name in ("proxy", "localProxy"):
+                        cand = getattr(spider, name, None)
+                        # 子类覆写才算数，基类默认抛错不走
+                        if cand is not None and getattr(
+                                type(spider), name, None) is not getattr(
+                                Spider, name, None):
+                            fn = cand
+                            break
+                    if fn is None:
+                        raise IOError("spider has no proxy/localProxy")
+                    result = fn(params)
+                    status, mime, body, headers = 200, "application/octet-stream", b"", {}
+                    if isinstance(result, (list, tuple)):
+                        if len(result) > 0:
+                            status = int(result[0])
+                        if len(result) > 1 and result[1]:
+                            mime = str(result[1])
+                        if len(result) > 2:
+                            body = result[2]
+                        if len(result) > 3 and isinstance(result[3], dict):
+                            headers = result[3]
+                    elif result is not None:
+                        body = result
+                    if isinstance(body, str):
+                        body = body.encode("utf-8", "replace")
+                    elif isinstance(body, (bytearray, memoryview)):
+                        body = bytes(body)
+                    self.send_response(status)
+                    self.send_header("Content-Type", mime)
+                    for k, v in (headers or {}).items():
+                        if str(k).lower() not in (
+                                "content-length", "transfer-encoding",
+                                "content-type"):
+                            self.send_header(str(k), str(v))
+                    if hasattr(body, "read"):
+                        self.end_headers()
+                        while True:
+                            chunk = body.read(65536)
+                            if not chunk:
+                                break
+                            if isinstance(chunk, str):
+                                chunk = chunk.encode("utf-8", "replace")
+                            self.wfile.write(chunk)
+                    elif isinstance(body, (bytes, bytearray)):
+                        self.send_header("Content-Length", str(len(body)))
+                        self.end_headers()
+                        if self.command != "HEAD":
+                            self.wfile.write(bytes(body))
+                    else:
+                        self.end_headers()
+                        for chunk in body or []:
+                            if isinstance(chunk, str):
+                                chunk = chunk.encode("utf-8", "replace")
+                            self.wfile.write(chunk)
+                except Exception as exc:
+                    try:
+                        msg = str(exc).encode("utf-8", "replace")
+                        self.send_response(500)
+                        self.send_header("Content-Type", "text/plain")
+                        self.send_header("Content-Length", str(len(msg)))
+                        self.end_headers()
+                        self.wfile.write(msg)
+                    except Exception:
+                        pass
+
+            do_GET = _handle
+            do_HEAD = _handle
+            do_POST = _handle
+
+        return Handler
+
+    def _proxy_server_port(self):
+        """本地代理服务：127.0.0.1 随机端口，请求分发回本爬虫
+        proxy/localProxy。市面九成 Python 爬虫靠它生成播放/
+        图片/弹幕内容（旧壳 9978），没有它大面积播放失败。"""
+        port = getattr(self, "_proxy_port", None)
+        if port:
+            return port
+        from http.server import ThreadingHTTPServer
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), self._proxy_handler())
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self._proxy_server = server
+        self._proxy_port = server.server_address[1]
+        return self._proxy_port
+
+    def _proxy_lan_base(self):
+        """局域网代理（proxyUrl local=false）：只绑私网 IPv4，
+        投屏电视可达；非回环请求校验令牌+siteKey（见 Handler）。"""
+        base = getattr(self, "_proxy_lan", None)
+        if base:
+            return base
+        import ipaddress
+        import secrets
+        import socket as _socket
+        from http.server import ThreadingHTTPServer
+        lan_ip = None
+        def _rfc1918(ip):
+            # ipaddress.is_private 含 198.18/15 等非局域网段，只认 RFC1918。
+            parts = [int(x) for x in ip.split(".")]
+            return parts[0] == 10 or (parts[0] == 172 and
+                                      16 <= parts[1] <= 31) or \
+                (parts[0] == 192 and parts[1] == 168)
+        for info in _socket.getaddrinfo(_socket.gethostname(), None,
+                                        _socket.AF_INET):
+            ip = info[4][0]
+            if _rfc1918(ip):
+                lan_ip = ip
+                break
+        if not lan_ip:
+            # 主机名解析不到私网地址时用默认路由出口地址兜底。
+            probe = _socket.socket(_socket.AF_INET, _socket.SOCK_DGRAM)
+            try:
+                probe.connect(("8.8.8.8", 80))
+                candidate = probe.getsockname()[0]
+                if _rfc1918(candidate):
+                    lan_ip = candidate
+            finally:
+                probe.close()
+        if not lan_ip:
+            raise IOError("无可用局域网地址")
+        self._proxy_token = secrets.token_hex(16)
+        server = ThreadingHTTPServer((lan_ip, 0), self._proxy_handler())
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self._proxy_lan_server = server
+        self._proxy_lan = "http://%s:%d/proxy" % (
+            lan_ip, server.server_address[1])
+        return self._proxy_lan
+
+    def getPort(self):
+        return self._proxy_server_port()
+
+    def getProxyUrl(self, params=None, local=True, **kwargs):
+        """代理地址：local=true 回环随机端口，false 局域网私网
+        地址+令牌（投屏可达）；分发回 proxy/localProxy，
+        与 FongMi 旧壳 9978 同语义。"""
+        if "local" in kwargs:
+            local = kwargs.pop("local")
+        from urllib.parse import urlencode
+
         merged = {}
         if isinstance(params, dict):
             merged.update(params)
+        elif params is not None:
+            merged["url"] = params
         merged.update(kwargs)
-        for key in ("url", "src", "link"):
-            raw = merged.get(key)
-            if raw:
-                return str(raw)
-        raise IOError("本地代理已移除，该站点依赖 proxy/localProxy 分发，暂不支持")
+        merged.setdefault("do", "py")
+        if getattr(self, "siteKey", ""):
+            merged.setdefault("siteKey", self.siteKey)
+        if local is False:
+            base = self._proxy_lan_base()
+            merged["__cvToken"] = self._proxy_token
+            return "%s?%s" % (base, urlencode(merged))
+        port = self._proxy_server_port()
+        return "http://127.0.0.1:%d/proxy?%s" % (port, urlencode(merged))
 
-    # 新版 FongMi 面：proxyUrl(params, local) 与 getProxyUrl 同义；
-    # local 参数无本地服务可指，忽略（降级规则同 getProxyUrl）。
     def proxyUrl(self, params=None, local=True, **kwargs):
-        return self.getProxyUrl(params, **kwargs)
+        return self.getProxyUrl(params, local=local, **kwargs)
 
-    def getProxy(self, params=None, **kwargs):
-        """旧版面：本地代理地址，与 getProxyUrl 同义（同降级）。"""
-        return self.getProxyUrl(params, **kwargs)
+    def getProxy(self, params=None, local=True, **kwargs):
+        """旧版面：getProxy(local) 布尔形态与 getProxy(params) 都容忍。"""
+        if isinstance(params, bool):
+            local, params = params, None
+        return self.getProxyUrl(params, local=local, **kwargs)
 
     # ------------------------------------------------------------ net 内部
 
@@ -947,11 +1590,11 @@ class Spider:
                       else "GET")).upper()
         timeout = options.get("callTimeout") or options.get("timeout")
         kwargs = {
-            "params": options.get("params"),
+            "params": {k: v for k, v in (options.get("params") or {}).items() if v is not None} or None,
             "headers": _normalize_headers(options.get("headers")),
             "timeout": (float(timeout) / 1000.0) if timeout
                        else DEFAULT_TIMEOUT,
-            "allow_redirects": options.get("redirect", 1) != 0,
+            "allow_redirects": options.get("redirect", 1) not in (0, False),
         }
         if "data" in options:
             if options.get("postType") == "json":
@@ -971,7 +1614,7 @@ class Spider:
         if buffer == 3:
             content = response.content
         elif buffer == 1:
-            content = list(response.content)
+            content = [b - 256 if b > 127 else b for b in response.content]
         elif buffer == 2:
             content = base64.b64encode(response.content).decode("ascii")
         else:

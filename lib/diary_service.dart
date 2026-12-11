@@ -21,6 +21,20 @@ class DiaryService {
     debugPrint('[Diary] $message');
   }
 
+  static final Map<String, DateTime> _throttledAt = {};
+
+  /// 同一 key 一分钟内只记一条。落盘失败这类可能被串行队列反复触发
+  /// 的静默异常用它落日志：既不再无声无息，也不会把 500 条日记刷满。
+  static void addThrottled(String key, String message) {
+    final now = DateTime.now();
+    final last = _throttledAt[key];
+    if (last != null && now.difference(last) < const Duration(minutes: 1)) {
+      return;
+    }
+    _throttledAt[key] = now;
+    add(message);
+  }
+
   static List<String> get entries => List<String>.unmodifiable([
     ..._entries,
     if (_nativeText.isNotEmpty) ..._nativeText.split('\n'),
@@ -28,6 +42,7 @@ class DiaryService {
 
   static Future<void> clear() async {
     _entries.clear();
+    _throttledAt.clear();
     _nativeText = '';
     _clears++;
     revision.value++;

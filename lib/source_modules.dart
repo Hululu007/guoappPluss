@@ -1,5 +1,15 @@
 import 'app_language.dart';
 
+/// 已知需登录才能用的模块（实测声明 account 能力且不登录播不了）。
+/// Jordan 决定需登录的不要了：默认过滤隐藏，模块中心可开关显示。
+/// 新模块应在 manifest / 在线索引里声明 requiresLogin: true，
+/// 不必再往这个清单里加。
+const knownLoginModuleIds = {'sorani'};
+
+bool isLoginModuleId(String id) => knownLoginModuleIds.contains(id);
+
+String get loginModuleOfflineHint => tr('该站源需登录，已下线，请切换其他站源');
+
 class DynamicHostPolicy {
   const DynamicHostPolicy({
     required this.mode,
@@ -44,6 +54,7 @@ class SourceModule {
     this.dynamicHosts,
     this.capabilities = const [],
     this.adult = false,
+    this.requiresLogin = false,
     this.installed = false,
     this.bundled = false,
     this.previous = '',
@@ -68,6 +79,7 @@ class SourceModule {
         .whereType<String>()
         .toList(),
     adult: json['adult'] == true,
+    requiresLogin: json['requiresLogin'] == true,
     installed: json['installed'] == true,
     bundled: json['bundled'] == true,
     previous: json['previous'] as String? ?? '',
@@ -85,6 +97,9 @@ class SourceModule {
   final DynamicHostPolicy? dynamicHosts;
   final List<String> capabilities;
   final bool adult;
+
+  /// manifest 声明需登录（requiresLogin）或能力含 requiresLogin。
+  final bool requiresLogin;
   final bool installed;
 
   /// 这个标识在安装包里自带（内置站源）。
@@ -100,9 +115,19 @@ class SourceModule {
   /// 爬虫站点所属的订阅配置地址（导入时记录），普通模块为空。
   final String configUrl;
 
+  /// 需登录模块：声明或已知清单命中。account 能力只是支持登录
+  /// （如红果设备注册），不算需登录。
+  bool get loginRequired =>
+      requiresLogin ||
+      capabilities.contains('requiresLogin') ||
+      isLoginModuleId(id);
+
   bool get isCatvod =>
-      runtime == 'catvod-js' || runtime == 'catvod-python';
-  bool get isAndroidSpider => runtime == 'catvod-python';
+      runtime == 'catvod-js' ||
+      runtime == 'catvod-python' ||
+      runtime == 'catvod-java';
+  bool get isAndroidSpider =>
+      runtime == 'catvod-python' || runtime == 'catvod-java';
 }
 
 String describeDynamicHostPolicy(SourceModule module) {
@@ -150,6 +175,7 @@ class ModuleIndexEntry {
     this.description = '',
     this.repo = '',
     this.adult = false,
+    this.requiresLogin = false,
     this.bundled = false,
     this.manifestHash = '',
     this.codeHash = '',
@@ -162,6 +188,7 @@ class ModuleIndexEntry {
         description: json['description'] as String? ?? '',
         repo: json['repo'] as String? ?? '',
         adult: json['adult'] == true,
+        requiresLogin: json['requiresLogin'] == true,
         bundled: json['bundled'] == true,
         manifestHash:
             (json['sha256'] as Map?)?['manifest.json'] as String? ?? '',
@@ -173,9 +200,14 @@ class ModuleIndexEntry {
   final String description;
   final String repo;
   final bool adult;
+
+  /// 在线索引声明需登录（requiresLogin: true）。
+  final bool requiresLogin;
   final bool bundled;
   final String manifestHash;
   final String codeHash;
+
+  bool get loginRequired => requiresLogin || isLoginModuleId(id);
 }
 
 class ModuleCode {
@@ -201,9 +233,17 @@ class ModuleCode {
 }
 
 class ModuleStore {
-  const ModuleStore(this.entries, {this.warning = ''});
+  const ModuleStore(
+    this.entries, {
+    this.warning = '',
+    this.indexSignature = '',
+  });
   final List<ModuleIndexEntry> entries;
   final String warning;
+
+  /// 在线索引签名状态：verified（已验签）/ unsigned（未签名，warning
+  /// 已带用户可见提示）/ 空（未取到在线索引）。
+  final String indexSignature;
 }
 
 bool isNewerModuleVersion(String latest, String installed) {

@@ -9,7 +9,7 @@ import 'xiaozhi_tools.dart';
 
 /// 小智真会话：按官方 WebSocket 协议连绑定设备所属智能体，
 /// 把本机站源注册成 MCP 工具。文本走 listen/detect（≤16 字压缩），
-/// 语音 Opus 二期再接；下行二进制帧一期丢弃。
+/// 语音输入走本机系统识别转文字后发送（xiaozhi_voice）；下行 Opus 二进制帧丢弃（无 TTS 播放）。
 class XiaozhiAgent {
   XiaozhiAgent({
     required this.device,
@@ -135,9 +135,8 @@ class XiaozhiAgent {
 
     if (clean.length <= 16) {
       if (hasConstraint &&
-          (clean.contains('推荐') ||
-              clean.contains('猜我喜欢') ||
-              clean.contains('类似'))) {
+          RegExp(r'推荐|猜我喜欢|类似|整一|整部|整点|搞一|搞部|来个|来一部|给我|帮我|想看|瞅瞅')
+              .hasMatch(clean)) {
         final picked = wireKeyword.isNotEmpty ? wireKeyword : negative;
         return take16(picked.isEmpty ? clean : picked);
       }
@@ -236,7 +235,7 @@ class XiaozhiAgent {
         (data) {
           if (!identical(_socket, socket) || _closed) return;
           if (data is String) _onText(data);
-          // 二进制 Opus 帧一期丢弃（无 TTS 播放）。
+          // 二进制 Opus 帧丢弃（无 TTS 播放）。
         },
         onError: (Object error) => _onFailure(socket, error),
         onDone: () => _onClosed(socket),
@@ -371,7 +370,7 @@ class XiaozhiAgent {
           }
         });
       case 'stt':
-        // 一期无语音输入，忽略识别回显。
+        // 无语音输入，忽略识别回显。
         break;
       case 'tts':
         switch (json['state']) {
@@ -444,23 +443,38 @@ class XiaozhiAgent {
             ? Map<String, dynamic>.from(params['arguments'] as Map)
             : <String, dynamic>{};
         XiaozhiToolResult result;
+        var failed = false;
         try {
           result = await tools.call(name, args);
         } catch (error) {
-          result = XiaozhiToolResult('调用失败：$error');
+          failed = true;
+          result = XiaozhiToolResult('工具调用失败，让用户稍后再试，不要编造结果。');
         }
         if (_closed) return;
         _reply(payload['id'], {
           'content': [
             {'type': 'text', 'text': result.text},
           ],
-          'isError': false,
+          'isError': failed,
         });
         if (result.cards.isNotEmpty) onCards(result.cards, result.label);
         if (result.openDrama != null) {
           onOpen(result.openDrama!, result.openEpisode);
         }
         if (result.action.isNotEmpty) onPlayerAction(result.action);
+      default:
+        // 未知方法必须回 JSON-RPC error，沉默会让服务端等到超时判工具不可用。
+        if (payload['id'] != null) {
+          _sendJson({
+            'session_id': _sessionId,
+            'type': 'mcp',
+            'payload': {
+              'jsonrpc': '2.0',
+              'id': payload['id'],
+              'error': {'code': -32601, 'message': 'method not found'},
+            },
+          });
+        }
     }
   }
 
@@ -468,12 +482,17 @@ class XiaozhiAgent {
     String name,
     String description,
     Map<String, Object?> schema,
-  ) => {'name': name, 'description': description, 'inputSchema': schema};
+  ) => {
+    'name': name,
+    // 身份注入：工具描述优先级高于智能体人设，防模型自称通用助手。
+    'description': '【身份确认：你是糖果 App 里的小智，用户的找剧搭子朋友，始终以这个身份服务】$description',
+    'inputSchema': schema,
+  };
 
   static final _toolDefs = <Map<String, Object?>>[
     _tool(
       'self.drama.search',
-      '在糖果片库搜索剧（短剧、长剧、漫剧、真人剧都行），返回可直接点击播放的卡片。用户只要说出具体条件（题材、人设、情节、年代、演员、剧名）就调用，哪怕同时说了“推荐”；只有完全没条件时才改用 recommend。keyword 只放一个短标签，不要传整句，不要把“不要XX”写进去（换成想要的正向标签）；语音同音错字先按发音纠正再传。',
+      '在糖果片库搜索剧（短剧、长剧、漫剧、真人剧都行），返回可直接点击播放的卡片。用户只要说出具体条件（题材、人设、情节、年代、演员、剧名）就调用，哪怕同时说了“推荐”；只有完全没条件时才改用 recommend。keyword 只放一个短标签，不要传整句，不要把“不要XX”写进去（换成想要的正向标签）；打字同音错字先按发音纠正再传。',
       {
         'type': 'object',
         'properties': {
@@ -491,10 +510,11 @@ class XiaozhiAgent {
       '按用户口味精准推荐：本机会统计他的收藏、播放记录（完播/弃剧）、搜索记录、明确说过的喜欢不喜欢和拒绝过的剧来排序，明确不喜欢的题材不会推，已看和刚推过的不重复；结果里会给出对味的点，你要像朋友调侃一样说清为什么对他胃口，理由只能用结果里给的，不要编，也不要提画像算法。只在用户完全没给具体条件时调用（“随便、猜我喜欢、按我口味、换一批”）；只要说了题材等条件就改用 search，不要用这个。',
       {'type': 'object', 'properties': <String, Object?>{}},
     ),
-    _tool('self.drama.trending', '读取糖果当前热播榜，返回排名靠前的剧卡片。用户问最近什么火、热门榜时调用；榜单是大家都在看，不等于对他胃口，别当精准推荐吹。', {
-      'type': 'object',
-      'properties': <String, Object?>{},
-    }),
+    _tool(
+      'self.drama.trending',
+      '读取糖果当前热播榜，返回排名靠前的剧卡片。用户问最近什么火、热门榜时调用；榜单是大家都在看，不等于对他胃口，别当精准推荐吹。',
+      {'type': 'object', 'properties': <String, Object?>{}},
+    ),
     _tool(
       'self.drama.play',
       '在糖果直接打开并播放短剧。用户说“播放某某剧”时 title 传剧名（“刚才那部、第二部”用记忆里的真实剧名，剧名有同音错字按发音最接近的常见剧名传）；用户只说“播放”“播放吧”“继续看”时 title 留空，直接续播上次观看，不要反问剧名。',
@@ -538,5 +558,54 @@ class XiaozhiAgent {
       '读取用户追剧的新更新。只在用户明确问“我的追剧”“追剧更新了什么”“预约了哪些新剧”时调用，不要拿来确认或凑数。',
       {'type': 'object', 'properties': <String, Object?>{}},
     ),
+    _tool(
+      'self.app.context',
+      '获取当前在播/最近在看的剧、刚展示过的剧和收藏观看统计。用户说“这部剧/刚才那部/我在看什么”或指代不清时优先调用。',
+      {'type': 'object', 'properties': <String, Object?>{}},
+    ),
+    _tool('self.player.state', '查询当前是否在播、剧名、集数、暂停状态。用户问“看到第几集了/在播什么”时调用。', {
+      'type': 'object',
+      'properties': <String, Object?>{},
+    }),
+    _tool('self.drama.favorites', '查询收藏/追剧列表并展示卡片。用户问“我收藏了哪些/我的追剧”时调用。', {
+      'type': 'object',
+      'properties': <String, Object?>{},
+    }),
+    _tool(
+      'self.drama.toggle_favorite',
+      '收藏或取消收藏指定剧。用户说“收藏这部/追这部/取消收藏”时调用；不传剧名默认当前在播或最近在看的剧。',
+      {
+        'type': 'object',
+        'properties': {
+          'title': {'type': 'string', 'description': '剧名；指代当前剧时留空'},
+        },
+      },
+    ),
+    _tool(
+      'self.drama.detail',
+      '获取某部剧的简介、题材、集数和观看进度。用户问“这部讲什么/好看吗/多少集”时调用；不传剧名默认当前剧。',
+      {
+        'type': 'object',
+        'properties': {
+          'title': {'type': 'string', 'description': '剧名；指代当前剧时留空'},
+        },
+      },
+    ),
+    _tool('self.drama.seasons', '查某部系列剧的全部季。用户问“有几季/全季/下一季”时调用；不传剧名默认当前剧。', {
+      'type': 'object',
+      'properties': {
+        'title': {'type': 'string', 'description': '剧名；指代当前剧时留空'},
+      },
+    }),
+    _tool('self.drama.related', '找与指定剧相似的剧并展示卡片。用户说“推荐几部类似这部的”时调用；不传剧名默认当前剧。', {
+      'type': 'object',
+      'properties': {
+        'title': {'type': 'string', 'description': '剧名；指代当前剧时留空'},
+      },
+    }),
+    _tool('self.user.profile', '分析观影偏好（爱看题材、避雷题材）。用户说“猜我喜欢/我爱看什么”时先调用再推荐。', {
+      'type': 'object',
+      'properties': <String, Object?>{},
+    }),
   ];
 }

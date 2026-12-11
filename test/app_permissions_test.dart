@@ -7,15 +7,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   final calls = <MethodCall>[];
-  var granted = <String, bool>{
-    'microphone': false,
-    'notifications': true,
-    'storage': false,
-  };
+  var granted = <String, bool>{'notifications': true, 'storage': false};
 
   setUp(() {
     calls.clear();
-    granted = {'microphone': false, 'notifications': true, 'storage': false};
+    granted = {'notifications': true, 'storage': false};
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(AppPermissions.channel, (call) async {
           calls.add(call);
@@ -43,7 +39,6 @@ void main() {
     final status = await AppPermissions.status();
     // 非安卓测试环境 supported=false 时全 true；安卓真机走通道解析。
     if (AppPermissions.supported) {
-      expect(status[AppPermission.microphone], isFalse);
       expect(status[AppPermission.notifications], isTrue);
       expect(status[AppPermission.storage], isFalse);
     } else {
@@ -53,16 +48,16 @@ void main() {
 
   test('request 把权限名传给原生并回新状态', () async {
     final after = await AppPermissions.request([
-      AppPermission.microphone,
+      AppPermission.notifications,
       AppPermission.storage,
     ]);
     if (AppPermissions.supported) {
       expect(calls.single.method, 'request');
       expect((calls.single.arguments as Map)['names'], [
-        'microphone',
+        'notifications',
         'storage',
       ]);
-      expect(after[AppPermission.microphone], isTrue);
+      expect(after[AppPermission.notifications], isTrue);
       expect(after[AppPermission.storage], isTrue);
     }
   });
@@ -80,7 +75,6 @@ void main() {
       final requests = calls.where((call) => call.method == 'request');
       expect(requests, hasLength(1));
       expect((requests.single.arguments as Map)['names'], [
-        'microphone',
         'notifications',
         'storage',
       ]);
@@ -88,12 +82,5 @@ void main() {
       await AppPermissions.requestOnStartupOnce(television: false);
       expect(calls.where((call) => call.method == 'request'), isEmpty);
     }
-  });
-
-  test('语音错误码翻成人话', () {
-    expect(SpeechInput.errorMessage(7), contains('没听清'));
-    expect(SpeechInput.errorMessage(9), contains('麦克风权限'));
-    expect(SpeechInput.errorMessage(2), contains('连不上'));
-    expect(SpeechInput.errorMessage(999), isNotEmpty);
   });
 }

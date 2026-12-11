@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import '../app_language.dart';
+import '../lan_module_server.dart' show isPrivateIpv4;
 import 'remote_protocol.dart';
 
 /// 手机端遥控客户端：发现电视、配对、轮询状态、发指令。
@@ -34,15 +35,23 @@ class RemoteClient {
       subscription = socket.listen((event) {
         if (event != RawSocketEvent.read) return;
         final datagram = socket?.receive();
-        if (datagram == null) return;
+        if (datagram == null || datagram.data.length > 2048) return;
+        final host = datagram.address.address;
+        if (!isPrivateIpv4(host) && host != '127.0.0.1') return;
         try {
           final decoded = jsonDecode(utf8.decode(datagram.data));
           if (decoded is! Map || decoded['app'] != remoteAppTag) return;
           final port = (decoded['port'] as num?)?.toInt();
-          if (port == null || port <= 0) return;
+          if (port == null || port <= 0 || port > 65535) return;
+          final rawName = decoded['name']?.toString().trim() ?? '';
           final device = RemoteDevice(
-            name: decoded['name']?.toString() ?? tr('糖果电视'),
-            host: datagram.address.address,
+            name: rawName.isEmpty
+                ? tr('糖果电视')
+                : rawName.substring(
+                    0,
+                    rawName.length > 64 ? 64 : rawName.length,
+                  ),
+            host: host,
             port: port,
           );
           found[device.address] = device;
@@ -64,7 +73,8 @@ class RemoteClient {
     if (parts.length != 2) return null;
     final port = int.tryParse(parts[1]);
     if (port == null || port <= 0 || port > 65535) return null;
-    if (InternetAddress.tryParse(parts[0]) == null) return null;
+    // 手动地址也只许局域网/回环，避免把配对码 POST 到公网地址。
+    if (!isPrivateIpv4(parts[0]) && parts[0] != '127.0.0.1') return null;
     return RemoteDevice(name: tr('手动设备'), host: parts[0], port: port);
   }
 
@@ -83,8 +93,9 @@ class RemoteClient {
 
   Future<RemoteState> state() async {
     final request = await _http.getUrl(_uri('/state'));
+    request.followRedirects = false;
     request.headers.set('x-remote-token', _token);
-    final response = await request.close();
+    final response = await request.close().timeout(const Duration(seconds: 8));
     final body = await _decode(response);
     return RemoteState.fromJson(body);
   }
@@ -100,15 +111,25 @@ class RemoteClient {
     required bool authorized,
   }) async {
     final request = await _http.postUrl(_uri(path));
+    // 不跟随重定向：防冒充电视把带令牌的请求转去第三方。
+    request.followRedirects = false;
     request.headers.contentType = ContentType.json;
     if (authorized) request.headers.set('x-remote-token', _token);
     request.write(jsonEncode(payload));
-    final response = await request.close();
+    final response = await request.close().timeout(const Duration(seconds: 8));
     return _decode(response);
   }
 
   Future<Map<String, dynamic>> _decode(HttpClientResponse response) async {
-    final text = await utf8.decoder.bind(response).join();
+    // 限长读取：冒充设备返回超大响应不能撑爆内存。
+    final bytes = <int>[];
+    await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+      bytes.addAll(chunk);
+      if (bytes.length > 256 * 1024) {
+        throw StateError(tr('遥控失败（{0}）', [response.statusCode]));
+      }
+    }
+    final text = utf8.decode(bytes, allowMalformed: true);
     Map<String, dynamic> body = const {};
     try {
       final decoded = jsonDecode(text);

@@ -65,6 +65,7 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
   @override
   void dispose() {
     _editor?.dispose();
+    _search.dispose();
     super.dispose();
   }
 
@@ -122,13 +123,15 @@ class _SettingsPageState extends State<SettingsPage> {
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
-  late var _group = widget.initialGroup ?? SettingsGroup.appearance;
+  late var _group = widget.initialGroup ?? SettingsGroup.playback;
 
   /// 手机深链直达的分组；返回先回分组列表，再返回才离开设置。
   late SettingsGroup? _phoneGroup = widget.initialGroup;
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
+  final _search = TextEditingController();
+  String _query = '';
 
   @override
   void didChangeDependencies() {
@@ -142,6 +145,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     _editor?.dispose();
+    _search.dispose();
     _groupsScope.dispose();
     _detailScope.dispose();
     for (final node in _groupFocus) {
@@ -178,11 +182,87 @@ class _SettingsPageState extends State<SettingsPage> {
             : tr('WebDAV 云同步、导出与恢复备份'),
       SettingsGroup.proxy => tr('连接方式、代理地址'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
+      SettingsGroup.advanced => tr('重置播放设置、重置全部设置'),
       SettingsGroup.about =>
         scope.version.isEmpty
             ? tr('版本未知')
             : tr('版本 {0}', [formatDisplayVersion(scope.version)]),
     };
+  }
+
+  List<SettingsSearchEntry> get _searchResults {
+    // 多词查询按词 AND 匹配（「倍速 重置」不应无结果）；
+    // 当前形态不可见的分组（如手机上的控制）不出现在结果里，
+    // 否则点进去是与分组列表不一致的隐藏页。
+    final terms = _query
+        .trim()
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .where((term) => term.isNotEmpty)
+        .toList();
+    if (terms.isEmpty) return const [];
+    final television = AppScope.of(context).television;
+    return [
+      for (final entry in settingsSearchIndex)
+        if (entry.group.visibleFor(television: television) &&
+            terms.every(
+              (term) =>
+                  entry.title.toLowerCase().contains(term) ||
+                  entry.keywords.toLowerCase().contains(term) ||
+                  entry.group.label.toLowerCase().contains(term),
+            ))
+          entry,
+    ];
+  }
+
+  Widget _searchField() => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: TextField(
+      controller: _search,
+      onChanged: (value) => setState(() => _query = value),
+      decoration: InputDecoration(
+        hintText: tr('搜索设置，如：倍速、详情页、重置'),
+        prefixIcon: const Icon(Icons.search_rounded),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.clear_rounded),
+                tooltip: tr('清除'),
+                onPressed: () => setState(() {
+                  _search.clear();
+                  _query = '';
+                }),
+              ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+      ),
+    ),
+  );
+
+  Widget _searchResultsCard({required void Function(SettingsGroup) onPick}) {
+    final results = _searchResults;
+    if (_query.trim().isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: SettingsCard(
+        children: results.isEmpty
+            ? [
+                SettingsTile(
+                  title: tr('没有找到相关设置'),
+                  subtitle: tr('换个词试试，或到「高级」里重置'),
+                ),
+              ]
+            : [
+                for (final entry in results)
+                  SettingsTile(
+                    icon: entry.group.icon,
+                    iconColor: entry.group.color,
+                    title: entry.title,
+                    subtitle: entry.group.label,
+                    onTap: () => onPick(entry.group),
+                  ),
+              ],
+      ),
+    );
   }
 
   Widget _section(SettingsGroup group) => SettingsSection(
@@ -288,6 +368,8 @@ class _SettingsPageState extends State<SettingsPage> {
           builder: (context, _) => ListView(
             padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
             children: [
+              _searchField(),
+              _searchResultsCard(onPick: _openGroup),
               SettingsCard(
                 children: [
                   for (final group in SettingsGroup.values)
@@ -404,6 +486,24 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           ),
         ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(left, 8, 12, 0),
+          child: _searchField(),
+        ),
+        if (_query.trim().isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(left, 0, 12, 0),
+            child: _searchResultsCard(
+              onPick: (group) {
+                _select(group);
+                if (television) {
+                  WidgetsBinding.instance.addPostFrameCallback(
+                    (_) => _focusDetail(),
+                  );
+                }
+              },
+            ),
+          ),
         Expanded(
           child: ScrollConfiguration(
             behavior: ScrollConfiguration.of(context)

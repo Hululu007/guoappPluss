@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../background_playback.dart';
 import '../../drama_details.dart';
+import '../../follow_notifications.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -343,6 +344,28 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     television: AppScope.of(context).television,
   );
 
+  /// 取预开句柄前核对它绑的还是当前详情：下拉刷新后集数/
+  /// 线路可能已变，旧句柄 start(index) 会按旧选集播错集
+  /// （悬浮窗已有同款过期检查，预开句柄此前漏了）。
+  PlaybackHandle? _takePreopen() {
+    final handle = _handle;
+    _handle = null;
+    if (handle == null) return null;
+    final details = _details!;
+    final session = handle.session;
+    if (session.detail.drama.id != details.drama.id ||
+        session.detail.episodes.length != details.episodes.length ||
+        session.detail.lineId != details.lineId ||
+        // 集数相同但集号已变（刷新换了分集表）同样过期。
+        session.detail.episodes.indexed.any(
+          (entry) => entry.$2.number != details.episodes[entry.$1].number,
+        )) {
+      handle.dispose();
+      return null;
+    }
+    return handle;
+  }
+
   void _detailsChanged() {
     if (!mounted) return;
     final seasons = _details!.seasons;
@@ -388,6 +411,19 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (_ready && details.allowed) {
       if (_direct) await _awaitVideoSize();
       if (!mounted) return;
+      // 入口统一：历史/继续播放/首页播放键等 autoplay 入口与手动
+      // 点集数同落点——手机/宽屏进悬浮窗，TV 无悬浮层跳播放页，
+      // directPlay 按设置跳页并退出详情。此前 autoplay 一律跳页，
+      // 同一部剧从历史进和从详情点集数是两个播放面、两套返回层级。
+      if (!_direct && !_television) {
+        await _playFloating(
+          _initialIndex,
+          resume: widget.initialEpisode == null,
+        );
+        if (!mounted) return;
+        if (_curtain) setState(() => _curtain = false);
+        return;
+      }
       final watched = await _play(
         _initialIndex,
         resume: widget.initialEpisode == null,
@@ -546,23 +582,31 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   int? _floatShownIndex;
   bool? _floatShownPaused;
+  bool? _floatShownWide;
 
   void _floatChanged() {
     if (!mounted) return;
-    // 会话通知很频繁（缓冲/进度），只在集号/暂停态变化时刷详情。
+    // 会话通知很频繁（缓冲/进度），只在集号/暂停态/横竖变化时刷详情
+    // （横竖决定悬浮窗尺寸，尺寸在外层算，不刷窗不变形）。
     final index = _floatIndex;
     final paused = _float?.session.paused;
+    final session0 = _float?.session;
+    final wide = session0 != null && session0.aspectKnown
+        ? session0.aspectRatio >= 1
+        : null;
     final seasonMismatch =
         _float != null &&
         _details != null &&
         _float!.session.detail.drama.id != _details!.drama.id;
     if (!seasonMismatch &&
         index == _floatShownIndex &&
-        paused == _floatShownPaused) {
+        paused == _floatShownPaused &&
+        wide == _floatShownWide) {
       return;
     }
     _floatShownIndex = index;
     _floatShownPaused = paused;
+    _floatShownWide = wide;
     final session = _float?.session;
     final details = _details;
     if (session != null &&
@@ -613,7 +657,13 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         AppScope.of(context).backgroundPlayback?.stop();
         existing.session.syncSeasons(details.seasons);
         if (index == existing.session.index) {
-          if (existing.session.paused) existing.session.setPlaying(true);
+          // 报错态点当前集要能重试：paused 在报错时可能为假，
+          // 此前点了没任何反应，只能去窗内找重试钮。
+          if (existing.session.error != null) {
+            unawaited(existing.session.retry());
+          } else if (existing.session.paused) {
+            existing.session.setPlaying(true);
+          }
         } else {
           existing.session.start(index, position: position);
         }
@@ -635,13 +685,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         handle.session.syncSeasons(details.seasons);
         if (index != handle.session.index || !resume) {
           handle.session.start(index, position: position);
+        } else if (handle.session.error != null) {
+          unawaited(handle.session.retry());
         } else if (handle.session.paused) {
           handle.session.setPlaying(true);
         }
       } else {
         background?.stop();
-        handle = _handle ?? _open(index, position: position);
-        _handle = null;
+        handle = _takePreopen() ?? _open(index, position: position);
         handle.session.syncSeasons(details.seasons);
         handle.session.start(index, position: position);
       }
@@ -801,13 +852,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       handle.session.syncSeasons(details.seasons);
       if (index != handle.session.index || !resume) {
         handle.session.start(index, position: position);
+      } else if (handle.session.error != null) {
+        unawaited(handle.session.retry());
       } else if (handle.session.paused) {
         handle.session.setPlaying(true);
       }
     } else {
       background?.stop();
-      handle = _handle ?? _open(index, position: position);
-      _handle = null;
+      handle = _takePreopen() ?? _open(index, position: position);
       handle.session.syncSeasons(details.seasons);
       handle.session.start(index, position: position);
     }
@@ -1218,14 +1270,24 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         size.width - media.padding.left - media.padding.right - 16;
     final availableHeight =
         size.height - media.padding.top - media.padding.bottom - 16;
-    final width = math.max(
-      0.0,
-      math.min(
-        math.min(availableWidth, 560.0),
-        math.max(0.0, availableHeight) * 16 / 9,
-      ),
+    // 窗随视频宽高比：竖屏剧竖窗、横屏剧横窗。此前写死 16:9，
+    // 竖屏剧在窗里只占中间一条，与播放页竖屏面不一致。
+    // 尺寸未测出先按 16:9，测出后 ListenableBuilder 重建自动改窗。
+    final session0 = handle.session;
+    final double aspect = session0.aspectKnown
+        ? session0.aspectRatio.clamp(9 / 16, 21 / 9).toDouble()
+        : 16 / 9;
+    final maxWidth = math.min(availableWidth, aspect < 1 ? 320.0 : 560.0);
+    final maxHeight = math.min(
+      math.max(0.0, availableHeight),
+      aspect < 1 ? size.height * 0.62 : availableHeight,
     );
-    final height = width * 9 / 16;
+    var width = math.max(0.0, math.min(maxWidth, maxHeight * aspect));
+    var height = width / aspect;
+    if (height > maxHeight) {
+      height = math.max(0.0, maxHeight);
+      width = height * aspect;
+    }
     // 横屏挖孔/刘海在左右：拖动范围避开安全区，不钻到孔下。
     final minX = media.padding.left + 8;
     Offset clampOffset(Offset offset) => Offset(
@@ -2559,11 +2621,13 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         listenable: widget.store,
         builder: (context, _) {
           final preload = widget.store.playbackPreferences.preload;
+          final preloadLabel =
+              '${tr('下一集预加载')} ${preload ? tr('开') : tr('关')}';
           return Semantics(
             button: true,
-            label: tr('下一集预加载'),
+            label: preloadLabel,
             child: Tooltip(
-              message: tr('下一集预加载'),
+              message: preloadLabel,
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () => unawaited(
@@ -2624,17 +2688,32 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   /// 预约下一季：写本机预约账本 + 加入追剧，更新检查发现新季后本地通知。
   /// 已预约再点则取消预约（追剧保留）。
-  Future<void> _toggleReserve(Drama drama) async {
+  Future<void> _toggleReserve(Drama drama, {DateTime? expectedDate}) async {
     final book = _reservations;
     if (book.isReserved(drama.id)) {
       await book.cancel(drama.id);
+      await FollowNotifier.syncReservations(widget.store);
       if (!mounted) return;
       setState(() {});
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(tr('已取消预约（追剧保留）'))));
       return;
     }
-    await book.reserve(drama, note: tr('等下一季'));
+    // 无痕站源不落预约账本（剧名会进预约页与系统通知），
+    // 与不新增收藏一致；取消已有预约上面已放行。
+    if (widget.store.isIncognito(drama.source)) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
+      );
+      return;
+    }
+    // 带上待上线季的预计上线日期，到日系统定时提醒才排得上。
+    await book.reserve(drama, note: tr('等下一季'), expectedDate: expectedDate);
+    await FollowNotifier.syncReservations(
+      widget.store,
+      requestPermission: true,
+    );
     if (!widget.store.isFavorite(drama.id)) {
       await widget.store.toggleFavorite(drama).catchError((Object _) {});
     }
@@ -2693,7 +2772,12 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             ),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
-              onTap: () => unawaited(_toggleReserve(details.drama)),
+              onTap: () => unawaited(
+                _toggleReserve(
+                  details.drama,
+                  expectedDate: DateTime.tryParse(next.drama.onlineDate),
+                ),
+              ),
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: 18,
@@ -4344,10 +4428,9 @@ class _EpisodeColumnsScope extends InheritedWidget {
   const _EpisodeColumnsScope({required this.columns, required super.child});
   final int columns;
 
-  static int of(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<_EpisodeColumnsScope>()!
-          .columns;
+  static int of(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_EpisodeColumnsScope>()!
+      .columns;
 
   @override
   bool updateShouldNotify(_EpisodeColumnsScope oldWidget) =>

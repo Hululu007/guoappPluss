@@ -8,9 +8,11 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
+import com.jiaguoliang.candy.runtime.api.JarSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException
+import com.jiaguoliang.candy.runtime.jar.JarSpiderEngine
 import com.jiaguoliang.candy.runtime.python.PythonSpiderEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -22,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * 安卓爬虫桥：Python（.py）、JS（.js）两套运行时，
+ * 安卓爬虫桥：Python（.py）、Java jar（csp_）、JS（.js）三套运行时，
  * 统一走 MethodChannel `com.guoapp/spider`。
  *
  * 两个引擎都已拆成运行时模块（独立 APK，见 RuntimeModuleManager），
@@ -33,8 +35,8 @@ import java.util.concurrent.atomic.AtomicInteger
  *
  * 契约（Dart 侧）：
  *  - method `call` / `validate`，arguments 为 Map：
- *    {kind:'python'|'js', siteId, scriptPath,
- *     ext（字符串）, method, args（List）}
+ *    {kind:'python'|'java'|'js', siteId, scriptPath,
+ *     ext（字符串）, method, args（List）}（java 另带 api=csp_类名）
  *  - `call` 返回 JSON 字符串；`validate` 返回 true，失败抛 PlatformException
  *    （中文原因）。
  *
@@ -72,6 +74,11 @@ class SpiderBridge(
     private val bundledPythonEngine: PythonSpiderRuntime
         by bundledPythonEngineDelegate
 
+    /** 内置 Java jar 引擎兜底：与模块 APK 同一份源码（shared/jar-engine）。 */
+    private val bundledJarEngine: JarSpiderRuntime by lazy {
+        JarSpiderEngine().apply { init(appContext) }
+    }
+
     init {
         channel.setMethodCallHandler { call, result ->
             when (call.method) {
@@ -89,6 +96,7 @@ class SpiderBridge(
         if (bundledPythonEngineDelegate.isInitialized()) {
             runCatching { bundledPythonEngine.dispose() }
         }
+        runCatching { bundledJarEngine.dispose() }
     }
 
     // ------------------------------------------------------------------ 调度
@@ -249,6 +257,7 @@ class SpiderBridge(
     private fun validate(request: Request) {
         when (request.kind) {
             "python" -> validatePython(request)
+            "java" -> validateJava(request)
             "js" -> validateJs(request)
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
         }
@@ -257,6 +266,7 @@ class SpiderBridge(
     private fun callSpider(request: Request): String {
         val raw = when (request.kind) {
             "python" -> callPython(request)
+            "java" -> callJava(request)
             "js" -> callJs(request)
             else -> throw SpiderException("spider_kind", "不支持的爬虫类型：${request.kind}")
         }
@@ -290,6 +300,34 @@ class SpiderBridge(
             )
         } catch (e: SpiderRuntimeException) {
             throw SpiderException(e.code, e.message ?: "Python 爬虫调用失败")
+        }
+    }
+
+    // ------------------------------------------------------------------ Java
+
+    /** 模块引擎优先，未装/不兼容时宿主内置同一份引擎兜底。 */
+    private fun jarEngine(): JarSpiderRuntime =
+        runCatching { runtimeManager.jarEngineOrNull() }.getOrNull()
+            ?: bundledJarEngine
+
+    private fun validateJava(request: Request) {
+        try {
+            jarEngine().validate(
+                request.siteId, request.scriptPath, request.api, request.ext,
+            )
+        } catch (e: SpiderRuntimeException) {
+            throw SpiderException(e.code, e.message ?: "Java 爬虫校验失败")
+        }
+    }
+
+    private fun callJava(request: Request): String {
+        return try {
+            jarEngine().call(
+                request.siteId, request.scriptPath, request.api,
+                request.ext, request.method, gson.toJson(request.args),
+            )
+        } catch (e: SpiderRuntimeException) {
+            throw SpiderException(e.code, e.message ?: "Java 爬虫调用失败")
         }
     }
 
@@ -336,6 +374,7 @@ class SpiderBridge(
         val siteKey: String,
         val scriptPath: String,
         val ext: String,
+        val api: String,
         val method: String,
         val args: List<Any?>,
     ) {
@@ -356,6 +395,7 @@ class SpiderBridge(
                         is String -> extValue
                         else -> Gson().toJson(extValue)
                     },
+                    api = text("api"),
                     method = text("method"),
                     args = (map["args"] as? List<*>)?.toList() ?: emptyList(),
                 )

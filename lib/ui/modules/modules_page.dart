@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
@@ -14,6 +15,7 @@ import '../../app_permissions.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../lan_module_server.dart';
+import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../runtime_modules.dart';
@@ -21,7 +23,10 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import 'lan_transfer_dialog.dart';
+import 'link_diagnostics_view.dart';
+import '../shell/app_shell.dart';
 import 'module_export.dart';
+import 'module_bundle.dart';
 import 'module_hotload.dart';
 import 'module_install.dart';
 import '../widgets/bar_button.dart';
@@ -98,6 +103,89 @@ class _ModulesPageState extends State<ModulesPage>
   bool _scanningArchives = false;
   final _archiveSelected = <String>{};
   var _revision = 0;
+
+  /// 第三方在线仓库（spiders_v2.json 索引）：默认公开仓库可删，
+  /// 自定义地址持久化。模块逐个装，不换接口、不删已有站点。
+  static const _defaultRepos = [
+    'https://raw.githubusercontent.com/har01d5/tvbox/master/spiders_v2.json',
+    'https://raw.githubusercontent.com/wab201/alist-tvbox-plugins/master/spiders_v2.json',
+  ];
+
+  /// 小果格式在线仓库（index.json）：官方 + 个人二开，可切换，
+  /// 当前地址持久化并在页签顶部明示。
+  static const _indexRepos = <String, String>{
+    '官方仓库': 'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
+    'xg-modules 个人仓库': 'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json',
+  };
+  String get _indexUrl =>
+      _store.preferences.getString('moduleIndexUrl') ??
+      _indexRepos.values.first;
+
+  /// 需登录模块默认过滤隐藏（Jordan：需登录的不要了），
+  /// 开关打开才显示，显示时标注「需登录 · 已下线」且不可安装。
+  bool get _showLoginModules =>
+      _store.preferences.getBool('showLoginModules') ?? false;
+
+  Future<void> _setShowLoginModules(bool value) async {
+    await _store.preferences.setBool('showLoginModules', value);
+    if (mounted) setState(() {});
+  }
+
+  List<CatvodSite>? _repoSites;
+  String _repoUrl = '';
+  String? _repoError;
+
+  List<String> get _repos {
+    final saved = _store.preferences.getStringList('moduleRepos');
+    return saved ?? _defaultRepos;
+  }
+
+  Future<void> _saveRepos(List<String> repos) =>
+      _store.preferences.setStringList('moduleRepos', repos);
+
+  Future<void> _loadRepo(String url) => _run(() async {
+    try {
+      final sites = await _repository.catvodSites(url: url);
+      if (mounted) {
+        setState(() {
+          _repoSites = sites;
+          _repoUrl = url;
+          _repoError = null;
+        });
+      }
+    } catch (failure) {
+      if (mounted) {
+        setState(() {
+          _repoSites = null;
+          _repoUrl = url;
+          _repoError = '$failure';
+        });
+      }
+    }
+  });
+
+  Future<void> _installRepoSite(CatvodSite site) => _run(() async {
+    final module = await _repository
+        .prepareCatvod(site)
+        .timeout(const Duration(seconds: 90));
+    await _install(module);
+  });
+
+  Future<void> _addRepo() async {
+    final address = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddressDialog(),
+    );
+    if (address == null || address.isEmpty) return;
+    final repos = [..._repos];
+    if (!repos.contains(address)) {
+      repos.add(address);
+      await _saveRepos(repos);
+    }
+    if (mounted) setState(() {});
+    await _loadRepo(address);
+  }
+
   final _groupsScope = FocusScopeNode(
     debugLabel: 'modules-groups',
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -207,7 +295,7 @@ class _ModulesPageState extends State<ModulesPage>
       _indexError = null;
     });
     try {
-      final index = await _repository.moduleIndex();
+      final index = await _repository.moduleIndex(url: _indexUrl);
       if (mounted) setState(() => _index = index);
     } catch (failure) {
       if (mounted) setState(() => _indexError = '$failure');
@@ -237,6 +325,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _installIndexed(ModuleIndexEntry entry) => _run(
     () async => _install(
       await _repository.prepareModule(
+        url: _indexUrl,
         indexed: entry.id,
         bundled: entry.bundled,
       ),
@@ -301,6 +390,7 @@ class _ModulesPageState extends State<ModulesPage>
           _repository,
           _store,
           entries,
+          indexUrl: _indexUrl,
           canContinue: () =>
               _store.profile.admin &&
               !_store.locked &&
@@ -327,7 +417,7 @@ class _ModulesPageState extends State<ModulesPage>
     var location = file.path;
     if (location == null) {
       final size = await file.length();
-      if (size == null || size > 8 * 1024 * 1024) {
+      if (size == null || size > 128 * 1024 * 1024) {
         throw AppFailure(tr('安装包过大或无法读取'));
       }
       location = path_lib.join(
@@ -335,6 +425,17 @@ class _ModulesPageState extends State<ModulesPage>
         'module-picked.zip',
       );
       await File(location).writeAsBytes(await file.readAsBytes());
+    }
+    final bytes = await File(location).readAsBytes();
+    if (parseModuleBundle(bytes) != null) {
+      final count = await installModuleArchiveBytes(
+        _repository,
+        _store,
+        bytes,
+        name: path_lib.basename(location),
+      );
+      _show(tr('已安装 {0} 个模块', [count]));
+      return;
     }
     await _install(await _repository.prepareModule(file: location));
   });
@@ -370,7 +471,11 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _download(ModuleIndexEntry entry) => _run(() async {
-    final path = await downloadModuleArchive(_repository, entry);
+    final path = await downloadModuleArchive(
+      _repository,
+      entry,
+      indexUrl: _indexUrl,
+    );
     if (!mounted) return;
     await _scanArchives();
     if (!mounted) return;
@@ -488,7 +593,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _compare() async {
     setState(() => _busy = true);
     try {
-      final index = await _repository.moduleIndex();
+      final index = await _repository.moduleIndex(url: _indexUrl);
       final modules = await _repository.modules();
       if (!mounted) return;
       setState(() {
@@ -620,6 +725,7 @@ class _ModulesPageState extends State<ModulesPage>
           _repository,
           _store,
           entries,
+          indexUrl: _indexUrl,
           canContinue: () =>
               _store.profile.admin &&
               !_store.locked &&
@@ -639,7 +745,9 @@ class _ModulesPageState extends State<ModulesPage>
     final saved = <String>[];
     try {
       for (final entry in online) {
-        saved.add(await downloadModuleArchive(_repository, entry));
+        saved.add(
+          await downloadModuleArchive(_repository, entry, indexUrl: _indexUrl),
+        );
       }
     } catch (failure) {
       _show('$failure');
@@ -655,8 +763,97 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
-  /// 两个引擎模块状态全部加载（并行查、一次刷新），
-  /// 单个查不到不挡另一个显示。
+  /// 在线仓库一键下载打包：整仓模块打成一个整包 zip 落热加载目录，
+  /// 热加载页签/启动恢复自动拆包安装，换机拷一个文件即可。
+  Future<void> _packRepo(List<ModuleIndexEntry> entries) async {
+    if (entries.isEmpty) {
+      _show(tr('仓库里还没有站点。'));
+      return;
+    }
+    await _run(() async {
+      final packages = <String, Uint8List>{};
+      final failures = <String>[];
+      for (final entry in entries) {
+        try {
+          final prepared = await _repository.prepareModule(
+            url: _indexUrl,
+            indexed: entry.id,
+            bundled: entry.bundled,
+          );
+          final bytes = await _repository.modulePackageBytes(prepared.token);
+          if (bytes.isEmpty) throw AppFailure(tr('下载到的模块包为空'));
+          packages['${prepared.id}-${prepared.version.isEmpty ? 'unknown' : prepared.version}.zip'] =
+              Uint8List.fromList(bytes);
+        } catch (failure) {
+          failures.add('${entry.name}：$failure');
+        }
+      }
+      if (packages.isEmpty) throw AppFailure(failures.join('；'));
+      final stamp = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final name =
+          'candy-modules-${stamp.year}${two(stamp.month)}${two(stamp.day)}-${packages.length}.zip';
+      final path = await saveModuleArchive(
+        buildModuleBundle(packages, source: _indexUrl),
+        name,
+      );
+      await _scanArchives();
+      if (!mounted) return;
+      await _showArchivePath(
+        tr('已打包 {0} 个模块', [packages.length]),
+        path,
+        note: failures.isEmpty
+            ? tr('整包已落热加载目录，热加载页签可一键安装，换机拷此文件即可恢复。')
+            : tr('{0} 个失败：{1}', [failures.length, failures.join('；')]),
+      );
+    });
+  }
+
+  /// 已安装一键导出整包：与仓库打包同格式，落热加载目录，
+  /// 重装/换机后启动自动恢复或热加载页签手动安装。
+  Future<void> _exportInstalled(List<SourceModule> modules) async {
+    if (modules.isEmpty) {
+      _show(tr('还没有已安装的站源模块，去在线仓库、内置或热加载里装。'));
+      return;
+    }
+    await _run(() async {
+      final packages = <String, Uint8List>{};
+      final failures = <String>[];
+      for (final module in modules) {
+        try {
+          final code = await _repository.moduleCode(module.id);
+          packages['${module.id}-${module.version.isEmpty ? 'unknown' : module.version}.zip'] =
+              buildStoreZip({
+                'manifest.json': Uint8List.fromList(utf8.encode(code.manifest)),
+                'main.js': Uint8List.fromList(utf8.encode(code.code)),
+              });
+        } catch (failure) {
+          failures.add('${module.name}：$failure');
+        }
+      }
+      if (packages.isEmpty) throw AppFailure(failures.join('；'));
+      final stamp = DateTime.now();
+      String two(int v) => v.toString().padLeft(2, '0');
+      final name =
+          'candy-installed-${stamp.year}${two(stamp.month)}${two(stamp.day)}-${packages.length}.zip';
+      final path = await saveModuleArchive(
+        buildModuleBundle(packages, source: 'installed'),
+        name,
+      );
+      await _scanArchives();
+      if (!mounted) return;
+      await _showArchivePath(
+        tr('已导出 {0} 个模块', [packages.length]),
+        path,
+        note: failures.isEmpty
+            ? tr('整包已落热加载目录，重装或换机后自动恢复。')
+            : tr('{0} 个失败：{1}', [failures.length, failures.join('；')]),
+      );
+    });
+  }
+
+  /// 引擎模块状态全部加载（并行查、一次刷新），
+  /// 单个查不到不挡其余显示。
   Future<void> _loadRuntimes() async {
     final statuses = await Future.wait([
       for (final id in runtimeModuleIds) RuntimeModules.status(id),
@@ -702,6 +899,7 @@ class _ModulesPageState extends State<ModulesPage>
 
   String _runtimeName(String id) => switch (id) {
     pythonRuntimeModuleId => tr('Python 爬虫引擎'),
+    jarRuntimeModuleId => tr('Java jar 爬虫引擎'),
     _ => tr('JS 爬虫引擎'),
   };
 
@@ -738,7 +936,7 @@ class _ModulesPageState extends State<ModulesPage>
       if (!mounted) return;
       _show(
         updates.isEmpty
-            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('两个引擎模块都已是最新'))
+            ? (failures > 0 ? tr('模块更新检查失败，请检查网络后重试') : tr('引擎模块都已是最新'))
             : tr('有 {0} 个引擎模块可更新：{1}', [
                 updates.length,
                 updates.entries
@@ -816,7 +1014,7 @@ class _ModulesPageState extends State<ModulesPage>
       _show(
         failures.isEmpty
             ? (installed == 0
-                  ? tr('两个引擎模块都已是最新')
+                  ? tr('引擎模块都已是最新')
                   : tr('已安装 {0} 个引擎模块，{1} 个已是最新', [installed, skipped]))
             : tr('已安装 {0} 个，失败 {1} 个：{2}', [
                 installed,
@@ -863,7 +1061,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '模块是爬虫运行时引擎，只有 Python、JS 两个，全部装上即可兼容任意 FongMi 接口（Java csp_ 爬虫已不支持）。接口与站点在「我的 › 影视配置」里管。',
+          '模块是爬虫运行时引擎，Python、JS、Java jar 三个，全部装上即可兼容任意 FongMi 接口。接口与站点在「我的 › 影视配置」里管。',
         ),
       ),
       if (android)
@@ -1061,6 +1259,20 @@ class _ModulesPageState extends State<ModulesPage>
           '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「我的 › 影视配置」里管，不在这里。',
         ),
       ),
+      if (installed.isNotEmpty)
+        SettingsCard(
+          children: [
+            SettingsTile(
+              icon: Icons.archive_rounded,
+              title: tr('一键导出全部'),
+              subtitle: tr('已安装 {0} 个模块打成一个整包，落热加载目录，重装换机自动恢复', [
+                installed.length,
+              ]),
+              enabled: canManage,
+              onTap: canManage ? () => _exportInstalled(installed) : null,
+            ),
+          ],
+        ),
       if (_error case final error?)
         _Note(error)
       else if (modules == null)
@@ -1085,6 +1297,7 @@ class _ModulesPageState extends State<ModulesPage>
           ? tr('校验失败：{0}', [module.error])
           : [
               if (module.version.isNotEmpty) module.version,
+              if (module.loginRequired) tr('需登录 · 已下线'),
               if (module.bundled) tr('内置站源'),
               if (_store.source == module.id) tr('当前站源'),
               if (!enabled) tr('已禁用'),
@@ -1158,6 +1371,166 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
+  Future<void> _switchIndexRepo() async {
+    final custom = _store.preferences.getStringList('moduleIndexRepos') ?? [];
+    final options = {..._indexRepos, for (final url in custom) url: url};
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (dialog) => SimpleDialog(
+        title: Text(tr('选择在线仓库')),
+        children: [
+          for (final entry in options.entries)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialog, entry.value),
+              child: Text(
+                entry.value == _indexUrl
+                    ? '${entry.key} · ${tr('当前')}'
+                    : entry.key,
+              ),
+            ),
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(dialog, ''),
+            child: Text(tr('添加仓库索引地址')),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted) return;
+    var url = picked;
+    if (url.isEmpty) {
+      final address = await showDialog<String>(
+        context: context,
+        builder: (_) => const _AddressDialog(),
+      );
+      if (address == null || address.isEmpty || !mounted) return;
+      url = address;
+      if (!options.containsValue(url)) {
+        await _store.preferences.setStringList('moduleIndexRepos', [
+          ...custom,
+          url,
+        ]);
+      }
+    }
+    await _store.preferences.setString('moduleIndexUrl', url);
+    if (mounted) setState(() {});
+    await _loadIndex();
+  }
+
+  List<Widget> _repoSection(bool enabled) {
+    final installed = {for (final module in _modules ?? const []) module.id};
+    return [
+      ValueListenableBuilder<int>(
+        valueListenable: LinkDiagnostics.brokenCount,
+        builder: (context, broken, _) => SettingsCard(
+          children: [
+            SettingsTile(
+              icon: Icons.link_rounded,
+              title: tr('链接诊断'),
+              subtitle: broken > 0
+                  ? tr('{0} 条链接已失效，点开看原因与可用镜像', [broken])
+                  : tr('检测仓库、模块与影视接口链接，坏链自动试镜像与备用地址'),
+              trailing: broken > 0
+                  ? Badge(label: Text('$broken'))
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: () => openPage<void>(
+                context,
+                (_) => LinkDiagnosticsPage(
+                  store: _store,
+                  installed: _modules ?? const [],
+                  index: _index?.entries ?? const [],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      _Note(
+        tr('第三方在线仓库（公开索引，来源自负）：点仓库列模块，逐个安装/更新，不影响已有站点。加密模块需服务端解密，客户端会明确报错。'),
+      ),
+      GroupCard(
+        children: [
+          for (final repo in _repos)
+            SettingsTile(
+              icon: Icons.cloud_download_rounded,
+              title: repo.split('/').reversed.skip(1).firstOrNull ?? repo,
+              subtitle: repo,
+              enabled: enabled,
+              onTap: enabled ? () => _loadRepo(repo) : null,
+              trailing: IconButton(
+                icon: const Icon(Icons.delete_outline_rounded),
+                onPressed: enabled
+                    ? () async {
+                        await _saveRepos([
+                          for (final r in _repos)
+                            if (r != repo) r,
+                        ]);
+                        if (mounted) setState(() {});
+                      }
+                    : null,
+              ),
+            ),
+          SettingsTile(
+            icon: Icons.add_link_rounded,
+            title: tr('添加仓库索引地址'),
+            subtitle: tr('spiders_v2.json 或 FongMi 接口地址'),
+            enabled: enabled,
+            onTap: enabled ? _addRepo : null,
+          ),
+        ],
+      ),
+      if (_repoError case final error?) _Note(error),
+      if (_repoSites case final sites?) ...[
+        _Note(
+          [
+            tr('仓库 {0}：{1} 个模块', [
+              _repoUrl,
+              sites
+                  .where((s) => _showLoginModules || !isLoginModuleId(s.key))
+                  .length,
+            ]),
+            // 需登录的被过滤时明说个数，开关在下方「显示需登录模块」，
+            // 免得仓库看起来是空的、找不到入口。
+            if (!_showLoginModules &&
+                sites.any((s) => isLoginModuleId(s.key)))
+              tr('{0} 个需登录模块已隐藏', [
+                sites.where((s) => isLoginModuleId(s.key)).length,
+              ]),
+          ].join(tr('，')),
+        ),
+        for (final site in sites)
+          if (_showLoginModules || !isLoginModuleId(site.key))
+            GroupCard(
+              children: [
+                SettingsTile(
+                  icon: Icons.extension_rounded,
+                  title: site.name,
+                  subtitle: isLoginModuleId(site.key)
+                      ? '${site.api} · ${tr('需登录 · 已下线')}'
+                      : site.supported
+                      ? site.api
+                      : '${site.api} · ${site.reason}',
+                  // 需登录模块与在线仓库一致：只显示、不可安装。
+                  enabled:
+                      enabled && site.supported && !isLoginModuleId(site.key),
+                  trailing: Text(
+                    isLoginModuleId(site.key)
+                        ? tr('不可安装')
+                        : installed.contains(site.key) ||
+                              installed.any((id) => id.contains(site.key))
+                        ? tr('更新')
+                        : tr('安装'),
+                  ),
+                  onTap:
+                      enabled && site.supported && !isLoginModuleId(site.key)
+                      ? () => _installRepoSite(site)
+                      : null,
+                ),
+              ],
+            ),
+      ],
+    ];
+  }
+
   Widget _catalogTab({required bool bundled}) {
     final enabled = _canInstall;
     final installed = {for (final module in _modules ?? const []) module.id};
@@ -1167,26 +1540,97 @@ class _ModulesPageState extends State<ModulesPage>
       for (final entry in _index?.entries ?? const <ModuleIndexEntry>[])
         if (entry.bundled == bundled) entry,
     ];
-    final entries =
-        [
-          for (final entry in listed)
-            if (!installed.contains(entry.id)) entry,
-        ]..sort(
-          (a, b) => (missing.containsKey(a.id) ? 0 : 1).compareTo(
-            missing.containsKey(b.id) ? 0 : 1,
-          ),
-        );
+    final installedVersions = {
+      for (final module in _modules ?? const <SourceModule>[])
+        module.id: module.version,
+    };
+    // 第三方仓库的需登录模块也计入：否则索引里没有需登录模块时
+    // 开关不出现，仓库里被过滤的模块无处打开。
+    final loginHidden =
+        listed.where((e) => e.loginRequired).length +
+        (bundled
+            ? 0
+            : (_repoSites ?? const [])
+                  .where((s) => isLoginModuleId(s.key))
+                  .length);
+    final visible = _showLoginModules
+        ? listed
+        : listed.where((e) => !e.loginRequired).toList();
+    final entries = [...visible]
+      ..sort(
+        (a, b) => (missing.containsKey(a.id) ? 0 : 1).compareTo(
+          missing.containsKey(b.id) ? 0 : 1,
+        ),
+      );
     return _list([
+      if (!bundled) ...[
+        GroupCard(
+          children: [
+            SettingsTile(
+              icon: Icons.storefront_rounded,
+              title: tr('当前在线仓库'),
+              subtitle: _indexUrl,
+              enabled: enabled,
+              onTap: enabled ? _switchIndexRepo : null,
+              trailing: Text(tr('切换')),
+            ),
+          ],
+        ),
+        ..._repoSection(enabled),
+      ],
+      if (loginHidden > 0)
+        SettingsCard(
+          children: [
+            SettingsTile(
+              icon: Icons.lock_outline_rounded,
+              title: tr('显示需登录模块'),
+              subtitle: _showLoginModules
+                  ? tr('{0} 个需登录模块已显示，标注已下线、不可安装', [loginHidden])
+                  : tr('{0} 个需登录模块已隐藏', [loginHidden]),
+              onTap: () => _setShowLoginModules(!_showLoginModules),
+              trailing: Switch(
+                value: _showLoginModules,
+                onChanged: _setShowLoginModules,
+              ),
+            ),
+          ],
+        ),
       if (warning.isNotEmpty) _Note(warning),
-      if (!bundled && entries.isNotEmpty)
+      // 批量安装/打包不带需登录模块：单卡标了不可安装，
+      // 打开显示开关后也不能从批量入口绕过去装上。
+      if (!bundled && entries.any((e) => !e.loginRequired))
         SettingsCard(
           children: [
             SettingsTile(
               icon: Icons.download_rounded,
               title: tr('安装全部站源'),
-              subtitle: tr('在线仓库里还有 {0} 个未安装', [entries.length]),
+              subtitle: tr('在线仓库共 {0} 个，已装 {1} 个', [
+                entries.where((e) => !e.loginRequired).length,
+                entries
+                    .where((e) => !e.loginRequired && installed.contains(e.id))
+                    .length,
+              ]),
               enabled: enabled,
-              onTap: enabled ? () => _installAll(entries) : null,
+              onTap: enabled
+                  ? () => _installAll([
+                      for (final e in entries)
+                        if (!e.loginRequired) e,
+                    ])
+                  : null,
+            ),
+            SettingsTile(
+              icon: Icons.archive_rounded,
+              title: tr('一键下载打包'),
+              subtitle: tr('整仓 {0} 个模块打成一个整包落热加载目录，换机拷一个文件恢复', [
+                entries.where((e) => !e.loginRequired).length,
+              ]),
+              enabled: enabled,
+              onTap: enabled
+                  ? () => _packRepo([
+                      for (final e in entries)
+                        if (!e.loginRequired) e,
+                    ])
+                  : null,
             ),
           ],
         ),
@@ -1197,12 +1641,13 @@ class _ModulesPageState extends State<ModulesPage>
       else if (listed.isEmpty && warning.isEmpty)
         _Note(bundled ? tr('这个安装包没有内置站点。') : tr('仓库里还没有站点。'))
       else if (entries.isEmpty && listed.isNotEmpty)
-        _Note(bundled ? tr('内置站点都已安装。') : tr('仓库里的站点都已安装。'))
+        _Note(tr('这里的模块都需登录，已隐藏；打开上面的开关可查看。'))
       else
         for (final entry in entries)
           _IndexCard(
             entry: entry,
             records: missing[entry.id],
+            installedVersion: installedVersions[entry.id],
             onInstall: enabled ? () => _installIndexed(entry) : null,
             onDownload: enabled ? () => _download(entry) : null,
           ),
@@ -1474,6 +1919,18 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _installArchive(ModuleArchiveFile file) => _run(() async {
+    final bytes = await readModuleArchiveBytes(file);
+    if (parseModuleBundle(bytes) != null) {
+      final count = await installModuleArchiveBytes(
+        _repository,
+        _store,
+        bytes,
+        name: file.name,
+      );
+      _show(tr('已安装 {0} 个模块', [count]));
+      await _scanArchives();
+      return;
+    }
     final module = await _prepareArchive(file);
     await _install(module);
   });
@@ -1533,6 +1990,17 @@ class _ModulesPageState extends State<ModulesPage>
       for (final file in files) {
         if (_store.locked || _store.profileEpoch != epoch) break;
         try {
+          final bytes = await readModuleArchiveBytes(file);
+          if (parseModuleBundle(bytes) != null) {
+            succeeded += await installModuleArchiveBytes(
+              _repository,
+              _store,
+              bytes,
+              name: file.name,
+              canContinue: () => !_store.locked && _store.profileEpoch == epoch,
+            );
+            continue;
+          }
           final warning = await applyModuleInstall(
             _repository,
             _store,
@@ -1925,9 +2393,11 @@ class _IndexCard extends StatelessWidget {
     required this.records,
     required this.onInstall,
     this.onDownload,
+    this.installedVersion,
   });
   final ModuleIndexEntry entry;
   final String? records;
+  final String? installedVersion;
   final VoidCallback? onInstall;
   final VoidCallback? onDownload;
 
@@ -1940,20 +2410,34 @@ class _IndexCard extends StatelessWidget {
       adult: entry.adult,
       icon: icon,
       iconColor: iconColor,
-      subtitle: records != null
+      subtitle: entry.loginRequired
+          ? tr('需登录 · 已下线')
+          : records != null
           ? tr('待恢复：{0}', [records])
           : [
               if (entry.version.isNotEmpty) entry.version,
               if (entry.description.isNotEmpty) entry.description,
             ].join(' · '),
-      subtitleColor: records != null ? colors.primary : null,
+      subtitleColor: entry.loginRequired
+          ? colors.error
+          : records != null
+          ? colors.primary
+          : null,
       trailing: FocusRing(
         radius: 20,
         child: FilledButton.tonalIcon(
           style: _cardButton(colors, primary: true),
-          onPressed: onInstall,
+          onPressed: entry.loginRequired ? null : onInstall,
           icon: const Icon(Icons.download_rounded),
-          label: Text(tr('安装')),
+          label: Text(
+            entry.loginRequired
+                ? tr('需登录')
+                : installedVersion == null
+                ? tr('安装')
+                : isNewerModuleVersion(entry.version, installedVersion!)
+                ? tr('更新')
+                : tr('重装'),
+          ),
         ),
       ),
       actions: [
@@ -1962,7 +2446,7 @@ class _IndexCard extends StatelessWidget {
           child: IconButton.outlined(
             visualDensity: VisualDensity.compact,
             tooltip: tr('下载到本地'),
-            onPressed: onDownload,
+            onPressed: entry.loginRequired ? null : onDownload,
             icon: const Icon(Icons.save_alt_rounded, size: 18),
           ),
         ),
@@ -2125,9 +2609,7 @@ class _ModuleDetails extends StatelessWidget {
               padding: const EdgeInsets.only(bottom: 12),
               child: Text(
                 module.isAndroidSpider
-                    ? tr(
-                        '这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。',
-                      )
+                    ? tr('这是 FongMi Python 爬虫（仅安卓）：第三方代码可访问网络与本机文件，仅装信任来源。')
                     : tr('这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。'),
                 style: TextStyle(color: theme.colorScheme.error),
               ),

@@ -28,6 +28,9 @@ import {Spider, aesX, htmlQuery, page, sha256X} from "catvod";
 export default class Demo extends Spider {
   async init(extend) {
     this.extend = JSON.parse(extend);
+    if (this.siteKey !== "demo") throw new Error("siteKey 未注入");
+    if (typeof this.dialog !== "function") throw new Error("dialog 不可调用");
+    if ((await this.dialog({title: "t"})) !== null) throw new Error("dialog 应取消");
     this.local.set("seen", {count: 1});
   }
   homeContent(filter) {
@@ -67,6 +70,9 @@ export default class Demo extends Spider {
     }]};
   }
   playerContent(flag, id, vipFlags) {
+    if (!Array.isArray(vipFlags) || vipFlags.length !== 2) {
+      return {parse: 0, msg: "vipFlags 不完整"};
+    }
     if (!((flag === "主要线" && id === "play/1") ||
         (flag === "备用线" && id === "play/backup-1"))) {
       return {parse: 0, msg: "参数异常"};
@@ -215,7 +221,7 @@ func TestCatvodConfigClassify(t *testing.T) {
 		{Key: "py", Name: "Py站", Type: 3, API: "https://example.com/spider.py"},
 		{Key: "cms", Name: "CMS站", Type: 1, API: "https://example.com/api.php"},
 	}
-	// 非安卓：JS 可装，Java 已不支持、Python 说明仅安卓跳过。
+	// 非安卓：JS 可装，Java/Python 说明仅安卓跳过。
 	for index := range sites {
 		classifyCatvodSiteFor(&sites[index], base, "linux")
 	}
@@ -227,9 +233,9 @@ func TestCatvodConfigClassify(t *testing.T) {
 			t.Fatalf("应置灰：%+v", site)
 		}
 	}
-	if !strings.Contains(sites[1].Reason, "已不支持") ||
+	if !strings.Contains(sites[1].Reason, "仅安卓") ||
 		!strings.Contains(sites[2].Reason, "仅安卓") {
-		t.Fatalf("Java 应标注已不支持、Python 应说明仅安卓：%+v %+v", sites[1], sites[2])
+		t.Fatalf("Java/Python 应说明仅安卓：%+v %+v", sites[1], sites[2])
 	}
 	if id := catvodModuleID("My Site!"); id != "catvod-my-site" {
 		t.Fatalf("module id = %s", id)
@@ -277,7 +283,8 @@ func TestCatvodConfigClassifyAndroid(t *testing.T) {
 	sites := []catvodSite{
 		{Key: "java", Name: "Java站", Type: 3, API: "csp_Demo",
 			Ext: json.RawMessage(`"./ext.json"`)},
-		{Key: "java2", Name: "Java站2", Type: 3, API: "csp_Own"},
+		{Key: "java2", Name: "Java站2", Type: 3, API: "csp_Own",
+			Jar: "./own.jar;md5;0123456789abcdef0123456789abcdef"},
 		{Key: "java3", Name: "Java站3", Type: 3, API: "csp_None"},
 		{Key: "py", Name: "Py站", Type: 3, API: "./spider.py"},
 		{Key: "pylocal", Name: "本地Py站", Type: 3, API: "spider.py"},
@@ -285,13 +292,27 @@ func TestCatvodConfigClassifyAndroid(t *testing.T) {
 		{Key: "cms4", Name: "type4站", Type: 4, API: "https://example.com/api.php"},
 	}
 	for index := range sites {
-		classifyCatvodSiteFor(&sites[index], base, "android")
+		classifyCatvodSiteForJar(&sites[index], base, "android",
+			"./spider.jar;md5;fedcba9876543210fedcba9876543210")
 	}
-	// Java（csp_）安卓同样已不支持，明确标注跳过，不静默丢站。
-	for _, site := range sites[:3] {
-		if site.Supported || !strings.Contains(site.Reason, "已不支持") {
-			t.Fatalf("android java site 应置灰说明：%+v", site)
-		}
+	// Java（csp_）安卓有 jar 可装：顶层 spider 与站点 jar 覆盖，
+	// 相对地址补全、md5 透传；无 jar 的 java3 用顶层同样可装。
+	if !sites[0].Supported || sites[0].JarURL != "https://example.com/dir/spider.jar" ||
+		sites[0].JarMD5 != "fedcba9876543210fedcba9876543210" {
+		t.Fatalf("android java site = %+v", sites[0])
+	}
+	if !sites[1].Supported || sites[1].JarURL != "https://example.com/dir/own.jar" ||
+		sites[1].JarMD5 != "0123456789abcdef0123456789abcdef" {
+		t.Fatalf("site jar override = %+v", sites[1])
+	}
+	if !sites[2].Supported {
+		t.Fatalf("top spider jar site = %+v", sites[2])
+	}
+	// 无顶层 spider 且站点无 jar：明确标注缺 jar，不静默丢站。
+	noJar := catvodSite{Key: "java4", Type: 3, API: "csp_None"}
+	classifyCatvodSiteFor(&noJar, base, "android")
+	if noJar.Supported || !strings.Contains(noJar.Reason, "缺少 jar") {
+		t.Fatalf("no jar site 应置灰说明：%+v", noJar)
 	}
 	if !sites[3].Supported || sites[3].API != "https://example.com/dir/spider.py" {
 		t.Fatalf("android py site = %+v", sites[3])
@@ -312,8 +333,8 @@ func TestCatvodConfigClassifyAndroid(t *testing.T) {
 
 func TestCatvodSitesIgnoresLegacyTopLevelFields(t *testing.T) {
 	engine := &nativeEngine{}
-	// 顶层 spider/wallpaper/danmaku 指向旧本地代理：不读取、不崩；
-	// Java 站标注已不支持，JS 站照常可装。
+	// 顶层 spider 是 jar 地址（非安卓 Java 站标注仅安卓，jar 地址
+	// 仍解析透传）；wallpaper/danmaku 指向旧本地代理不读取、不崩。
 	result, err := engine.catvodSites(context.Background(), "", `{
 		"spider": "https://example.com/spider.bin;abc123",
 		"wallpaper": "http://127.0.0.1:1234/proxy?do=wallpaper",
@@ -330,8 +351,9 @@ func TestCatvodSitesIgnoresLegacyTopLevelFields(t *testing.T) {
 	if !ok || len(sites) != 2 {
 		t.Fatalf("sites = %+v", result["sites"])
 	}
-	if sites[0].Supported || !strings.Contains(sites[0].Reason, "已不支持") {
-		t.Fatalf("Java 站应标注已不支持：%+v", sites[0])
+	if sites[0].Supported || !strings.Contains(sites[0].Reason, "仅安卓") ||
+		sites[0].JarURL != "https://example.com/spider.bin" {
+		t.Fatalf("Java 站应标注仅安卓且透传 jar：%+v", sites[0])
 	}
 	if !sites[1].Supported {
 		t.Fatalf("JS 站应可装：%+v", sites[1])
@@ -341,7 +363,7 @@ func TestCatvodSitesIgnoresLegacyTopLevelFields(t *testing.T) {
 func TestPrepareCatvodSiteRejectsAndroidKinds(t *testing.T) {
 	engine := &nativeEngine{}
 	cases := []struct{ raw, want string }{
-		{`{"key":"a","name":"甲站","type":3,"api":"csp_A"}`, "已不支持"},
+		{`{"key":"a","name":"甲站","type":3,"api":"csp_A"}`, "安卓通道"},
 		{`{"key":"b","name":"乙站","type":3,"api":"https://example.com/spider.py"}`, "安卓通道"},
 	}
 	for _, item := range cases {

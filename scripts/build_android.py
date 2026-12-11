@@ -30,7 +30,8 @@ subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 targets = {'arm64-v8a': 'android-arm64', 'armeabi-v7a': 'android-arm', 'x86_64': 'android-x64'}
 # Chaquopy 要求 ndk.abiFilters，而 Flutter 的 --split-per-abi 注入的
 # splits abi filters 与之冲突（AGP 直接报错）。改为逐 ABI 构建：
-# 每次构建前把目标 ABI 写到 build/guoapp-abi-filters.txt，Gradle 读它
+# 每次构建前把目标写到 build/guoapp-abi-filters.txt（格式
+# <flavor>:<abi>，Gradle 配置期校验并打印自证），Gradle 读它
 # 把 abiFilters 收窄到单个 ABI；产物改回 split-per-abi 时代的命名
 # app-{device}-{abi}-release.apk，package_release.py 与最终分包产物
 # 命名（guoapp[-tv]-{version}-{abi}.apk）保持不变。
@@ -43,7 +44,7 @@ try:
                 if not (device == 'tv' and abi == 'x86_64')]
         for abi in abis:
             abi_filter_file.parent.mkdir(parents=True, exist_ok=True)
-            abi_filter_file.write_text(abi, encoding='utf-8')
+            abi_filter_file.write_text(f'{device}:{abi}', encoding='utf-8')
             generic = apk_folder / f'app-{device}-release.apk'
             staged = apk_folder / f'app-{device}-{abi}-release.apk'
             for stale in (generic, staged):
@@ -63,6 +64,13 @@ try:
             if foreign:
                 raise SystemExit(f'{device} {abi} 包混入其他 ABI 原生库：'
                                  + ', '.join(sorted(foreign)))
+            # 只查混入不查目标存在时，目标 ABI 原生库整包缺失（空 lib/
+            # 或 abiFilters 收窄错位）也会静默通过，装到真机才崩。
+            if abi not in packaged:
+                raise SystemExit(f'{device} {abi} 包缺少目标 ABI 原生库'
+                                 f'（包内 lib/ 下只有：'
+                                 + (', '.join(sorted(packaged)) or '无') + '）')
+            print(f'[guoapp] {device} {abi} 原生库校验通过', flush=True)
             shutil.copy2(generic, staged)
         subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'),
                         '--platform', 'android', '--device', device,

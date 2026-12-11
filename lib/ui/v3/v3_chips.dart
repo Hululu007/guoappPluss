@@ -37,8 +37,8 @@ class V3Chip extends StatelessWidget {
         duration: V3.short,
         curve: V3.ease,
         padding: EdgeInsets.symmetric(
-          horizontal: television ? 16 : V3.chipPaddingH,
-          vertical: television ? 6 : V3.chipPaddingV,
+          horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
+          vertical: television ? V3.chipPaddingVTv : V3.chipPaddingV,
         ),
         decoration: ShapeDecoration(
           color: selected

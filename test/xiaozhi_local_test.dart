@@ -134,7 +134,7 @@ void main() {
     });
     test('提示词带版本号和容错规则', () {
       expect(XiaozhiPersona.prompt, contains(XiaozhiPersona.version));
-      expect(XiaozhiPersona.prompt, contains('听错和口语容错'));
+      expect(XiaozhiPersona.prompt, contains('打错字和口语容错'));
       expect(XiaozhiPersona.prompt, contains('确认与否定'));
       expect(XiaozhiPersona.prompt, contains('两个朋友在聊天'));
       expect(XiaozhiPersona.prompt, contains('严禁客服腔'));
@@ -142,7 +142,11 @@ void main() {
       expect(XiaozhiPersona.prompt, contains('真帮忙，不表演帮忙'));
       expect(XiaozhiPersona.prompt, contains('有自己的判断和偏好'));
       expect(XiaozhiPersona.prompt, contains('先自己想办法再开口问'));
-      expect(XiaozhiPersona.prompt, isNot(contains('虐→甜宠')));
+      expect(XiaozhiPersona.prompt, contains('不要虐→甜宠'));
+      expect(XiaozhiPersona.prompt, contains('发刀→虐恋'));
+      // 已删语音输入：提示词不再假设用户说话/回复被念出来。
+      expect(XiaozhiPersona.prompt, isNot(contains('听错和口语容错')));
+      expect(XiaozhiPersona.prompt, isNot(contains('语音念出来')));
     });
   });
 }

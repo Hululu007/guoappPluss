@@ -57,6 +57,15 @@ jobs:
           INPUT_RELEASE_TYPE: ${{ inputs.release_type }}
         run: |
           set -euo pipefail
+          # 只允许定时与手动触发走发布路径：若日后误加 push/pull_request
+          # 触发，非 schedule 事件会被当成正式版发布，必须先在这里拦住。
+          case "$EVENT_NAME" in
+            schedule|workflow_dispatch) ;;
+            *)
+              echo "不支持的触发事件 $EVENT_NAME，拒绝发布。" >&2
+              exit 1
+              ;;
+          esac
           if [ "$GITHUB_REF" != "refs/heads/main" ]; then
             echo "只能从 main 分支发布，当前为 $GITHUB_REF。" >&2
             exit 1
@@ -124,9 +133,11 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    # 步骤各自有超时兜底（见下），job 超时只作最后防线：
-    # job 被超时取消会连带跳过 release，步骤超时则只记该步失败。
-    timeout-minutes: 35
+    # 步骤各自有超时兜底（见下），job 超时只作最后防线，且必须大于
+    # 各步骤超时之和加 setup/pub get 的耗时，否则 job 被超时取消。
+    # release 不再因 checks 失败/取消被连带跳过（见 release 的 if），
+    # 这里的超时只是避免 checks 无限拖住 release 的等待。
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with:
@@ -142,10 +153,21 @@ jobs:
           flutter-version: '3.47.9'
           channel: stable
           cache: true
+      # flutter-action 的 cache 只缓存 Flutter SDK 本身，pub 依赖
+      # 每 job 重新下载；缓存 ~/.pub-cache，6 个 job 共用同一 key。
+      - &cache-pub
+        uses: actions/cache@v4
+        with:
+          path: ~/.pub-cache
+          key: pub-${{ runner.os }}-${{ hashFiles('pubspec.lock') }}
+          restore-keys: pub-${{ runner.os }}-
       - run: flutter pub get
+        timeout-minutes: 5
       - run: dart format --output=none --set-exit-if-changed lib test
+        timeout-minutes: 3
         continue-on-error: true
       - run: dart analyze --fatal-infos lib test
+        timeout-minutes: 8
         continue-on-error: true
       # 测试当前不阻塞出包（开发优先、集中验证暂缓），结果仍会显示在运行详情里。
       # --timeout 把单个挂死测试的默认 10 分钟压到 90 秒，步骤超时再兜底，
@@ -156,6 +178,17 @@ jobs:
       - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
         timeout-minutes: 12
         continue-on-error: true
+
+  checks-go:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
+      - *setup-go
       - run: go test -race ./...
         working-directory: native
         timeout-minutes: 8
@@ -189,12 +222,29 @@ jobs:
           java-version: '17'
       - *setup-go
       - *setup-flutter
+      - *cache-pub
+      # Gradle 发行版+依赖/Chaquopy pip 包此前每跑全量下载，
+      # 是 android job 最慢的一段；缓存 ~/.gradle。
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle.kts', 'android/gradle/wrapper/gradle-wrapper.properties', 'pubspec.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
         with:
           packages: "platforms;android-36"
           accept-android-sdk-licenses: true
-      - run: sdkmanager 'ndk;28.2.13676358'
+      # NDK 约 2GB，每跑 sdkmanager 重下；缓存命中时跳过安装。
+      - id: cache-ndk
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: ndk-28.2.13676358-${{ runner.os }}
+      - if: steps.cache-ndk.outputs.cache-hit != 'true'
+        run: sdkmanager 'ndk;28.2.13676358'
       - name: 释放构建磁盘空间
         run: |
           set -euo pipefail
@@ -278,10 +328,11 @@ jobs:
       - *setup-go
       - *setup-python
       - *setup-flutter
+      - *cache-pub
       - name: Set up MinGW-w64
         shell: pwsh
         run: |
-          choco install mingw --no-progress -y
+          if (-not (Get-Command x86_64-w64-mingw32-gcc -ErrorAction SilentlyContinue)) { choco install mingw --no-progress -y }
           $exe = Get-ChildItem -Path 'C:\ProgramData\mingw64', 'C:\ProgramData\chocolatey\lib\mingw' `
                    -Recurse -Include 'x86_64-w64-mingw32-gcc.exe', 'gcc.exe' -ErrorAction SilentlyContinue |
                  Select-Object -First 1 -ExpandProperty FullName
@@ -291,7 +342,7 @@ jobs:
           & $exe --version | Select-Object -First 1
       - name: Set up Inno Setup
         shell: pwsh
-        run: choco upgrade innosetup --no-progress -y
+        run: if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) { choco install innosetup --no-progress -y }
       - run: python scripts/build_windows.py
       - uses: actions/upload-artifact@v4
         with:
@@ -316,6 +367,15 @@ jobs:
       - *setup-python
       - *setup-go
       - *setup-flutter
+      - *cache-pub
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods
+            ios/Pods
+            macos/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile', 'macos/Podfile', 'macos/Podfile.lock', 'pubspec.lock') }}
+          restore-keys: pods-${{ runner.os }}-
       - name: Check Xcode and CocoaPods
         shell: bash
         run: |
@@ -355,6 +415,15 @@ jobs:
       - *setup-python
       - *setup-go
       - *setup-flutter
+      - *cache-pub
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cocoapods
+            ios/Pods
+            macos/Pods
+          key: pods-${{ runner.os }}-${{ hashFiles('ios/Podfile', 'macos/Podfile', 'macos/Podfile.lock', 'pubspec.lock') }}
+          restore-keys: pods-${{ runner.os }}-
       - name: Check Xcode and CocoaPods
         shell: bash
         run: |
@@ -394,6 +463,7 @@ jobs:
       - *setup-python
       - *setup-go
       - *setup-flutter
+      - *cache-pub
       - name: Install Linux build dependencies
         run: |
           set -euo pipefail
@@ -401,7 +471,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             clang cmake ninja-build pkg-config \
             libgtk-3-dev liblzma-dev libstdc++-12-dev \
-            libepoxy-dev libjson-glib-dev \
+            libepoxy-dev libjson-glib-dev libsecret-1-dev \
             libva2 libva-drm2 libva-wayland2 libva-x11-2 libasound2 libpulse0 \
             libx265-dev libvidstab-dev libxvidcore4 patchelf file
           curl -fsSL -o "$RUNNER_TEMP/appimagetool" \
@@ -419,8 +489,23 @@ jobs:
           retention-days: 14
 
   release:
-    needs: [checks, prepare, android, windows, ios, macos, linux]
-    if: needs.prepare.outputs.should_build == 'true'
+    # checks/checks-go 按设计不阻塞出包，故不进 needs：此前 release
+    # 要等 checks 串行跑完（最长 50 分钟）才开始，五平台早已构建完
+    # 也发不出去。checks 仍并行跑，结果在运行详情里可见。
+    needs: [prepare, android, windows, ios, macos, linux]
+    # checks 按设计不阻塞出包（各步 continue-on-error），所以只要求
+    # 五个平台 job 成功；checks 失败或被超时取消不连带跳过 release。
+    # !cancelled() 保证整轮被手动/并发取消时不误发布。
+    # 平台 job 被 runner 抢不到取消时 release 仍跳过，由
+    # rerun-runner-cancel.yml 自动重跑恢复，不发缺平台的半套包。
+    if: >-
+      ${{ !cancelled()
+      && needs.prepare.outputs.should_build == 'true'
+      && needs.android.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.ios.result == 'success'
+      && needs.macos.result == 'success'
+      && needs.linux.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -434,6 +519,22 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
+      # 发布前再核对五平台标志性产物齐全，避免脚本少产文件时发半套包。
+      - name: 校验五平台产物齐全
+        run: |
+          set -euo pipefail
+          ls -l release
+          missing=0
+          for pattern in '*-arm64-v8a.apk' '*-windows-x64-setup.exe' \
+              '*-ios-unsigned.ipa' '*-macos-universal.dmg' \
+              '*-linux-x86_64.AppImage'; do
+            if ! compgen -G "release/$pattern" >/dev/null; then
+              echo "::error::缺少产物 $pattern，拒绝发布半套包。"
+              missing=1
+            fi
+          done
+          exit "$missing"
       - name: 发布 Release
         if: needs.prepare.outputs.release_type == 'release'
         env:
@@ -497,18 +598,30 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git fetch origin main
-          git checkout -B main origin/main
-          python3 scripts/build_pages.py
-          git add docs/
-          if git diff --cached --quiet; then
-            echo "下载页已是最新，无需同步。"
-          else
+          # 构建期间 main 可能被新提交推进（手动提交/上游同步），单次
+          # push 会 non-fast-forward 失败，且 Release 已发布、整轮无法
+          # 重跑（prepare 拦已发布版本），下载页就永远同步不上。
+          # 这里基于最新 main 重新生成并重试推送。
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            python3 scripts/build_pages.py
+            git add docs/
+            if git diff --cached --quiet; then
+              echo "下载页已是最新，无需同步。"
+              exit 0
+            fi
             git commit -m "docs: sync download page to ${{ needs.prepare.outputs.version }}"
-            git push "https://jiaguoliang2022:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main
-          fi
+            if git push "https://jiaguoliang2022:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" main; then
+              exit 0
+            fi
+            echo "推送被拒（main 可能刚被推进），第 $attempt 次重试前重新生成。"
+          done
+          echo "::error::下载页同步推送连续 3 次失败，请手动运行 scripts/build_pages.py 后提交 docs/。"
+          exit 1
       - name: 推送到 Telegram 频道
-        if: needs.prepare.outputs.release_type == 'release'
+        # Release 已发布时，即使下载页同步失败也要发通知。
+        if: ${{ !cancelled() && needs.prepare.outputs.release_type == 'release' }}
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -521,7 +634,7 @@ jobs:
             echo "未配置 Telegram，跳过推送。"
             exit 0
           fi
-          changes="$(cat changes.md)"
+          changes="$(cat changes.md 2>/dev/null || true)"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
           text="小果影视 ${VERSION} 已发布"
           if [ -n "$changes" ]; then

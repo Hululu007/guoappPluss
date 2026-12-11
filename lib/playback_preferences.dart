@@ -13,9 +13,10 @@ const customSpeedMin = .25;
 const customSpeedMax = 4.0;
 const customSpeedStep = .05;
 
-double clampCustomSpeed(double value) =>
-    ((value.clamp(customSpeedMin, customSpeedMax) * 100).round() / 100)
-        .toDouble();
+double clampCustomSpeed(double value) => value.isNaN
+    ? 1.0
+    : ((value.clamp(customSpeedMin, customSpeedMax) * 100).round() / 100)
+          .toDouble();
 
 String speedLabel(double speed) =>
     '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
@@ -133,7 +134,7 @@ const volumeBoostMax = 200.0;
 double volumeCap({required bool boost}) => boost ? volumeBoostMax : 100.0;
 
 double clampVolume(double value, {required bool boost}) =>
-    value.clamp(0.0, volumeCap(boost: boost));
+    value.isFinite ? value.clamp(0.0, volumeCap(boost: boost)) : 0.0;
 
 class PlaybackPreferences {
   const PlaybackPreferences({
@@ -141,6 +142,7 @@ class PlaybackPreferences {
     this.boostSpeed = 2,
     this.quality = 0,
     this.autoAdvance = true,
+    this.reserveRecommend = true,
     this.failureMode = PlaybackFailureMode.auto,
     this.danmaku = true,
     this.danmakuScale = 1,
@@ -180,6 +182,11 @@ class PlaybackPreferences {
   final double speed;
   final int quality;
   final bool autoAdvance;
+
+  /// 看完自动推荐（无限流）：整部/整季看完后直接接着播
+  /// 同类同风格的剧；关掉看完就停（有人不喜欢被接着播）。
+  /// 存储键沿用 reserveRecommend，旧存档直接生效。
+  final bool reserveRecommend;
   final PlaybackFailureMode failureMode;
   final bool danmaku;
   final double danmakuScale;
@@ -227,6 +234,7 @@ class PlaybackPreferences {
     double? speed,
     int? quality,
     bool? autoAdvance,
+    bool? reserveRecommend,
     PlaybackFailureMode? failureMode,
     bool? danmaku,
     double? danmakuScale,
@@ -266,6 +274,7 @@ class PlaybackPreferences {
     speed: speed ?? this.speed,
     quality: quality ?? this.quality,
     autoAdvance: autoAdvance ?? this.autoAdvance,
+    reserveRecommend: reserveRecommend ?? this.reserveRecommend,
     failureMode: failureMode ?? this.failureMode,
     danmaku: danmaku ?? this.danmaku,
     danmakuScale: danmakuScale ?? this.danmakuScale,
@@ -307,6 +316,7 @@ class PlaybackPreferences {
     'speed': speed,
     'quality': quality,
     'autoAdvance': autoAdvance,
+    if (!reserveRecommend) 'reserveRecommend': reserveRecommend,
     if (failureMode != PlaybackFailureMode.auto)
       'failureMode': failureMode.name,
     'danmaku': danmaku,
@@ -347,14 +357,28 @@ class PlaybackPreferences {
   };
 
   factory PlaybackPreferences.fromJson(Map<String, dynamic> value) {
-    final speed = (value['speed'] as num? ?? 1).toDouble();
-    final quality = value['quality'] as int? ?? 0;
-    final boostSpeed = (value['boostSpeed'] as num? ?? 2).toDouble();
-    final autoAdvance = value['autoAdvance'] as bool? ?? true;
-    final danmaku = value['danmaku'] as bool? ?? true;
-    final preload = value['preload'] as bool? ?? true;
-    final danmakuScale = (value['danmakuScale'] as num? ?? 1).toDouble();
-    final danmakuColor = value['danmakuColor'] as int? ?? 0xFFFFFFFF;
+    // 逐字段容错：一个字段类型损坏只回该字段默认，
+    // 不能让整表播放偏好被上层 catch 后全部重置。
+    double numOr(String key, double fallback) {
+      final raw = value[key];
+      return raw is num && raw.isFinite ? raw.toDouble() : fallback;
+    }
+
+    bool boolOr(String key, bool fallback) =>
+        value[key] is bool ? value[key] as bool : fallback;
+    final speed = numOr('speed', 1);
+    final qualityRaw = value['quality'];
+    final quality = qualityRaw is num && qualityRaw.isFinite
+        ? qualityRaw.toInt()
+        : 0;
+    final boostSpeed = numOr('boostSpeed', 2);
+    final autoAdvance = boolOr('autoAdvance', true);
+    final danmaku = boolOr('danmaku', true);
+    final preload = boolOr('preload', true);
+    final danmakuScale = numOr('danmakuScale', 1);
+    final danmakuColor = value['danmakuColor'] is int
+        ? value['danmakuColor'] as int
+        : 0xFFFFFFFF;
     if (speed < customSpeedMin ||
         speed > customSpeedMax ||
         quality < 0 ||
@@ -366,6 +390,7 @@ class PlaybackPreferences {
       boostSpeed: boostSpeeds.contains(boostSpeed) ? boostSpeed : 2,
       quality: quality,
       autoAdvance: autoAdvance,
+      reserveRecommend: boolOr('reserveRecommend', true),
       failureMode:
           PlaybackFailureMode.values.asNameMap()[value['failureMode']] ??
           PlaybackFailureMode.auto,
@@ -374,26 +399,23 @@ class PlaybackPreferences {
       danmakuColor: danmakuColors.contains(danmakuColor)
           ? danmakuColor
           : 0xFFFFFFFF,
-      danmakuOpacity: (value['danmakuOpacity'] as num? ?? 1).toDouble().clamp(
-        0.1,
-        1.0,
-      ),
-      danmakuBold: value['danmakuBold'] as bool? ?? true,
-      danmakuStroke: (value['danmakuStroke'] as num? ?? 0).toDouble().clamp(
-        danmakuStrokeMin,
-        danmakuStrokeMax,
-      ),
-      danmakuShadow: (value['danmakuShadow'] as num? ?? 3).toDouble().clamp(
-        danmakuShadowMin,
-        danmakuShadowMax,
-      ),
+      danmakuOpacity: numOr('danmakuOpacity', 1).clamp(0.1, 1.0),
+      danmakuBold: boolOr('danmakuBold', true),
+      danmakuStroke: numOr(
+        'danmakuStroke',
+        0,
+      ).clamp(danmakuStrokeMin, danmakuStrokeMax),
+      danmakuShadow: numOr(
+        'danmakuShadow',
+        3,
+      ).clamp(danmakuShadowMin, danmakuShadowMax),
       danmakuCoverage:
           DanmakuCoverage.values.asNameMap()[value['danmakuCoverage']] ??
           DanmakuCoverage.half,
-      danmakuSpeed: (value['danmakuSpeed'] as num? ?? 1).toDouble().clamp(
-        danmakuSpeedMin,
-        danmakuSpeedMax,
-      ),
+      danmakuSpeed: numOr(
+        'danmakuSpeed',
+        1,
+      ).clamp(danmakuSpeedMin, danmakuSpeedMax),
       danmakuMerge:
           DanmakuMerge.values.asNameMap()[value['danmakuMerge']] ??
           DanmakuMerge.ten,
@@ -405,23 +427,31 @@ class PlaybackPreferences {
       televisionDecoder:
           TelevisionDecoder.values.asNameMap()[value['televisionDecoder']] ??
           TelevisionDecoder.optimized,
-      preopen: value['preopen'] as bool?,
-      doubleTapSeek: value['doubleTapSeek'] as bool? ?? true,
-      swipeLevels: value['swipeLevels'] as bool? ?? true,
-      swipeEpisodes: value['swipeEpisodes'] as bool? ?? false,
-      progressLine: value['progressLine'] as bool? ?? true,
-      showClock: value['showClock'] as bool? ?? true,
-      showNetworkSpeed: value['showNetworkSpeed'] as bool? ?? true,
-      autoHideControls: value['autoHideControls'] as bool? ?? true,
-      hideSystemBars: value['hideSystemBars'] as bool? ?? true,
-      portraitStyleForWide: value['portraitStyleForWide'] as bool? ?? false,
-      directPlay: value['directPlay'] as bool? ?? false,
-      autoPictureInPicture: value['autoPictureInPicture'] as bool? ?? false,
-      backgroundPlayback: value['backgroundPlayback'] as bool? ?? false,
-      keepPlayingOnExit: value['keepPlayingOnExit'] as bool? ?? false,
-      skipIntroSeconds: clampSkipSeconds(value['skipIntroSeconds'] as num?),
-      skipOutroSeconds: clampSkipSeconds(value['skipOutroSeconds'] as num?),
-      volumeBoost: value['volumeBoost'] as bool? ?? false,
+      preopen: value['preopen'] is bool ? value['preopen'] as bool : null,
+      doubleTapSeek: boolOr('doubleTapSeek', true),
+      swipeLevels: boolOr('swipeLevels', true),
+      swipeEpisodes: boolOr('swipeEpisodes', false),
+      progressLine: boolOr('progressLine', true),
+      showClock: boolOr('showClock', true),
+      showNetworkSpeed: boolOr('showNetworkSpeed', true),
+      autoHideControls: boolOr('autoHideControls', true),
+      hideSystemBars: boolOr('hideSystemBars', true),
+      portraitStyleForWide: boolOr('portraitStyleForWide', false),
+      directPlay: boolOr('directPlay', false),
+      autoPictureInPicture: boolOr('autoPictureInPicture', false),
+      backgroundPlayback: boolOr('backgroundPlayback', false),
+      keepPlayingOnExit: boolOr('keepPlayingOnExit', false),
+      skipIntroSeconds: clampSkipSeconds(
+        value['skipIntroSeconds'] is num
+            ? value['skipIntroSeconds'] as num
+            : null,
+      ),
+      skipOutroSeconds: clampSkipSeconds(
+        value['skipOutroSeconds'] is num
+            ? value['skipOutroSeconds'] as num
+            : null,
+      ),
+      volumeBoost: boolOr('volumeBoost', false),
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
     );

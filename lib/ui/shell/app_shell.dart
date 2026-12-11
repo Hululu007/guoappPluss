@@ -27,6 +27,8 @@ import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../live/live_page.dart';
 import '../mine/mine_page.dart';
+import '../ranking/ranking_page.dart';
+import '../swipe/swipe_feed_page.dart';
 import '../player/docked_playback_bar.dart';
 import '../update_prompt.dart';
 import '../modules/module_install.dart';
@@ -715,6 +717,29 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ],
                 const Spacer(),
                 if (source != null) ...[
+                  // TV 顶栏整行隐藏，排行榜/刷一刷原先在电视上无入口
+                  // （刷一刷本身已支持遥控上下键）；沉到左栏底部补齐，
+                  // 双主题一致。无站源时与搜索/切源一同隐藏，不进死页。
+                  _TelevisionNavAction(
+                    icon: Icons.leaderboard_rounded,
+                    label: tr('排行榜'),
+                    compact: _v3Ui,
+                    onTap: () => openPage(
+                      context,
+                      (_) => RankingCalendarPage(store: store),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  _TelevisionNavAction(
+                    icon: Icons.shuffle_rounded,
+                    label: tr('刷一刷'),
+                    compact: _v3Ui,
+                    onTap: () => openPage(
+                      context,
+                      (_) => SwipeFeedPage(store: store),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   _TelevisionNavAction(
                     icon: Icons.search_rounded,
                     label: tr('搜索'),

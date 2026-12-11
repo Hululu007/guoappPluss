@@ -137,15 +137,15 @@ class V3SourceHeader extends StatelessWidget {
               const Spacer(),
             ...actions,
             if (onXiaozhi != null) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 5),
               V3CircleButton(
-                icon: Icons.mic_rounded,
+                icon: Icons.smart_toy_rounded,
                 tooltip: tr('小智 · 找剧搭子'),
                 onTap: onXiaozhi!,
               ),
             ],
             if (showSearch && !wide) ...[
-              const SizedBox(width: 8),
+              const SizedBox(width: 5),
               V3CircleButton(
                 icon: Icons.search_rounded,
                 tooltip: tr('搜索'),
@@ -166,7 +166,7 @@ class V3CircleButton extends StatelessWidget {
     required this.icon,
     required this.onTap,
     this.tooltip,
-    this.size = 40,
+    this.size = V3.headerCircleSize,
   });
   final IconData icon;
   final VoidCallback onTap;

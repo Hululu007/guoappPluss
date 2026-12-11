@@ -125,7 +125,7 @@ class _PosterButtonState extends State<_PosterButton> {
 
 Widget _line(BuildContext context, String text, TextStyle style, int lines) =>
     Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2),
+      padding: EdgeInsets.zero,
       child: SizedBox(
         height:
             MediaQuery.textScalerOf(context).scale(style.fontSize!) *
@@ -167,9 +167,10 @@ class DramaTile extends StatelessWidget {
 
   static TextStyle titleStyle(BuildContext context, {bool watched = false}) =>
       TextStyle(
-        fontSize: AppScope.of(context).television ? 15 : 14,
+        // 以首页海报卡为准：手机/PC 15，TV 网格保持 15（横版卡 18 不套网格）。
+        fontSize: V3.fontCardTitle,
         fontWeight: watched ? FontWeight.w400 : FontWeight.w600,
-        height: 1.3,
+        height: V3.cardTitleLineHeight,
         color: watched
             ? (glassDarkOf(context)
                   ? V3.textTertiary
@@ -178,8 +179,10 @@ class DramaTile extends StatelessWidget {
       );
 
   static TextStyle subtitleStyle(BuildContext context) => TextStyle(
-    fontSize: AppScope.of(context).television ? 13 : 12,
-    height: 1.3,
+    fontSize: AppScope.of(context).television
+        ? V3.fontCardSubTv
+        : V3.fontCardSub,
+    height: V3.cardSubLineHeight,
     color: glassDarkOf(context)
         ? V3.textTertiary
         : Theme.of(context).colorScheme.onSurfaceVariant,
@@ -197,9 +200,17 @@ class DramaTile extends StatelessWidget {
     required TextScaler textScaler,
     required bool television,
   }) {
-    final title = textScaler.scale(television ? 15 : 14) * 1.3 * 2;
-    final subtitle = textScaler.scale(television ? 13 : 12) * 1.3;
-    return (width * 1.5 + 9 + title + 4 + subtitle).ceilToDouble();
+    final title =
+        textScaler.scale(V3.fontCardTitle) * V3.cardTitleLineHeight * 2;
+    final subtitle =
+        textScaler.scale(television ? V3.fontCardSubTv : V3.fontCardSub) *
+        V3.cardSubLineHeight;
+    return (width * 1.5 +
+            V3.coverCaptionGap +
+            title +
+            V3.cardTitleSubGap +
+            subtitle)
+        .ceilToDouble();
   }
 
   @override
@@ -224,10 +235,10 @@ class DramaTile extends StatelessWidget {
     focusNode: focusNode,
     autofocus: autofocus,
     caption: [
-      const SizedBox(height: 9),
+      const SizedBox(height: V3.coverCaptionGap),
       if (subtitle case final subtitle?) ...[
         _line(context, drama.title, titleStyle(context, watched: watched), 2),
-        const SizedBox(height: 4),
+        const SizedBox(height: V3.cardTitleSubGap),
         _line(context, subtitle, subtitleStyle(context), 1),
       ] else
         TranslatedText(
@@ -241,7 +252,7 @@ class DramaTile extends StatelessWidget {
                 titleStyle(context, watched: watched),
                 1,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: V3.cardTitleSubGap),
               _line(context, translation, subtitleStyle(context), 2),
             ],
           ),
@@ -254,7 +265,7 @@ class DramaTile extends StatelessWidget {
                 titleStyle(context, watched: watched),
                 2,
               ),
-              const SizedBox(height: 4),
+              const SizedBox(height: V3.cardTitleSubGap),
               _line(context, drama.category, subtitleStyle(context), 1),
             ],
           ),
@@ -304,9 +315,16 @@ class ProgressPoster extends StatelessWidget {
     required TextScaler textScaler,
     required bool television,
   }) {
-    final title = textScaler.scale(television ? 15 : 14) * 1.3;
-    final caption = textScaler.scale(television ? 13 : 12) * 1.3;
-    return (width * 1.5 + 8 + title + 2 + caption).ceilToDouble();
+    final title = textScaler.scale(V3.fontCardTitle) * V3.cardTitleLineHeight;
+    final caption =
+        textScaler.scale(television ? V3.fontCardSubTv : V3.fontCardSub) *
+        V3.cardSubLineHeight;
+    return (width * 1.5 +
+            V3.coverCaptionGap +
+            title +
+            V3.cardTitleSubGap +
+            caption)
+        .ceilToDouble();
   }
 
   @override
@@ -314,8 +332,8 @@ class ProgressPoster extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final television = AppScope.of(context).television;
     final captionStyle = TextStyle(
-      fontSize: television ? 13 : 12,
-      height: 1.3,
+      fontSize: television ? V3.fontCardSubTv : V3.fontCardSub,
+      height: V3.cardSubLineHeight,
       color: colors.onSurfaceVariant,
     );
     final button = _PosterButton(
@@ -349,10 +367,7 @@ class ProgressPoster extends StatelessWidget {
               right: 8,
               top: 8,
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 2,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
                   color: V3.pillWhite,
                   borderRadius: BorderRadius.circular(999),
@@ -372,9 +387,7 @@ class ProgressPoster extends StatelessWidget {
             const IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.all(
-                    Radius.circular(_coverRadius),
-                  ),
+                  borderRadius: BorderRadius.all(Radius.circular(_coverRadius)),
                   gradient: LinearGradient(
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
@@ -509,18 +522,18 @@ class ProgressPoster extends StatelessWidget {
       onMore: onMore,
       focusNode: focusNode,
       caption: [
-        const SizedBox(height: 8),
+        const SizedBox(height: V3.coverCaptionGap),
         _line(
           context,
           drama.title,
           TextStyle(
-            fontSize: television ? 15 : 14,
+            fontSize: V3.fontCardTitle,
             fontWeight: FontWeight.w600,
-            height: 1.3,
+            height: V3.cardTitleLineHeight,
           ),
           1,
         ),
-        const SizedBox(height: 2),
+        const SizedBox(height: V3.cardTitleSubGap),
         if (longCaption case final long?)
           _AdaptiveLine(short: caption, long: long, style: captionStyle)
         else

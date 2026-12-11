@@ -28,7 +28,7 @@ class XiaozhiToolResult {
   final String action;
 }
 
-/// 7 个 MCP 工具，数据源是糖果站源模块（红果/catvod 同等参与）。
+/// 15 个 MCP 工具（对照短剧之家 16 工具，缺 downloads 无数据源），数据源是糖果站源模块（红果/catvod 同等参与）。
 class XiaozhiTools {
   XiaozhiTools({
     required this.repository,
@@ -77,6 +77,16 @@ class XiaozhiTools {
       ),
       'self.drama.continue_watching' => _continueWatching(),
       'self.drama.reservations' => _reservations(),
+      'self.app.context' => _context(),
+      'self.player.state' => _playbackState(),
+      'self.drama.favorites' => _favorites(),
+      'self.drama.toggle_favorite' => await _toggleFavorite(
+        args['title']?.toString() ?? '',
+      ),
+      'self.drama.detail' => await _detail(args['title']?.toString() ?? ''),
+      'self.drama.seasons' => await _seasons(args['title']?.toString() ?? ''),
+      'self.drama.related' => await _related(args['title']?.toString() ?? ''),
+      'self.user.profile' => _profile(),
       _ => XiaozhiToolResult('未知工具：$name'),
     };
     if (!_incognito) _note(name, args, result);
@@ -223,7 +233,9 @@ class XiaozhiTools {
               for (final drama in memory.rejected)
                 XiaozhiTasteProfile.titleKeyOf(drama.title),
             },
-      pushedIds: {for (final drama in memory.pushed) drama.id},
+      pushedIds: _incognito
+          ? const {}
+          : {for (final drama in memory.pushed) drama.id},
       limit: limit,
     );
   }
@@ -248,7 +260,11 @@ class XiaozhiTools {
   }
 
   Future<XiaozhiToolResult> _trending() async {
-    final rows = await trendingRows();
+    // 榜单也是推荐位：明确不喜欢的题材同样硬避雷，不凑数。
+    final profile = tasteProfile();
+    final rows = (await trendingRows())
+        .where((drama) => !profile.isHardAvoid(drama))
+        .toList();
     return XiaozhiToolResult(
       _describe(rows, '热门榜单'),
       cards: rows,
@@ -259,7 +275,8 @@ class XiaozhiTools {
   Future<XiaozhiToolResult> _play(String title) async {
     final clean = title.trim();
     if (clean.isEmpty) {
-      final history = store.history.firstOrNull;
+      // 无痕不读观看记录：没点名就不能拿历史里第一部续播。
+      final history = _incognito ? null : store.history.firstOrNull;
       if (history == null) {
         return const XiaozhiToolResult('还没有观看记录。让用户先说一部想看的剧，不要编剧名。');
       }
@@ -303,6 +320,10 @@ class XiaozhiTools {
   }
 
   XiaozhiToolResult _continueWatching() {
+    // 无痕不读记录，结果文本会发给服务端模型，更不能带剧名进度。
+    if (_incognito) {
+      return const XiaozhiToolResult('无痕模式下不读取观看记录。跟用户说明这一点，问他想看什么题材。');
+    }
     final entries = store.history.take(8).toList();
     if (entries.isEmpty) {
       return const XiaozhiToolResult('还没有观看记录。跟用户说还没看过剧，问他想看什么题材。');
@@ -320,6 +341,9 @@ class XiaozhiTools {
   }
 
   XiaozhiToolResult _reservations() {
+    if (_incognito) {
+      return const XiaozhiToolResult('无痕模式下不读取追剧记录。跟用户说明这一点，问他想看什么题材。');
+    }
     final updated = <Drama>[];
     final notes = <String>[];
     for (final drama in store.favorites) {
@@ -337,6 +361,148 @@ class XiaozhiTools {
       '追剧更新卡片已展示。真实更新：${notes.join('、')}。最多提 3 部，不要编造。',
       cards: updated.take(8).toList(),
       label: '追剧有更新',
+    );
+  }
+
+  Future<Drama?> _resolve(String title) async {
+    final clean = title.trim();
+    if (clean.isEmpty) {
+      return CurrentPlayback.session?.detail.drama ?? memory.current?.drama;
+    }
+    final rows = await search.search(clean, limit: 4);
+    return rows.firstOrNull;
+  }
+
+  XiaozhiToolResult _context() {
+    final session = CurrentPlayback.session;
+    final current = memory.current;
+    final pushed = memory.pushed.take(3).map((d) => '《${d.title}》').join('、');
+    final lines = <String>[
+      if (session != null)
+        '正在播放《${session.detail.drama.title}》第${session.index + 1}集，${session.paused ? '已暂停' : '播放中'}。'
+      else if (current != null)
+        '最近在看《${current.drama.title}》第${current.episode}集。'
+      else
+        '当前没有正在播放的剧。',
+      if (pushed.isNotEmpty) '刚展示过的剧：$pushed。',
+      if (!_incognito)
+        '收藏 ${store.favorites.length} 部，看过 ${store.history.length} 部。',
+    ];
+    return XiaozhiToolResult(lines.join('\n'));
+  }
+
+  XiaozhiToolResult _playbackState() {
+    final session = CurrentPlayback.session;
+    if (session == null) {
+      return const XiaozhiToolResult('当前没有正在播放的剧。');
+    }
+    final drama = session.detail.drama;
+    return XiaozhiToolResult(
+      '正在播放《${drama.title}》第${session.index + 1}集/共${session.detail.episodes.length}集，'
+      '${session.paused ? '已暂停' : '播放中'}。简短回答即可，不要编进度秒数。',
+      cards: [drama],
+      label: '正在播放',
+    );
+  }
+
+  XiaozhiToolResult _favorites() {
+    if (_incognito) {
+      return const XiaozhiToolResult('无痕模式下不读取收藏。跟用户说明这一点。');
+    }
+    final rows = store.favorites.take(8).toList();
+    if (rows.isEmpty) {
+      return const XiaozhiToolResult('收藏列表是空的。跟用户说还没收藏过剧。');
+    }
+    return XiaozhiToolResult(
+      _describe(rows, '我的收藏'),
+      cards: rows,
+      label: '我的收藏',
+    );
+  }
+
+  Future<XiaozhiToolResult> _toggleFavorite(String title) async {
+    final drama = await _resolve(title);
+    if (drama == null) {
+      return const XiaozhiToolResult('没找到要收藏的剧。让用户先说剧名，不要编造。');
+    }
+    final was = store.isFavorite(drama.id);
+    await store.toggleFavorite(drama);
+    return XiaozhiToolResult(
+      was
+          ? '已取消收藏《${drama.title}》。简短确认一句。'
+          : '已收藏《${drama.title}》，有更新会提醒。简短确认一句。',
+      cards: [drama],
+      label: was ? '已取消收藏' : '已收藏',
+    );
+  }
+
+  Future<XiaozhiToolResult> _detail(String title) async {
+    final drama = await _resolve(title);
+    if (drama == null) {
+      return const XiaozhiToolResult('片库里没找到这部剧。跟用户说没找到，不要编造简介。');
+    }
+    final watched = _incognito ? null : store.watched(drama.id);
+    final lines = <String>[
+      '《${drama.title}》${drama.episodes > 0 ? '共${drama.episodes}集' : ''}'
+          '${drama.tags.isEmpty ? '' : '，题材：${drama.tags.take(4).join('、')}'}。',
+      if (drama.description.isNotEmpty)
+        '简介：${drama.description.length > 160 ? drama.description.substring(0, 160) : drama.description}',
+      if (watched != null) '用户看到第${watched.episode}集。',
+      '只能引用上面真实信息，简介没有的不要编。',
+    ];
+    return XiaozhiToolResult(lines.join('\n'), cards: [drama], label: '剧集详情');
+  }
+
+  Future<XiaozhiToolResult> _seasons(String title) async {
+    final drama = await _resolve(title);
+    if (drama == null) {
+      return const XiaozhiToolResult('片库里没找到这部剧。跟用户说没找到，不要编造季数。');
+    }
+    try {
+      final seasons = await repository
+          .seasons(drama)
+          .timeout(const Duration(seconds: 8));
+      if (seasons.length > 1) {
+        final rows = [for (final s in seasons) s.drama];
+        return XiaozhiToolResult(
+          '《${drama.title}》共${seasons.length}季，卡片已按季展示。不要编造未上线季的日期。',
+          cards: rows,
+          label: '全季',
+        );
+      }
+    } catch (_) {}
+    return XiaozhiToolResult(
+      '《${drama.title}》目前只有这一季。简短告诉用户即可。',
+      cards: [drama],
+      label: '全季',
+    );
+  }
+
+  Future<XiaozhiToolResult> _related(String title) async {
+    final drama = await _resolve(title);
+    if (drama == null || drama.tags.isEmpty) {
+      return _recommend();
+    }
+    var rows = await search.search(drama.tags.first, limit: 8);
+    rows = rows.where((d) => d.id != drama.id).toList();
+    if (rows.isEmpty) return _recommend();
+    return XiaozhiToolResult(
+      _describe(rows, '和《${drama.title}》类似'),
+      cards: rows,
+      label: '类似推荐',
+    );
+  }
+
+  XiaozhiToolResult _profile() {
+    if (_incognito) {
+      return const XiaozhiToolResult('无痕模式下不统计观影偏好。跟用户说明这一点。');
+    }
+    final profile = tasteProfile();
+    final summary = profile.summaryLine();
+    return XiaozhiToolResult(
+      summary.isEmpty
+          ? '还不了解他的口味。老实说先按热门试探，顺手问一句爱看什么题材。'
+          : '$summary\n像朋友记性好一样自然带出来，不要提画像算法，不要报统计数字。',
     );
   }
 }

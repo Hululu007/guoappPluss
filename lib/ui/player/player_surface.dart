@@ -17,6 +17,7 @@ import '../settings/source_account_view.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
+import '../widgets/play_line_chips.dart';
 import 'cast_page.dart';
 import 'custom_speed_slider.dart';
 import 'danmaku_overlay.dart';
@@ -25,6 +26,7 @@ import 'fade_presence.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
 import 'player_lock.dart';
+import 'player_season_strip.dart';
 import 'player_status.dart';
 import 'player_video.dart';
 import 'swipe_controls.dart';
@@ -965,9 +967,15 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     }
 
     final showEpisodes = widget.episodesButton && fits(_iconSlot);
+    // 宽屏已开启时退出钮必须优先占位：窄窗下原先排在可选钮后面
+    // 被挤掉，只剩右键/返回能退，用户以为卡在宽屏。触屏被右键
+    // 带进宽屏时同理要给退出钮。
+    final showWide =
+        (!widget.touch || widget.wide) &&
+        !widget.fullscreen &&
+        fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
-    final showWide = !widget.touch && !widget.fullscreen && fits(_iconSlot);
     final showDanmaku = _session.danmakuSupported && fits(_iconSlot + 4);
     final showVolume = !widget.touch && fits(_iconSlot);
     final showDanmakuSettings = showDanmaku && fits(_iconSlot);
@@ -995,7 +1003,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         _icon(
           Icons.skip_next_rounded,
           tr('下一集'),
-          _session.hasNext ? () => unawaited(_session.next()) : null,
+          _session.hasNextOrSeason ? () => unawaited(_session.next()) : null,
         ),
         const SizedBox(width: 8),
         PlaybackProgressBuilder(
@@ -1080,14 +1088,24 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             _session.backgroundPlayback
                 ? Icons.headphones_rounded
                 : Icons.headphones_outlined,
-            _session.backgroundPlayback ? tr('关闭后台播放') : tr('开启后台播放'),
-            () => unawaited(
-              _change(() async {
-                final next = !_session.backgroundPlayback;
-                await _session.setBackgroundPlayback(next);
-                widget.onSay(next ? tr('已开启后台播放') : tr('已关闭后台播放'));
-              }),
-            ),
+            // 听剧把后台播放顶成常开：禁用并说明，不做假开关
+            // （与播放设置表一致）。
+            _session.listenOnly
+                ? tr('听剧模式下始终后台播放')
+                : _session.backgroundPlayback
+                ? tr('关闭后台播放')
+                : tr('开启后台播放'),
+            _session.listenOnly
+                ? null
+                : () => unawaited(
+                    _change(() async {
+                      final next = !_session.backgroundPlayback;
+                      await _session.setBackgroundPlayback(next);
+                      widget.onSay(
+                        next ? tr('已开启后台播放') : tr('已关闭后台播放'),
+                      );
+                    }),
+                  ),
             color: _session.backgroundPlayback ? colors.primary : null,
             animated: true,
           ),
@@ -1185,6 +1203,16 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   ],
                 ),
               ),
+              // directPlay 跳过详情页后，全屏/宽屏选集面板也要
+              // 有全季入口，与手机竖/横屏一致。
+              if (session.detail.seasons.length > 1)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                  child: PlayerSeasonStrip(
+                    session: session,
+                    onFailure: widget.onSay,
+                  ),
+                ),
               if (session.detail.playLines.length > 1)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -1715,8 +1743,43 @@ class PlaybackFailure extends StatelessWidget {
                       onPressed: session.switchOnline,
                       child: Text(tr('改为在线播放')),
                     ),
+                  // 报错浮层盖住全部播控：手动换线/换源入口
+                  // 必须在这里给，否则失败模式关闭时文案说
+                  // 可手动换、实际无处可点（directPlay 跳过
+                  // 详情页后更没有详情页的换源入口）。
+                  if (session.canSwitchSourceManually)
+                    TextButton(
+                      onPressed: () =>
+                          unawaited(session.switchSourceManually()),
+                      child: Text(tr('换源播放')),
+                    ),
                 ],
               ),
+              if (!session.loginRequired &&
+                  session.detail.playLines.length > 1) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: PlayLineChips(
+                    lines: session.detail.playLines,
+                    currentId: session.detail.lineId,
+                    onSelected: session.switchLine,
+                  ),
+                ),
+              ],
+              if (session.detail.seasons.length > 1) ...[
+                const SizedBox(height: 16),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: PlayerSeasonStrip(
+                    session: session,
+                    onFailure: (message) =>
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text(message)),
+                        ),
+                  ),
+                ),
+              ],
             ],
           ),
         ),

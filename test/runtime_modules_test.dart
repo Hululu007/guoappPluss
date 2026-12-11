@@ -16,7 +16,7 @@ void main() {
             'abi': 'universal',
             'minSdk': 24,
             'size': 1234567,
-            'sha256': 'abc',
+            'sha256': '${'a' * 64}',
             'url': 'https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-js-1.0.0.apk',
             'mirrors': [
               'https://gh-proxy.com/https://github.com/jiaguoliang2022/guoapp/releases/download/runtime/runtime-js-1.0.0.apk',
@@ -35,7 +35,7 @@ void main() {
             'abi': 'arm64-v8a',
             'minSdk': 24,
             'size': 1,
-            'sha256': 'def',
+            'sha256': '${'b' * 64}',
             'url': 'https://example.com/runtime-python.apk',
           },
         ],

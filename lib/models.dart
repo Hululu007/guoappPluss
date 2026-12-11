@@ -447,9 +447,13 @@ class DramaDetail {
   /// 当前 episodes 所属线路 id。
   final String lineId;
 
+  /// 可直接连播的下一季：待上线季不算，播完本季不能往没上线的季跳，
+  /// 那种季走预约提醒（相关季条里仍展示为待上线）。
   DramaSeason? get nextSeason {
     final index = seasons.indexWhere((season) => season.drama.id == drama.id);
-    return index < 0 || index + 1 >= seasons.length ? null : seasons[index + 1];
+    if (index < 0 || index + 1 >= seasons.length) return null;
+    final next = seasons[index + 1];
+    return next.upcoming ? null : next;
   }
 
   factory DramaDetail.fromJson(Map<String, dynamic> json) {

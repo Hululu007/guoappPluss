@@ -20,5 +20,10 @@ subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'), '--pl
                cwd=root, env=env, check=True)
 subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 subprocess.run([flutter, 'build', 'windows', '--release', '--no-pub', *app.flutter_arguments], cwd=root, env=env, check=True)
+# PC Python 爬虫内置离线运行时，随包放 exe 旁 python-runtime/。
+subprocess.run([sys.executable, str(root / 'scripts' / 'build_python_runtime.py'),
+                '--platform', 'windows-x64',
+                '--out', str(root / 'build' / 'windows' / 'x64' / 'runner' / 'Release')],
+               cwd=root, env=env, check=True)
 subprocess.run([sys.executable, str(root / 'scripts' / 'package_release.py'), '--platform', 'windows'],
                cwd=root, env=env, check=True)

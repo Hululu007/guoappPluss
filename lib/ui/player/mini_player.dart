@@ -244,7 +244,9 @@ class _MiniWindowViewState extends State<MiniWindowView> {
               _icon(
                 Icons.skip_next_rounded,
                 tr('下一集'),
-                session.hasNext ? () => unawaited(session.next()) : null,
+                session.hasNextOrSeason
+                    ? () => unawaited(session.next())
+                    : null,
               ),
             ],
           ),

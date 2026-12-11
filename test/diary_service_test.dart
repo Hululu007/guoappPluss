@@ -44,4 +44,16 @@ void main() {
     expect(DiaryService.entries, isEmpty);
     expect(File(path).existsSync(), isFalse);
   });
+
+  test('addThrottled 同一 key 一分钟内只记一条', () async {
+    await DiaryService.clear();
+    DiaryService.addThrottled('write-a', '[存储] 落盘失败 A');
+    DiaryService.addThrottled('write-a', '[存储] 落盘失败 A');
+    DiaryService.addThrottled('write-b', '[存储] 落盘失败 B');
+    expect(DiaryService.entries.length, 2);
+    expect(DiaryService.entries.first, contains('落盘失败 A'));
+    expect(DiaryService.entries.last, contains('落盘失败 B'));
+    await DiaryService.clear();
+    expect(DiaryService.entries, isEmpty);
+  });
 }
