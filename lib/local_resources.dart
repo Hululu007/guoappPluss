@@ -168,21 +168,47 @@ Future<LocalResourceScan> scanLocalResources() async {
   );
 }
 
+/// 配置文件落 Candy 根目录 `config.json`，与 modules/py/js
+/// 同级，不再建 local 文件夹；旧版 `modules/local/` 与
+/// `modules/config.json`（自家生成的那份）顺手删掉。
+/// 写不了不拦——回环服务动态生成同一份配置。
+Future<void> writeLocalResourceConfigFile(
+  String rootPath,
+  List<SmartLoadSite> sites,
+) async {
+  try {
+    await Directory(rootPath).create(recursive: true);
+    await File(
+      '$rootPath/config.json',
+    ).writeAsString(localResourceConfigJson(sites), flush: true);
+  } catch (_) {}
+  try {
+    final legacyLocal = Directory('$rootPath/modules/local');
+    if (await legacyLocal.exists()) {
+      await legacyLocal.delete(recursive: true);
+    }
+  } catch (_) {}
+  try {
+    final legacyConfig = File('$rootPath/modules/config.json');
+    if (await legacyConfig.exists()) {
+      final decoded = jsonDecode(await legacyConfig.readAsString());
+      if (decoded is Map && decoded['sites'] is List) {
+        await legacyConfig.delete();
+      }
+    }
+  } catch (_) {}
+}
+
 /// 扫描 py/js 两目录并生成配置：建好 Candy 三文件夹、迁移旧版
-/// modules/py|js，配置落 `modules/local/config.json`（写不了不拦，
-/// 服务动态生成同一份），并确保回环服务在跑。返回扫描结果报数。
+/// modules/py|js，配置落 `Candy/config.json`（与 py/js 同级，
+/// 不再建 local 文件夹；写不了不拦，服务动态生成同一份），
+/// 并确保回环服务在跑。返回扫描结果报数。
 Future<LocalResourceScan> refreshLocalResources() async {
   final rootPath = await localResourceRootPath();
   await ensureCandyDirectories(rootPath);
   migrateLegacyLocalResourceDirs(rootPath);
   final sites = scanLocalResourceSites(Directory(rootPath));
-  try {
-    final local = Directory('$rootPath/modules/local');
-    await local.create(recursive: true);
-    await File(
-      '${local.path}/config.json',
-    ).writeAsString(localResourceConfigJson(sites), flush: true);
-  } catch (_) {}
+  await writeLocalResourceConfigFile(rootPath, sites);
   final port = await LocalResourceServer.ensureStarted(rootPath);
   return LocalResourceScan(
     rootPath: rootPath,

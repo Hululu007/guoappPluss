@@ -349,9 +349,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     if (scan.sites.isEmpty) {
       _show(
-        tr('本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
-          scan.rootPath,
-        ]),
+        tr(
+          '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
+          [scan.rootPath],
+        ),
       );
       return;
     }
@@ -402,9 +403,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     } catch (_) {}
     await _reload();
     _show(
-      tr('本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。', [
-        scan?.rootPath ?? '',
-      ]),
+      tr(
+        '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。',
+        [scan?.rootPath ?? ''],
+      ),
     );
   }
 
@@ -481,7 +483,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     _show(
       [
         if (added > 0)
-          tr('已添加 {0} 个{1}爬虫到 modules/{2}，点「本地资源」载入', [
+          tr('已添加 {0} 个{1}爬虫到 Candy/{2}，点「本地资源」载入', [
             added,
             isPython ? ' Python ' : ' JS ',
             extension,
@@ -799,7 +801,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       child: Text(
                         tr(
-                          '把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。',
+                          '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。',
                         ),
                       ),
                     )

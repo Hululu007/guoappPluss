@@ -148,10 +148,10 @@ const englishTexts = <String, String>{
   '覆盖': 'Overwrite',
   '当前设备没有系统文件管理器': 'No system file manager on this device',
   '添加失败：{0}': 'Add failed: {0}',
-  '已添加 {0} 个{1}爬虫到 modules/{2}，点「本地资源」载入':
-      'Added {0}{1}spider(s) to modules/{2}; tap Local resources to load',
-  '把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
-      'Put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
+  '已添加 {0} 个{1}爬虫到 Candy/{2}，点「本地资源」载入':
+      'Added {0}{1}spider(s) to Candy/{2}; tap Local resources to load',
+  '还没有爬虫文件：点上方「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把 Python 爬虫放进 Candy/py、JS 爬虫放进 Candy/js，点「本地资源」载入，长按刷新。':
+      'No spider files yet: tap Add Python spider or Add JS spider above to add files, or put Python spiders in Candy/py and JS spiders in Candy/js, tap Local resources to load, long-press to refresh.',
   '删除本地爬虫？': 'Delete local spider?',
   '文件 {0} 会被删除，对应站点随之消失。':
       'File {0} will be deleted and its site will disappear.',
@@ -1734,8 +1734,8 @@ const englishTexts = <String, String>{
   '本地资源：Python 爬虫 {0} 个，JS 爬虫 {1} 个':
       'Local resources: {0} Python spiders, {1} JS spiders',
   '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
-  '本地资源：Python 爬虫 0 个，JS 爬虫 0 个。把爬虫放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。':
-      'Local resources: 0 Python spiders, 0 JS spiders. Put spiders in {0}/py and {0}/js, then long-press Local resources to refresh.',
+  '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后长按「本地资源」刷新。':
+      'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then long-press Local resources to refresh.',
   '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「我的 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':
       'Only .zip module packages in the folder below are scanned here. Put Python/JS spiders in the py and js folders beside them and load them via Mine > Video config > Local resources. Installed sites live in the app internal folder and do not appear here.',
   '拿不到本地文件路径，请把配置放到本机存储后重试':
@@ -1928,69 +1928,88 @@ const englishTexts = <String, String>{
   '热门剧加载失败，点重试再试一次': 'Popular dramas failed to load; tap Retry',
   '这个站源暂时没有热门剧，换个站源或稍后再试':
       'This source has no popular dramas right now; switch source or try later',
-'接下来 {0} 集已准备': 'Next {0} episodes ready',
-  '还有 {0} 部追的剧有更新，点开追剧页看看': '{0} more followed shows have updates — open the Following page to see',
-  '你预约的剧预计今天上线，去看看更新了没': 'A show you reserved is expected today — check if it has updated',
-  '你预约的剧更新了 {0} 集，已更新至第 {1} 集': 'Your reserved show added {0} episodes, now up to episode {1}',
+  '接下来 {0} 集已准备': 'Next {0} episodes ready',
+  '还有 {0} 部追的剧有更新，点开追剧页看看':
+      '{0} more followed shows have updates — open the Following page to see',
+  '你预约的剧预计今天上线，去看看更新了没':
+      'A show you reserved is expected today — check if it has updated',
+  '你预约的剧更新了 {0} 集，已更新至第 {1} 集':
+      'Your reserved show added {0} episodes, now up to episode {1}',
   '更新了 {0} 集，已更新至第 {1} 集': 'Added {0} episodes, now up to episode {1}',
   '你预约的下一季已上线：第{0}{1}': 'The next season you reserved is out: Season {0} {1}',
   'GitHub 直连': 'GitHub direct',
   '这个版本没有提供安装包下载地址': 'This version has no installer download URL',
   '安装包下载失败{0}：{1}': 'Installer download failed{0}: {1}',
-  '（已下载 {0} KB，下次会从断点继续）': '(Downloaded {0} KB; will resume from where it left off next time)',
-  '断点续传校验失败，已清除断点重新下载': 'Resume verification failed; cleared the partial download and restarted',
+  '（已下载 {0} KB，下次会从断点继续）':
+      '(Downloaded {0} KB; will resume from where it left off next time)',
+  '断点续传校验失败，已清除断点重新下载':
+      'Resume verification failed; cleared the partial download and restarted',
   '安装包校验失败': 'Installer verification failed',
   '这条线路太慢': 'This route is too slow',
   '下载到的安装包为空': 'The downloaded installer is empty',
   '安装包下载不完整：{0}/{1} 字节': 'Installer download incomplete: {0}/{1} bytes',
-  '{0}，这个文件或网址没能播放。可重试，或换一个文件/网址。': '{0} — this file or URL could not be played. Retry, or try another file/URL.',
+  '{0}，这个文件或网址没能播放。可重试，或换一个文件/网址。':
+      '{0} — this file or URL could not be played. Retry, or try another file/URL.',
   '站源未返回详情': 'Source returned no details',
   '线路{0}': 'Route {0}',
   '站源未返回播放地址': 'Source returned no playback URL',
   'FongMi Python 爬虫 · {0}': 'FongMi Python spider · {0}',
-  'FongMi Python 爬虫（内置 Python 引擎）。第三方代码可访问网络与本机文件，仅装信任来源。': 'FongMi Python spider (built-in Python engine). Third-party code can access the network and local files; only install from sources you trust.',
+  'FongMi Python 爬虫（内置 Python 引擎）。第三方代码可访问网络与本机文件，仅装信任来源。':
+      'FongMi Python spider (built-in Python engine). Third-party code can access the network and local files; only install from sources you trust.',
   '爬虫站源不存在或已被卸载': 'Spider source does not exist or has been uninstalled',
   '安装已过期，请重新导入该站点': 'Installation expired; please re-import this site',
   '下载失败（HTTP {0}）': 'Download failed (HTTP {0})',
   '下载不完整，请检查网络后重试': 'Download incomplete; check your network and retry',
   '下载超时，请检查网络后重试': 'Download timed out; check your network and retry',
-  '无法连接下载地址，请检查网络': 'Cannot connect to the download address; check your network',
+  '无法连接下载地址，请检查网络':
+      'Cannot connect to the download address; check your network',
   '下载失败，请检查网络后重试': 'Download failed; check your network and retry',
   '爬虫校验失败，该站点无法加载': 'Spider verification failed; this site cannot be loaded',
-  '当前版本缺少安卓爬虫通道，无法安装该站点': 'This version lacks the Android spider channel and cannot install this site',
+  '当前版本缺少安卓爬虫通道，无法安装该站点':
+      'This version lacks the Android spider channel and cannot install this site',
   '爬虫调用失败，请重试': 'Spider call failed; please retry',
   '当前版本缺少安卓爬虫通道': 'This version lacks the Android spider channel',
   '爬虫返回了无法识别的数据': 'Spider returned unrecognizable data',
-  '订阅配置里已没有该站点，保留现有版本': 'This site is no longer in the subscription config; keeping the current version',
-  '订阅里该站点类型已变化，保留现有版本': 'This site\'s type changed in the subscription; keeping the current version',
+  '订阅配置里已没有该站点，保留现有版本':
+      'This site is no longer in the subscription config; keeping the current version',
+  '订阅里该站点类型已变化，保留现有版本':
+      'This site\'s type changed in the subscription; keeping the current version',
   '不能删除当前用户': 'Cannot delete the current user',
   '当前环境不支持代理内核': 'Proxy core is not supported in this environment',
   '当前环境不支持导出模块': 'Exporting modules is not supported in this environment',
   '当前环境不支持下载模块': 'Downloading modules is not supported in this environment',
   '爬虫站源内容暂不支持投屏': 'Casting is not yet supported for spider source content',
-  '安卓爬虫站源不支持导出，请在新设备重新导入配置': 'Android spider sources cannot be exported; re-import the config on the new device',
+  '安卓爬虫站源不支持导出，请在新设备重新导入配置':
+      'Android spider sources cannot be exported; re-import the config on the new device',
   '播放失败，请重试或切换线路': 'Playback failed; retry or switch routes',
   '已是最新版本（当前 {0}）': 'Already up to date (current {0})',
   '立即更新': 'Update now',
   '需要「安装未知应用」权限': '\'Install unknown apps\' permission needed',
-  '糖果要在软件内直接装新版本，必须先拿到这个权限：允许它把自己下载的安装包装到你手机上。不涉及其他应用，也不会在后台自动装东西。\n\n点「去开启」跳到系统设置，打开糖果的开关后返回，这里会自动继续。': 'Candy needs this permission to install the new version in-app: it lets Candy install the installer it downloaded onto your phone. It does not involve other apps and nothing is installed automatically in the background.\n\nTap \'Enable\' to open system settings, turn on the switch for Candy, then come back — this will continue automatically.',
+  '糖果要在软件内直接装新版本，必须先拿到这个权限：允许它把自己下载的安装包装到你手机上。不涉及其他应用，也不会在后台自动装东西。\n\n点「去开启」跳到系统设置，打开糖果的开关后返回，这里会自动继续。':
+      'Candy needs this permission to install the new version in-app: it lets Candy install the installer it downloaded onto your phone. It does not involve other apps and nothing is installed automatically in the background.\n\nTap \'Enable\' to open system settings, turn on the switch for Candy, then come back — this will continue automatically.',
   '开启后回来继续': 'Come back after enabling to continue',
-  '在系统设置里打开「允许安装未知应用」，然后回来点下面的按钮；已经下载的安装包不会重新下载。': 'Turn on \'Allow installing unknown apps\' in system settings, then come back and tap the button below; the downloaded installer will not be downloaded again.',
+  '在系统设置里打开「允许安装未知应用」，然后回来点下面的按钮；已经下载的安装包不会重新下载。':
+      'Turn on \'Allow installing unknown apps\' in system settings, then come back and tap the button below; the downloaded installer will not be downloaded again.',
   '已开启，继续': 'Enabled — continue',
-  '权限还没打开，请到系统设置里允许糖果安装应用': 'Permission is still off; allow Candy to install apps in system settings',
+  '权限还没打开，请到系统设置里允许糖果安装应用':
+      'Permission is still off; allow Candy to install apps in system settings',
   '线路 {0}/{1} · {2}': 'Route {0}/{1} · {2}',
-  '已打开系统安装界面，确认安装后糖果会自动重启': 'System installer opened; Candy will restart automatically after you confirm installation',
+  '已打开系统安装界面，确认安装后糖果会自动重启':
+      'System installer opened; Candy will restart automatically after you confirm installation',
   '更新失败：{0}': 'Update failed: {0}',
   '更新失败，请稍后再试': 'Update failed; please try again later',
   '正在下载新版本': 'Downloading the new version',
   '已下载 {0}{1}': 'Downloaded {0}{1}',
   '已下载 {0}{1} · {2}': 'Downloaded {0}{1} · {2}',
-  '下载完成后会直接打开系统安装界面，不需要再去浏览器。': 'When the download finishes, the system installer opens directly — no need to go to a browser.',
+  '下载完成后会直接打开系统安装界面，不需要再去浏览器。':
+      'When the download finishes, the system installer opens directly — no need to go to a browser.',
   '播放器尚未就绪': 'Player is not ready yet',
-  '没有可用的{0}音源，请先在「音源」里导入落雪音源脚本': 'No available {0} music source; first import a Luoxue source script under \'Sources\'',
+  '没有可用的{0}音源，请先在「音源」里导入落雪音源脚本':
+      'No available {0} music source; first import a Luoxue source script under \'Sources\'',
   '音源「{0}」未返回播放地址': 'Source \'{0}\' returned no playback URL',
   '无法获取播放地址': 'Could not get the playback URL',
-  '总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。': 'Total time is estimated from watch progress; daily time is recorded for real from when this feature launched, with no backfilling for earlier days. Stats are stored only on this device.',
+  '总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。':
+      'Total time is estimated from watch progress; daily time is recorded for real from when this feature launched, with no backfilling for earlier days. Stats are stored only on this device.',
   '不到1分钟': 'Under 1 minute',
   '{0}分钟': '{0} min',
   '{0}小时': '{0} hr',
@@ -2023,20 +2042,25 @@ const englishTexts = <String, String>{
   '配对失败，请核对电视上的配对码': 'Pairing failed; check the pairing code on the TV',
   '遥控失败（{0}）': 'Remote control failed ({0})',
   '配对码不对或已失效，请重新配对': 'Pairing code is wrong or expired; please pair again',
-  '配对失败太多次，稍等一分钟再试': 'Too many failed pairing attempts; wait a minute and try again',
-  '电视上还没有在播放，先推一部剧过去': 'Nothing is playing on the TV yet; push a show over first',
+  '配对失败太多次，稍等一分钟再试':
+      'Too many failed pairing attempts; wait a minute and try again',
+  '电视上还没有在播放，先推一部剧过去':
+      'Nothing is playing on the TV yet; push a show over first',
   '配对「{0}」': 'Pair \'{0}\'',
   '电视地址（IP:端口）': 'TV address (IP:port)',
   '地址格式不对，填 IP:端口': 'Address format is wrong; enter IP:port',
   '等待手机遥控': 'Waiting for phone remote',
   '本机接收遥控': 'Receive remote control on this device',
-  '在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：': 'In Candy on your phone, under \'Me → Phone Remote\', select this device and enter the pairing code:',
+  '在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：':
+      'In Candy on your phone, under \'Me → Phone Remote\', select this device and enter the pairing code:',
   '地址：{0}': 'Address: {0}',
   '已配对手机：{0}': 'Paired phone: {0}',
   '接收已关闭，手机将找不到这台电视。': 'Receiving is off; phones will not find this TV.',
-  '开启后，另一台手机可以遥控这台设备播放。': 'When on, another phone can remote-control playback on this device.',
+  '开启后，另一台手机可以遥控这台设备播放。':
+      'When on, another phone can remote-control playback on this device.',
   '同一 Wi-Fi 下的电视': 'TVs on the same Wi-Fi',
-  '没找到电视：确认电视已打开糖果并开启接收，手机和电视连同一个 Wi-Fi；也可以手动填地址。': 'No TV found: make sure Candy is open on the TV with receiving on, and that phone and TV are on the same Wi-Fi; or enter the address manually.',
+  '没找到电视：确认电视已打开糖果并开启接收，手机和电视连同一个 Wi-Fi；也可以手动填地址。':
+      'No TV found: make sure Candy is open on the TV with receiving on, and that phone and TV are on the same Wi-Fi; or enter the address manually.',
   '手动填地址': 'Enter address manually',
   '电视待机中': 'TV is on standby',
   '从下面推一部剧到电视上播': 'Push a show below to play on the TV',
@@ -2051,8 +2075,10 @@ const englishTexts = <String, String>{
   '预计今天上线': 'Expected today',
   '预计日期已过，等待更新': 'Expected date has passed; waiting for an update',
   '已完结 · 等下一季': 'Finished · waiting for next season',
-  '预约下一季或等更新：预约后自动加入追剧，有新集/新季上线时发通知提醒。提醒开关在设置里与追剧更新共用。': 'Reserve the next season or wait for updates: reserving automatically adds it to Following, and you get a notification when new episodes or a new season arrive. The reminder switch is shared with following updates in Settings.',
-  '还没有预约，从下面挑一部等下一季吧。': 'No reservations yet — pick a show below to wait for its next season.',
+  '预约下一季或等更新：预约后自动加入追剧，有新集/新季上线时发通知提醒。提醒开关在设置里与追剧更新共用。':
+      'Reserve the next season or wait for updates: reserving automatically adds it to Following, and you get a notification when new episodes or a new season arrive. The reminder switch is shared with following updates in Settings.',
+  '还没有预约，从下面挑一部等下一季吧。':
+      'No reservations yet — pick a show below to wait for its next season.',
   '从追剧与观看记录预约': 'Reserve from Following and watch history',
   '备注与预计日期': 'Notes and expected date',
   '先看一部剧，这里就能接着听。': 'Watch a show first, then you can keep listening here.',
@@ -2078,26 +2104,33 @@ const englishTexts = <String, String>{
   '时长 · 偏爱 · 日历': 'Time · favorites · calendar',
   '下载到的模块包为空': 'The downloaded module package is empty',
   '模块包超过 8MB，已跳过': 'Module package exceeds 8MB; skipped',
-  '已替换内置站源，卸载后会恢复随包内置的版本。': 'Built-in source replaced; uninstalling restores the version bundled with the app.',
+  '已替换内置站源，卸载后会恢复随包内置的版本。':
+      'Built-in source replaced; uninstalling restores the version bundled with the app.',
   '已安装 {0} 个模块': 'Installed {0} modules',
   '没有需要安装的模块': 'No modules need installing',
   '安装选中的 {0} 个站源？': 'Install the selected {0} sources?',
-  '会逐个下载并安装，已安装过的同名站源会被在线版本覆盖。': 'They will be downloaded and installed one by one; already-installed sources with the same name will be overwritten by the online version.',
+  '会逐个下载并安装，已安装过的同名站源会被在线版本覆盖。':
+      'They will be downloaded and installed one by one; already-installed sources with the same name will be overwritten by the online version.',
   '没有选中任何模块': 'No modules selected',
   '已下载 {0} 个模块包': 'Downloaded {0} module packages',
   '开启文件访问': 'Enable file access',
-  '当前系统读不到外部放入的文件，请用「手动 - 选择本地文件」安装': 'This system cannot read externally added files; install via \'Manual - Choose local file\'',
-  '要读取自己放进下载目录的模块包，需要授予「所有文件访问」，仅用于这个目录': 'To read module packages you placed in the download folder, grant \'All files access\' — used only for this folder',
+  '当前系统读不到外部放入的文件，请用「手动 - 选择本地文件」安装':
+      'This system cannot read externally added files; install via \'Manual - Choose local file\'',
+  '要读取自己放进下载目录的模块包，需要授予「所有文件访问」，仅用于这个目录':
+      'To read module packages you placed in the download folder, grant \'All files access\' — used only for this folder',
   '扫描目录': 'Scan folder',
   '还没扫描': 'Not scanned yet',
   '发现 {0} 个模块包': 'Found {0} module packages',
   '已安装，会覆盖更新': 'Installed; will be overwritten on update',
   '安装这 {0} 个模块包？': 'Install these {0} module packages?',
-  '会逐个校验并安装，同名模块被覆盖；装完自动启用。': 'Each will be verified and installed; modules with the same name are overwritten and enabled automatically when done.',
+  '会逐个校验并安装，同名模块被覆盖；装完自动启用。':
+      'Each will be verified and installed; modules with the same name are overwritten and enabled automatically when done.',
   '对比在线与本地': 'Compare online and local',
   '下载到本地': 'Download to this device',
-  '这是内置站源的新版本：安装会替换内置版本，卸载后会恢复随包内置的那一份。': 'This is a new version of a built-in source: installing replaces the built-in version, and uninstalling restores the bundled one.',
-  '这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。': 'This is a FongMi JS spider: it can access any public website (LAN and local addresses are blocked); only install from sources you trust.',
+  '这是内置站源的新版本：安装会替换内置版本，卸载后会恢复随包内置的那一份。':
+      'This is a new version of a built-in source: installing replaces the built-in version, and uninstalling restores the bundled one.',
+  '这是 FongMi JS 爬虫：它可访问任意公网网站（内网与本地地址已禁止），请只安装你信任的来源。':
+      'This is a FongMi JS spider: it can access any public website (LAN and local addresses are blocked); only install from sources you trust.',
   '在线与本地模块对比': 'Online vs. local modules',
   '只勾未安装': 'Select only not installed',
   '全部取消': 'Deselect all',
@@ -2119,13 +2152,18 @@ const englishTexts = <String, String>{
   '重新连接': 'Reconnect',
   '改在本机播放': 'Play on this device instead',
   '选择视频或音频文件': 'Choose a video or audio file',
-  '当前设备没有系统文件管理器，无法选择本地文件': 'This device has no system file manager, so local files cannot be chosen',
+  '当前设备没有系统文件管理器，无法选择本地文件':
+      'This device has no system file manager, so local files cannot be chosen',
   '打开文件选择失败：{0}': 'Failed to open file picker: {0}',
   '打开文件选择失败，请重试': 'Failed to open file picker; please retry',
-  '所选文件没有可播放的本地路径，请换一个文件': 'The selected file has no playable local path; choose another file',
-  '请输入有效的 http/https 播放网址（支持 m3u8、mp4 等直链）': 'Enter a valid http/https playback URL (direct links such as m3u8 and mp4 are supported)',
-  '选择视频/音频文件，可多选作选集连播': 'Choose video/audio files; select multiple to play them in sequence as episodes',
-  '输入 m3u8、mp4 等直链地址直接播放': 'Enter a direct link such as m3u8 or mp4 to play it right away',
+  '所选文件没有可播放的本地路径，请换一个文件':
+      'The selected file has no playable local path; choose another file',
+  '请输入有效的 http/https 播放网址（支持 m3u8、mp4 等直链）':
+      'Enter a valid http/https playback URL (direct links such as m3u8 and mp4 are supported)',
+  '选择视频/音频文件，可多选作选集连播':
+      'Choose video/audio files; select multiple to play them in sequence as episodes',
+  '输入 m3u8、mp4 等直链地址直接播放':
+      'Enter a direct link such as m3u8 or mp4 to play it right away',
   '播放网址': 'Playback URL',
   '标题（可选）': 'Title (optional)',
   '最近播放的网址': 'Recently played URLs',
@@ -2143,19 +2181,24 @@ const englishTexts = <String, String>{
   '电视版固定使用电视界面': 'TV version always uses the TV interface',
   '无法读取代理内核状态': 'Cannot read proxy core status',
   '设备 {0} / {1}': 'Device {0} / {1}',
-  'iOS 沙盒禁止运行下载的内核，请改用手动代理': 'The iOS sandbox forbids running a downloaded core; use a manual proxy instead',
+  'iOS 沙盒禁止运行下载的内核，请改用手动代理':
+      'The iOS sandbox forbids running a downloaded core; use a manual proxy instead',
   '内核已安装 {0} · {1}': 'Core installed {0} · {1}',
   '内核未安装': 'Core not installed',
   '运行中 · 代理端口 {0}': 'Running · proxy port {0}',
   '未开启': 'Off',
   '订阅 {0}': 'Subscription {0}',
   '当前节点 {0}': 'Current node {0}',
-  '开启后，连接方式或站源代理选了「mihomo 内核」的请求走内核': 'When on, requests whose connection method or source proxy is set to \'mihomo core\' go through the core',
-  '打开软件时自动开启内核（需已下载内核并有配置）': 'Start the core automatically when the app opens (requires the core downloaded and a config present)',
-  '从 MetaCubeX/mihomo 官方发布下载本机架构内核': 'Download the core for this device\'s architecture from the official MetaCubeX/mihomo releases',
+  '开启后，连接方式或站源代理选了「mihomo 内核」的请求走内核':
+      'When on, requests whose connection method or source proxy is set to \'mihomo core\' go through the core',
+  '打开软件时自动开启内核（需已下载内核并有配置）':
+      'Start the core automatically when the app opens (requires the core downloaded and a config present)',
+  '从 MetaCubeX/mihomo 官方发布下载本机架构内核':
+      'Download the core for this device\'s architecture from the official MetaCubeX/mihomo releases',
   '下载中…': 'Downloading…',
   '内核已安装': 'Core installed',
-  'Clash/mihomo 订阅，仅保存在本机，不进入配置备份': 'Clash/mihomo subscription, stored only on this device and not included in config backups',
+  'Clash/mihomo 订阅，仅保存在本机，不进入配置备份':
+      'Clash/mihomo subscription, stored only on this device and not included in config backups',
   '当前配置来自订阅': 'Current config comes from the subscription',
   '更新中…': 'Updating…',
   '订阅已更新': 'Subscription updated',
@@ -2165,9 +2208,11 @@ const englishTexts = <String, String>{
   '测速中…': 'Testing speed…',
   '当前 {0}': 'Current {0}',
   '测速完成': 'Speed test complete',
-  '指定走内核的站源（模块与接口站同口径；全局连接方式选「mihomo 内核」则全部走内核）': 'Sources routed through the core (modules and config sites use the same criteria; if the global connection method is \'mihomo core\', everything goes through the core)',
+  '指定走内核的站源（模块与接口站同口径；全局连接方式选「mihomo 内核」则全部走内核）':
+      'Sources routed through the core (modules and config sites use the same criteria; if the global connection method is \'mihomo core\', everything goes through the core)',
   '暂无日志': 'No logs yet',
-  '订阅地址已保存，点「更新订阅」拉取配置': 'Subscription URL saved; tap \'Update subscription\' to fetch the config',
+  '订阅地址已保存，点「更新订阅」拉取配置':
+      'Subscription URL saved; tap \'Update subscription\' to fetch the config',
   '本地配置已保存': 'Local config saved',
   '片头跳过': 'Skip intro',
   '追剧更新提醒': 'Following update reminders',
@@ -2176,22 +2221,33 @@ const englishTexts = <String, String>{
   '红果模块自动更新': 'Hongguo module auto-update',
   '崩溃上报': 'Crash reporting',
   '{0} 秒': '{0} sec',
-  '音量可调到 200%（约 +6dB），适合片源声音偏小的视频；过大可能破音': 'Volume can go up to 200% (about +6dB), good for videos with quiet audio; too high may distort',
-  '全局默认；播放页里可按剧单独调整并记忆': 'Global default; can be adjusted per show on the playback page and remembered',
-  '剩余时长到设定秒数时自动下一集，无下一集则结束': 'Automatically moves to the next episode when the remaining time reaches the set seconds; ends if there is no next episode',
-  '播放本地文件或输入 m3u8、mp4 等网址直链': 'Play a local file or enter a direct link such as m3u8 or mp4',
+  '音量可调到 200%（约 +6dB），适合片源声音偏小的视频；过大可能破音':
+      'Volume can go up to 200% (about +6dB), good for videos with quiet audio; too high may distort',
+  '全局默认；播放页里可按剧单独调整并记忆':
+      'Global default; can be adjusted per show on the playback page and remembered',
+  '剩余时长到设定秒数时自动下一集，无下一集则结束':
+      'Automatically moves to the next episode when the remaining time reaches the set seconds; ends if there is no next episode',
+  '播放本地文件或输入 m3u8、mp4 等网址直链':
+      'Play a local file or enter a direct link such as m3u8 or mp4',
   '播放与内核': 'Playback and core',
   '手势与操作': 'Gestures and controls',
   '全屏显示': 'Fullscreen display',
   '听剧与后台': 'Listening and background',
   '自动画质': 'Auto quality',
-  '自动优先选高清；源站无该档位时自动回退至可用清晰度': 'Automatically prefers HD; falls back to an available quality if the source has no such tier',
-  '全部请求走 mihomo 内核；内核未开启时请求会失败': 'All requests go through the mihomo core; requests fail while the core is off',
-  '下载内核、订阅、选节点、测速；开启后选了「mihomo 内核」的站源与模块走内核': 'Download the core, subscribe, pick nodes, test speed; when on, sources and modules set to \'mihomo core\' go through the core',
-  '启动时和每 6 小时检查内置红果站源新版，静默热更新，失败保留旧版': 'Checks for a new version of the built-in Hongguo source at startup and every 6 hours, hot-updates silently, and keeps the old version on failure',
-  '追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次': 'Sends a system notification when a followed show gets new episodes or a new season; each episode is only announced once',
-  '应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录': 'On the next launch after a crash, silently reports version, platform and a sanitized stack trace, with no account or watch history',
-  '红果模块已是最新，或检查失败已保留当前版本': 'Hongguo module is already up to date, or the check failed and the current version was kept',
+  '自动优先选高清；源站无该档位时自动回退至可用清晰度':
+      'Automatically prefers HD; falls back to an available quality if the source has no such tier',
+  '全部请求走 mihomo 内核；内核未开启时请求会失败':
+      'All requests go through the mihomo core; requests fail while the core is off',
+  '下载内核、订阅、选节点、测速；开启后选了「mihomo 内核」的站源与模块走内核':
+      'Download the core, subscribe, pick nodes, test speed; when on, sources and modules set to \'mihomo core\' go through the core',
+  '启动时和每 6 小时检查内置红果站源新版，静默热更新，失败保留旧版':
+      'Checks for a new version of the built-in Hongguo source at startup and every 6 hours, hot-updates silently, and keeps the old version on failure',
+  '追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次':
+      'Sends a system notification when a followed show gets new episodes or a new season; each episode is only announced once',
+  '应用崩溃时下次启动静默上报版本、平台与脱敏堆栈，不含账号和观看记录':
+      'On the next launch after a crash, silently reports version, platform and a sanitized stack trace, with no account or watch history',
+  '红果模块已是最新，或检查失败已保留当前版本':
+      'Hongguo module is already up to date, or the check failed and the current version was kept',
   '红果模块已更新到 {0}': 'Hongguo module updated to {0}',
   '红果模块检查失败：{0}': 'Hongguo module check failed: {0}',
   '检查红果模块更新': 'Check for Hongguo module updates',
@@ -2199,12 +2255,14 @@ const englishTexts = <String, String>{
   '收起侧栏（Ctrl+B）': 'Collapse sidebar (Ctrl+B)',
   '隐藏侧栏（Ctrl+B）': 'Hide sidebar (Ctrl+B)',
   '还没有站源': 'No sources yet',
-  '先添加一个站源模块，再回来发现好剧': 'Add a source module first, then come back to discover great shows',
+  '先添加一个站源模块，再回来发现好剧':
+      'Add a source module first, then come back to discover great shows',
   '没有找到结果': 'No results found',
   '搜索失败，请检查网络后重试': 'Search failed; check your network and retry',
   '搜索歌曲、歌手': 'Search songs and artists',
   '{0} 首 · {1}': '{0} songs · {1}',
-  '先到「音源」导入落雪音源脚本，再搜索播放': 'First import a Luoxue source script under \'Sources\', then search and play',
+  '先到「音源」导入落雪音源脚本，再搜索播放':
+      'First import a Luoxue source script under \'Sources\', then search and play',
   '输入关键词搜索歌曲': 'Enter keywords to search songs',
   '已保存到我的歌单': 'Saved to my playlist',
   '歌单加载失败': 'Playlist failed to load',
@@ -2212,7 +2270,8 @@ const englishTexts = <String, String>{
   '加入歌单': 'Add to playlist',
   '已加入歌单': 'Added to playlist',
   '歌单里已有这首歌': 'This song is already in the playlist',
-  '兼容落雪音乐（LX Music）自定义音源脚本。脚本可访问任意公网网站，请只导入你信任的来源。': 'Compatible with Luoxue Music (LX Music) custom source scripts. Scripts can access any public website; only import from sources you trust.',
+  '兼容落雪音乐（LX Music）自定义音源脚本。脚本可访问任意公网网站，请只导入你信任的来源。':
+      'Compatible with Luoxue Music (LX Music) custom source scripts. Scripts can access any public website; only import from sources you trust.',
   '粘贴脚本': 'Paste script',
   '文件导入': 'Import from file',
   '仅管理员可导入音源': 'Only admins can import sources',
