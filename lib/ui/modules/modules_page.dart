@@ -373,13 +373,14 @@ class _ModulesPageState extends State<ModulesPage>
       );
       await File(location).writeAsBytes(await file.readAsBytes());
     }
-    final lower = location.toLowerCase();
+    final String resolvedLocation = location;
+    final lower = resolvedLocation.toLowerCase();
     if (lower.endsWith('.py') || lower.endsWith('.js')) {
       // 单个爬虫文件：以所在目录为包根智能生成一个站点。
-      final root = File(location).parent;
+      final root = File(resolvedLocation).parent;
       final scanned = scanSmartLoadDirectory(root);
       final sites = scanned
-          .where((site) => site.path == File(location).absolute.path)
+          .where((site) => site.path == File(resolvedLocation).absolute.path)
           .toList();
       if (sites.isEmpty) {
         throw AppFailure(tr('这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）'));
@@ -390,8 +391,8 @@ class _ModulesPageState extends State<ModulesPage>
       await _installSmartSites(sites);
       return;
     }
-    final bytes = await File(location).readAsBytes();
-    if (await _installSmartZip(bytes, path_lib.basename(location)) >= 0) {
+    final bytes = await File(resolvedLocation).readAsBytes();
+    if (await _installSmartZip(bytes, path_lib.basename(resolvedLocation)) >= 0) {
       return;
     }
     if (parseModuleBundle(bytes) != null) {
@@ -399,12 +400,12 @@ class _ModulesPageState extends State<ModulesPage>
         _repository,
         _store,
         bytes,
-        name: path_lib.basename(location),
+        name: path_lib.basename(resolvedLocation),
       );
       _show(tr('已安装 {0} 个模块', [count]));
       return;
     }
-    await _install(await _repository.prepareModule(file: location));
+    await _install(await _repository.prepareModule(file: resolvedLocation));
   });
 
   Future<void> _installAddress() async {

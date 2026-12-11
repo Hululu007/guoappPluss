@@ -21,7 +21,7 @@ const _usersFile = LocalFiles.marker;
 const _maxRecentSearches = 100;
 const _maxSearchRunes = 80;
 
-String __recentSearchKey(String query) {
+String _recentSearchKey(String query) {
   final normalized = normalizedSearchText(query);
   return normalized.isNotEmpty ? normalized : query.trim();
 }
