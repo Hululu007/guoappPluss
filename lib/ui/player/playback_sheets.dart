@@ -98,7 +98,7 @@ class SheetHeader extends StatelessWidget {
   );
 }
 
-const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
+const sheetTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w800);
 
 class DanmakuSettingsSheet extends StatelessWidget {
   const DanmakuSettingsSheet({
@@ -324,8 +324,8 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
           ),
           const SizedBox(height: 10),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final speed in playbackSpeeds)
                 _Choice(
@@ -347,8 +347,8 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
           ),
           const SizedBox(height: 10),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: session.local
                 ? [
                     _Choice(
@@ -381,8 +381,8 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
             ),
             const SizedBox(height: 10),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 9,
+              runSpacing: 9,
               children: [
                 for (final fit in VideoFit.values)
                   _Choice(
@@ -397,8 +397,8 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
           Text(sleepTimerLabel(session), style: label),
           const SizedBox(height: 10),
           Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final choice in sleepChoices)
                 _Choice(
@@ -598,8 +598,8 @@ class _SkipRow extends StatelessWidget {
       SizedBox(width: 36, child: Text(label)),
       Expanded(
         child: Wrap(
-          spacing: 8,
-          runSpacing: 8,
+          spacing: 9,
+          runSpacing: 9,
           children: [
             for (final preset in skipPresetSeconds)
               _Choice(
@@ -652,7 +652,7 @@ class _Choice extends StatelessWidget {
     side: BorderSide(color: selected ? Colors.transparent : V3.glassCardBorder),
     labelStyle: TextStyle(
       color: selected ? V3.onPillWhite : V3.textPrimary,
-      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+      fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
     ),
     onSelected: onSelected == null ? null : (_) => onSelected!(),
   );

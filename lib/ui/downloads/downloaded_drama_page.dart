@@ -371,9 +371,9 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([widget.store, widget.downloads, _updater]),
     builder: (context, _) {
-      final item = downloadedDramas(widget.downloads.jobs)
-          .where((entry) => entry.drama.id == widget.drama.id)
-          .firstOrNull;
+      final item = downloadedDramas(
+        widget.downloads.jobs,
+      ).where((entry) => entry.drama.id == widget.drama.id).firstOrNull;
       final selection = item == null
           ? null
           : _selection?.intersection({for (final job in item.episodes) job.id});
@@ -715,7 +715,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
         Padding(
           padding: EdgeInsets.fromLTRB(lead ?? inset, 4, inset, 8),
           child: Wrap(
-            spacing: 8,
+            spacing: 9,
             runSpacing: 4,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
@@ -728,7 +728,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                     tr('弹幕 {0}/{1}', [danmakuCached, item.episodes.length]),
                   if (item.pending > 0) tr('另有 {0} 集在下载中', [item.pending]),
                 ].join(' · '),
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               ),
             ],
           ),
@@ -750,7 +750,7 @@ class _DownloadedDramaPageState extends State<DownloadedDramaPage> {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 12,
                         color: colors.onSecondaryContainer,
                       ),
                     ),

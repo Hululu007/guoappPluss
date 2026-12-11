@@ -708,20 +708,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     icon: Icons.leaderboard_rounded,
                     label: tr('排行榜'),
                     compact: _v3Ui,
-                    onTap: () => openPage(
-                      context,
-                      (_) => RankingsPage(store: store),
-                    ),
+                    onTap: () =>
+                        openPage(context, (_) => RankingsPage(store: store)),
                   ),
                   const SizedBox(height: 8),
                   _TelevisionNavAction(
                     icon: Icons.shuffle_rounded,
                     label: tr('刷一刷'),
                     compact: _v3Ui,
-                    onTap: () => openPage(
-                      context,
-                      (_) => SwipeFeedPage(store: store),
-                    ),
+                    onTap: () =>
+                        openPage(context, (_) => SwipeFeedPage(store: store)),
                   ),
                   const SizedBox(height: 8),
                   _TelevisionNavAction(
@@ -828,7 +824,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               LogicalKeyboardKey.digit4,
             ][index],
             control: true,
-          ): () => _tap(tab),
+          ): () =>
+              _tap(tab),
       },
       child: Focus(
         autofocus: true,
@@ -1083,7 +1080,9 @@ class _SideBarState extends State<_SideBar> {
                           : Center(
                               child: BarButton(
                                 icon: Icons.menu_rounded,
-                                tooltip: expanded ? tr('收起侧栏（Ctrl+B）') : tr('隐藏侧栏（Ctrl+B）'),
+                                tooltip: expanded
+                                    ? tr('收起侧栏（Ctrl+B）')
+                                    : tr('隐藏侧栏（Ctrl+B）'),
                                 onPressed: onToggle,
                               ),
                             ),
@@ -1189,8 +1188,8 @@ class _SideItem extends StatelessWidget {
                           style: theme.textTheme.titleSmall!.copyWith(
                             fontSize: metrics.labelSize,
                             fontWeight: selected
-                                ? FontWeight.w700
-                                : FontWeight.w500,
+                                ? FontWeight.w600
+                                : FontWeight.w600,
                             color: color,
                           ),
                           child: Padding(
@@ -1330,10 +1329,10 @@ class _TelevisionTab extends StatelessWidget {
                             tab.label,
                             maxLines: 1,
                             style: TextStyle(
-                              fontSize: 12.5,
+                              fontSize: 12,
                               fontWeight: selected
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
+                                  ? FontWeight.w600
+                                  : FontWeight.w600,
                               color: foreground,
                             ),
                           ),
@@ -1357,8 +1356,8 @@ class _TelevisionTab extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: selected
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                                    ? FontWeight.w600
+                                    : FontWeight.w600,
                                 color: foreground,
                               ),
                             ),
@@ -1418,7 +1417,7 @@ class _TelevisionNavAction extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 12,
                             fontWeight: FontWeight.w500,
                             color: foreground,
                           ),

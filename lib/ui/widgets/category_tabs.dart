@@ -336,7 +336,7 @@ class _Tab extends StatelessWidget {
                   label,
                   style: TextStyle(
                     fontSize: fontSize,
-                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
                     color: color,
                   ),
                 ),

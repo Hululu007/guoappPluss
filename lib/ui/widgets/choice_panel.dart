@@ -101,8 +101,9 @@ Future<T?> showChoicePanel<T>({
       return showGeneralDialog<T>(
         context: context,
         barrierDismissible: true,
-        barrierLabel: MaterialLocalizations.of(context)
-            .modalBarrierDismissLabel,
+        barrierLabel: MaterialLocalizations.of(
+          context,
+        ).modalBarrierDismissLabel,
         barrierColor: Colors.black54,
         transitionDuration: const Duration(milliseconds: 220),
         pageBuilder: (context, _, _) => Align(
@@ -205,13 +206,10 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             children: [
               Text(
                 title,
-                style: (television ? text.headlineSmall : text.titleLarge)
-                    ?.copyWith(
-                      fontWeight: FontWeight.w800,
-                      fontSize: television || form == FormFactor.phone
-                          ? null
-                          : 17,
-                    ),
+                style: text.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  fontSize: television ? 25 : 20,
+                ),
               ),
               Text(
                 tr('{0} 个', [options.length]),
@@ -244,8 +242,8 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
           if (groups.length > 1) ...[
             SizedBox(height: television ? 16 : 10),
             Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 9,
+              runSpacing: 9,
               children: [
                 for (final group in [null, ...groups])
                   FocusRing(
@@ -368,8 +366,8 @@ class _ChoiceCell<T> extends StatelessWidget {
                       style: TextStyle(
                         fontSize: form == FormFactor.television ? 15 : 14,
                         fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                            ? FontWeight.w600
+                            : FontWeight.w600,
                         color: selected
                             ? (dark ? V3.onPillWhite : skin.background)
                             : colors.onSurface,

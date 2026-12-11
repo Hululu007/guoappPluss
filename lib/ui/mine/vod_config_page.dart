@@ -674,8 +674,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   ),
                   const SizedBox(height: 12),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     children: [
                       FocusRing(
                         radius: 20,
@@ -768,8 +768,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                   ),
                   const SizedBox(height: 8),
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     children: [
                       FocusRing(
                         radius: 20,

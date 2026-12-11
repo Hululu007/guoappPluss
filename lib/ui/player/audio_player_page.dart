@@ -121,8 +121,9 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -194,7 +195,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               Expanded(
                 child: Text(
                   tr('切换分季'),
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                  style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
@@ -202,8 +203,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
             child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
+              spacing: 9,
+              runSpacing: 9,
               children: [
                 for (final season in seasons)
                   ChoiceChip(
@@ -283,7 +284,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: compact
-                    ? const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)
+                    ? const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)
                     : sheetTitle,
               ),
             ),
@@ -298,8 +299,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
         Padding(
           padding: EdgeInsets.fromLTRB(16, 4, 16, compact ? 16 : 24),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final choice in choices)
                 ChoiceChip(
@@ -536,7 +537,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                       tr('选集'),
                       style: TextStyle(
                         color: Colors.white,
-                        fontSize: 16,
+                        fontSize: 20,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -699,7 +700,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
               Expanded(
                 child: Text(
                   warning,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
               ),
               TextButton(

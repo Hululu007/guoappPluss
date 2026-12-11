@@ -307,8 +307,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       await change();
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
     }
   }
 
@@ -1373,8 +1374,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                                 color: color,
                                 fontSize: 17,
                                 fontWeight: current || focused
-                                    ? FontWeight.w700
-                                    : FontWeight.w500,
+                                    ? FontWeight.w600
+                                    : FontWeight.w600,
                                 fontFeatures: const [
                                   FontFeature.tabularFigures(),
                                 ],
@@ -1443,7 +1444,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       tr('选集'),
                       style: const TextStyle(
                         color: Colors.white,
-                        fontSize: 22,
+                        fontSize: 25,
                         fontWeight: FontWeight.w700,
                       ),
                     ),
@@ -1540,8 +1541,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     Expanded(
                       child: _hasLines
                           ? Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
+                              spacing: 9,
+                              runSpacing: 9,
                               children: [
                                 for (final (index, line)
                                     in _session.detail.playLines.indexed)
@@ -1561,8 +1562,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           : Align(
                               alignment: Alignment.centerLeft,
                               child: _panelChip(
-                                SourceSite.byId(_session.detail.drama.source)
-                                    .name,
+                                SourceSite.byId(
+                                  _session.detail.drama.source,
+                                ).name,
                                 selected: true,
                                 focused: false,
                               ),
@@ -1668,7 +1670,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
               text,
               style: TextStyle(
                 fontSize: V3.fontChipTv,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
                 color: selected ? V3.onPillWhite : V3.textPrimary,
               ),
             ),
@@ -1745,8 +1747,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           : Colors.white.withValues(alpha: .88),
                       fontSize: named ? 15 : 17,
                       fontWeight: current || focused
-                          ? FontWeight.w700
-                          : FontWeight.w500,
+                          ? FontWeight.w600
+                          : FontWeight.w600,
                     ),
                   ),
                 ),

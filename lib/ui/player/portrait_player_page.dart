@@ -121,8 +121,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _idleTimer?.cancel();
     if (_immersive) {
       unawaited(
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
-            .catchError((Object _) {}),
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
       );
     }
     _pages.dispose();
@@ -481,8 +482,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   @override
@@ -936,7 +938,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                         warning,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 13,
+                          fontSize: 12,
                         ),
                       ),
                     ),
@@ -997,7 +999,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                   return Text(
                     '${formatClock(position)} / ${formatClock(state.duration)}',
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       color: Colors.white.withValues(alpha: .86),
                       fontFeatures: const [FontFeature.tabularFigures()],
                     ),
@@ -1629,7 +1631,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                                 child: Text(
                                   failure,
                                   style: TextStyle(
-                                    fontSize: 13,
+                                    fontSize: 12,
                                     color: Theme.of(context).colorScheme.error,
                                   ),
                                 ),
@@ -1716,7 +1718,7 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
               season.upcoming ? tr('{0} · 待上线', [season.label]) : season.label,
               style: TextStyle(
                 fontSize: V3.fontChip,
-                fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: current ? FontWeight.w600 : FontWeight.w600,
                 color: current ? V3.onPillWhite : V3.textPrimary,
               ),
             ),
@@ -1795,8 +1797,8 @@ class _LineChips extends StatelessWidget {
                         style: TextStyle(
                           fontSize: V3.fontChip,
                           fontWeight: line.id == currentId
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                              ? FontWeight.w600
+                              : FontWeight.w600,
                           color: line.id == currentId
                               ? V3.onPillWhite
                               : V3.textPrimary,

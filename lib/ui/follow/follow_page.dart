@@ -427,7 +427,7 @@ class _FollowPageState extends State<FollowPage> {
             maxLines: 1,
             style: TextStyle(
               fontSize: 14,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
               color: selected ? V3.onPillWhite : V3.textSecondary,
             ),
           ),
@@ -969,9 +969,7 @@ class _FollowPageState extends State<FollowPage> {
                     scale: true,
                     child: StatusView(
                       key: ValueKey(view.follows.isEmpty),
-                      title: view.follows.isEmpty
-                          ? tr('还没有追剧')
-                          : tr('没有匹配的追剧'),
+                      title: view.follows.isEmpty ? tr('还没有追剧') : tr('没有匹配的追剧'),
                       message: view.follows.isEmpty
                           ? missingSourceHint(
                                   widget.store.missingSourceRecords().follows,
@@ -993,7 +991,7 @@ class _FollowPageState extends State<FollowPage> {
           for (final (label, dramas) in sections) ...[
             if (label != null)
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 10),
+                padding: EdgeInsets.fromLTRB(inset, 12, inset, 10),
                 sliver: SliverToBoxAdapter(
                   child: Semantics(
                     header: true,
@@ -1004,7 +1002,7 @@ class _FollowPageState extends State<FollowPage> {
                           TextSpan(
                             text: '  ${dramas.length}',
                             style: TextStyle(
-                              fontSize: 14,
+                              fontSize: 12,
                               fontWeight: FontWeight.w500,
                               color: Theme.of(
                                 context,
@@ -1014,8 +1012,8 @@ class _FollowPageState extends State<FollowPage> {
                         ],
                       ),
                       style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),

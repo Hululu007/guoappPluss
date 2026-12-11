@@ -149,11 +149,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '老板键 键位 快捷键 小窗贴边',
     group: SettingsGroup.bindings,
   ),
-  (
-    title: tr('追剧更新提醒'),
-    keywords: '通知 提醒 追剧 新集 新季',
-    group: SettingsGroup.about,
-  ),
+  (title: tr('追剧更新提醒'), keywords: '通知 提醒 追剧 新集 新季', group: SettingsGroup.about),
   (
     title: tr('诊断'),
     keywords: '诊断 日志 崩溃 闪退 播放诊断 diagnostic log crash',
@@ -210,7 +206,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '横屏 竖屏 样式',
     group: SettingsGroup.playback,
   ),
-  (title: tr('双击快退/快进'), keywords: '双击 快退 快进 手势', group: SettingsGroup.playback),
+  (
+    title: tr('双击快退/快进'),
+    keywords: '双击 快退 快进 手势',
+    group: SettingsGroup.playback,
+  ),
   (
     title: tr('滑动调节亮度/音量'),
     keywords: '滑动 亮度 音量 手势',
@@ -224,8 +224,16 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('全屏显示时间'), keywords: '全屏 时间 时钟', group: SettingsGroup.playback),
   (title: tr('全屏显示网速'), keywords: '全屏 网速 速度', group: SettingsGroup.playback),
   (title: tr('窗口置顶'), keywords: '置顶 窗口 小窗', group: SettingsGroup.playback),
-  (title: tr('纯黑深色模式'), keywords: '纯黑 深色 oled', group: SettingsGroup.appearance),
-  (title: tr('跟随系统取色'), keywords: '取色 系统颜色 主题色', group: SettingsGroup.appearance),
+  (
+    title: tr('纯黑深色模式'),
+    keywords: '纯黑 深色 oled',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('跟随系统取色'),
+    keywords: '取色 系统颜色 主题色',
+    group: SettingsGroup.appearance,
+  ),
   (
     title: tr('发现页显示横幅卡片'),
     keywords: '发现页 横幅 hero',
@@ -236,40 +244,28 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '主页 导航 历史 观看记录',
     group: SettingsGroup.appearance,
   ),
-  (title: tr('搜索用字母键盘'), keywords: '键盘 拼音 字母 搜索', group: SettingsGroup.appearance),
-  (title: tr('默认包含 VIP 集'), keywords: 'vip 下载 会员集', group: SettingsGroup.download),
   (
-    title: tr('下载时同时缓存弹幕'),
-    keywords: '下载 弹幕 缓存',
+    title: tr('搜索用字母键盘'),
+    keywords: '键盘 拼音 字母 搜索',
+    group: SettingsGroup.appearance,
+  ),
+  (
+    title: tr('默认包含 VIP 集'),
+    keywords: 'vip 下载 会员集',
     group: SettingsGroup.download,
   ),
+  (title: tr('下载时同时缓存弹幕'), keywords: '下载 弹幕 缓存', group: SettingsGroup.download),
   (
     title: tr('按站源分类保存'),
     keywords: '下载 分类 站源 目录',
     group: SettingsGroup.download,
   ),
-  (
-    title: tr('下载完成后自动导出'),
-    keywords: '下载 导出 自动',
-    group: SettingsGroup.download,
-  ),
+  (title: tr('下载完成后自动导出'), keywords: '下载 导出 自动', group: SettingsGroup.download),
   (title: tr('连接方式'), keywords: '连接 代理 直连 自动 网络', group: SettingsGroup.proxy),
   (title: tr('检查更新'), keywords: '更新 版本 升级', group: SettingsGroup.about),
-  (
-    title: tr('启动时检查更新'),
-    keywords: '更新 启动 提示 版本',
-    group: SettingsGroup.about,
-  ),
-  (
-    title: tr('红果模块自动更新'),
-    keywords: '红果 模块 更新 热更新',
-    group: SettingsGroup.about,
-  ),
-  (
-    title: tr('匿名使用统计'),
-    keywords: '统计 匿名 隐私 使用人数',
-    group: SettingsGroup.about,
-  ),
+  (title: tr('启动时检查更新'), keywords: '更新 启动 提示 版本', group: SettingsGroup.about),
+  (title: tr('红果模块自动更新'), keywords: '红果 模块 更新 热更新', group: SettingsGroup.about),
+  (title: tr('匿名使用统计'), keywords: '统计 匿名 隐私 使用人数', group: SettingsGroup.about),
   (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
   (
     title: tr('兼容渲染模式'),
@@ -292,31 +288,15 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.appearance,
   ),
   (title: tr('启用老板键'), keywords: '老板键 开关 快捷键', group: SettingsGroup.bindings),
-  (
-    title: tr('小窗贴边隐藏'),
-    keywords: '小窗 贴边 隐藏 边缘',
-    group: SettingsGroup.bindings,
-  ),
-  (
-    title: tr('贴边自动暂停'),
-    keywords: '贴边 自动暂停 小窗',
-    group: SettingsGroup.bindings,
-  ),
+  (title: tr('小窗贴边隐藏'), keywords: '小窗 贴边 隐藏 边缘', group: SettingsGroup.bindings),
+  (title: tr('贴边自动暂停'), keywords: '贴边 自动暂停 小窗', group: SettingsGroup.bindings),
   (
     title: tr('字号'),
     keywords: '弹幕 字号 大小 透明度 描边 阴影 滚动速度',
     group: SettingsGroup.danmaku,
   ),
-  (
-    title: tr('链接诊断'),
-    keywords: '链接诊断 坏链 仓库 接口 测速',
-    group: SettingsGroup.about,
-  ),
-  (
-    title: tr('崩溃记录'),
-    keywords: '崩溃 闪退 记录 日志',
-    group: SettingsGroup.about,
-  ),
+  (title: tr('链接诊断'), keywords: '链接诊断 坏链 仓库 接口 测速', group: SettingsGroup.about),
+  (title: tr('崩溃记录'), keywords: '崩溃 闪退 记录 日志', group: SettingsGroup.about),
   (
     title: tr('竖屏自动隐藏播控'),
     keywords: '竖屏 播控 自动隐藏 状态栏',
@@ -327,11 +307,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '状态栏 播控 隐藏',
     group: SettingsGroup.playback,
   ),
-  (
-    title: tr('横屏底部进度线'),
-    keywords: '横屏 进度线 底部',
-    group: SettingsGroup.playback,
-  ),
+  (title: tr('横屏底部进度线'), keywords: '横屏 进度线 底部', group: SettingsGroup.playback),
   (
     title: tr('退出播放页后继续播放'),
     keywords: '退出播放 后台 继续播放',
@@ -354,16 +330,8 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.download,
   ),
   (title: tr('无痕浏览'), keywords: '无痕 隐私 不记录', group: SettingsGroup.users),
-  (
-    title: tr('启动时需要登录'),
-    keywords: '启动 登录 密码 用户',
-    group: SettingsGroup.users,
-  ),
-  (
-    title: tr('锁定当前用户'),
-    keywords: '锁定 用户 密码',
-    group: SettingsGroup.users,
-  ),
+  (title: tr('启动时需要登录'), keywords: '启动 登录 密码 用户', group: SettingsGroup.users),
+  (title: tr('锁定当前用户'), keywords: '锁定 用户 密码', group: SettingsGroup.users),
 ];
 
 typedef OpenSubpage = void Function(String title, WidgetBuilder body);

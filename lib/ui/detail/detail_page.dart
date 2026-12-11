@@ -109,7 +109,7 @@ const _phone = _Metrics(
   button: 52,
   buttonText: 16,
   buttonIcon: 24,
-  section: 18,
+  section: 20,
   summary: 14,
   chip: 32,
   chipRadius: 8,
@@ -134,7 +134,7 @@ const _desktop = _Metrics(
   button: 48,
   buttonText: 15,
   buttonIcon: 22,
-  section: 18,
+  section: 20,
   summary: 13,
   chip: 32,
   chipRadius: 8,
@@ -159,7 +159,7 @@ const _pad = _Metrics(
   button: 56,
   buttonText: 16,
   buttonIcon: 24,
-  section: 18,
+  section: 20,
   summary: 13,
   chip: 40,
   chipRadius: 10,
@@ -302,8 +302,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final details = _details!;
     await details.load();
     if (!mounted || details.error == null || details.episodes.isEmpty) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(details.error!)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(details.error!)));
   }
 
   double _startAt(int index, {required bool resume}) {
@@ -1451,7 +1452,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
                                 color: Colors.white,
-                                fontSize: 13.5,
+                                fontSize: 14,
                                 fontWeight: FontWeight.w600,
                               ),
                             ),
@@ -1560,7 +1561,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             const SizedBox(width: 10),
             Text(
               '${clock(position)} / ${clock(duration)}',
-              style: const TextStyle(color: Colors.white, fontSize: 11.5),
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ],
         );
@@ -2063,7 +2064,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                   Text(
                     tr('正在准备播放…'),
                     style: TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       color: Colors.white.withValues(alpha: 0.55),
                     ),
                   ),
@@ -2200,8 +2201,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 9,
+                  runSpacing: 9,
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FollowPill(
@@ -2560,7 +2561,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       Text(
                         label,
                         style: const TextStyle(
-                          fontSize: 15.5,
+                          fontSize: 15,
                           fontWeight: FontWeight.w700,
                           color: V3.onPillWhite,
                         ),
@@ -2621,8 +2622,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         listenable: widget.store,
         builder: (context, _) {
           final preload = widget.store.playbackPreferences.preload;
-          final preloadLabel =
-              '${tr('下一集预加载')} ${preload ? tr('开') : tr('关')}';
+          final preloadLabel = '${tr('下一集预加载')} ${preload ? tr('开') : tr('关')}';
           return Semantics(
             button: true,
             label: preloadLabel,
@@ -2695,17 +2695,18 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       await FollowNotifier.syncReservations(widget.store);
       if (!mounted) return;
       setState(() {});
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('已取消预约（追剧保留）'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('已取消预约（追剧保留）'))));
       return;
     }
     // 无痕站源不落预约账本（剧名会进预约页与系统通知），
     // 与不新增收藏一致；取消已有预约上面已放行。
     if (widget.store.isIncognito(drama.source)) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))));
       return;
     }
     // 带上待上线季的预计上线日期，到日系统定时提醒才排得上。
@@ -2748,17 +2749,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 Text(
                   tr('第 {0} 季 · 待上线', [next.number]),
                   style: const TextStyle(
-                    fontSize: 16,
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
                     color: V3.textPrimary,
                   ),
                 ),
                 Text(
                   tr('上线后第一时间提醒你'),
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: V3.textTertiary,
-                  ),
+                  style: const TextStyle(fontSize: 12, color: V3.textTertiary),
                 ),
               ],
             ),
@@ -2916,8 +2914,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       await widget.store.toggleFavorite(drama);
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
       return;
     } finally {
@@ -2961,8 +2960,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                   drama.heat.isNotEmpty ||
                   (drama.views.isNotEmpty && drama.views != '0'))
                 Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
+                  spacing: 9,
+                  runSpacing: 9,
                   children: [
                     if (drama.score.isNotEmpty)
                       _infoPill(
@@ -3002,7 +3001,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 Text(
                   tr('当前片源没有提供评分数据'),
                   textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 13, color: V3.textTertiary),
+                  style: const TextStyle(fontSize: 12, color: V3.textTertiary),
                 ),
               ],
             ],
@@ -3156,7 +3155,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 12.5,
+                                            fontSize: 12,
                                             color: V3.textTertiary,
                                           ),
                                         ),
@@ -3241,7 +3240,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(
-                                  fontSize: 17,
+                                  fontSize: 15,
                                   fontWeight: FontWeight.w700,
                                   color: V3.textPrimary,
                                 ),
@@ -3276,7 +3275,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                 ])
                               : tr('当前正在看第 {0} 季', [currentSeason.number]),
                           style: const TextStyle(
-                            fontSize: 13,
+                            fontSize: 12,
                             color: V3.textTertiary,
                           ),
                         ),
@@ -3382,8 +3381,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                     ),
                                     Text(
                                       [
-                                        SourceSite.byId(season.drama.source)
-                                            .name,
+                                        SourceSite.byId(
+                                          season.drama.source,
+                                        ).name,
                                         if (season.drama.episodes > 0)
                                           tr('共 {0} 集', [
                                             season.drama.episodes,
@@ -3395,7 +3395,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 12.5,
+                                        fontSize: 12,
                                         color: V3.textTertiary,
                                       ),
                                     ),
@@ -3515,7 +3515,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             label,
             style: TextStyle(
               fontSize: V3.fontChip,
-              fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
               color: selected
                   ? V3.onPillWhite
                   : Colors.white.withValues(alpha: .85),
@@ -3689,8 +3689,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     // 「全部」选段面板与胶囊重复（当前段由胶囊高亮标明）。
     if (details.groupCount <= 8) {
       return Wrap(
-        spacing: 8,
-        runSpacing: 8,
+        spacing: 9,
+        runSpacing: 9,
         children: [
           for (var group = 0; group < details.groupCount; group++)
             _groupChip(details, m, group),
@@ -4015,7 +4015,7 @@ class _GroupChip extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: V3.fontChip,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
                 color: selected
                     ? V3.onPillWhite
                     : Colors.white.withValues(alpha: .85),
@@ -4392,7 +4392,7 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
                       padding: const EdgeInsets.only(top: 12),
                       child: Text(
                         error,
-                        style: TextStyle(fontSize: 13, color: colors.error),
+                        style: TextStyle(fontSize: 14, color: colors.error),
                       ),
                     ),
                 ],

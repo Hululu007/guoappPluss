@@ -370,7 +370,7 @@ class _CastPageState extends State<CastPage> {
         final seekable = active && _duration > 0;
         final max = _duration > 0 ? _duration : 1.0;
         final shown = (_drag ?? _position).clamp(0.0, max);
-        final muted = TextStyle(fontSize: 13, color: colors.onSurfaceVariant);
+        final muted = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
         return PopScope(
           canPop: false,
           onPopInvokedWithResult: (didPop, _) {

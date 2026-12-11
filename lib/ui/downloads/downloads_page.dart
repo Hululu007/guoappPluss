@@ -107,9 +107,9 @@ class _DownloadsPageState extends State<DownloadsPage>
   }
 
   void _control(DownloadJob job) => _run(
-    () =>
-        AppScope.of(context).repository
-            .controlDownloads(job.active ? 'pause' : 'resume', id: job.id),
+    () => AppScope.of(
+      context,
+    ).repository.controlDownloads(job.active ? 'pause' : 'resume', id: job.id),
   );
 
   void _controlAll(String command, List<DownloadJob> jobs) => _run(() async {
@@ -636,7 +636,7 @@ class _DownloadsPageState extends State<DownloadsPage>
     }
     return Padding(
       padding: EdgeInsets.fromLTRB(inset, 8, inset, 4),
-      child: Wrap(spacing: 8, runSpacing: 8, children: chips),
+      child: Wrap(spacing: 9, runSpacing: 9, children: chips),
     );
   }
 
@@ -682,7 +682,7 @@ class _DownloadsPageState extends State<DownloadsPage>
               child: Text(
                 summary,
                 style: TextStyle(
-                  fontSize: 13,
+                  fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
               ),
@@ -903,7 +903,7 @@ class _JobRow extends StatelessWidget {
                               Text(
                                 tr('第 {0} 集', [job.episode.number]),
                                 style: TextStyle(
-                                  fontSize: 14,
+                                  fontSize: 12,
                                   color: colors.onSurfaceVariant,
                                 ),
                               ),

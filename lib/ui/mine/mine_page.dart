@@ -260,7 +260,7 @@ class MinePage extends StatelessWidget {
         for (final (label, entries) in groups)
           if (entries.isNotEmpty) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 20, 0, 8),
+              padding: const EdgeInsets.fromLTRB(16, 20, 0, 8),
               child: Text(
                 label,
                 style: const TextStyle(
@@ -331,7 +331,7 @@ class MinePage extends StatelessWidget {
         padding: const EdgeInsets.only(top: 14, bottom: 112),
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _entries(context),
           ),
         ],
@@ -771,7 +771,7 @@ class _UserCard extends StatelessWidget {
                           profile.admin ? tr('管理员') : tr('普通用户'),
                         ]),
                         style: TextStyle(
-                          fontSize: 13,
+                          fontSize: 12,
                           color: v3 ? V3.textTertiary : colors.onSurfaceVariant,
                         ),
                       ),
@@ -951,7 +951,7 @@ class _AllHistoryTile extends StatelessWidget {
                 Text(
                   tr('{0} 部', [count]),
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 12,
                     color: colors.onSurfaceVariant,
                   ),
                 ),

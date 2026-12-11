@@ -145,8 +145,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       }
       unawaited(AppDevice.releaseOrientation());
       unawaited(
-        SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge)
-            .catchError((Object _) {}),
+        SystemChrome.setEnabledSystemUIMode(
+          SystemUiMode.edgeToEdge,
+        ).catchError((Object _) {}),
       );
     }
     super.dispose();
@@ -381,8 +382,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -1370,7 +1372,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           Expanded(
             child: Text(
               warning,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ),
           TextButton(onPressed: _session.saveProgress, child: Text(tr('重试保存'))),
@@ -1578,8 +1580,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: value == selected
-                        ? FontWeight.w700
-                        : FontWeight.w500,
+                        ? FontWeight.w600
+                        : FontWeight.w600,
                     color: value == selected
                         ? _v3
                               ? V3.onPillWhite
@@ -1890,8 +1892,8 @@ class _LineChips extends StatelessWidget {
                         style: TextStyle(
                           fontSize: V3.fontChip,
                           fontWeight: line.id == currentId
-                              ? FontWeight.w700
-                              : FontWeight.w500,
+                              ? FontWeight.w600
+                              : FontWeight.w600,
                           color: line.id == currentId
                               ? V3.onPillWhite
                               : V3.textPrimary,

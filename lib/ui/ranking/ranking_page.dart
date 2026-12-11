@@ -151,8 +151,9 @@ class _RankingsPageState extends State<RankingsPage> {
       });
     } catch (error) {
       if (mounted && !more) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$error')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$error')));
       }
     } finally {
       _loadingBoards.remove(board.id);
@@ -166,7 +167,7 @@ class _RankingsPageState extends State<RankingsPage> {
 
   @override
   Widget build(BuildContext context) {
-    final inset = MediaQuery.sizeOf(context).width > 900 ? 48.0 : 16.0;
+    final inset = V3.pageInset(AppScope.formFactorOf(context));
     return Scaffold(
       backgroundColor: V3.bgPrimary,
       body: SafeArea(
@@ -190,7 +191,7 @@ class _RankingsPageState extends State<RankingsPage> {
                       tr('排行榜'),
                       style: const TextStyle(
                         color: V3.textPrimary,
-                        fontSize: 26,
+                        fontSize: 20,
                         fontWeight: FontWeight.w800,
                       ),
                     ),
@@ -241,7 +242,7 @@ class _RankingsPageState extends State<RankingsPage> {
               scrollDirection: Axis.horizontal,
               padding: EdgeInsets.fromLTRB(inset, 14, inset, 4),
               itemCount: _boards.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
               itemBuilder: (context, i) => _BoardChip(
                 label: _boards[i].name,
                 selected: i == _boardIndex,
@@ -259,7 +260,7 @@ class _RankingsPageState extends State<RankingsPage> {
             padding: EdgeInsets.fromLTRB(inset, 14, inset, 0),
             child: Text(
               tr('当前站源没有榜单，按热度排序'),
-              style: const TextStyle(color: V3.textTertiary, fontSize: 13),
+              style: const TextStyle(color: V3.textTertiary, fontSize: 12),
             ),
           ),
         Expanded(
@@ -344,7 +345,10 @@ class _BoardChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(V3.radiusPill),
       onTap: onTap,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
+        padding: const EdgeInsets.symmetric(
+          horizontal: V3.chipPaddingH,
+          vertical: V3.chipPaddingV,
+        ),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(V3.radiusPill),
           border: Border.all(
@@ -355,8 +359,8 @@ class _BoardChip extends StatelessWidget {
           label,
           style: TextStyle(
             color: selected ? V3.onPillWhite : V3.textSecondary,
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
+            fontSize: V3.fontChip,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -409,7 +413,7 @@ class _RankRow extends StatelessWidget {
               ),
             ),
             ClipRRect(
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(V3.radiusPoster),
               child: SizedBox(
                 width: 76,
                 height: 104,
@@ -431,8 +435,8 @@ class _RankRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: V3.textPrimary,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
+                      fontSize: V3.fontCardTitle,
+                      fontWeight: FontWeight.w600,
                       height: 1.3,
                     ),
                   ),
@@ -442,7 +446,7 @@ class _RankRow extends StatelessWidget {
                       drama.category,
                       style: const TextStyle(
                         color: V3.textTertiary,
-                        fontSize: 14,
+                        fontSize: V3.fontCardSub,
                       ),
                     ),
                   ],
@@ -452,7 +456,7 @@ class _RankRow extends StatelessWidget {
                       metric,
                       style: const TextStyle(
                         color: V3.rating,
-                        fontSize: 14,
+                        fontSize: V3.fontCardSub,
                         fontWeight: FontWeight.w600,
                       ),
                     ),

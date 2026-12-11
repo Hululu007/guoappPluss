@@ -91,8 +91,10 @@ class _ModulesPageState extends State<ModulesPage>
   /// 可切换，当前地址持久化并在页签顶部明示；不再提供添加
   /// 第三方仓库入口，旧版存的自定义/第三方地址回落官方仓库。
   static const _indexRepos = <String, String>{
-    '官方仓库': 'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
-    'xg-modules 个人仓库': 'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json',
+    '官方仓库':
+        'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
+    'xg-modules 个人仓库':
+        'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json',
   };
   String get _indexUrl {
     final saved = _store.preferences.getString('moduleIndexUrl');
@@ -222,8 +224,9 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _show(String message) {
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(message)));
     }
   }
 
@@ -1310,8 +1313,8 @@ class _ModulesPageState extends State<ModulesPage>
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
+        spacing: 9,
+        runSpacing: 9,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           button(
@@ -1576,8 +1579,9 @@ class _ModulesPageState extends State<ModulesPage>
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
     if (resume && last != null && last.canRequestFocus) return last;
-    final first = FocusTraversalGroup.of(context)
-        .findFirstFocus(_detailScope, ignoreCurrentFocus: true);
+    final first = FocusTraversalGroup.of(
+      context,
+    ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
     return first == _detailScope ? null : first;
   }
 
@@ -1618,8 +1622,10 @@ class _ModulesPageState extends State<ModulesPage>
               padding: const EdgeInsets.only(left: 8),
               child: Text(
                 tr('模块'),
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
             ),
           ),
@@ -1666,8 +1672,10 @@ class _ModulesPageState extends State<ModulesPage>
                     _tabLabels[_tabs.index],
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleLarge
-                        ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+                    style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -2050,10 +2058,7 @@ class _ModuleFact extends StatelessWidget {
 }
 
 class _ModuleDetails extends StatelessWidget {
-  const _ModuleDetails({
-    required this.module,
-    required this.install,
-  });
+  const _ModuleDetails({required this.module, required this.install});
   final SourceModule module;
   final bool install;
 
@@ -2570,15 +2575,13 @@ class _CompareDialogState extends State<_CompareDialog> {
                                     key: 'online:${pair.online.id}',
                                     title:
                                         '${pair.local.name} · ${pair.local.version}',
-                                    subtitle: tr(
-                                      '已安装 {0} / 在线 {1}，勾选会覆盖已安装的改动',
-                                      [
-                                        widget.localDigests[pair.local.id]
-                                                ?.substring(0, 8) ??
-                                            tr('未知'),
-                                        pair.online.codeHash.substring(0, 8),
-                                      ],
-                                    ),
+                                    subtitle:
+                                        tr('已安装 {0} / 在线 {1}，勾选会覆盖已安装的改动', [
+                                          widget.localDigests[pair.local.id]
+                                                  ?.substring(0, 8) ??
+                                              tr('未知'),
+                                          pair.online.codeHash.substring(0, 8),
+                                        ]),
                                     danger: true,
                                   ),
                               ],

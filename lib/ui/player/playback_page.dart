@@ -91,8 +91,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
   Drama? _infiniteCurrent;
   DramaSeason? _infiniteUpcoming;
   bool _infiniteReserved = false;
-  Future<({List<Drama> candidates, TasteProfile taste})>?
-  _infinitePrefetch;
+  Future<({List<Drama> candidates, TasteProfile taste})>? _infinitePrefetch;
   String? _infinitePrefetchFor;
   final _infiniteDetailCache = <String, Future<DramaDetail?>>{};
   bool _forceDispose = false;
@@ -364,8 +363,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
         // 预取时没挑到再试一次（网络/候选池刚恢复）。
         _infinitePrefetchFor = null;
         _infinitePrefetch = null;
-        fetched = await _fetchInfinite(drama)
-            .timeout(const Duration(seconds: 12));
+        fetched = await _fetchInfinite(
+          drama,
+        ).timeout(const Duration(seconds: 12));
       }
     } catch (_) {
       fetched = (candidates: const [], taste: TasteProfile.build());
@@ -540,8 +540,9 @@ class _PlaybackPageState extends State<PlaybackPage> {
       return;
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('推荐的剧暂时播不了'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('推荐的剧暂时播不了'))));
   }
 
   /// 无限流倒计时浮层：贴播放页底部，不弹窗、不挡其余操作。
@@ -625,25 +626,25 @@ class _PlaybackPageState extends State<PlaybackPage> {
                 children: [
                   Text(
                     tr('看完了，为你接着播同类剧'),
-                    style: TextStyle(fontSize: 12.5, color: muted),
+                    style: TextStyle(fontSize: 12, color: muted),
                   ),
                   Text(
                     drama.title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 16,
+                      fontSize: 15,
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   if (meta.isNotEmpty)
-                    Text(meta, style: TextStyle(fontSize: 12.5, color: muted)),
+                    Text(meta, style: TextStyle(fontSize: 12, color: muted)),
                   if (upcoming != null)
                     Text(
                       _infiniteReserved
                           ? tr('第 {0} 季待上线，已预约，上线提醒你', [upcoming.number])
                           : tr('第 {0} 季待上线', [upcoming.number]),
-                      style: TextStyle(fontSize: 12.5, color: muted),
+                      style: TextStyle(fontSize: 12, color: muted),
                     ),
                 ],
               ),
@@ -674,7 +675,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
               Text(
                 tr('{0} 秒后自动播放「{1}」', [(remainMs / 1000).ceil(), drama.title]),
                 style: const TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                 ),
               ),

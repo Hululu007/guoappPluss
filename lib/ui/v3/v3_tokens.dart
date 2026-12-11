@@ -106,10 +106,9 @@ abstract final class V3 {
   static const fontDisplay = 28.0;
   static const fontHeroTitle = 29.0;
   static const fontHeroTitleTv = 48.0;
-  static const fontRailTitle = 17.0;
-  static const fontRailTitleTv = 24.0;
+  static const fontRailTitle = 20.0;
+  static const fontRailTitleTv = 25.0;
   static const fontCardTitle = 15.0;
-  static const fontCardTitleTv = 18.0;
   static const fontCardSub = 12.0;
   static const fontCardSubTv = 13.0;
   // 卡片文字行高/间距（首页 _PosterCard 基准，网格 DramaTile 共用，防分叉）
@@ -160,21 +159,21 @@ abstract final class V3 {
   );
 
   static TextStyle titleLg(BuildContext context) => TextStyle(
-    fontSize: 22 * textScale(AppScope.formFactorOf(context)),
+    fontSize: 20 * textScale(AppScope.formFactorOf(context)),
     fontWeight: FontWeight.w700,
     letterSpacing: -0.4,
     color: textPrimary,
   );
 
   static TextStyle titleMd(BuildContext context) => TextStyle(
-    fontSize: 18 * textScale(AppScope.formFactorOf(context)),
+    fontSize: 15 * textScale(AppScope.formFactorOf(context)),
     fontWeight: FontWeight.w600,
     letterSpacing: -0.3,
     color: textPrimary,
   );
 
   static TextStyle bodyLg(BuildContext context) => TextStyle(
-    fontSize: 16 * textScale(AppScope.formFactorOf(context)),
+    fontSize: 14 * textScale(AppScope.formFactorOf(context)),
     height: 1.5,
     color: textSecondary,
   );

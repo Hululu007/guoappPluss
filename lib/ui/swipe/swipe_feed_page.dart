@@ -316,8 +316,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     unawaited(
       widget.store.toggleFavorite(drama).catchError((Object failure) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$failure')));
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$failure')));
         }
       }),
     );
@@ -426,7 +427,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                 tr('刷一刷'),
                 style: const TextStyle(
                   color: Colors.white,
-                  fontSize: 18,
+                  fontSize: 20,
                   fontWeight: FontWeight.w800,
                   shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
                 ),

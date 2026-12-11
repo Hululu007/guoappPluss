@@ -335,9 +335,7 @@ class ExplorePageState extends State<ExplorePage> {
                                   tooltip: tr('排行榜'),
                                   onPressed: () => openPage(
                                     context,
-                                    (_) => RankingsPage(
-                                      store: widget.store,
-                                    ),
+                                    (_) => RankingsPage(store: widget.store),
                                   ),
                                 ),
                                 const SizedBox(width: 5),
@@ -396,8 +394,7 @@ class ExplorePageState extends State<ExplorePage> {
                                 tooltip: tr('排行榜'),
                                 onPressed: () => openPage(
                                   context,
-                                  (_) =>
-                                      RankingsPage(store: widget.store),
+                                  (_) => RankingsPage(store: widget.store),
                                 ),
                               ),
                               BarButton(
@@ -519,8 +516,8 @@ class ExplorePageState extends State<ExplorePage> {
                       ),
                       Expanded(
                         child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
+                          spacing: 9,
+                          runSpacing: 9,
                           children: [
                             for (final value in group.values)
                               chip(group, value),

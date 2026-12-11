@@ -255,9 +255,9 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       const intent = DismissIntent();
       final action = Actions.maybeFind<DismissIntent>(context, intent: intent);
       if (action != null &&
-          Actions.of(context)
-              .invokeActionIfEnabled(action, intent, context)
-              .$1) {
+          Actions.of(
+            context,
+          ).invokeActionIfEnabled(action, intent, context).$1) {
         return true;
       }
       final navigator = Navigator.maybeOf(context);
@@ -358,9 +358,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   if (context != null) {
                     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
                       SnackBar(
-                        content: Text(
-                          tr('翻译模型不存在，已关闭「翻译站源内容」，可在设置中重新开启下载'),
-                        ),
+                        content: Text(tr('翻译模型不存在，已关闭「翻译站源内容」，可在设置中重新开启下载')),
                       ),
                     );
                   }
@@ -570,7 +568,7 @@ class _BootScreen extends StatelessWidget {
                   Text(
                     tr('正在加载'),
                     style: const TextStyle(
-                      fontSize: 13,
+                      fontSize: 12,
                       color: V3.textSecondary,
                     ),
                   ),
@@ -587,7 +585,7 @@ class _BootScreen extends StatelessWidget {
                       error,
                       textAlign: TextAlign.center,
                       style: const TextStyle(
-                        fontSize: 13,
+                        fontSize: 14,
                         height: 1.5,
                         color: V3.textSecondary,
                       ),

@@ -463,8 +463,8 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: selected
-                            ? FontWeight.w700
-                            : FontWeight.w500,
+                            ? FontWeight.w600
+                            : FontWeight.w600,
                         color: selected
                             ? dark
                                   ? V3.onPillWhite
@@ -526,8 +526,8 @@ class _EpisodeCell extends StatelessWidget {
     final style = TextStyle(
       fontSize: 15,
       fontWeight: current || selected == true
-          ? FontWeight.w700
-          : FontWeight.w500,
+          ? FontWeight.w600
+          : FontWeight.w600,
       color: foreground,
       fontFeatures: const [FontFeature.tabularFigures()],
     );

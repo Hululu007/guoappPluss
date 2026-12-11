@@ -28,7 +28,7 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
       : Scaffold(
           appBar: GlassAppBar(title: SettingsGroup.users.label),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
             children: [
               UsersView(
                 store: store,
@@ -74,7 +74,7 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
     child: Scaffold(
       appBar: GlassAppBar(title: SettingsGroup.proxy.label),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [
           SettingsSection(
             group: SettingsGroup.proxy,
@@ -300,8 +300,9 @@ class _SettingsPageState extends State<SettingsPage> {
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
     if (resume && last != null && last.canRequestFocus) return last;
-    final first = FocusTraversalGroup.of(context)
-        .findFirstFocus(_detailScope, ignoreCurrentFocus: true);
+    final first = FocusTraversalGroup.of(
+      context,
+    ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
     return first == _detailScope ? null : first;
   }
 
@@ -362,7 +363,7 @@ class _SettingsPageState extends State<SettingsPage> {
         body: ListenableBuilder(
           listenable: widget.store,
           builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
             children: [
               _searchField(),
               _searchResultsCard(onPick: _openGroup),
@@ -394,7 +395,7 @@ class _SettingsPageState extends State<SettingsPage> {
     child: Scaffold(
       appBar: GlassAppBar(title: group.label, onBack: onBack),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(14, 6, 14, 24),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
         children: [_section(group)],
       ),
     ),
@@ -474,8 +475,10 @@ class _SettingsPageState extends State<SettingsPage> {
                   padding: EdgeInsets.only(left: television ? 8 : 0),
                   child: Text(
                     tr('设置'),
-                    style: Theme.of(context).textTheme.headlineSmall
-                        ?.copyWith(fontSize: 22, fontWeight: FontWeight.w800),
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                    ),
                   ),
                 ),
               ],
@@ -502,8 +505,9 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         Expanded(
           child: ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context)
-                .copyWith(scrollbars: false),
+            behavior: ScrollConfiguration.of(
+              context,
+            ).copyWith(scrollbars: false),
             child: ListView(
               padding: television
                   ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
@@ -678,8 +682,10 @@ class _DetailHeader extends StatelessWidget {
                 title,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleLarge
-                    ?.copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
           ),

@@ -24,7 +24,7 @@ class PageHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 16, 0),
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: SizedBox(
         height: AppScope.formFactorOf(context) == FormFactor.phone ? 56 : 64,
         child: Row(
@@ -98,7 +98,7 @@ class GlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       child: SizedBox(
         height: 56,
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 6, 14, 6),
+          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
           child: Row(
             spacing: 14,
             children: [

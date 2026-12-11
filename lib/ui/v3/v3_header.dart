@@ -72,7 +72,7 @@ class V3SourceHeader extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                fontSize: 13.5,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w600,
                                 color: Colors.white,
                               ),
@@ -118,7 +118,7 @@ class V3SourceHeader extends StatelessWidget {
                                 Text(
                                   tr('搜索'),
                                   style: TextStyle(
-                                    fontSize: 13.5,
+                                    fontSize: 13,
                                     color: Colors.white.withValues(alpha: 0.65),
                                   ),
                                 ),

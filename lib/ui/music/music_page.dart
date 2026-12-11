@@ -66,8 +66,9 @@ class _MusicPageState extends State<MusicPage>
 
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _search() async {
@@ -551,7 +552,7 @@ class _MusicPageState extends State<MusicPage>
       children: [
         Text(
           tr('兼容落雪音乐（LX Music）自定义音源脚本。脚本可访问任意公网网站，请只导入你信任的来源。'),
-          style: const TextStyle(color: V3.textTertiary, fontSize: 13),
+          style: const TextStyle(color: V3.textTertiary, fontSize: 14),
         ),
         const SizedBox(height: 12),
         Row(

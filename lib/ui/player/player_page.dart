@@ -460,8 +460,8 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                   ),
                 if (_playback.detail.playLines.length > 1)
                   Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     children: [
                       for (final line in _playback.detail.playLines)
                         ChoiceChip(

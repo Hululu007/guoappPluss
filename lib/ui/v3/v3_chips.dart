@@ -70,9 +70,7 @@ class V3Chip extends StatelessWidget {
               label,
               style: TextStyle(
                 fontSize: television ? V3.fontChipTv : V3.fontChip,
-                fontWeight: selected || focused
-                    ? FontWeight.w700
-                    : FontWeight.w500,
+                fontWeight: FontWeight.w600,
                 color: selected
                     ? V3.onPillWhite
                     : Colors.white.withValues(alpha: 0.85),

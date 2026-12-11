@@ -430,8 +430,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _saveFailed() {
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('播放偏好未能保存，请重试'))));
   }
 
   Future<void> _change(Future<void> Function() change) async {
@@ -946,7 +947,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         ? '0:00:00 / ${formatClock(state.duration)}'
         : '00:00 / ${formatClock(state.duration)}';
     final clockStyle = TextStyle(
-      fontSize: 13,
+      fontSize: 12,
       color: Colors.white.withValues(alpha: .86),
       fontFeatures: const [FontFeature.tabularFigures()],
     );
@@ -971,9 +972,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     // 被挤掉，只剩右键/返回能退，用户以为卡在宽屏。触屏被右键
     // 带进宽屏时同理要给退出钮。
     final showWide =
-        (!widget.touch || widget.wide) &&
-        !widget.fullscreen &&
-        fits(_iconSlot);
+        (!widget.touch || widget.wide) && !widget.fullscreen && fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
     final showQuality = fits(_textSlot(_session.qualityLabel));
     final showDanmaku = _session.danmakuSupported && fits(_iconSlot + 4);
@@ -1101,9 +1100,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                     _change(() async {
                       final next = !_session.backgroundPlayback;
                       await _session.setBackgroundPlayback(next);
-                      widget.onSay(
-                        next ? tr('已开启后台播放') : tr('已关闭后台播放'),
-                      );
+                      widget.onSay(next ? tr('已开启后台播放') : tr('已关闭后台播放'));
                     }),
                   ),
             color: _session.backgroundPlayback ? colors.primary : null,
@@ -1189,7 +1186,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: Colors.white,
-                          fontSize: 16,
+                          fontSize: 20,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
@@ -1217,8 +1214,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                   child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     children: [
                       for (final line in session.detail.playLines)
                         ChoiceChip(
@@ -1400,8 +1397,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: value == selected
-                        ? FontWeight.w700
-                        : FontWeight.w500,
+                        ? FontWeight.w600
+                        : FontWeight.w600,
                     color: value == selected ? colors.primary : Colors.white,
                   ),
                 ),
@@ -1521,7 +1518,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               Flexible(
                 child: Text(
                   warning,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  style: const TextStyle(color: Colors.white, fontSize: 12),
                 ),
               ),
               TextButton(
@@ -1707,7 +1704,7 @@ class PlaybackFailure extends StatelessWidget {
               const SizedBox(height: 20),
               Wrap(
                 spacing: 12,
-                runSpacing: 8,
+                runSpacing: 9,
                 alignment: WrapAlignment.center,
                 children: [
                   if (session.loginRequired &&
@@ -1773,10 +1770,9 @@ class PlaybackFailure extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 420),
                   child: PlayerSeasonStrip(
                     session: session,
-                    onFailure: (message) =>
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text(message)),
-                        ),
+                    onFailure: (message) => ScaffoldMessenger.of(
+                      context,
+                    ).showSnackBar(SnackBar(content: Text(message))),
                   ),
                 ),
               ],

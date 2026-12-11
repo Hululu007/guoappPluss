@@ -340,7 +340,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         Text(
           tr('保存源站原始视频；指定画质不可用时使用可用版本。下载时请保持应用运行。'),
           style: const TextStyle(
-            fontSize: 13,
+            fontSize: 14,
             height: 1.55,
             color: V3.textTertiary,
           ),
@@ -348,7 +348,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         Text(
           tr('选集 · 共 {0} 集', [_episodes.length]),
           style: const TextStyle(
-            fontSize: 16,
+            fontSize: 20,
             fontWeight: FontWeight.w600,
             color: V3.textPrimary,
           ),
@@ -519,7 +519,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
                       Text(
                         tr('选集 · 共 {0} 集', [_episodes.length]),
                         style: const TextStyle(
-                          fontSize: 16,
+                          fontSize: 20,
                           fontWeight: FontWeight.w600,
                         ),
                       ),

@@ -10,8 +10,7 @@ bool settingsSplit(BuildContext context) =>
     switch (AppScope.formFactorOf(context)) {
       FormFactor.phone => false,
       FormFactor.television => true,
-      FormFactor.pad ||
-      FormFactor.window => AppScope.roomyOf(context),
+      FormFactor.pad || FormFactor.window => AppScope.roomyOf(context),
     };
 
 Future<void> saveSetting(
@@ -19,8 +18,9 @@ Future<void> saveSetting(
   Future<void> Function() change,
 ) => change().catchError((Object failure) {
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text('$failure')));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('$failure')));
   }
 });
 
@@ -269,7 +269,7 @@ class SettingsGroupItem extends StatelessWidget {
       selected: selected,
       textStyle: theme.textTheme.titleSmall?.copyWith(
         fontSize: 15,
-        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        fontWeight: selected ? FontWeight.w600 : FontWeight.w600,
         color: theme.colorScheme.onSurface,
       ),
       child: InkWell(

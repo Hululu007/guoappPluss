@@ -202,8 +202,8 @@ class DanmakuSettings extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final (index, color) in danmakuColors.indexed)
                 ChoiceChip(
@@ -239,13 +239,13 @@ class DanmakuSettings extends StatelessWidget {
           preferences.danmakuMerge == DanmakuMerge.off
               ? tr('每条弹幕单独滚动')
               : tr('相近时间的相同弹幕合为一条并计数'),
-          style: TextStyle(fontSize: 13, height: 1.4, color: label.color),
+          style: TextStyle(fontSize: 12, height: 1.4, color: label.color),
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final merge in DanmakuMerge.values)
                 ChoiceChip(
@@ -266,8 +266,8 @@ class DanmakuSettings extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final coverage in DanmakuCoverage.values)
                 ChoiceChip(
@@ -292,7 +292,7 @@ class DanmakuSettings extends StatelessWidget {
                   preferences.danmakuWords.length,
                   preferences.danmakuWords.join(tr('、')),
                 ]),
-          style: TextStyle(fontSize: 13, height: 1.4, color: label.color),
+          style: TextStyle(fontSize: 12, height: 1.4, color: label.color),
         ),
         const SizedBox(height: 8),
         Align(
@@ -401,7 +401,7 @@ class _WordsDialogState extends State<_WordsDialog> {
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
                   error,
-                  style: TextStyle(fontSize: 13, color: colors.error),
+                  style: TextStyle(fontSize: 12, color: colors.error),
                 ),
               ),
             if (_words.isEmpty)
@@ -417,8 +417,8 @@ class _WordsDialogState extends State<_WordsDialog> {
                 constraints: const BoxConstraints(maxHeight: 260),
                 child: SingleChildScrollView(
                   child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     children: [
                       for (final word in _words)
                         InputChip(

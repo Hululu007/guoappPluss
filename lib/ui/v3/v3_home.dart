@@ -219,8 +219,9 @@ class V3HomeState extends State<V3Home> {
     unawaited(
       widget.store.toggleFavorite(drama).catchError((Object failure) {
         if (mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text('$failure')));
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$failure')));
         }
       }),
     );
@@ -593,7 +594,8 @@ class V3HomeState extends State<V3Home> {
                                               icon: blur.mode != CoverBlur.off
                                                   ? Icons.visibility_off_rounded
                                                   : Icons.visibility_rounded,
-                                              tooltip: blur.mode != CoverBlur.off
+                                              tooltip:
+                                                  blur.mode != CoverBlur.off
                                                   ? tr('显示封面')
                                                   : tr('模糊封面'),
                                               onTap: blur.onToggle,
@@ -852,9 +854,9 @@ class V3HomeState extends State<V3Home> {
                           child: _Rail(
                             title: tr('追剧速递'),
                             // 只保留标题 > 进追剧 tab，右侧不再重复放「全部」。
-                            onTitleTap: () =>
-                                AppShellState.of(context)
-                                    ?.selectTab(AppTab.follow),
+                            onTitleTap: () => AppShellState.of(
+                              context,
+                            )?.selectTab(AppTab.follow),
                             items: favorites,
                             width: cardWidth,
                             inset: inset,
@@ -1791,7 +1793,7 @@ class _RailHeader extends StatelessWidget {
     final titleText = Text(
       title,
       style: TextStyle(
-        fontSize: television ? 25 : 20,
+        fontSize: television ? V3.fontRailTitleTv : V3.fontRailTitle,
         fontWeight: FontWeight.w800,
         letterSpacing: -0.3,
         color: V3.textPrimary,

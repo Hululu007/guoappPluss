@@ -398,8 +398,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   void _toggleFollow() => unawaited(
     widget.store.toggleFavorite(_details.drama).catchError((Object failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
     }),
   );
@@ -590,7 +591,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     return Row(
       spacing: 14,
       children: [
-        Text(tr('选集'), style: _text(22, 28, Colors.white, FontWeight.w700)),
+        Text(tr('选集'), style: _text(25, 28, Colors.white, FontWeight.w800)),
         Text(tr('共 {0} 集', [count]), style: _text(15, 22, V3.textTertiary)),
         const Spacer(),
         if (count > _columns * 2)
@@ -683,8 +684,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 SizedBox(
                   height: 28,
                   child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                    spacing: 9,
+                    runSpacing: 9,
                     clipBehavior: Clip.hardEdge,
                     children: [
                       for (final tag
@@ -706,11 +707,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                               tag,
                               builder: (translation) => Text(
                                 '$tag · $translation',
-                                style: _text(13, 20, V3.textSecondary),
+                                style: _text(15, 20, V3.textSecondary),
                               ),
                               placeholder: Text(
                                 tag,
-                                style: _text(13, 20, V3.textSecondary),
+                                style: _text(15, 20, V3.textSecondary),
                               ),
                             ),
                           ),
@@ -800,7 +801,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
           child: Text(
             SourceSite.byId(_details.drama.source).name,
-            style: _text(14, 20, V3.onPillWhite, FontWeight.w700),
+            style: _text(15, 20, V3.onPillWhite, FontWeight.w700),
           ),
         ),
       ),
@@ -951,7 +952,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           selected
                               ? V3.onPillWhite
                               : Colors.white.withValues(alpha: .75),
-                          selected ? FontWeight.w700 : FontWeight.w400,
+                          selected ? FontWeight.w600 : FontWeight.w600,
                         ),
                       ),
                       Container(
@@ -1006,7 +1007,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     selected
                         ? V3.onPillWhite
                         : Colors.white.withValues(alpha: .75),
-                    selected ? FontWeight.w700 : FontWeight.w400,
+                    selected ? FontWeight.w600 : FontWeight.w600,
                   ),
                 ),
               );
@@ -1061,7 +1062,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                           selected
                               ? V3.onPillWhite
                               : Colors.white.withValues(alpha: .75),
-                          selected ? FontWeight.w700 : FontWeight.w400,
+                          selected ? FontWeight.w600 : FontWeight.w600,
                         ),
                       ),
                     );
@@ -1254,7 +1255,7 @@ class _EpisodeTile extends StatelessWidget {
                       : watched
                       ? V3.textTertiary
                       : V3.textPrimary,
-                  current ? FontWeight.w700 : FontWeight.w500,
+                  current ? FontWeight.w600 : FontWeight.w600,
                 ),
               ),
             ],

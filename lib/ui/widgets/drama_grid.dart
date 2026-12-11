@@ -20,8 +20,8 @@ import 'motion/motion_widgets.dart';
     switch (form) {
       FormFactor.phone => (3, V3.cardGap, 22.0),
       FormFactor.television => (
-        ((width + 20) / 120).floor().clamp(3, 8),
-        20.0,
+        ((width + V3.cardGapTv) / 120).floor().clamp(3, 8),
+        V3.cardGapTv,
         24.0,
       ),
       FormFactor.window => (
@@ -34,14 +34,14 @@ import 'motion/motion_widgets.dart';
 
 (int, double, double) _posterGridLayoutFor(FormFactor form, double width) =>
     switch (form) {
-      FormFactor.phone => (3, 10.0, 20.0),
-      FormFactor.television => (6, 20.0, 24.0),
+      FormFactor.phone => (3, V3.cardGap, 22.0),
+      FormFactor.television => (6, V3.cardGapTv, 24.0),
       FormFactor.pad || FormFactor.window => (() {
         final desktop = form == FormFactor.window;
         final minimum = desktop ? 140.0 : 120.0;
-        final gap = desktop ? 18.0 : 16.0;
+        final gap = 16.0;
         final columns = ((width + gap) / (minimum + gap)).floor().clamp(1, 99);
-        return (columns, gap, desktop ? 22.0 : 20.0);
+        return (columns, gap, 22.0);
       })(),
     };
 

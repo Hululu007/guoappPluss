@@ -176,13 +176,13 @@ abstract final class AppTheme {
           borderRadius: BorderRadius.circular(AppSkin.radiusSheet),
         ),
         titleTextStyle: TextStyle(
-          fontSize: 22,
-          fontWeight: FontWeight.w700,
+          fontSize: 20,
+          fontWeight: FontWeight.w800,
           letterSpacing: -0.4,
           color: skin.primaryText,
         ),
         contentTextStyle: TextStyle(
-          fontSize: 15,
+          fontSize: 14,
           height: 1.55,
           color: skin.secondaryText,
         ),
@@ -256,11 +256,16 @@ abstract final class AppTheme {
         selectedColor: GlassButtonTokens.primaryFill(brightness),
         labelStyle: TextStyle(
           color: GlassButtonTokens.foreground(brightness),
+          fontSize: V3.fontChip,
           fontWeight: FontWeight.w600,
+        ),
+        padding: const EdgeInsets.symmetric(
+          horizontal: V3.chipPaddingH,
+          vertical: V3.chipPaddingV,
         ),
         secondaryLabelStyle: TextStyle(
           color: GlassButtonTokens.primaryForeground(brightness),
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
         ),
         side: GlassButtonTokens.side(brightness),
         showCheckmark: false,
@@ -288,6 +293,15 @@ abstract final class AppTheme {
       listTileTheme: ListTileThemeData(
         iconColor: skin.secondaryText,
         textColor: skin.primaryText,
+        titleTextStyle: TextStyle(
+          fontSize: V3.fontCardTitle,
+          fontWeight: FontWeight.w600,
+          color: skin.primaryText,
+        ),
+        subtitleTextStyle: TextStyle(
+          fontSize: V3.fontCardSub,
+          color: skin.secondaryText,
+        ),
       ),
     );
 
@@ -296,7 +310,7 @@ abstract final class AppTheme {
       appBarTheme: theme.appBarTheme.copyWith(
         titleTextStyle: TextStyle(
           fontSize: 20,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w800,
           letterSpacing: -0.5,
           color: skin.primaryText,
         ),
@@ -308,7 +322,7 @@ abstract final class AppTheme {
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? skin.primaryText : skin.tertiaryText,
           );
@@ -326,7 +340,7 @@ abstract final class AppTheme {
       Brightness.dark,
       television: television,
     );
-    final radius = BorderRadius.circular(V3.radiusPoster);
+    final radius = BorderRadius.circular(V3.radiusCard);
     return base.copyWith(
       colorScheme: V3.scheme(),
       scaffoldBackgroundColor: V3.bgPrimary,
@@ -360,7 +374,7 @@ abstract final class AppTheme {
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
-            fontSize: 13,
+            fontSize: 12,
             fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             color: selected ? V3.textPrimary : V3.textTertiary,
           );
@@ -389,22 +403,34 @@ abstract final class AppTheme {
         letterSpacing: -0.6,
       ),
       titleLarge: base.titleLarge?.copyWith(
+        fontSize: 20,
         fontWeight: FontWeight.w700,
         letterSpacing: -0.6,
       ),
       titleMedium: base.titleMedium?.copyWith(
+        fontSize: 15,
         fontWeight: FontWeight.w600,
         letterSpacing: -0.4,
       ),
-      titleSmall: base.titleSmall?.copyWith(fontWeight: FontWeight.w600),
-      bodyLarge: base.bodyLarge?.copyWith(height: 1.55),
-      bodyMedium: base.bodyMedium?.copyWith(height: 1.5),
+      titleSmall: base.titleSmall?.copyWith(
+        fontSize: 14,
+        fontWeight: FontWeight.w600,
+      ),
+      bodyLarge: base.bodyLarge?.copyWith(fontSize: 14, height: 1.55),
+      bodyMedium: base.bodyMedium?.copyWith(fontSize: 14, height: 1.5),
       bodySmall: base.bodySmall?.copyWith(
+        fontSize: 12,
         height: 1.45,
         color: skin.secondaryText,
       ),
-      labelLarge: base.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-      labelMedium: base.labelMedium?.copyWith(color: skin.tertiaryText),
+      labelLarge: base.labelLarge?.copyWith(
+        fontSize: 13,
+        fontWeight: FontWeight.w600,
+      ),
+      labelMedium: base.labelMedium?.copyWith(
+        fontSize: 12,
+        color: skin.tertiaryText,
+      ),
     );
   }
 

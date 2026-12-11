@@ -134,7 +134,7 @@ class _PlayerSeasonStripState extends State<PlayerSeasonStrip> {
                   label,
                   style: TextStyle(
                     fontSize: V3.fontChip,
-                    fontWeight: current ? FontWeight.w700 : FontWeight.w500,
+                    fontWeight: current ? FontWeight.w600 : FontWeight.w600,
                     color: current
                         ? (widget.onLight ? V3.pillWhite : V3.onPillWhite)
                         : widget.onLight

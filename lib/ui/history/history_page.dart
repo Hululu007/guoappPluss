@@ -699,7 +699,7 @@ class _HistoryPageState extends State<HistoryPage> {
               ),
             ),
           ),
-          ],
+        ],
       ),
     ),
   );
@@ -759,15 +759,15 @@ class _HistoryPageState extends State<HistoryPage> {
             // 手机 V3 参考图无时段分组标题，记录卡直接排列。
             if (!(_v3 && AppScope.formFactorOf(context) == FormFactor.phone))
               SliverPadding(
-                padding: EdgeInsets.fromLTRB(inset + 4, 12, inset, 10),
+                padding: EdgeInsets.fromLTRB(inset, 12, inset, 10),
                 sliver: SliverToBoxAdapter(
                   child: Semantics(
                     header: true,
                     child: Text(
                       period.label,
                       style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
                   ),
@@ -778,7 +778,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
                 sliver: SliverList.separated(
                   itemCount: entries.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
+                  separatorBuilder: (_, _) => const SizedBox(height: 11),
                   itemBuilder: (context, index) {
                     final entry = entries[index];
                     return Focus(
@@ -812,13 +812,12 @@ class _HistoryPageState extends State<HistoryPage> {
                       key: ValueKey(entry.drama.id),
                       canRequestFocus: false,
                       skipTraversal: true,
-                      onKeyEvent: (_, event) =>
-                          wrapGridRow(
-                            index,
-                            _gridColumns.value,
-                            entries.length,
-                            event,
-                          ),
+                      onKeyEvent: (_, event) => wrapGridRow(
+                        index,
+                        _gridColumns.value,
+                        entries.length,
+                        event,
+                      ),
                       child: EnterOnce(
                         id: entry.drama.id,
                         played: _entered,
@@ -893,7 +892,7 @@ class _HistoryPageState extends State<HistoryPage> {
               const SizedBox(width: 10),
               Text(
                 '${tr('第 {0} 集', [entry.episode])} ${_clock(entry.position)}',
-                style: const TextStyle(fontSize: 13, color: V3.textTertiary),
+                style: const TextStyle(fontSize: 12, color: V3.textTertiary),
               ),
             ],
           ),
@@ -955,7 +954,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      DramaCover(drama: drama, radius: 12, details: false),
+                      DramaCover(drama: drama, radius: 16, details: false),
                       if (total > 0)
                         Positioned(
                           left: 0,
@@ -970,7 +969,7 @@ class _HistoryPageState extends State<HistoryPage> {
                                 colors: [Colors.transparent, Color(0xB3000000)],
                               ),
                               borderRadius: BorderRadius.vertical(
-                                bottom: Radius.circular(12),
+                                bottom: Radius.circular(16),
                               ),
                             ),
                             child: Text(
@@ -997,8 +996,8 @@ class _HistoryPageState extends State<HistoryPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
                           color: Colors.white,
                         ),
                       ),
@@ -1008,7 +1007,7 @@ class _HistoryPageState extends State<HistoryPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 14,
+                          fontSize: 12,
                           color: V3.textSecondary,
                         ),
                       ),
@@ -1029,7 +1028,7 @@ class _HistoryPageState extends State<HistoryPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 12,
                           color: V3.textTertiary,
                         ),
                       ),

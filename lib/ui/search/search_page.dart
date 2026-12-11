@@ -165,8 +165,7 @@ class _SearchPageState extends State<SearchPage> {
       focusNode: _focus,
       autofocus:
           widget.query.isEmpty &&
-          !(AppScope.of(context).television &&
-              widget.store.televisionKeyboard),
+          !(AppScope.of(context).television && widget.store.televisionKeyboard),
       onChanged: _changed,
       onSubmitted: _submit,
       letterKeyboard: widget.store.televisionKeyboard,
@@ -413,8 +412,8 @@ class _SearchPageState extends State<SearchPage> {
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
                             fontWeight: active
-                                ? FontWeight.w700
-                                : FontWeight.w500,
+                                ? FontWeight.w600
+                                : FontWeight.w600,
                             color: active
                                 ? theme.colorScheme.onPrimaryContainer
                                 : theme.colorScheme.onSurfaceVariant,
@@ -665,8 +664,8 @@ class _SearchPageState extends State<SearchPage> {
             Expanded(
               child: Text(
                 tr('最近搜索'),
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w700,
+                style: theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
                 ),
               ),
             ),
@@ -687,8 +686,8 @@ class _SearchPageState extends State<SearchPage> {
           curve: Motion.enter,
           alignment: Alignment.topLeft,
           child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+            spacing: 9,
+            runSpacing: 9,
             children: [
               for (final query in recent)
                 FocusRing(
