@@ -1189,12 +1189,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       fontSize: 16,
       fontFeatures: [FontFeature.tabularFigures()],
     );
+    final colors = Theme.of(context).colorScheme;
     final track = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
         final x = width * played;
         final skip = skipTrackFractions(_session.skipRange, duration);
-        final marker = Theme.of(context).colorScheme.primaryFixedDim.withValues(alpha: .72);
+        final marker = colors.primaryFixedDim.withValues(alpha: .72);
         final bar = Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.centerLeft,
