@@ -162,7 +162,9 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
                       : Icons.error_rounded,
                   title: '${result.target.kindLabel} · ${result.target.name}',
                   subtitle: [
-                    result.target.url,
+                    // 内置在线仓库地址不显示，只报状态。
+                    if (result.target.kind != LinkKind.repo)
+                      result.target.url,
                     tr('状态 {0} · {1}ms · {2}', [
                       result.statusCode,
                       result.elapsedMs,
@@ -170,7 +172,9 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
                     ]),
                     if (result.reason.isNotEmpty) result.reason,
                     if (result.suggestion.isNotEmpty) result.suggestion,
-                    if (result.switched) tr('可用地址：{0}', [result.workingUrl]),
+                    if (result.switched &&
+                        result.target.kind != LinkKind.repo)
+                      tr('可用地址：{0}', [result.workingUrl]),
                   ].join('\n'),
                   trailing:
                       result.switched &&

@@ -374,11 +374,9 @@ Map<TelevisionDecoder, String> get _androidDecoders => {
   ..._decoders,
   TelevisionDecoder.hardwareDirect: tr('硬解（直通）'),
 };
+// 关于页链接只留 Telegram 群组/频道；GitHub 重建版、原作者、
+// 感谢赞助三项按 Jordan 要求删除，不再展示。
 List<List<(String, String)>> get _links => [
-  [
-    (tr('GitHub · 重建版'), const String.fromEnvironment('PROJECT_URL')),
-    (tr('GitHub · 原作者'), 'https://github.com/fish2018'),
-  ],
   [
     (tr('Telegram · 交流群组'), const String.fromEnvironment('TELEGRAM_GROUP_URL')),
     (
@@ -386,7 +384,6 @@ List<List<(String, String)>> get _links => [
       const String.fromEnvironment('TELEGRAM_CHANNEL_URL'),
     ),
   ],
-  [(tr('感谢赞助 · mnyyds'), 'https://github.com/mnyyds')],
 ];
 
 class SettingsSection extends StatelessWidget {

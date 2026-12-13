@@ -31,6 +31,8 @@ const englishTexts = <String, String>{
   '这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）':
       'This file does not look like a spider script (no Spider/homeContent entry found)',
   '当前在线仓库': 'Current online repository',
+  '官方仓库': 'Official repository',
+  'xg-modules 个人仓库': 'xg-modules personal repository',
   '选择在线仓库': 'Choose online repository',
   'Java 爬虫（csp_）已不支持，已跳过该站点':
       'Java (csp_) spiders are no longer supported; site skipped',

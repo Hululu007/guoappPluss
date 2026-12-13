@@ -90,8 +90,9 @@ class _ModulesPageState extends State<ModulesPage>
   final _archiveSelected = <String>{};
 
   /// 在线仓库（index.json）：只保留官方 + 个人两个预置仓库，
-  /// 可切换，当前地址持久化并在页签顶部明示；不再提供添加
-  /// 第三方仓库入口，旧版存的自定义/第三方地址回落官方仓库。
+  /// 可切换，当前选择持久化；界面只显示仓库名，不显示内置
+  /// 仓库地址；不再提供添加第三方仓库入口，旧版存的
+  /// 自定义/第三方地址回落官方仓库。
   static const _indexRepos = <String, String>{
     '官方仓库':
         'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
@@ -109,6 +110,17 @@ class _ModulesPageState extends State<ModulesPage>
       return saved;
     }
     return _indexRepos.values.first;
+  }
+
+  /// 当前仓库名（官方/个人），界面不显示内置仓库地址。
+  String get _indexRepoName {
+    final url = _indexUrl;
+    for (final entry in _indexRepos.entries) {
+      if (url == entry.value || url.endsWith(entry.value)) {
+        return tr(entry.key);
+      }
+    }
+    return tr(_indexRepos.keys.first);
   }
 
   /// 需登录模块默认过滤隐藏（Jordan：需登录的不要了），
@@ -1072,7 +1084,7 @@ class _ModulesPageState extends State<ModulesPage>
             SettingsTile(
               icon: Icons.storefront_rounded,
               title: tr('当前在线仓库'),
-              subtitle: _indexUrl,
+              subtitle: _indexRepoName,
               enabled: enabled,
               onTap: enabled ? _switchIndexRepo : null,
               trailing: Text(tr('切换')),

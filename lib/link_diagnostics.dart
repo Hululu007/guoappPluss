@@ -282,7 +282,10 @@ List<LinkTarget> collectLinkTargets(
   add(
     LinkTarget(
       kind: LinkKind.repo,
-      name: Uri.tryParse(indexUrl)?.pathSegments.firstOrNull ?? indexUrl,
+      // 只显示仓库名，不显示内置仓库地址。
+      name: indexUrl.endsWith(indexRepos.last)
+          ? tr('xg-modules 个人仓库')
+          : tr('官方仓库'),
       url: indexUrl,
       alternates: [
         for (final other in indexRepos)
