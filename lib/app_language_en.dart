@@ -140,6 +140,9 @@ const englishTexts = <String, String>{
   '还没有已安装的站源模块，去在线仓库、内置或热加载里装。':
       'No source modules installed yet. Install some from the online catalog, Bundled, or Hot-load.',
   '内置站源': 'Bundled source',
+  '内置红果不能删除': 'The built-in Hongguo source cannot be deleted',
+  '变身成功，正在重启': 'Transformed, restarting',
+  '已变回，正在重启': 'Transformed back, restarting',
   '模块站源': 'Module source',
   '接口站点': 'API sites',
   '当前站源': 'Current source',

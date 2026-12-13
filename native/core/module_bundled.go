@@ -75,11 +75,10 @@ func (d *Downloader) installBundledModulesLocked() {
 	for _, err := range failures {
 		d.recordModuleFailure("", err)
 	}
-	removed := d.removedBundledModules()
+	// 内置模块（红果）不能删除：旧版留下的移除标记一律忽略并清掉，
+	// 已被删掉的内置模块在启动时自动装回。
 	for id, module := range modules {
-		if removed[id] {
-			continue
-		}
+		_ = d.markBundledRemoved(id, false)
 		if installed, err := readModuleManifest(filepath.Join(d.moduleRoot(), id)); err == nil &&
 			!newerModuleVersion(module.manifest.Version, installed.manifest.Version) {
 			continue

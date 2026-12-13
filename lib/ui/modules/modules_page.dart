@@ -927,16 +927,18 @@ class _ModulesPageState extends State<ModulesPage>
               if (!enabled) tr('已禁用'),
               if (module.description.isNotEmpty) module.description,
             ].join(' · '),
+      // 内置红果不能删除：不显示卸载按钮（后端同样拒绝卸载内置原版）。
       actions: [
-        FocusRing(
-          radius: 20,
-          child: IconButton.outlined(
-            visualDensity: VisualDensity.compact,
-            tooltip: tr('卸载'),
-            onPressed: canManage ? () => _uninstallInstalled(module) : null,
-            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+        if (module.id != hongguoSourceId)
+          FocusRing(
+            radius: 20,
+            child: IconButton.outlined(
+              visualDensity: VisualDensity.compact,
+              tooltip: tr('卸载'),
+              onPressed: canManage ? () => _uninstallInstalled(module) : null,
+              icon: const Icon(Icons.delete_outline_rounded, size: 18),
+            ),
           ),
-        ),
       ],
       trailing: Switch(
         value: enabled,

@@ -674,14 +674,18 @@ class LocalStore extends ChangeNotifier {
     _notify();
   }
 
-  /// 变身：连点版本号 7 次解锁，模块其他功能
-  /// （运行时/仓库与接口/热加载）变身后才出现。
+  /// 变身：连点版本号 7 次切换，模块其他功能
+  /// （运行时/仓库与接口/热加载）变身后才出现；
+  /// 再连点 7 次变回来，可重复切换。变回来只隐藏，
+  /// 已载入配置保留，再变身后恢复显示。
   bool get transformed => preferences.getBool('transformed') == true;
 
-  Future<void> setTransformed() async {
-    await preferences.setBool('transformed', true);
+  Future<bool> toggleTransformed() async {
+    final next = !transformed;
+    await preferences.setBool('transformed', next);
     _cachedSources = null;
     _notify();
+    return next;
   }
 
   bool _visibleSource(String id) =>

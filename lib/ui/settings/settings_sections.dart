@@ -1586,7 +1586,8 @@ class _RenderingTileState extends State<_RenderingTile> {
 }
 
 /// 版本号连点 7 次变身：提示变身成功并自动重启，
-/// 模块其他功能（运行时/仓库与接口/热加载）重启后出现。
+/// 模块其他功能（运行时/仓库与接口/热加载）重启后出现；
+/// 再连点 7 次变回来并重启，可重复切换。
 class _VersionTile extends StatefulWidget {
   const _VersionTile({required this.store, required this.version});
   final LocalStore store;
@@ -1601,7 +1602,6 @@ class _VersionTileState extends State<_VersionTile> {
   DateTime? _lastTap;
 
   Future<void> _tap() async {
-    if (widget.store.transformed) return;
     final now = DateTime.now();
     if (_lastTap == null ||
         now.difference(_lastTap!) > const Duration(seconds: 2)) {
@@ -1610,11 +1610,11 @@ class _VersionTileState extends State<_VersionTile> {
     _lastTap = now;
     if (++_taps < 7) return;
     _taps = 0;
-    await widget.store.setTransformed();
+    final transformed = await widget.store.toggleTransformed();
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text(tr('变身成功，正在重启'))));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(tr(transformed ? '变身成功，正在重启' : '已变回，正在重启'))),
+    );
     await Future<void>.delayed(const Duration(milliseconds: 800));
     if (Platform.isAndroid) {
       await AppUpdater.restart();

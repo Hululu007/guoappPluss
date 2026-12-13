@@ -11,7 +11,7 @@ import (
 	"testing/fstest"
 )
 
-func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
+func TestBundledModulesProtectedFromDeletionAndVersions(t *testing.T) {
 	example := filepath.Join("..", "module_example", "jsexample")
 	manifest, err := os.ReadFile(filepath.Join(example, moduleManifest))
 	if err != nil {
@@ -45,9 +45,11 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	d := engine.downloader
 	t.Cleanup(func() {
-		if _, err := engine.uninstallModule("jsexample"); err != nil {
-			t.Fatal(err)
-		}
+		// 内置原版不可卸载，测试清理直接删文件并注销，避免污染其他测试。
+		loadedModules.Lock()
+		_ = os.RemoveAll(filepath.Join(d.moduleRoot(), "jsexample"))
+		d.reloadModuleLocked("jsexample")
+		loadedModules.Unlock()
 	})
 	installedVersion := func() string {
 		module, err := readModule(filepath.Join(d.moduleRoot(), "jsexample"))
@@ -62,16 +64,31 @@ func TestBundledModulesInstallRespectRemovalAndVersions(t *testing.T) {
 		t.Fatalf("first launch installed %q", installedVersion())
 	}
 
-	if _, err := engine.uninstallModule("jsexample"); err != nil {
+	// 内置模块不能删除：卸载内置原版直接拒绝，模块保持可用、不写移除标记。
+	if _, err := engine.uninstallModule("jsexample"); err == nil {
+		t.Fatal("uninstalling bundled original was allowed")
+	}
+	d.loadModules()
+	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
+		t.Fatalf("bundled original missing after rejected uninstall: %q", installedVersion())
+	}
+	if d.removedBundledModules()["jsexample"] {
+		t.Fatal("rejected uninstall wrote the removal mark")
+	}
+
+	// 旧版已被删掉的内置模块（移除标记 + 文件缺失）启动时自动装回并清标记。
+	if err := d.markBundledRemoved("jsexample", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(d.moduleRoot(), "jsexample")); err != nil {
 		t.Fatal(err)
 	}
 	d.loadModules()
-	// 卸载内置原版是真卸载：写移除标记，重启（loadModules）不再装回。
-	if installedVersion() != "" || nativeSourceAvailable("jsexample") {
-		t.Fatalf("bundled original was restored after uninstall: %q", installedVersion())
+	if installedVersion() != "1.2.0" || !nativeSourceAvailable("jsexample") {
+		t.Fatalf("previously deleted bundled module was not restored: %q", installedVersion())
 	}
-	if !d.removedBundledModules()["jsexample"] {
-		t.Fatal("uninstalling bundled original did not write the removal mark")
+	if d.removedBundledModules()["jsexample"] {
+		t.Fatal("legacy removal mark was not cleared")
 	}
 
 	store, err := engine.moduleStore(context.Background(), "")

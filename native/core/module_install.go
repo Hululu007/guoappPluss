@@ -224,34 +224,31 @@ func (engine *nativeEngine) uninstallModule(name string) (map[string]any, error)
 	d := engine.downloader
 	loadedModules.Lock()
 	defer loadedModules.Unlock()
-	// 区分当前装的是内置原版还是第三方同名替换版：原版允许真正卸载
-	// （写 .bundled-removed 标记，重启不再装回）；替换版卸载后恢复内置原版。
+	// 内置模块（红果）不能删除：装的是内置原版时直接拒绝；
+	// 第三方同名替换版卸载后恢复内置原版，不算删除内置。
 	bundledOriginal := false
 	if isBundledModule(name) {
 		bundledOriginal = d.isBundledOriginalLocked(name)
+		if bundledOriginal {
+			return nil, errors.New("内置站源不能删除")
+		}
 	}
 	if err := os.RemoveAll(filepath.Join(d.moduleRoot(), name)); err != nil {
 		return nil, err
 	}
 	d.removeModuleDynamicHosts(name)
-	switch {
-	case isBundledModule(name) && !bundledOriginal:
+	if isBundledModule(name) {
 		if err := d.restoreBundledModuleLocked(name); err != nil {
 			return nil, err
 		}
-	case isBundledModule(name):
-		if err := d.markBundledRemoved(name, true); err != nil {
-			return nil, err
-		}
-		d.reloadModuleLocked(name)
-	default:
+	} else {
 		d.reloadModuleLocked(name)
 	}
 	return map[string]any{"sources": engine.sourceList()}, nil
 }
 
 // isBundledOriginalLocked 判断磁盘上装的是否为随包内置原版（清单与脚本
-// 字节与内置一致）。文件缺失/损坏视为原版，允许真正卸载清掉。
+// 字节与内置一致）。文件缺失/损坏视为原版，同样受内置保护、不可删除。
 func (d *Downloader) isBundledOriginalLocked(id string) bool {
 	modules, _ := readBundledModules()
 	module, ok := modules[id]
