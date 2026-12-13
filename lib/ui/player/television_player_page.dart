@@ -1194,7 +1194,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         final width = constraints.maxWidth;
         final x = width * played;
         final skip = skipTrackFractions(_session.skipRange, duration);
-        final marker = colors.primaryFixedDim.withValues(alpha: .72);
+        final marker = Theme.of(context).colorScheme.primaryFixedDim.withValues(alpha: .72);
         final bar = Stack(
           clipBehavior: Clip.none,
           alignment: Alignment.centerLeft,
