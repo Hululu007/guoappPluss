@@ -51,6 +51,7 @@ const englishTexts = <String, String>{
   '官方仓库': 'Official repository',
   'xg-modules 个人仓库': 'xg-modules personal repository',
   '选择在线仓库': 'Choose online repository',
+  '仓库地址已复制': 'Repository address copied',
   'Java 爬虫（csp_）已不支持，已跳过该站点':
       'Java (csp_) spiders are no longer supported; site skipped',
   '不是 Python 爬虫站点': 'Not a Python spider site',

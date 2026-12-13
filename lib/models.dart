@@ -4,6 +4,13 @@ import 'app_language.dart';
 
 const hongguoSourceId = 'hongguo';
 
+/// 隐藏的在线仓库地址：变身后在关于页显示，点击复制，
+/// 粘贴到「仓库与接口」输入框载入。
+const officialModuleIndexUrl =
+    'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json';
+const personalModuleIndexUrl =
+    'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json';
+
 final _sourceIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
 
 bool validSourceId(String id) => _sourceIdPattern.hasMatch(id);

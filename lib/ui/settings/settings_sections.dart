@@ -1318,6 +1318,28 @@ class SettingsSection extends StatelessWidget {
           const _HongguoUpdateTile(),
         ],
       ),
+      // 变身后才显示隐藏的在线仓库地址，点击复制，
+      // 粘贴到「仓库与接口」输入框载入；变回来随之隐藏。
+      if (store.transformed) ...[
+        SectionHeader(
+          title: tr('在线仓库'),
+          padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
+        ),
+        SettingsCard(
+          children: [
+            SettingsTile(
+              title: tr('官方仓库'),
+              subtitle: officialModuleIndexUrl,
+              onTap: () => _copyAddress(context, officialModuleIndexUrl),
+            ),
+            SettingsTile(
+              title: tr('xg-modules 个人仓库'),
+              subtitle: personalModuleIndexUrl,
+              onTap: () => _copyAddress(context, personalModuleIndexUrl),
+            ),
+          ],
+        ),
+      ],
       SectionHeader(
         title: tr('通知与隐私'),
         padding: const EdgeInsets.fromLTRB(14, 7, 0, 2),
@@ -1385,6 +1407,15 @@ class SettingsSection extends StatelessWidget {
             ],
           ),
     ];
+  }
+
+  Future<void> _copyAddress(BuildContext context, String address) async {
+    await Clipboard.setData(ClipboardData(text: address));
+    if (context.mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('仓库地址已复制'))));
+    }
   }
 
   Future<void> _openLink(BuildContext context, String url) async {
