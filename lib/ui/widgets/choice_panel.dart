@@ -253,23 +253,32 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
           header,
           if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
             SizedBox(height: television ? 16 : 10),
-            Wrap(
-              spacing: V3.chipGap,
-              runSpacing: V3.chipGap,
-              children: [
-                for (final group in [null, ...groups])
-                  FocusRing(
-                    radius: 999,
-                    child: PillButton(
-                      label: group ?? tr('全部'),
-                      style: _group == group
-                          ? PillStyle.primary
-                          : PillStyle.secondary,
-                      dense: true,
-                      onPressed: () => setState(() => _group = group),
+            // 文件夹标签一行横排等宽（全部/模块/Python/JS），
+            // 不竖排：PillButton 容器会撑满 Wrap 整行导致逐个换行。
+            Padding(
+              padding: EdgeInsets.only(
+                right: form == FormFactor.phone ? 12 : 0,
+              ),
+              child: Row(
+                spacing: V3.chipGap,
+                children: [
+                  for (final group in [null, ...groups])
+                    Expanded(
+                      child: FocusRing(
+                        radius: 999,
+                        child: PillButton(
+                          label: group ?? tr('全部'),
+                          style: _group == group
+                              ? PillStyle.primary
+                              : PillStyle.secondary,
+                          dense: true,
+                          expand: true,
+                          onPressed: () => setState(() => _group = group),
+                        ),
+                      ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ],
           SizedBox(height: television ? 20 : 12),
