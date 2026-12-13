@@ -6,7 +6,6 @@ import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
 import '../../listen/listen_page.dart';
-import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../remote/remote_page.dart';
@@ -81,7 +80,6 @@ class MinePage extends StatelessWidget {
   void _openModules(BuildContext context) =>
       openPage<void>(context, (_) => ModulesPage(store: store));
 
-
   Future<void> _openSettings(BuildContext context, [SettingsGroup? group]) =>
       openPage<void>(
         context,
@@ -153,16 +151,12 @@ class MinePage extends StatelessWidget {
               onTap: () => openUsers(context, store),
             ),
           if (store.profile.admin)
-            ValueListenableBuilder<int>(
-              valueListenable: LinkDiagnostics.brokenCount,
-              builder: (context, broken, _) => _Entry(
-                icon: Icons.extension_outlined,
-                title: tr('模块'),
-                color: const Color(0xFF6366F1),
-                v3: _v3,
-                trailing: broken > 0 ? tr('{0} 条坏链', [broken]) : null,
-                onTap: () => _openModules(context),
-              ),
+            _Entry(
+              icon: Icons.extension_outlined,
+              title: tr('模块'),
+              color: const Color(0xFF6366F1),
+              v3: _v3,
+              onTap: () => _openModules(context),
             ),
           _Entry(
             icon: Icons.notifications_active_outlined,

@@ -295,7 +295,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '弹幕 字号 大小 透明度 描边 阴影 滚动速度',
     group: SettingsGroup.danmaku,
   ),
-  (title: tr('链接诊断'), keywords: '链接诊断 坏链 仓库 接口 测速', group: SettingsGroup.about),
   (title: tr('崩溃记录'), keywords: '崩溃 闪退 记录 日志', group: SettingsGroup.about),
   (
     title: tr('竖屏自动隐藏播控'),

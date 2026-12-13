@@ -32,6 +32,7 @@ class VodConfigPage extends StatefulWidget {
     this.embedded = false,
     this.middleSections = const [],
     this.onIndexAddress,
+    this.onClear,
   });
   final LocalStore store;
 
@@ -46,6 +47,9 @@ class VodConfigPage extends StatefulWidget {
   /// 输入的是在线仓库 index.json 时交给模块页切换仓库；
   /// 为空时只按影视接口载入（独立打开的影视配置页）。
   final Future<void> Function(String address)? onIndexAddress;
+
+  /// 清除接口时一并清除已载入的在线仓库模块列表。
+  final Future<void> Function()? onClear;
 
   @override
   State<VodConfigPage> createState() => _VodConfigPageState();
@@ -403,9 +407,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     if (scan.sites.isEmpty) {
       _show(
-        tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。', [
-          scan.rootPath,
-        ]),
+        tr(
+          '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。',
+          [scan.rootPath],
+        ),
       );
       return;
     }
@@ -456,9 +461,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
     } catch (_) {}
     await _reload();
     _show(
-      tr('本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。', [
-        scan?.rootPath ?? '',
-      ]),
+      tr(
+        '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。',
+        [scan?.rootPath ?? ''],
+      ),
     );
   }
 
@@ -486,19 +492,14 @@ class _VodConfigPageState extends State<VodConfigPage> {
         if (browsed.isEmpty) return;
         picked = [
           for (final file in browsed)
-            (
-              name: file.path.split('/').last,
-              read: () => file.readAsBytes(),
-            ),
+            (name: file.path.split('/').last, read: () => file.readAsBytes()),
         ];
       }
     }
     try {
       if (picked.isEmpty) {
         final systemPicked = await FilePicker.pickFiles(
-          dialogTitle: tr(
-            isPython ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
-          ),
+          dialogTitle: tr(isPython ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）'),
         );
         picked = [
           for (final file in systemPicked)
@@ -523,9 +524,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
     ];
     final skipped = picked.length - matching.length;
     if (matching.isEmpty) {
-      _show(
-        tr('所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个', [extension, skipped]),
-      );
+      _show(tr('所选文件里没有 .{0} 爬虫文件，已跳过 {1} 个', [extension, skipped]));
       return;
     }
     final rootPath = await localResourceRootPath();
@@ -576,8 +575,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       if (skipped > 0 || failures.isNotEmpty) {
         _show(
           [
-            if (skipped > 0)
-              tr('已跳过 {0} 个非 .{1} 文件', [skipped, extension]),
+            if (skipped > 0) tr('已跳过 {0} 个非 .{1} 文件', [skipped, extension]),
             if (failures.isNotEmpty)
               tr('{0} 个失败：{1}', [
                 failures.length,
@@ -647,6 +645,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       ),
     );
   }
+
   Future<void> _clear() async {
     final sites = _sites ?? const <SourceModule>[];
     final accepted = await showDialog<bool>(
@@ -689,6 +688,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         return;
       }
       await _store.setVodConfigAddress('');
+      await widget.onClear?.call();
       _controller.clear();
       if (!mounted) return;
       setState(() => _unsupported = const []);
@@ -741,8 +741,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         androidSpiderSiteId(site.key),
     };
     final localSiteKeys = {
-      for (final site in _localScan?.sites ?? const <SmartLoadSite>[])
-        site.key,
+      for (final site in _localScan?.sites ?? const <SmartLoadSite>[]) site.key,
     };
     final visibleSites = sites == null || !localActive
         ? sites
@@ -859,8 +858,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           label: Text(tr('本地资源')),
                         ),
                       ),
-                      if (widget.embedded &&
-                          _store.vodConfigAddress.isNotEmpty)
+                      if (widget.embedded && _store.vodConfigAddress.isNotEmpty)
                         FocusRing(
                           radius: 20,
                           child: OutlinedButton.icon(
@@ -869,7 +867,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                             label: Text(tr('刷新接口')),
                           ),
                         ),
-                      if (_store.vodConfigAddress.isNotEmpty)
+                      if (_store.vodConfigAddress.isNotEmpty ||
+                          widget.middleSections.isNotEmpty)
                         FocusRing(
                           radius: 20,
                           child: OutlinedButton.icon(
@@ -1027,8 +1026,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                         padding: EdgeInsets.symmetric(vertical: 24),
                         child: Center(child: CircularProgressIndicator()),
                       )
-                    else if (visibleSites.isEmpty &&
-                        visibleUnsupported.isEmpty)
+                    else if (visibleSites.isEmpty && visibleUnsupported.isEmpty)
                       Padding(
                         padding: const EdgeInsets.symmetric(vertical: 16),
                         child: Text(tr('还没有站点，输入接口后点「载入接口」。')),
@@ -1129,9 +1127,7 @@ class _LocalFileBrowserState extends State<_LocalFileBrowser> {
     return AlertDialog(
       title: Text(
         tr(
-          widget.extension == 'py'
-              ? '选择 Python 爬虫文件（可多选）'
-              : '选择 JS 爬虫文件（可多选）',
+          widget.extension == 'py' ? '选择 Python 爬虫文件（可多选）' : '选择 JS 爬虫文件（可多选）',
         ),
       ),
       content: SizedBox(
@@ -1159,9 +1155,8 @@ class _LocalFileBrowserState extends State<_LocalFileBrowser> {
                   onPressed: _files.isEmpty
                       ? null
                       : () => setState(
-                          () => _selected.addAll(
-                            _files.map((file) => file.path),
-                          ),
+                          () =>
+                              _selected.addAll(_files.map((file) => file.path)),
                         ),
                   child: Text(tr('全选本夹 {0} 个', [_files.length])),
                 ),
@@ -1174,16 +1169,12 @@ class _LocalFileBrowserState extends State<_LocalFileBrowser> {
                   : _error.isNotEmpty
                   ? Center(
                       child: Text(
-                        tr('读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。', [
-                          _error,
-                        ]),
+                        tr('读不了这个目录：{0}。请给糖果开「全部文件访问」，或用系统选择器。', [_error]),
                       ),
                     )
                   : _dirs.isEmpty && _files.isEmpty
                   ? Center(
-                      child: Text(
-                        tr('这个文件夹里没有 .{0} 文件', [widget.extension]),
-                      ),
+                      child: Text(tr('这个文件夹里没有 .{0} 文件', [widget.extension])),
                     )
                   : ListView(
                       children: [
@@ -1191,9 +1182,7 @@ class _LocalFileBrowserState extends State<_LocalFileBrowser> {
                           ListTile(
                             leading: const Icon(Icons.folder_rounded),
                             title: Text(dir.path.split('/').last),
-                            trailing: const Icon(
-                              Icons.chevron_right_rounded,
-                            ),
+                            trailing: const Icon(Icons.chevron_right_rounded),
                             onTap: () => _load(dir.path),
                           ),
                         for (final file in _files)

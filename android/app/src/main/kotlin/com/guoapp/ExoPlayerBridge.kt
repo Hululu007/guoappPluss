@@ -61,7 +61,7 @@ private const val MAX_PROGRESS_INTERVAL_MS = 5_000L
 private const val WHOLE_EPISODE_MAX_MS = 15 * 60 * 1000L
 
 /** 参考 FongMi 磁盘预载：只预取前 120 秒，不整集不限速下载与播放抢带宽/IO。 */
-private const val PRE_CACHE_MAX_MS = 120_000L
+private const val PRE_CACHE_MAX_MS = 60_000L
 private const val EPISODE_CACHE_BYTES = 512L * 1024 * 1024
 
 /**
@@ -444,13 +444,13 @@ private class ExoPlayerInstance(
         }
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                if (lowMemory) 8_000 else 15_000,
-                if (lowMemory) 20_000 else 35_000,
+                if (lowMemory) 15_000 else 30_000,
+                if (lowMemory) 45_000 else 90_000,
                 500,
-                1_500,
+                2_500,
             )
-            .setTargetBufferBytes(if (lowMemory) 12 * 1024 * 1024 else 32 * 1024 * 1024)
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setTargetBufferBytes(if (lowMemory) 24 * 1024 * 1024 else 64 * 1024 * 1024)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .setBackBuffer(if (lowMemory) 5_000 else 10_000, true)
             .build()
 
@@ -1005,7 +1005,7 @@ private class ExoPlayerInstance(
         val duration = player.duration
         if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
         if (player.currentPosition.coerceAtLeast(0L) * 20 < duration) return
-        if (player.bufferedPosition - player.currentPosition < 10_000L) return
+        if (player.bufferedPosition - player.currentPosition < 20_000L) return
         preCacheStarted = true
         runCatching {
             val helper =

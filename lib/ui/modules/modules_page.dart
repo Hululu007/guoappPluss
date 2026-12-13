@@ -12,7 +12,6 @@ import '../../app_language.dart';
 import '../../app_permissions.dart';
 import '../../app_updater.dart';
 import '../../core_bridge.dart';
-import '../../link_diagnostics.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../../python_spider_host.dart';
@@ -20,8 +19,6 @@ import '../../source_modules.dart';
 import '../app_scope.dart';
 import '../mine/vod_config_page.dart';
 import '../settings/settings_rows.dart';
-import 'link_diagnostics_view.dart';
-import '../shell/app_shell.dart';
 import 'module_export.dart';
 import 'module_bundle.dart';
 import 'module_hotload.dart';
@@ -66,13 +63,7 @@ Map<String, String> _missingSources(
 /// 输入接口、启禁站点，与这里的站源模块互不冲突。
 // 在线仓库与影视配置合并一页「仓库与接口」：一个输入框
 // 自动识别接口/仓库地址，相同功能不再两个页签。
-List<String> get _tabLabels => [
-  tr('运行时'),
-  tr('已安装'),
-  tr('仓库与接口'),
-  tr('内置'),
-  tr('热加载'),
-];
+List<String> get _tabLabels => [tr('运行时'), tr('已安装'), tr('仓库与接口'), tr('热加载')];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
@@ -90,45 +81,20 @@ class _ModulesPageState extends State<ModulesPage>
   bool _scanningArchives = false;
   final _archiveSelected = <String>{};
 
-  /// 在线仓库（index.json）：只保留官方 + 个人两个预置仓库，
-  /// 可切换，当前选择持久化；界面只显示仓库名，不显示内置
-  /// 仓库地址；不再提供添加第三方仓库入口，旧版存的
-  /// 自定义/第三方地址回落官方仓库。
-  static const _indexRepos = <String, String>{
-    '官方仓库':
-        'https://raw.githubusercontent.com/guoapp-modules/index/main/index.json',
-    'xg-modules 个人仓库':
-        'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json',
-  };
-  String get _indexUrl {
+  /// 在线仓库不预置、不默认显示：用户在配置地址输入
+  /// index.json 载入后才显示模块（像加载配置接口），
+  /// 清除接口后模块消失。旧版预置仓库选择无载入标记，
+  /// 不再默认展示。
+  String? get _indexUrl {
+    if (_store.preferences.getBool('moduleIndexLoaded') != true) return null;
     final saved = _store.preferences.getString('moduleIndexUrl');
-    // 只认官方/个人仓库及其镜像派生地址（链接诊断一键切换写入），
-    // 旧版第三方/自定义地址回落官方仓库。
     if (saved != null &&
-        (_indexRepos.values.any(
-              (repo) => saved == repo || saved.endsWith(repo),
-            ) ||
-            // 合并页输入框填的自定义仓库 index.json 也认，
-            // 界面只显示「自定义仓库」，不显示地址。
-            (saved.startsWith('http') &&
-                Uri.tryParse(saved)?.path.toLowerCase().endsWith(
-                      '/index.json',
-                    ) ==
-                    true))) {
+        saved.startsWith('http') &&
+        Uri.tryParse(saved)?.path.toLowerCase().endsWith('/index.json') ==
+            true) {
       return saved;
     }
-    return _indexRepos.values.first;
-  }
-
-  /// 当前仓库名（官方/个人），界面不显示内置仓库地址。
-  String get _indexRepoName {
-    final url = _indexUrl;
-    for (final entry in _indexRepos.entries) {
-      if (url == entry.value || url.endsWith(entry.value)) {
-        return tr(entry.key);
-      }
-    }
-    return tr('自定义仓库');
+    return null;
   }
 
   /// 需登录模块默认过滤隐藏（Jordan：需登录的不要了），
@@ -163,7 +129,7 @@ class _ModulesPageState extends State<ModulesPage>
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
-      _loadIndex();
+      if (_indexUrl != null) _loadIndex();
     });
   }
 
@@ -237,6 +203,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _loadIndex() async {
     final generation = ++_indexGeneration;
     final url = _indexUrl;
+    if (url == null) return;
     setState(() {
       _index = null;
       _indexError = null;
@@ -278,7 +245,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _installIndexed(ModuleIndexEntry entry) => _run(
     () async => _install(
       await _repository.prepareModule(
-        url: _indexUrl,
+        url: _indexUrl ?? '',
         indexed: entry.id,
         bundled: entry.bundled,
       ),
@@ -343,7 +310,7 @@ class _ModulesPageState extends State<ModulesPage>
           _repository,
           _store,
           entries,
-          indexUrl: _indexUrl,
+          indexUrl: _indexUrl ?? '',
           canContinue: () =>
               _store.profile.admin &&
               !_store.locked &&
@@ -409,7 +376,7 @@ class _ModulesPageState extends State<ModulesPage>
     final path = await downloadModuleArchive(
       _repository,
       entry,
-      indexUrl: _indexUrl,
+      indexUrl: _indexUrl ?? '',
     );
     if (!mounted) return;
     await _scanArchives();
@@ -528,7 +495,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _compare() async {
     setState(() => _busy = true);
     try {
-      final index = await _repository.moduleIndex(url: _indexUrl);
+      final index = await _repository.moduleIndex(url: _indexUrl ?? '');
       final modules = await _repository.modules();
       if (!mounted) return;
       setState(() {
@@ -613,7 +580,7 @@ class _ModulesPageState extends State<ModulesPage>
           onlineCount: latest.length,
           localCount: modules.length,
           sameCount: same < 0 ? 0 : same,
-          warning: index.warning,
+          warning: '',
           added: added,
           onlineAhead: onlineAhead,
           conflicts: conflicts,
@@ -660,7 +627,7 @@ class _ModulesPageState extends State<ModulesPage>
           _repository,
           _store,
           entries,
-          indexUrl: _indexUrl,
+          indexUrl: _indexUrl ?? '',
           canContinue: () =>
               _store.profile.admin &&
               !_store.locked &&
@@ -681,7 +648,11 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       for (final entry in online) {
         saved.add(
-          await downloadModuleArchive(_repository, entry, indexUrl: _indexUrl),
+          await downloadModuleArchive(
+            _repository,
+            entry,
+            indexUrl: _indexUrl ?? '',
+          ),
         );
       }
     } catch (failure) {
@@ -711,7 +682,7 @@ class _ModulesPageState extends State<ModulesPage>
       for (final entry in entries) {
         try {
           final prepared = await _repository.prepareModule(
-            url: _indexUrl,
+            url: _indexUrl ?? '',
             indexed: entry.id,
             bundled: entry.bundled,
           );
@@ -729,7 +700,7 @@ class _ModulesPageState extends State<ModulesPage>
       final name =
           'candy-modules-${stamp.year}${two(stamp.month)}${two(stamp.day)}-${packages.length}.zip';
       final path = await saveModuleArchive(
-        buildModuleBundle(packages, source: _indexUrl),
+        buildModuleBundle(packages, source: _indexUrl ?? ''),
         name,
       );
       await _scanArchives();
@@ -748,7 +719,7 @@ class _ModulesPageState extends State<ModulesPage>
   /// 重装/换机后启动自动恢复或热加载页签手动安装。
   Future<void> _exportInstalled(List<SourceModule> modules) async {
     if (modules.isEmpty) {
-      _show(tr('还没有已安装的站源模块，去在线仓库、内置或热加载里装。'));
+      _show(tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。'));
       return;
     }
     await _run(() async {
@@ -923,7 +894,7 @@ class _ModulesPageState extends State<ModulesPage>
       else if (modules == null)
         const _Loading()
       else if (installed.isEmpty)
-        _Note(tr('还没有已安装的站源模块，去在线仓库、内置或热加载里装。'))
+        _Note(tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。'))
       else
         for (final module in installed)
           _installedCard(module, canManage: canManage),
@@ -1016,35 +987,13 @@ class _ModulesPageState extends State<ModulesPage>
     });
   }
 
-  /// 在官方/个人两个预置仓库间切换，不提供添加第三方仓库入口。
-  Future<void> _switchIndexRepo() async {
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (dialog) => SimpleDialog(
-        title: Text(tr('选择在线仓库')),
-        children: [
-          for (final entry in _indexRepos.entries)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(dialog, entry.value),
-              child: Text(
-                entry.value == _indexUrl
-                    ? '${entry.key} · ${tr('当前')}'
-                    : entry.key,
-              ),
-            ),
-        ],
-      ),
-    );
-    if (picked == null || !mounted) return;
-    await _store.preferences.setString('moduleIndexUrl', picked);
-    if (mounted) setState(() {});
-    await _loadIndex();
-  }
-
   /// 合并页输入框填入在线仓库 index.json：切换仓库并刷新。
   Future<void> _setIndexAddress(String address) async {
     final previous = _store.preferences.getString('moduleIndexUrl');
+    final previousLoaded =
+        _store.preferences.getBool('moduleIndexLoaded') ?? false;
     await _store.preferences.setString('moduleIndexUrl', address);
+    await _store.preferences.setBool('moduleIndexLoaded', true);
     if (mounted) setState(() {});
     await _loadIndex();
     if (_indexError != null) {
@@ -1054,9 +1003,17 @@ class _ModulesPageState extends State<ModulesPage>
       } else {
         await _store.preferences.setString('moduleIndexUrl', previous);
       }
+      await _store.preferences.setBool('moduleIndexLoaded', previousLoaded);
       if (mounted) setState(() {});
       final error = _indexError;
-      await _loadIndex();
+      if (previousLoaded) {
+        await _loadIndex();
+      } else if (mounted) {
+        setState(() {
+          _index = null;
+          _indexError = null;
+        });
+      }
       throw error!;
     }
   }
@@ -1067,54 +1024,37 @@ class _ModulesPageState extends State<ModulesPage>
     store: _store,
     embedded: true,
     onIndexAddress: _setIndexAddress,
-    middleSections: [
-      Text(tr('在线仓库'), style: Theme.of(context).textTheme.titleSmall),
-      const SizedBox(height: 8),
-      for (final section in _catalogSections(bundled: false)) ...[
-        section,
-        const SizedBox(height: 8),
-      ],
-    ],
+    onClear: _clearIndex,
+    middleSections: _indexUrl == null
+        ? const []
+        : [
+            Text(tr('模块'), style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            for (final section in _catalogSections()) ...[
+              section,
+              const SizedBox(height: 8),
+            ],
+          ],
   );
 
-  List<Widget> _diagnosticsSection() {
-    return [
-      ValueListenableBuilder<int>(
-        valueListenable: LinkDiagnostics.brokenCount,
-        builder: (context, broken, _) => SettingsCard(
-          children: [
-            SettingsTile(
-              icon: Icons.link_rounded,
-              title: tr('链接诊断'),
-              subtitle: broken > 0
-                  ? tr('{0} 条链接已失效，点开看原因与可用镜像', [broken])
-                  : tr('检测仓库与影视接口链接，坏链自动切镜像'),
-              trailing: broken > 0
-                  ? Badge(label: Text('$broken'))
-                  : const Icon(Icons.chevron_right_rounded),
-              onTap: () => openPage<void>(
-                context,
-                (_) => LinkDiagnosticsPage(store: _store),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ];
+  /// 清除接口：在线仓库模块一并消失，不再默认显示。
+  Future<void> _clearIndex() async {
+    await _store.preferences.remove('moduleIndexUrl');
+    await _store.preferences.remove('moduleIndexLoaded');
+    _indexGeneration++;
+    if (mounted) {
+      setState(() {
+        _index = null;
+        _indexError = null;
+      });
+    }
   }
 
-  Widget _catalogTab({required bool bundled}) =>
-      _list(_catalogSections(bundled: bundled));
-
-  List<Widget> _catalogSections({required bool bundled}) {
+  List<Widget> _catalogSections() {
     final enabled = _canInstall;
     final installed = {for (final module in _modules ?? const []) module.id};
     final missing = _missingSources(_store, _repository);
-    final warning = bundled ? '' : _index?.warning ?? '';
-    final listed = [
-      for (final entry in _index?.entries ?? const <ModuleIndexEntry>[])
-        if (entry.bundled == bundled) entry,
-    ];
+    final listed = _index?.entries ?? const <ModuleIndexEntry>[];
     final installedVersions = {
       for (final module in _modules ?? const <SourceModule>[])
         module.id: module.version,
@@ -1130,21 +1070,6 @@ class _ModulesPageState extends State<ModulesPage>
         ),
       );
     return [
-      if (!bundled) ...[
-        GroupCard(
-          children: [
-            SettingsTile(
-              icon: Icons.storefront_rounded,
-              title: tr('当前在线仓库'),
-              subtitle: _indexRepoName,
-              enabled: enabled,
-              onTap: enabled ? _switchIndexRepo : null,
-              trailing: Text(tr('切换')),
-            ),
-          ],
-        ),
-        ..._diagnosticsSection(),
-      ],
       if (loginHidden > 0)
         SettingsCard(
           children: [
@@ -1162,10 +1087,9 @@ class _ModulesPageState extends State<ModulesPage>
             ),
           ],
         ),
-      if (warning.isNotEmpty) _Note(warning),
       // 批量安装/打包不带需登录模块：单卡标了不可安装，
       // 打开显示开关后也不能从批量入口绕过去装上。
-      if (!bundled && entries.any((e) => !e.loginRequired))
+      if (entries.any((e) => !e.loginRequired))
         SettingsCard(
           children: [
             SettingsTile(
@@ -1205,8 +1129,8 @@ class _ModulesPageState extends State<ModulesPage>
         _Note(error)
       else if (_index == null || _modules == null)
         const _Loading()
-      else if (listed.isEmpty && warning.isEmpty)
-        _Note(bundled ? tr('这个安装包没有内置站点。') : tr('仓库里还没有站点。'))
+      else if (listed.isEmpty)
+        _Note(tr('仓库里还没有站点。'))
       else if (entries.isEmpty && listed.isNotEmpty)
         _Note(tr('这里的模块都需登录，已隐藏；打开上面的开关可查看。'))
       else
@@ -1587,7 +1511,7 @@ class _ModulesPageState extends State<ModulesPage>
   Widget _compareButton() => BarButton(
     icon: Icons.compare_arrows_rounded,
     tooltip: tr('对比在线与本地'),
-    onPressed: _busy ? null : _compare,
+    onPressed: _busy || _indexUrl == null ? null : _compare,
   );
 
   // 热加载页签内已有「扫描目录」行（同为重新扫描），顶部只给在线仓库刷新。
@@ -1625,7 +1549,6 @@ class _ModulesPageState extends State<ModulesPage>
             _runtimeTab(),
             _installedTab(),
             _combinedTab(),
-            _catalogTab(bundled: true),
             _hotLoadTab(),
           ],
         ),
@@ -1637,7 +1560,6 @@ class _ModulesPageState extends State<ModulesPage>
     0 => _runtimeTab(),
     1 => _installedTab(),
     2 => _combinedTab(),
-    3 => _catalogTab(bundled: true),
     _ => _hotLoadTab(),
   };
 

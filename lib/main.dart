@@ -18,7 +18,6 @@ import 'core_bridge.dart';
 import 'diary_service.dart';
 import 'local_files.dart';
 import 'local_resources.dart';
-import 'link_diagnostics.dart';
 import 'local_store.dart';
 import 'mini_edge_snap.dart';
 import 'picture_in_picture.dart';
@@ -264,8 +263,6 @@ class _AppBootstrapState extends State<AppBootstrap>
             confirm: _confirmHotloadRestore,
           ),
         );
-        // 链接轻量检查：延迟 8 秒、6 小时内不重复，不拖慢启动。
-        LinkDiagnostics.scheduleLightCheck(local);
       });
     } catch (failure) {
       if (mounted) setState(() => error = failure);

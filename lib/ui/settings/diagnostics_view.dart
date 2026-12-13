@@ -5,10 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../diary_service.dart';
-import '../../link_diagnostics.dart';
 import '../../local_store.dart';
-import '../modules/link_diagnostics_view.dart';
-import '../shell/app_shell.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -59,23 +56,6 @@ class DiagnosticsView extends StatelessWidget {
                   title: tr('播放诊断'),
                   subtitle: video.isEmpty ? tr('暂无播放记录') : video.last,
                 ),
-                ValueListenableBuilder<int>(
-                  valueListenable: LinkDiagnostics.brokenCount,
-                  builder: (context, broken, _) => SettingsTile(
-                    icon: Icons.link_rounded,
-                    title: tr('链接诊断'),
-                    subtitle: broken > 0
-                        ? tr('{0} 条仓库/模块/接口链接已失效', [broken])
-                        : tr('检测在线仓库与影视接口链接，坏链自动切镜像'),
-                    trailing: broken > 0
-                        ? Badge(label: Text('$broken'))
-                        : const Icon(Icons.chevron_right_rounded),
-                    onTap: () => openPage<void>(
-                      context,
-                      (_) => LinkDiagnosticsPage(store: store),
-                    ),
-                  ),
-                ),
                 SettingsTile(
                   title: tr('崩溃记录'),
                   subtitle: crashes.isEmpty ? tr('暂无崩溃记录') : crashes.last,
@@ -94,8 +74,9 @@ class DiagnosticsView extends StatelessWidget {
                         ClipboardData(text: DiaryService.fullText),
                       );
                       if (context.mounted) {
-                        ScaffoldMessenger.of(context)
-                            .showSnackBar(SnackBar(content: Text(tr('日志已复制'))));
+                        ScaffoldMessenger.of(
+                          context,
+                        ).showSnackBar(SnackBar(content: Text(tr('日志已复制'))));
                       }
                     },
                     icon: const Icon(Icons.copy_rounded),

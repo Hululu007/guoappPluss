@@ -543,6 +543,7 @@ class PlaybackSession extends ChangeNotifier {
     if (_quality <= 0 || available.contains(_quality)) return available;
     return [...available, _quality]..sort((a, b) => b.compareTo(a));
   }
+
   bool get danmakuSupported =>
       _plan?.hasDanmaku == true || SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
@@ -945,7 +946,7 @@ class PlaybackSession extends ChangeNotifier {
           ? state.playing && !state.buffering && _playIntent && position >= 2000
           : local
           ? localReady
-          : ahead >= 3000;
+          : ahead >= 8000;
       if (_queuedIndex >= 0) {
         _tracePreload('queued');
         return;
@@ -2249,6 +2250,8 @@ class PlaybackSession extends ChangeNotifier {
       _diary('[Play] 已跨季连播到 ${seasonDetail.drama.title}');
     }
     _preloader.pause();
+    _triedLines.clear();
+    _triedSources.clear();
     ++_generation;
     _seekSequence++;
     _seekWatchdog?.cancel();
@@ -2346,7 +2349,7 @@ class PlaybackSession extends ChangeNotifier {
     if (platform is! NativePlayer) return;
     await platform.setProperty(
       'demuxer-max-bytes',
-      '${(limited ? 4 : 32) * 1024 * 1024}',
+      '${(limited ? 4 : 64) * 1024 * 1024}',
     );
   }
 
@@ -2894,9 +2897,9 @@ class PlaybackSession extends ChangeNotifier {
     final target = player;
     if (target.platform is NativePlayer && !_volumeMaxReady.contains(target)) {
       unawaited(
-        _prepareVolumeMax(target)
-            .then((_) => target.setVolume(volume))
-            .catchError((Object _) {}),
+        _prepareVolumeMax(
+          target,
+        ).then((_) => target.setVolume(volume)).catchError((Object _) {}),
       );
     } else {
       unawaited(target.setVolume(volume));

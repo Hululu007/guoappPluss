@@ -51,6 +51,7 @@ type nativeStreamAsset struct {
 	rewritten     string
 	rewrittenAds  bool
 	rewrittenDone bool
+	fetchedAt     time.Time
 }
 
 type nativeStreamSession struct {
@@ -230,12 +231,12 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 	session := &nativeStreamSession{origin: origin, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
 	stream.mu.Lock()
 	for id, old := range stream.sessions {
-		if time.Since(old.lastUsed) > 10*time.Minute {
+		if time.Since(old.lastUsed) > 30*time.Minute {
 			stream.nativeCancel(old, "idle_expired")
 			delete(stream.sessions, id)
 		}
 	}
-	if len(stream.sessions) >= 8 {
+	if len(stream.sessions) >= 16 {
 		oldest := ""
 		for id, old := range stream.sessions {
 			if oldest == "" || old.lastUsed.Before(stream.sessions[oldest].lastUsed) {
@@ -254,6 +255,7 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 		entry.contentType = "application/vnd.apple.mpegurl"
 	}
 	if media.Playlist != "" {
+		entry.fetchedAt = time.Now()
 		entry.data = []byte(media.Playlist)
 		entry.contentType = "application/vnd.apple.mpegurl"
 	}
@@ -459,6 +461,16 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 		stream.nativeServeDecrypted(ctx, writer, request, session, asset)
 		return
 	}
+	if len(asset.data) > 0 && strings.Contains(asset.contentType, "mpegurl") &&
+		!asset.fetchedAt.IsZero() && time.Since(asset.fetchedAt) > 90*time.Second {
+		session.mu.Lock()
+		if cur, ok := session.assets[parts[1]]; ok {
+			cur.data, cur.rewritten, cur.rewrittenDone = nil, "", false
+			session.assets[parts[1]] = cur
+		}
+		session.mu.Unlock()
+		asset.data = nil
+	}
 	if len(asset.data) > 0 && asset.total > int64(len(asset.data)) {
 		if stream.nativeServePrefix(ctx, writer, request, session, asset) {
 			return
@@ -520,6 +532,16 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent {
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			session.mu.Lock()
+			for id, cached := range session.assets {
+				if strings.Contains(cached.contentType, "mpegurl") && len(cached.data) > 0 {
+					cached.data, cached.rewritten, cached.rewrittenDone = nil, "", false
+					session.assets[id] = cached
+				}
+			}
+			session.mu.Unlock()
+		}
 		body, _ := io.ReadAll(io.LimitReader(response.Body, 64<<10))
 		err := stream.downloader.catalogResponseError(upstream, response, body)
 		http.Error(writer, err.Error(), response.StatusCode)

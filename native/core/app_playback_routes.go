@@ -151,7 +151,7 @@ func (engine *nativeEngine) registerPlayback(session string, choice nativePlayba
 			delete(engine.playbacks, token)
 		}
 	}
-	if len(engine.playbacks) >= 8 {
+	if len(engine.playbacks) >= 16 {
 		oldest := ""
 		for token, old := range engine.playbacks {
 			if oldest == "" || old.created.Before(engine.playbacks[oldest].created) {
