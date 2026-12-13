@@ -28,6 +28,9 @@ Future<bool> restoreHotloadModules(
   LocalStore store, {
   Future<bool> Function(List<SourceModule> modules)? confirm,
 }) async {
+  // 未变身不弹窗、不自动装热加载包（热加载功能本身已隐藏）；
+  // 不置 _restoreDone，变身重启后照常恢复。
+  if (!store.transformed) return true;
   if (!store.profile.admin || store.locked) return true;
   if (_restoreRunning || _restoreDone) return true;
   _restoreRunning = true;

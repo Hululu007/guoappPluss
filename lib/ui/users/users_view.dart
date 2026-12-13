@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
-import '../../models.dart';
 import '../settings/settings_rows.dart';
 import '../settings/settings_sections.dart';
 import '../theme/motion.dart';
@@ -15,14 +14,19 @@ import 'user_editor.dart';
 
 const maxProfiles = 20;
 
-String profileSummary(LocalProfile profile) {
+String profileSummary(LocalProfile profile, LocalStore store) {
   if (profile.admin) return tr('管理员 · 全部权限');
+  // 未变身不列隐藏站源名；已开放但被门控藏起的只给泛称。
   final sources = [
-    for (final site in SourceSite.values)
+    for (final site in store.gatedSources())
       if (profile.sources.contains(site.id)) site.name,
   ];
   return [
-    sources.isEmpty ? tr('未开放站源') : sources.join(' / '),
+    sources.isNotEmpty
+        ? sources.join(' / ')
+        : profile.sources.isEmpty
+        ? tr('未开放站源')
+        : tr('已开放站源'),
     if (!profile.browse) tr('仅看追剧'),
     profile.download ? tr('可下载') : tr('仅在线观看'),
   ].join(' · ');
@@ -76,7 +80,7 @@ class UsersView extends StatelessWidget {
                 ProfileTile(
                   key: ValueKey('profile-${profile.id}'),
                   profile: profile,
-                  subtitle: profileSummary(profile),
+                  subtitle: profileSummary(profile, store),
                   current: profile.id == store.profile.id,
                   onTap: profile.id == store.profile.id
                       ? null

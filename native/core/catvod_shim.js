@@ -51,13 +51,15 @@ function __cvClearkeyBytes(drm) {
     }
     if (!encoded) return null;
     if (__cvIsHex(encoded) && encoded.length === 32) {
-      return host.hexDecode(encoded);
+      // 回 base64 文本：Uint8Array 经 JSON.stringify 会变成
+      // {"0":..} 对象，Go []byte 解不出来整集播放失败。
+      return host.base64Encode(host.hexDecode(encoded));
     }
     // base64url -> 标准 base64 再解（host.base64Decode 只认标准字母表）。
     let normalized = encoded.replace(/-/g, "+").replace(/_/g, "/");
     while (normalized.length % 4 !== 0) normalized += "=";
     const bytes = host.base64Decode(normalized);
-    return bytes && bytes.length === 16 ? bytes : null;
+    return bytes && bytes.length === 16 ? host.base64Encode(bytes) : null;
   } catch (_) {
     return null;
   }

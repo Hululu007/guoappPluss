@@ -4,7 +4,6 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../mihomo.dart';
-import '../../models.dart';
 import '../../resource_settings.dart';
 import '../../resource_settings_editor.dart';
 import '../app_scope.dart';
@@ -334,7 +333,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
   Widget _sourcesCard(MihomoStatus status) {
     final settings = widget.editor.settings;
     final groups = <String, String>{
-      for (final site in SourceSite.allValues) site.groupId: site.groupName,
+      for (final site in widget.store.gatedSources(includeUnavailable: true))
+        site.groupId: site.groupName,
     };
     if (settings == null || groups.isEmpty) return const SizedBox.shrink();
     return Column(

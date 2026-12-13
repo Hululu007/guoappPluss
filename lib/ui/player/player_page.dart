@@ -496,16 +496,22 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                 radius: 10,
                 onToggled: _focus.requestFocus,
               ),
-              Semantics(
-                label: tr('下载选集'),
-                button: true,
-                excludeSemantics: true,
-                child: IconButton(
-                  onPressed: _canDownload && _roomy ? _startSelection : null,
-                  icon: const Icon(Icons.download_rounded),
-                  style: IconButton.styleFrom(fixedSize: const Size.square(44)),
+              // 窄窗藏下载钮给标题让位（选集面板在窄窗也放不下）；
+              // 宽窗保留并给 tooltip 说明用途。
+              if (_roomy)
+                Semantics(
+                  label: tr('下载选集'),
+                  button: true,
+                  excludeSemantics: true,
+                  child: IconButton(
+                    tooltip: tr('下载选集'),
+                    onPressed: _canDownload ? _startSelection : null,
+                    icon: const Icon(Icons.download_rounded),
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size.square(44),
+                    ),
+                  ),
                 ),
-              ),
             ],
           ],
         ),

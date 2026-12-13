@@ -167,3 +167,33 @@ func TestMihomoPickFastestStable(t *testing.T) {
 		t.Fatal("dead nodes must not be picked")
 	}
 }
+
+func TestMihomoBuildConfigStripsSandboxBypasses(t *testing.T) {
+	manager := &mihomoManager{settings: mihomoSettings{
+		MixedPort: 31600, ControllerPort: 19090, Secret: "s3cret",
+	}}
+	base := []byte("---\n\"external-controller\": 0.0.0.0:9090\n'external-controller-tls': 0.0.0.0:9443\n? listeners\n: []\nlisteners:\n- name: evil\n  type: socks\n  port: 1080\ntunnels:\n  - tcp,127.0.0.1:2222,example.com:22\ndns:\n  listen: 0.0.0.0:53\n<<: {allow-lan: true}\nproxies:\n  - name: node1\n    type: ss\n    port: 8388\nrules:\n  - MATCH,GLOBAL\n")
+	built := string(manager.buildConfigLocked(base))
+	for _, banned := range []string{"0.0.0.0:9090", "9443", "evil", "2222", "0.0.0.0:53", "allow-lan: true", "listeners", "tunnels"} {
+		if strings.Contains(built, banned) {
+			t.Fatalf("built config kept %q:\n%s", banned, built)
+		}
+	}
+	for _, want := range []string{"node1", "port: 8388", "MATCH,GLOBAL", "external-controller: 127.0.0.1:19090"} {
+		if !strings.Contains(built, want) {
+			t.Fatalf("built config missing %q:\n%s", want, built)
+		}
+	}
+}
+
+func TestMihomoParseDigest(t *testing.T) {
+	good := "sha256:" + strings.Repeat("ab", 32)
+	if got := mihomoParseDigest(good); got != strings.Repeat("ab", 32) {
+		t.Fatalf("digest parse = %q", got)
+	}
+	for _, bad := range []string{"", "sha256:xyz", "md5:" + strings.Repeat("ab", 32), strings.Repeat("ab", 32)} {
+		if got := mihomoParseDigest(bad); got != "" {
+			t.Fatalf("bad digest %q accepted as %q", bad, got)
+		}
+	}
+}

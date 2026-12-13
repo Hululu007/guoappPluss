@@ -1093,7 +1093,8 @@ class SettingsSection extends StatelessWidget {
     bool editable,
   ) {
     final groups = <String, String>{
-      for (final site in SourceSite.allValues) site.groupId: site.groupName,
+      for (final site in store.gatedSources(includeUnavailable: true))
+        site.groupId: site.groupName,
     };
     if (groups.isEmpty) return const [];
     return [
@@ -1646,44 +1647,52 @@ class _VersionTileState extends State<_VersionTile> {
     if (++_taps < 7) return;
     _taps = 0;
     _switching = true;
-    final transformed = await widget.store.toggleTransformed();
-    if (!mounted) return;
-    final canRestart =
-        Platform.isAndroid ||
-        Platform.isWindows ||
-        Platform.isMacOS ||
-        Platform.isLinux;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          tr(
-            canRestart
-                ? (transformed ? '变身成功，正在重启' : '已变回，正在重启')
-                : (transformed ? '变身成功，请手动重启应用' : '已变回，请手动重启应用'),
+    try {
+      final transformed = await widget.store.toggleTransformed();
+      if (!mounted) return;
+      final canRestart =
+          Platform.isAndroid ||
+          Platform.isWindows ||
+          Platform.isMacOS ||
+          Platform.isLinux;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            tr(
+              canRestart
+                  ? (transformed ? '变身成功，正在重启' : '已变回，正在重启')
+                  : (transformed ? '变身成功，请手动重启应用' : '已变回，请手动重启应用'),
+            ),
           ),
         ),
-      ),
-    );
-    if (!canRestart) {
-      _switching = false;
-      return;
-    }
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    try {
-      if (Platform.isAndroid) {
-        await AppUpdater.restart();
-      } else {
-        await Process.start(Platform.resolvedExecutable, const []);
-        exit(0);
+      );
+      if (!canRestart) return;
+      await Future<void>.delayed(const Duration(milliseconds: 800));
+      try {
+        if (Platform.isAndroid) {
+          await AppUpdater.restart();
+        } else {
+          await Process.start(Platform.resolvedExecutable, const []);
+          exit(0);
+        }
+      } catch (_) {
+        if (mounted) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(tr('自动重启失败，请手动重启应用'))));
+        }
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(tr('自动重启失败，请手动重启应用'))));
+        ).showSnackBar(SnackBar(content: Text(tr('处理失败，请重试'))));
       }
+    } finally {
+      // 任何路径（失败/未挂载/不能自动重启）都复位，
+      // 否则 _switching 卡 true 后连点 7 次再无反应。
+      _switching = false;
     }
-    _switching = false;
   }
 
   @override

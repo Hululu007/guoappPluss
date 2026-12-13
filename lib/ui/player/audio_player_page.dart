@@ -146,6 +146,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
           child: PlaybackSettings(
             session: _session,
             onFailure: _saveFailed,
+            showMiniWindow: false,
+            showCast: false,
             onMiniWindow: widget.onMiniWindow == null
                 ? null
                 : () {
@@ -161,6 +163,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       (_) => PlaybackSettings(
         session: _session,
         onFailure: _saveFailed,
+        showMiniWindow: false,
+        showCast: false,
         onMiniWindow: widget.onMiniWindow,
       ),
     );

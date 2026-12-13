@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,13 +156,59 @@ type jsCredentials struct {
 	OmitFetchMetadata bool `json:"omitFetchMetadata"`
 }
 
+// jsByteList 容忍 JS 侧字节的三种 JSON 形态：base64 文本
+// （Go []byte 标准）、数字数组、Uint8Array 序列化出的
+// {"0":n,...} 对象。任一形态解不出只丢密钥不整集失败。
+type jsByteList []byte
+
+func (list *jsByteList) UnmarshalJSON(raw []byte) error {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		*list = nil
+		return nil
+	}
+	var encoded string
+	if json.Unmarshal(raw, &encoded) == nil {
+		decoded, err := base64.StdEncoding.DecodeString(encoded)
+		if err != nil {
+			decoded, err = base64.RawStdEncoding.DecodeString(encoded)
+		}
+		if err == nil {
+			*list = decoded
+		}
+		return nil
+	}
+	var numbers []int
+	if json.Unmarshal(raw, &numbers) == nil {
+		bytes := make([]byte, len(numbers))
+		for i, n := range numbers {
+			bytes[i] = byte(n)
+		}
+		*list = bytes
+		return nil
+	}
+	var object map[string]int
+	if json.Unmarshal(raw, &object) == nil {
+		bytes := make([]byte, len(object))
+		for key, n := range object {
+			index, err := strconv.Atoi(key)
+			if err != nil || index < 0 || index >= len(bytes) {
+				return nil
+			}
+			bytes[index] = byte(n)
+		}
+		*list = bytes
+	}
+	return nil
+}
+
 type jsMedia struct {
 	Credentials *jsCredentials `json:"credentials"`
 	URL         string         `json:"url"`
 	Referer     string         `json:"referer"`
 	Playlist    string         `json:"playlist"`
-	HLSKey      []byte         `json:"hlsKey"`
-	CENCKey     []byte         `json:"cencKey"`
+	HLSKey      jsByteList     `json:"hlsKey"`
+	CENCKey     jsByteList     `json:"cencKey"`
 	Quality     int            `json:"quality"`
 	DurationMS  int64          `json:"durationMs"`
 	Variants    []jsMedia      `json:"variants"`
@@ -170,7 +217,7 @@ type jsMedia struct {
 
 func (media jsMedia) providerMedia() ProviderMedia {
 	converted := ProviderMedia{URL: media.URL, Referer: media.Referer, Playlist: media.Playlist, Quality: media.Quality,
-		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond,
+		HLSKey: []byte(media.HLSKey), CENCKey: []byte(media.CENCKey), Duration: time.Duration(media.DurationMS) * time.Millisecond,
 		Parse: media.Parse}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
@@ -463,14 +510,36 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 	if err := module.Set("exports", exports); err != nil {
 		return nil, err
 	}
+	// 顶层代码执行加中断超时（参照 music_lx lxLoad）：模块
+	// 顶层 while(true) 此前无任何中断，acquire 永久卡死、
+	// 槽位泄漏。host fetch 用 instance.ctx，一并限时。
+	loadCtx, cancel := context.WithTimeout(
+		withProxySource(context.Background(), p.module.manifest.ID),
+		moduleCallTimeout)
+	defer cancel()
+	instance.ctx = loadCtx
+	interrupted := make(chan struct{})
+	stop := context.AfterFunc(loadCtx, func() {
+		vm.Interrupt(loadCtx.Err())
+		close(interrupted)
+	})
 	wrapper, err := vm.RunProgram(program)
+	if err == nil {
+		load, _ := goja.AssertFunction(wrapper)
+		if load == nil {
+			err = errors.New("模块无法加载")
+		} else {
+			_, err = load(goja.Undefined(), module, exports, p.hostObject(instance))
+		}
+	}
+	if !stop() {
+		<-interrupted
+		vm.ClearInterrupt()
+	}
 	if err != nil {
-		return nil, moduleError(instance.ctx, err)
+		return nil, moduleError(loadCtx, err)
 	}
-	load, _ := goja.AssertFunction(wrapper)
-	if _, err := load(goja.Undefined(), module, exports, p.hostObject(instance)); err != nil {
-		return nil, moduleError(instance.ctx, err)
-	}
+	instance.ctx = context.Background()
 	invoker, err := vm.RunProgram(moduleInvoker)
 	if err != nil {
 		return nil, err

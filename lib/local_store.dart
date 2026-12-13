@@ -577,7 +577,7 @@ class LocalStore extends ChangeNotifier {
     Map<String, int> count(Iterable<String> sources) {
       final counts = <String, int>{};
       for (final source in sources) {
-        if (!SourceSite.isAvailable(source)) {
+        if (!SourceSite.isAvailable(source) && _visibleSource(source)) {
           counts[source] = (counts[source] ?? 0) + 1;
         }
       }
@@ -682,14 +682,34 @@ class LocalStore extends ChangeNotifier {
 
   Future<bool> toggleTransformed() async {
     final next = !transformed;
+    if (!next && !sourceEnabled(hongguoSourceId)) {
+      // 变身时关掉红果再变回来，未变身只剩红果一个站源：
+      // 不强制启用就会无站源可用的死路（开关也关着开不了）。
+      // 先落盘启用再切标记，落盘失败保持变身状态可重试。
+      await _queue(() async {
+        final switches = {
+          ..._map(_settings['sourceSwitches']),
+          hongguoSourceId: true,
+        };
+        await _saveSettings({..._settings, 'sourceSwitches': switches});
+      });
+    }
     await preferences.setBool('transformed', next);
-    _cachedSources = null;
     _notify();
     return next;
   }
 
   bool _visibleSource(String id) =>
       id == hongguoSourceId || (transformed && configLoaded);
+
+  /// 门控后的站源列表：未变身（或未载入配置）只露红果，
+  /// 设置/用户管理等列站源名的地方统一用它，不泄漏隐藏站源。
+  /// [includeUnavailable] 供代理类设置保留已停用站源的既有配置入口。
+  List<SourceSite> gatedSources({bool includeUnavailable = false}) => [
+    for (final site
+        in includeUnavailable ? SourceSite.allValues : SourceSite.values)
+      if (_visibleSource(site.id)) site,
+  ];
 
   List<SourceSite> get sources {
     _ensureSourceCacheCurrent();
@@ -780,7 +800,11 @@ class LocalStore extends ChangeNotifier {
     _ensureSourceCacheCurrent();
     return _cachedHistory ??= List.unmodifiable(
       _history.values
-          .where((entry) => allowsSource(entry.drama.source))
+          .where(
+            (entry) =>
+                allowsSource(entry.drama.source) &&
+                _visibleSource(entry.drama.source),
+          )
           .toList()
         ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)),
     );
@@ -790,7 +814,10 @@ class LocalStore extends ChangeNotifier {
     _ensureSourceCacheCurrent();
     return _cachedFavorites ??= List.unmodifiable(
       _favorites.values
-          .where((drama) => allowsSource(drama.source))
+          .where(
+            (drama) =>
+                allowsSource(drama.source) && _visibleSource(drama.source),
+          )
           .toList()
           .reversed,
     );
@@ -798,11 +825,17 @@ class LocalStore extends ChangeNotifier {
 
   WatchEntry? watched(String id) {
     final entry = _history[id];
-    return entry != null && allowsSource(entry.drama.source) ? entry : null;
+    return entry != null &&
+            allowsSource(entry.drama.source) &&
+            _visibleSource(entry.drama.source)
+        ? entry
+        : null;
   }
 
   bool isFavorite(String id) =>
-      _favorites[id] != null && allowsSource(_favorites[id]!.source);
+      _favorites[id] != null &&
+      allowsSource(_favorites[id]!.source) &&
+      _visibleSource(_favorites[id]!.source);
   FollowState? following(String id) =>
       isFavorite(id) ? _followStates[id] : null;
 

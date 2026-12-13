@@ -257,3 +257,36 @@ func TestUnsignedOfficialModuleUpdate(t *testing.T) {
 		t.Fatal("default module update servers empty")
 	}
 }
+
+func TestModuleUpdateServerTrustedExact(t *testing.T) {
+	trusted := []string{
+		"https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+		"https://jiaguoliang2022.github.io/guoapp",
+		"https://jiaguoliang2022.github.io/guoapp/",
+	}
+	for _, server := range trusted {
+		if !moduleUpdateServerTrusted(server) {
+			t.Fatalf("official server rejected: %s", server)
+		}
+	}
+	bypasses := []string{
+		"https://evil.com/jiaguoliang2022.github.io/guoapp",
+		"https://jiaguoliang2022.github.io.evil.com/guoapp",
+		"https://raw.githubusercontent.com.evil.com/jiaguoliang2022/guoapp/main/docs",
+		"https://gh-proxy.org/https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+		"http://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+		"https://user@raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+		"https://raw.githubusercontent.com:8443/jiaguoliang2022/guoapp/main/docs",
+		"https://raw.githubusercontent.com/jiaguoliang2022/other/main/docs",
+		"https://jiaguoliang2022.github.io/guoapp?x=1",
+	}
+	for _, server := range bypasses {
+		if moduleUpdateServerTrusted(server) {
+			t.Fatalf("bypass server trusted: %s", server)
+		}
+	}
+	manifest := trustedManifestServers(defaultModuleUpdateServers)
+	if len(manifest) != 2 || !strings.Contains(manifest[0], "raw.githubusercontent.com") {
+		t.Fatalf("manifest servers not raw-first direct only: %v", manifest)
+	}
+}

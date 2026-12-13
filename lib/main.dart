@@ -256,13 +256,15 @@ class _AppBootstrapState extends State<AppBootstrap>
         // 本地资源热加载：启动建 Candy 三文件夹并扫描 py、js 生成
         // 配置，当前接口是本地资源时站点同步到最新。
         unawaited(refreshLocalResourcesOnStartup(repository, local));
-        unawaited(
-          restoreHotloadModules(
-            repository,
-            local,
-            confirm: _confirmHotloadRestore,
-          ),
-        );
+        if (local.transformed) {
+          unawaited(
+            restoreHotloadModules(
+              repository,
+              local,
+              confirm: _confirmHotloadRestore,
+            ),
+          );
+        }
       });
     } catch (failure) {
       if (mounted) setState(() => error = failure);

@@ -373,7 +373,9 @@ class V3HomeState extends State<V3Home> {
             backgroundColor: V3.bgPrimary,
             body: StatusView(
               title: tr('还没有站源'),
-              message: SourceSite.values.isEmpty
+              message: !widget.store.transformed
+                  ? tr('站源暂不可用，请稍后重试')
+                  : SourceSite.values.isEmpty
                   ? tr('先添加一个站源模块，再回来发现好剧')
                   : tr('站源都关掉了，在 模块 › 仓库与接口 或 模块 › 已安装 开启一个再回来'),
               icon: Icons.extension_outlined,

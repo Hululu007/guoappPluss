@@ -56,7 +56,8 @@ func readBundledModules() (map[string]bundledModule, []error) {
 			continue
 		}
 		var manifest ModuleManifest
-		if err := json.Unmarshal(raw, &manifest); err != nil || manifest.ID != id || !moduleIDPattern.MatchString(id) {
+		if err := json.Unmarshal(raw, &manifest); err != nil || manifest.ID != id || !moduleIDPattern.MatchString(id) ||
+			!validModuleVersion(manifest.Version) || manifest.Adult == nil {
 			failures = append(failures, errors.New("内置模块 "+id+" 的清单无效"))
 			continue
 		}
@@ -129,6 +130,27 @@ func (d *Downloader) markBundledRemoved(id string, removed bool) error {
 	return os.WriteFile(filepath.Join(d.moduleRoot(), bundledRemovedFile), raw, 0o600)
 }
 
+// validModuleVersion 版本须 x.y.z 纯数字三段：格式坏的内置
+// 清单在读入时就拒绝，不让 newerModuleVersion 永远比不出
+// 新旧、云更新与装回逻辑静默失效。
+func validModuleVersion(version string) bool {
+	parts := strings.Split(version, ".")
+	if len(parts) != 3 {
+		return false
+	}
+	for _, part := range parts {
+		if part == "" || len(part) > 9 {
+			return false
+		}
+		for _, digit := range part {
+			if digit < '0' || digit > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func newerModuleVersion(candidate, current string) bool {
 	parse := func(version string) []int {
 		parts := strings.Split(version, ".")
@@ -153,8 +175,9 @@ func bundledIndexEntries() []moduleIndexEntry {
 	modules, _ := readBundledModules()
 	entries := make([]moduleIndexEntry, 0, len(modules))
 	for _, module := range modules {
+		adult := module.manifest.Adult != nil && *module.manifest.Adult
 		entries = append(entries, moduleIndexEntry{ID: module.manifest.ID, Name: module.manifest.Name, Version: module.manifest.Version,
-			Description: module.manifest.Description, API: module.manifest.API, Adult: *module.manifest.Adult, RequiresLogin: module.manifest.RequiresLogin, Bundled: true})
+			Description: module.manifest.Description, API: module.manifest.API, Adult: adult, RequiresLogin: module.manifest.RequiresLogin, Bundled: true})
 	}
 	sort.Slice(entries, func(a, b int) bool { return entries[a].ID < entries[b].ID })
 	return entries

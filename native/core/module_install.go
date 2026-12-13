@@ -80,7 +80,7 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		Hosts:         manifest.Hosts,
 		DynamicHosts:  dynamic,
 		Capabilities:  manifest.Capabilities,
-		Adult:         *manifest.Adult,
+		Adult:         manifest.Adult != nil && *manifest.Adult,
 		RequiresLogin: manifest.RequiresLogin,
 		Runtime:       manifest.Runtime,
 		ConfigURL:     catvodConfigURL(manifest),

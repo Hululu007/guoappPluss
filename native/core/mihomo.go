@@ -24,6 +24,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -60,18 +61,24 @@ type mihomoSettings struct {
 }
 
 type mihomoManager struct {
-	mu          sync.Mutex
-	engine      *nativeEngine
-	settings    mihomoSettings
-	cmd         *exec.Cmd
-	running     bool
-	downloading bool
-	lastError   string
-	logs        []string
-	lazyTried   time.Time
+	mu            sync.Mutex
+	engine        *nativeEngine
+	settings      mihomoSettings
+	cmd           *exec.Cmd
+	running       bool
+	downloading   bool
+	lastError     string
+	logs          []string
+	lazyTried     time.Time
 	stoppedByUser bool
 	startMu       sync.Mutex
-	done          chan error
+	// done 广播关闭：launch 探活、退出监听、stop 三方都要等
+	// 进程退出，单值 chan error 只有一个消费者能收到，
+	// 其余永久阻塞（stop 白等 3 秒、监听 goroutine 泄漏）。
+	done chan struct{}
+	// configGen 配置代际：订阅下载在途时改地址/存本地配置/
+	// 再更新，旧下载完成不得覆盖新配置。
+	configGen int64
 }
 
 func (engine *nativeEngine) mihomo() *mihomoManager {
@@ -282,6 +289,9 @@ func (m *mihomoManager) saveSettings(input mihomoSettingsInput) error {
 				return errors.New("订阅地址无效，请输入 http/https 地址")
 			}
 		}
+		if m.settings.SubscriptionURL != subscription {
+			m.configGen++
+		}
 		m.settings.SubscriptionURL = subscription
 	}
 	if input.AutoStart != nil {
@@ -419,6 +429,19 @@ func mihomoMirrorLabel(mirror string) string {
 	return mirror
 }
 
+// mihomoParseDigest 解析 GitHub 资产 digest（"sha256:<hex>"），
+// 格式不对返回空，调用方按无 digest 处理（只许直连）。
+func mihomoParseDigest(digest string) string {
+	hexPart, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(digest)), "sha256:")
+	if !ok || len(hexPart) != 64 {
+		return ""
+	}
+	if _, err := hex.DecodeString(hexPart); err != nil {
+		return ""
+	}
+	return hexPart
+}
+
 func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	if !mihomoSupported() {
 		return errors.New("iOS 不支持运行 mihomo 内核")
@@ -472,16 +495,25 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 		return nil, lastErr
 	}
 
-	// GitHub API 取最新版资产清单；API 不通时镜像同样重试。
-	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest", mihomoDownloadMirrors)
+	// GitHub API 取最新版资产清单：清单决定下载地址与 digest，
+	// 必须直连优先（镜像只作直连不通时兜底），不能让镜像
+	// 先到先得改清单。资产包本身有 digest 校验，镜像只传输。
+	apiMirrors := []string{""}
+	for _, mirror := range mihomoDownloadMirrors {
+		if mirror != "" {
+			apiMirrors = append(apiMirrors, mirror)
+		}
+	}
+	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest", apiMirrors)
 	if err != nil {
 		return fmt.Errorf("获取 mihomo 最新版本失败：%v", err)
 	}
 	var release struct {
 		TagName string `json:"tag_name"`
 		Assets  []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
+			Name   string `json:"name"`
+			URL    string `json:"browser_download_url"`
+			Digest string `json:"digest"`
 		} `json:"assets"`
 	}
 	if json.Unmarshal(releaseData, &release) != nil || len(release.Assets) == 0 {
@@ -489,20 +521,48 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	}
 	names := make([]string, 0, len(release.Assets))
 	urls := map[string]string{}
+	digests := map[string]string{}
 	for _, asset := range release.Assets {
 		names = append(names, asset.Name)
 		urls[asset.Name] = asset.URL
+		digests[asset.Name] = asset.Digest
 	}
 	name := mihomoPickAsset(names, prefixes)
 	if name == "" {
 		return fmt.Errorf("mihomo %s 没有 %s/%s 的内核包", release.TagName, runtime.GOOS, runtime.GOARCH)
 	}
 	// 自动选择最快镜像：并发测速后按速度下载，失败顺延下一镜像。
+	// 每份下载都按 GitHub 清单 digest（sha256）校验，镜像篡改
+	// 或截断的包直接换下一镜像，全部不符才报错，绝不装未校验包。
+	// 清单无 digest 时只许直连，不经镜像。
+	wantDigest := mihomoParseDigest(digests[name])
 	mirrors := mihomoRankMirrors(ctx, client, urls[name])
+	if wantDigest == "" {
+		m.logf("内核清单无 digest，只走 GitHub 直连下载")
+		mirrors = []string{""}
+	}
 	m.logf("下载内核 %s（%s），最快镜像 %s", name, release.TagName, mihomoMirrorLabel(mirrors[0]))
-	archive, err := fetch(urls[name], mirrors)
-	if err != nil {
-		return fmt.Errorf("下载 mihomo 内核失败：%v", err)
+	var archive []byte
+	var lastErr error
+	for _, mirror := range mirrors {
+		data, fetchErr := fetch(urls[name], []string{mirror})
+		if fetchErr != nil {
+			lastErr = fetchErr
+			continue
+		}
+		if wantDigest != "" {
+			sum := sha256.Sum256(data)
+			if hex.EncodeToString(sum[:]) != wantDigest {
+				lastErr = errors.New("内核包 sha256 校验不符")
+				m.logf("镜像 %s 内核包校验不符，换下一镜像", mihomoMirrorLabel(mirror))
+				continue
+			}
+		}
+		archive = data
+		break
+	}
+	if archive == nil {
+		return fmt.Errorf("下载 mihomo 内核失败：%v", lastErr)
 	}
 	binary, err := mihomoExtractKernel(name, archive)
 	if err != nil {
@@ -574,26 +634,113 @@ func (m *mihomoManager) deleteKernel() error {
 }
 
 // buildConfig 把订阅/本地 YAML 与糖果的端口、控制面设置合并：
-// 剥掉顶层冲突键后在文件头写入我们的设置，节点与规则原样保留。
-func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
-	strip := map[string]bool{
-		"mixed-port": true, "port": true, "socks-port": true, "redir-port": true,
-		"tproxy-port": true, "external-controller": true, "external-ui": true,
-		"secret": true, "allow-lan": true, "bind-address": true, "tun": true,
-		"mode": true, "log-level": true, "authentication": true,
-		"external-controller-tls": true,
+// 剥掉顶层冲突/沙箱键后在文件头写入我们的设置，节点与规则原样保留。
+// 订阅是第三方内容：listeners/tunnels/dns 等能开额外入站或劫持
+// 解析，external-controller* 能开控制面，全部剥掉；引号键、
+// 显式键（? key）、标签前缀、合并键（<<）、文档标记等写法
+// 一并识别，不能靠换写法绕过剥离（重复键后写覆盖头部同理）。
+var mihomoStrippedKeys = map[string]bool{
+	"mixed-port": true, "port": true, "socks-port": true, "redir-port": true,
+	"tproxy-port": true, "external-controller": true, "external-ui": true,
+	"external-ui-name": true, "external-ui-url": true,
+	"external-controller-tls": true, "external-controller-cors": true,
+	"external-controller-unix": true, "external-controller-pipe": true,
+	"external-doh-server": true, "secret": true, "allow-lan": true,
+	"bind-address": true, "tun": true, "mode": true, "log-level": true,
+	"authentication": true, "users": true, "skip-auth-prefixes": true,
+	"lan-allowed-ips": true, "lan-disallowed-ips": true,
+	"listeners": true, "tunnels": true, "ss-config": true,
+	"vmess-config": true, "dns": true, "hosts": true, "sniffer": true,
+	"iptables": true, "ebpf": true, "interface-name": true,
+	"routing-mark": true, "find-process-mode": true,
+	"geo-auto-update": true, "geox-url": true, "profile": true,
+	"<<": true,
+}
+
+// mihomoTopLevelKey 提取顶层（行首）YAML 键并归一化：
+// 去显式键标记、标签、引号。非顶层/无键行返回空。
+func mihomoTopLevelKey(line string) string {
+	if line == "" || line[0] == ' ' || line[0] == '\t' || line[0] == '#' ||
+		line[0] == '-' {
+		return ""
 	}
+	rest := strings.TrimSpace(line)
+	// 显式键：? key / ? "key"
+	if strings.HasPrefix(rest, "? ") {
+		rest = strings.TrimSpace(rest[2:])
+	}
+	// 标签前缀：!!str key / !tag key
+	if strings.HasPrefix(rest, "!") {
+		if _, after, found := strings.Cut(rest, " "); found {
+			rest = strings.TrimSpace(after)
+		}
+	}
+	if rest == "" {
+		return ""
+	}
+	if rest[0] == '"' || rest[0] == '\'' {
+		quote := rest[0]
+		for i := 1; i < len(rest); i++ {
+			if quote == '"' && rest[i] == '\\' {
+				i++
+				continue
+			}
+			if rest[i] == quote {
+				if quote == '\'' && i+1 < len(rest) && rest[i+1] == '\'' {
+					i++
+					continue
+				}
+				raw := rest[:i+1]
+				if !strings.HasPrefix(strings.TrimSpace(rest[i+1:]), ":") {
+					return ""
+				}
+				if quote == '"' {
+					if unquoted, err := strconv.Unquote(raw); err == nil {
+						return strings.ToLower(strings.TrimSpace(unquoted))
+					}
+					return ""
+				}
+				return strings.ToLower(strings.TrimSpace(
+					strings.ReplaceAll(raw[1:len(raw)-1], "''", "'")))
+			}
+		}
+		return ""
+	}
+	key, _, found := strings.Cut(rest, ":")
+	if !found {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(key))
+}
+
+func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
 	var kept []string
 	skipping := false
 	for _, line := range strings.Split(string(base), "\n") {
-		if line != "" && line[0] != ' ' && line[0] != '\t' && line[0] != '#' {
-			key := strings.TrimSpace(strings.SplitN(line, ":", 2)[0])
-			skipping = strip[key]
+		line = strings.TrimSuffix(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		// 文档标记/指令剥掉并入同一文档，否则头部设置与订阅
+		// 分属两个文档，剥离判断与内核实际读取会对不上。
+		if trimmed == "---" || trimmed == "..." ||
+			strings.HasPrefix(trimmed, "%YAML") ||
+			strings.HasPrefix(trimmed, "%TAG") {
+			continue
+		}
+		// 顶层 flow mapping 与头部块映射拼不到一起，且能藏
+		// external-controller 等键，整行丢弃（订阅极少这样写）。
+		if strings.HasPrefix(line, "{") {
+			skipping = false
+			continue
+		}
+		if key := mihomoTopLevelKey(line); key != "" {
+			skipping = mihomoStrippedKeys[key]
 			if skipping {
 				continue
 			}
 		} else if skipping {
-			continue // 被剥键的缩进子行（含空行不重置）
+			// 被剥键的子行：缩进、空行、注释，以及与父键同
+			// 缩进的序列项（listeners:\n- name: ...）。
+			continue
 		}
 		kept = append(kept, line)
 	}
@@ -630,6 +777,8 @@ func (m *mihomoManager) applyConfigLocked(base []byte, source string) error {
 func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 	m.mu.Lock()
 	address := m.settings.SubscriptionURL
+	m.configGen++
+	generation := m.configGen
 	m.mu.Unlock()
 	if address == "" {
 		return errors.New("请先填写订阅地址")
@@ -651,8 +800,13 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 		return fmt.Errorf("订阅下载失败（%d）", response.StatusCode)
 	}
 	m.mu.Lock()
+	if generation != m.configGen || address != m.settings.SubscriptionURL {
+		m.mu.Unlock()
+		return errors.New("订阅地址已变更，本次更新已丢弃，请重新更新")
+	}
 	err = m.applyConfigLocked(data, "subscription")
 	running := m.running
+	stoppedByUser := m.stoppedByUser
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -662,6 +816,11 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 		if err := m.reload(ctx); err != nil {
 			return err
 		}
+	} else if stoppedByUser {
+		// 用户已手动停内核：更新订阅只落配置，不复活内核；
+		// 手动开启后照常可选节点。
+		m.logf("订阅已更新，内核保持停止（用户已手动停止）")
+		return nil
 	} else if err := m.start(ctx); err != nil {
 		// 内核未下载等原因起不来：订阅本身已更新成功，
 		// 节点列表等开启内核后可选，不把更新报成失败。
@@ -677,8 +836,11 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 
 func (m *mihomoManager) saveLocalConfig(ctx context.Context, text string) error {
 	m.mu.Lock()
+	// 存本地配置使在途订阅下载过期，完成时不得覆盖本地配置。
+	m.configGen++
 	err := m.applyConfigLocked([]byte(text), "local")
 	running := m.running
+	stoppedByUser := m.stoppedByUser
 	m.mu.Unlock()
 	if err != nil {
 		return err
@@ -688,6 +850,9 @@ func (m *mihomoManager) saveLocalConfig(ctx context.Context, text string) error 
 		if err := m.reload(ctx); err != nil {
 			return err
 		}
+	} else if stoppedByUser {
+		m.logf("本地配置已保存，内核保持停止（用户已手动停止）")
+		return nil
 	} else if err := m.start(ctx); err != nil {
 		m.logf("本地配置已保存，内核未开启：%v", err)
 		return nil
@@ -900,23 +1065,28 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 	m.running = true
 	m.lastError = ""
 	m.mu.Unlock()
-	done := make(chan error, 1)
+	done := make(chan struct{})
+	var waitErr error
 	m.mu.Lock()
 	m.done = done
 	m.mu.Unlock()
-	go func() { done <- command.Wait() }()
+	// 广播关闭：探活/退出监听/stop 都能收到，不抢单值。
+	go func() {
+		waitErr = command.Wait()
+		close(done)
+	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
-		case err := <-done:
+		case <-done:
 			m.mu.Lock()
 			if m.cmd == command {
 				m.cmd = nil
 				m.running = false
 			}
 			m.mu.Unlock()
-			if err != nil {
-				return fmt.Errorf("内核启动后立即退出：%v", err)
+			if waitErr != nil {
+				return fmt.Errorf("内核启动后立即退出：%v", waitErr)
 			}
 			return errors.New("内核启动后立即退出，见运行日志")
 		default:
@@ -929,7 +1099,8 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 			m.logLocked(fmt.Sprintf("内核已开启，代理端口 %d", mixedPort))
 			m.mu.Unlock()
 			go func() {
-				err := <-done
+				<-done
+				err := waitErr
 				m.mu.Lock()
 				if m.cmd == command {
 					m.cmd = nil
@@ -1084,10 +1255,11 @@ func (m *mihomoManager) delayTest(ctx context.Context, group string) (map[string
 }
 
 // mihomoPickFastestStable 按多轮测速样本选最快最稳：
-// 成功次数多优先，其次中位延迟低，再次抖动（极差）小。
+// 成功次数多优先，其次综合分（中位 + 抖动/2）低——
+// 只比中位会选到偶尔快、经常飙到 200ms 的抖动节点。
 func mihomoPickFastestStable(samples map[string][]int) (string, bool) {
 	best := ""
-	bestOK, bestMedian, bestJitter := -1, 0, 0
+	bestOK, bestScore := -1, 0
 	names := make([]string, 0, len(samples))
 	for name := range samples {
 		names = append(names, name)
@@ -1107,10 +1279,9 @@ func mihomoPickFastestStable(samples map[string][]int) (string, bool) {
 		sort.Ints(ok)
 		median := ok[len(ok)/2]
 		jitter := ok[len(ok)-1] - ok[0]
-		if len(ok) > bestOK ||
-			(len(ok) == bestOK && (median < bestMedian ||
-				(median == bestMedian && jitter < bestJitter))) {
-			best, bestOK, bestMedian, bestJitter = name, len(ok), median, jitter
+		score := median + jitter/2
+		if len(ok) > bestOK || (len(ok) == bestOK && score < bestScore) {
+			best, bestOK, bestScore = name, len(ok), score
 		}
 	}
 	return best, best != ""

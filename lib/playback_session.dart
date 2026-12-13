@@ -158,9 +158,14 @@ class PlaybackSession extends ChangeNotifier {
     _buffering(player.state.buffering);
     final stream = player.stream;
     final queue = _queuePlayer;
+    final standby = _standby;
     _subscriptions.addAll([
       if (queue != null) queue.onQueueTransition.listen(_handleQueueTransition),
       stream.error.listen(_playerError),
+      // standby 预开后异步报错（签名过期/断流）此前无人听，
+      // 切过去才发现是坏的；听见就丢弃并冷却，不反复预开。
+      if (standby != null)
+        standby.stream.error.listen((error) => _standbyError(standby, error)),
       stream.completed.listen((completed) {
         _syncHealthTimer();
         _completed(completed);
@@ -375,6 +380,7 @@ class PlaybackSession extends ChangeNotifier {
   Timer? _volumeTimer;
   Timer? _sleepTimer;
   Timer? _standbyIdleTimer;
+  Timer? _queueExpiryTimer;
   Timer? _resumeTimer;
   Timer? _seekWatchdog;
   DateTime? _pausedSince;
@@ -432,6 +438,7 @@ class PlaybackSession extends ChangeNotifier {
   String _standbySeasonId = '';
   bool _standbyOpen = false;
   DateTime _standbyAt = DateTime(2000);
+  DateTime _standbyRetryAt = DateTime(2000);
   PlaybackPlan? _queuedPlan;
   int _queuedIndex = -1;
 
@@ -920,6 +927,10 @@ class PlaybackSession extends ChangeNotifier {
       // 参考 FongMi：播满 15 秒就准备下一集（只预一集），不挤在片尾
       // 45 秒内突发解析+预取与当前播放抢带宽/解码。
       if (_standbyIndex >= 0) return;
+      if (DateTime.now().isBefore(_standbyRetryAt)) {
+        _pausePreloadUnlessLoading();
+        return;
+      }
       if (duration <= 0 ||
           position < prepareAt ||
           (local ? !localReady : ahead < 3000)) {
@@ -959,16 +970,17 @@ class PlaybackSession extends ChangeNotifier {
       }
     } else {
       if (!state.playing || state.buffering || !_playIntent) {
-        _preloader.pause();
+        _pausePreloadUnlessLoading();
         return;
       }
       // 无 standby/queue 时计划只躺槽位（2 分钟过期），太早解析会
-      // 过期后反复重解析；留到片尾 90 秒内再排。
+      // 过期后反复重解析；留到片尾 90 秒内再排。闸门抖动时
+      // 同样不取消在途预载，与 standby/queue 分支同口径。
       if (duration <= 0 ||
           position < 2000 ||
           duration - position > 90000 ||
           (!local && ahead < 5000)) {
-        _preloader.pause();
+        _pausePreloadUnlessLoading();
         return;
       }
     }
@@ -1755,6 +1767,7 @@ class PlaybackSession extends ChangeNotifier {
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
     _queueRetryAt = DateTime(2000);
+    _standbyRetryAt = DateTime(2000);
     endBoost();
     _staleAudio = false;
     _cancelResumeWatchdog();
@@ -2040,6 +2053,7 @@ class PlaybackSession extends ChangeNotifier {
       _queuedPlan = plan;
       _queuedTag = tag;
       _queuedAt = DateTime.now();
+      _armQueueExpiry();
       unawaited(
         (queue is IOSMpvQueuePlayer
                 ? queue.setNextPlan(plan, tag: tag)
@@ -2078,6 +2092,7 @@ class PlaybackSession extends ChangeNotifier {
     final standby = _standby;
     if (standby == null ||
         _standbyIndex >= 0 ||
+        DateTime.now().isBefore(_standbyRetryAt) ||
         store.playbackPreferences.preopen == false) {
       return;
     }
@@ -2149,6 +2164,7 @@ class PlaybackSession extends ChangeNotifier {
       _queuedPlan = plan;
       _queuedTag = tag;
       _queuedAt = DateTime.now();
+      _armQueueExpiry();
       _queuedSeasonDetail = seasonDetail;
       _diary('[Play] ${season.label}首集已排入队列，跨季连播');
       unawaited(
@@ -2184,6 +2200,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     if (standby == null ||
         _standbyIndex >= 0 ||
+        DateTime.now().isBefore(_standbyRetryAt) ||
         store.playbackPreferences.preopen == false) {
       return;
     }
@@ -2235,6 +2252,8 @@ class PlaybackSession extends ChangeNotifier {
     // player 位置已切到下一集时靠 _effectivePosition 的
     // 异常回落保护取续播点。
     unawaited(saveProgress());
+    _queueExpiryTimer?.cancel();
+    _queueExpiryTimer = null;
     _queuedPlan = null;
     _queuedIndex = -1;
     _queuedTag = '';
@@ -2280,7 +2299,32 @@ class PlaybackSession extends ChangeNotifier {
     _syncDanmaku();
   }
 
+  void _standbyError(Player target, Object error) {
+    if (_closed || !identical(_standby, target) || _standbyPlan == null) {
+      return;
+    }
+    _diary('[Play] standby 预开报错，丢弃并冷却 30 秒：${_diagnostic(error)}');
+    _standbyRetryAt = DateTime.now().add(const Duration(seconds: 30));
+    _dropStandby();
+  }
+
+  /// 队列项 8 分钟过期清理不能只靠 _syncPreload：暂停时
+  /// position/buffer 流停了没人调用，签名过期的队列项会
+  /// 一直占着。排队时挂定时器，到期主动清（恢复播放后
+  /// _syncPreload 会重新排新鲜的）。
+  void _armQueueExpiry() {
+    _queueExpiryTimer?.cancel();
+    _queueExpiryTimer = Timer(const Duration(minutes: 8), () {
+      _queueExpiryTimer = null;
+      if (_closed || _queuedIndex < 0) return;
+      _diary('[Play] 队列下一集已过期，清理');
+      _dropQueuedNext();
+    });
+  }
+
   void _dropQueuedNext() {
+    _queueExpiryTimer?.cancel();
+    _queueExpiryTimer = null;
     _queuedSeasonDetail = null;
     final plan = _queuedPlan;
     final hadQueued =
@@ -2323,7 +2367,12 @@ class PlaybackSession extends ChangeNotifier {
       );
       await _applySubtitles(standby, plan);
     } catch (_) {
-      if (identical(_standbyPlan, plan)) _dropStandby();
+      if (identical(_standbyPlan, plan)) {
+        // 预开失败加冷却：不加的话 _syncPreload 立刻重排，
+        // 解析+预开失败循环烧流量与站源凭证。
+        _standbyRetryAt = DateTime.now().add(const Duration(seconds: 30));
+        _dropStandby();
+      }
       return;
     }
     if (_closed || !identical(_standbyPlan, plan)) return;
@@ -2678,6 +2727,11 @@ class PlaybackSession extends ChangeNotifier {
       try {
         _health.reset();
         _staleAudio = false;
+        // 重开也要按当前 plan 重写 demuxer 配置：解密 key/
+        // protocol_whitelist/vid 可能还是上一集/standby 的，
+        // 不重写会串 key 解不开或白名单挡住本集协议。
+        await _configure(player, plan);
+        if (!_current(generation) || !identical(_plan, plan)) return;
         await player.open(
           Media(
             _mediaUrl(player, plan),
@@ -3258,6 +3312,7 @@ class PlaybackSession extends ChangeNotifier {
     _volumeTimer?.cancel();
     _sleepTimer?.cancel();
     _standbyIdleTimer?.cancel();
+    _queueExpiryTimer?.cancel();
     _resumeTimer?.cancel();
     if (_volumeTimer != null) _saveVolume();
     for (final subscription in _subscriptions) {

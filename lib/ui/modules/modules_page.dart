@@ -950,11 +950,12 @@ class _ModulesPageState extends State<ModulesPage>
       ],
       trailing: Switch(
         value: enabled,
-        // 未变身时红果是唯一站源，不能关掉（关了无站源可恢复）。
+        // 未变身时红果是唯一站源，不能关掉；但旧版遗留的
+        // 关闭状态必须能开回来，否则无站源死路。
         onChanged:
             canManage &&
                 SourceSite.isAvailable(module.id) &&
-                (module.id != hongguoSourceId || _store.transformed)
+                (module.id != hongguoSourceId || _store.transformed || !enabled)
             ? (value) => _toggleInstalled(module, value)
             : null,
       ),

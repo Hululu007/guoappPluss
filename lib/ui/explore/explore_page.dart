@@ -218,7 +218,9 @@ class ExplorePageState extends State<ExplorePage> {
                   child: SourceSite.values.isEmpty
                       ? StatusView(
                           title: tr('还没有安装站源'),
-                          message: widget.store.profile.admin
+                          message: !widget.store.transformed
+                              ? tr('站源暂不可用，请稍后重试。')
+                              : widget.store.profile.admin
                               ? tr('站源以模块的形式提供，请在 模块 › 仓库与接口 载入接口，或在模块页安装。')
                               : tr('请联系管理员安装站源模块。'),
                           icon: Icons.extension_off_rounded,
@@ -237,9 +239,9 @@ class ExplorePageState extends State<ExplorePage> {
                         )
                       : StatusView(
                           title: tr('暂无可用站源'),
-                          message: tr(
-                            '请在 模块 › 仓库与接口 或 模块 › 已安装 中开启站点，或联系管理员开放权限。',
-                          ),
+                          message: widget.store.transformed
+                              ? tr('请在 模块 › 仓库与接口 或 模块 › 已安装 中开启站点，或联系管理员开放权限。')
+                              : tr('站源暂不可用，请稍后重试，或联系管理员开放权限。'),
                           icon: Icons.public_off_rounded,
                           action: widget.store.profile.admin
                               ? tr('管理站源')

@@ -56,6 +56,12 @@ type catvodWSSocket struct {
 	mu     sync.Mutex
 	conn   *websocket.Conn
 	closed bool
+	// writeMu 串行化 WriteMessage：send（JS 线程）与心跳
+	// goroutine 并发写同一连接会帧交错/竞态。
+	writeMu sync.Mutex
+	// done 关闭时广播，emit/重连等待据此退出不阻塞。
+	done     chan struct{}
+	doneOnce sync.Once
 }
 
 func (p *jsProvider) catvodWSHostMembers(instance *jsInstance) map[string]any {
@@ -73,6 +79,7 @@ func (p *jsProvider) catvodWSHostMembers(instance *jsInstance) map[string]any {
 			socket := &catvodWSSocket{
 				id: runtime.nextWS, url: url, options: options,
 				onEvent: onEvent, instance: instance, provider: p,
+				done: make(chan struct{}),
 			}
 			if runtime.wsSockets == nil {
 				runtime.wsSockets = map[int64]*catvodWSSocket{}
@@ -120,10 +127,37 @@ func (socket *catvodWSSocket) emit(event map[string]any) {
 		return
 	}
 	event["id"] = socket.id
-	runtime.completions <- catvodCompletion{deliver: func() {
+	completion := catvodCompletion{deliver: func() {
 		_, _ = socket.onEvent(goja.Undefined(),
 			socket.instance.vm.ToValue(event))
 	}}
+	// 非阻塞优先：队列有空位立即投递（close 事件也保得住）；
+	// 满了等泵消费，但 socket 关闭或超时就丢弃，读循环
+	// 不能被无人泵的事件队列永久堵死泄漏 goroutine。
+	select {
+	case runtime.completions <- completion:
+		return
+	default:
+	}
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	select {
+	case runtime.completions <- completion:
+	case <-socket.doneChan():
+	case <-timer.C:
+	}
+}
+
+func (socket *catvodWSSocket) doneChan() <-chan struct{} {
+	socket.mu.Lock()
+	defer socket.mu.Unlock()
+	if socket.done == nil {
+		socket.done = make(chan struct{})
+		if socket.closed {
+			close(socket.done)
+		}
+	}
+	return socket.done
 }
 
 func (socket *catvodWSSocket) send(text string, encoded string) bool {
@@ -139,9 +173,17 @@ func (socket *catvodWSSocket) send(text string, encoded string) bool {
 		if err != nil {
 			return false
 		}
-		return conn.WriteMessage(websocket.BinaryMessage, data) == nil
+		return socket.write(conn, websocket.BinaryMessage, data) == nil
 	}
-	return conn.WriteMessage(websocket.TextMessage, []byte(text)) == nil
+	return socket.write(conn, websocket.TextMessage, []byte(text)) == nil
+}
+
+// write 串行化写并设写超时，慢对端不能堵死 JS 线程/心跳。
+func (socket *catvodWSSocket) write(conn *websocket.Conn, messageType int, data []byte) error {
+	socket.writeMu.Lock()
+	defer socket.writeMu.Unlock()
+	_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	return conn.WriteMessage(messageType, data)
 }
 
 func (socket *catvodWSSocket) close() {
@@ -152,7 +194,12 @@ func (socket *catvodWSSocket) close() {
 	}
 	socket.closed = true
 	conn := socket.conn
+	if socket.done == nil {
+		socket.done = make(chan struct{})
+	}
+	done := socket.done
 	socket.mu.Unlock()
+	socket.doneOnce.Do(func() { close(done) })
 	if conn != nil {
 		_ = conn.WriteControl(websocket.CloseMessage,
 			websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""),
@@ -202,7 +249,11 @@ func (socket *catvodWSSocket) run() {
 			"type": "retry", "attempt": attempt,
 			"delayMs": delay.Milliseconds()})
 		timer := time.NewTimer(delay)
-		<-timer.C
+		select {
+		case <-timer.C:
+		case <-socket.doneChan():
+			timer.Stop()
+		}
 		if socket.isClosed() {
 			socket.emit(map[string]any{"type": "close", "code": code})
 			break
@@ -286,6 +337,8 @@ func (socket *catvodWSSocket) session() (int, string, error) {
 		}
 		return code, "", err
 	}
+	// 读限：对端发超大帧不能把内存打爆（与 HTTP 抓取同量级）。
+	conn.SetReadLimit(4 << 20)
 	socket.mu.Lock()
 	if socket.closed {
 		socket.mu.Unlock()
@@ -356,7 +409,7 @@ func (socket *catvodWSSocket) heartbeat(conn *websocket.Conn) func() {
 			case <-ticker.C:
 				var err error
 				if message := socket.options.HeartbeatMessage; message != "" {
-					err = conn.WriteMessage(
+					err = socket.write(conn,
 						websocket.TextMessage, []byte(message))
 				} else {
 					err = conn.WriteControl(websocket.PingMessage, nil,

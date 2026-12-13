@@ -88,8 +88,18 @@ func (engine *nativeEngine) writeProviderStatesLocked() error {
 			filtered[source] = raw
 		}
 	}
+	if len(filtered) == 0 {
+		// 状态清空必须删文件：只跳过写入的话旧文件还在，
+		// 重启后已清状态复活。
+		if err := os.Remove(filepath.Join(engine.directory, nativeProviderStatesFile)); err != nil &&
+			!os.IsNotExist(err) {
+			return err
+		}
+		engine.providerStatesSaved = nil
+		return nil
+	}
 	body, err := json.Marshal(filtered)
-	if err != nil || len(filtered) == 0 || bytes.Equal(body, engine.providerStatesSaved) {
+	if err != nil || bytes.Equal(body, engine.providerStatesSaved) {
 		return err
 	}
 	if err = nativeDownloadWrite(filepath.Join(engine.directory, nativeProviderStatesFile), body); err == nil {
@@ -487,16 +497,21 @@ func (engine *nativeEngine) writeCatalogSnapshotLocked(snapshot nativeCatalogSna
 	if err == nil {
 		err = writeNativeCacheFile(filepath.Join(engine.cacheDirectory, "catalogs.json"), body)
 	}
-	if len(snapshot.providerStates) > 0 {
-		if stateBody, stateErr := json.Marshal(snapshot.providerStates); stateErr == nil && !bytes.Equal(stateBody, engine.providerStatesSaved) {
-			if writeErr := nativeDownloadWrite(filepath.Join(engine.directory, nativeProviderStatesFile), stateBody); writeErr == nil {
-				engine.providerStatesSaved = stateBody
-			} else if err == nil {
-				err = writeErr
-			}
-		} else if err == nil && stateErr != nil {
-			err = stateErr
+	if len(snapshot.providerStates) == 0 {
+		// 同 writeProviderStatesLocked：清空删文件防复活。
+		if removeErr := os.Remove(filepath.Join(engine.directory, nativeProviderStatesFile)); removeErr != nil &&
+			!os.IsNotExist(removeErr) && err == nil {
+			err = removeErr
 		}
+		engine.providerStatesSaved = nil
+	} else if stateBody, stateErr := json.Marshal(snapshot.providerStates); stateErr == nil && !bytes.Equal(stateBody, engine.providerStatesSaved) {
+		if writeErr := nativeDownloadWrite(filepath.Join(engine.directory, nativeProviderStatesFile), stateBody); writeErr == nil {
+			engine.providerStatesSaved = stateBody
+		} else if err == nil {
+			err = writeErr
+		}
+	} else if err == nil && stateErr != nil {
+		err = stateErr
 	}
 	return true, err
 }

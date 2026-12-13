@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
-import '../../models.dart';
 import '../app_scope.dart';
 import '../settings/settings_rows.dart';
 import '../widgets/focus_ring.dart';
@@ -26,7 +25,7 @@ class _UserEditorState extends State<UserEditor> {
   late final _sources = {
     ...?widget.profile?.sources,
     if (widget.profile == null)
-      for (final site in SourceSite.values) site.id,
+      for (final site in widget.store.gatedSources()) site.id,
   };
   late var _download = widget.profile?.download ?? true;
   late var _browse = widget.profile?.browse ?? true;
@@ -225,7 +224,8 @@ class _UserEditorState extends State<UserEditor> {
                     ),
                     Text(
                       tr('已选 {0} 个', [
-                        SourceSite.values
+                        widget.store
+                            .gatedSources()
                             .where((site) => _sources.contains(site.id))
                             .length,
                       ]),
@@ -245,7 +245,7 @@ class _UserEditorState extends State<UserEditor> {
                       1,
                       4,
                     );
-                    final sites = SourceSite.values;
+                    final sites = widget.store.gatedSources();
                     return Column(
                       children: [
                         for (var row = 0; row < sites.length; row += columns)

@@ -243,7 +243,20 @@ func (engine *nativeEngine) moduleStore(ctx context.Context, selected string) (m
 	if err != nil && len(bundled) == 0 {
 		return nil, err
 	}
-	items := append(bundled, entries...)
+	// 内置与在线索引同 id 去重：留版本新的一条，同版留内置
+	// （红果防删/原版优先），列表不再出现两个同名模块。
+	items := []moduleIndexEntry{}
+	position := map[string]int{}
+	for _, entry := range append(bundled, entries...) {
+		if at, seen := position[entry.ID]; seen {
+			if newerModuleVersion(entry.Version, items[at].Version) {
+				items[at] = entry
+			}
+			continue
+		}
+		position[entry.ID] = len(items)
+		items = append(items, entry)
+	}
 	result := map[string]any{"items": items, "indexUrl": strings.TrimSpace(selected), "indexSignature": string(status)}
 	var warnings []string
 	if err != nil {

@@ -95,7 +95,9 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	t.Cleanup(func() { bundledModules = previous })
 	store, err := engine.moduleStore(ctx, "")
 	items, _ := store["items"].([]moduleIndexEntry)
-	if err != nil || len(items) != 4 || !items[0].Bundled || items[0].Version != "0.9.0" || items[1].Bundled || items[1].ID != "jsexample" {
+	// 内置与索引同 id 去重：只留一条，版本新的（索引 1.0.0）胜出；
+	// 内置原版仍可按 bundled 标志单独 prepare（见下）。
+	if err != nil || len(items) != 3 || items[0].Bundled || items[0].ID != "jsexample" || items[0].Version != "1.0.0" {
 		t.Fatalf("store with bundled and indexed copies = %+v, %v", items, err)
 	}
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.Version != "0.9.0" {

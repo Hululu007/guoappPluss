@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -50,22 +51,58 @@ type managedModuleUpdateResult struct {
 }
 
 // 未配置更新服务器时默认从本仓库 docs 拉取内置模块清单：
-// raw 直连 + GitHub 加速镜像 + Pages 三路竞速，包以 sha256 校验。
+// raw 直连优先、Pages 次之，gh-proxy 镜像只作包传输加速。
+// 无公钥时清单（含 sha256）只能来自直连官方源，包可经镜像
+// 传输并以清单 sha256 校验——镜像篡改清单+包同源伪造
+// 因此不成立；镜像本身永不作信任源。
 var defaultModuleUpdateServers = []string{
-	"https://gh-proxy.org/https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
 	"https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
 	"https://jiaguoliang2022.github.io/guoapp",
+	"https://gh-proxy.org/https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
 }
 
-// 无签名时只信任本仓库的官方源（Pages / raw / 其加速镜像）。
+// moduleUpdateServerTrusted 精确匹配官方直连源：scheme/host/
+// path 全等，无 userinfo/非标端口/query。子串包含判断会被
+// evil.com/jiaguoliang2022.github.io/guoapp、
+// jiaguoliang2022.github.io.evil.com 等绕过，禁止再用。
+func moduleUpdateServerTrusted(server string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(server))
+	if err != nil || parsed.Scheme != "https" || parsed.User != nil ||
+		parsed.RawQuery != "" || parsed.Fragment != "" {
+		return false
+	}
+	if port := parsed.Port(); port != "" && port != "443" {
+		return false
+	}
+	path := strings.TrimSuffix(parsed.Path, "/")
+	switch strings.ToLower(parsed.Hostname()) {
+	case "raw.githubusercontent.com":
+		return path == "/jiaguoliang2022/guoapp/main/docs"
+	case "jiaguoliang2022.github.io":
+		return path == "/guoapp"
+	}
+	return false
+}
+
+// moduleUpdateServersTrusted 是否含至少一个可信清单源。
 func moduleUpdateServersTrusted(servers []string) bool {
+	return len(trustedManifestServers(servers)) > 0
+}
+
+// trustedManifestServers 过滤出可信直连源，raw 优先于 Pages。
+func trustedManifestServers(servers []string) []string {
+	var raw, pages []string
 	for _, server := range servers {
-		if !strings.Contains(server, "jiaguoliang2022.github.io/guoapp") &&
-			!strings.Contains(server, "raw.githubusercontent.com/jiaguoliang2022/guoapp") {
-			return false
+		if !moduleUpdateServerTrusted(server) {
+			continue
+		}
+		if strings.Contains(server, "raw.githubusercontent.com") {
+			raw = append(raw, server)
+		} else {
+			pages = append(pages, server)
 		}
 	}
-	return len(servers) > 0
+	return append(raw, pages...)
 }
 
 func nativeModuleUpdateServers() []string {
@@ -182,9 +219,13 @@ func (engine *nativeEngine) updateBundledModules(ctx context.Context) (managedMo
 		engine.recordManagedModuleUpdate("warn", "", err.Error())
 		return managedModuleUpdateResult{}, nil
 	}
-	if publicKey == nil && !moduleUpdateServersTrusted(servers) {
-		engine.recordManagedModuleUpdate("warn", "", "模块更新服务器非官方源且未配置签名公钥，拒绝无签名更新")
-		return managedModuleUpdateResult{}, nil
+	manifestServers := servers
+	if publicKey == nil {
+		manifestServers = trustedManifestServers(servers)
+		if len(manifestServers) == 0 {
+			engine.recordManagedModuleUpdate("warn", "", "模块更新服务器非官方直连源且未配置签名公钥，拒绝无签名更新")
+			return managedModuleUpdateResult{}, nil
+		}
 	}
 	bundled, _ := readBundledModules()
 	if len(bundled) == 0 {
@@ -201,7 +242,7 @@ func (engine *nativeEngine) updateBundledModules(ctx context.Context) (managedMo
 		if err != nil {
 			continue
 		}
-		version, changed := engine.updateManagedModule(ctx, servers, publicKey, id, installed.manifest.Version)
+		version, changed := engine.updateManagedModule(ctx, servers, manifestServers, publicKey, id, installed.manifest.Version)
 		if changed {
 			updated = managedModuleUpdateResult{
 				Updated: true,
@@ -217,10 +258,11 @@ func (engine *nativeEngine) updateBundledModules(ctx context.Context) (managedMo
 func (engine *nativeEngine) updateManagedModule(
 	ctx context.Context,
 	servers []string,
+	manifestServers []string,
 	publicKey ed25519.PublicKey,
 	id, installedVersion string,
 ) (string, bool) {
-	release, selectedAPI, found, mirror, err := engine.fetchManagedModuleRelease(ctx, servers, id)
+	release, selectedAPI, found, mirror, err := engine.fetchManagedModuleRelease(ctx, manifestServers, id)
 	if err != nil {
 		engine.recordManagedModuleUpdate("warn", id, err.Error())
 		return "", false
@@ -282,10 +324,10 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 	ctx context.Context,
 	servers []string,
 	id string,
-) (managedModuleRelease, int, bool, int, error) {
+) (managedModuleRelease, int, bool, string, error) {
 	count := len(servers)
 	if count == 0 {
-		return managedModuleRelease{}, 0, false, 0, fmt.Errorf("检查 %s 云更新失败：无可用服务器", id)
+		return managedModuleRelease{}, 0, false, "", fmt.Errorf("检查 %s 云更新失败：无可用服务器", id)
 	}
 	type releaseResult struct {
 		index       int
@@ -324,7 +366,7 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 			case out := <-results:
 				completed++
 				if out.err == nil {
-					return out.release, out.selectedAPI, out.found, out.index, nil
+					return out.release, out.selectedAPI, out.found, servers[out.index], nil
 				}
 				failures[out.index] = out.err.Error()
 				if completed == launched {
@@ -345,18 +387,18 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 					timer.Reset(250 * time.Millisecond)
 				}
 			case <-ctx.Done():
-				return managedModuleRelease{}, 0, false, 0, ctx.Err()
+				return managedModuleRelease{}, 0, false, "", ctx.Err()
 			}
 		} else {
 			select {
 			case out := <-results:
 				completed++
 				if out.err == nil {
-					return out.release, out.selectedAPI, out.found, out.index, nil
+					return out.release, out.selectedAPI, out.found, servers[out.index], nil
 				}
 				failures[out.index] = out.err.Error()
 			case <-ctx.Done():
-				return managedModuleRelease{}, 0, false, 0, ctx.Err()
+				return managedModuleRelease{}, 0, false, "", ctx.Err()
 			}
 		}
 	}
@@ -366,20 +408,30 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 			nonEmpty = append(nonEmpty, f)
 		}
 	}
-	return managedModuleRelease{}, 0, false, 0, fmt.Errorf("检查 %s 云更新失败：%s", id, strings.Join(nonEmpty, "；"))
+	return managedModuleRelease{}, 0, false, "", fmt.Errorf("检查 %s 云更新失败：%s", id, strings.Join(nonEmpty, "；"))
 }
 
 func (engine *nativeEngine) fetchManagedModulePackage(
 	ctx context.Context,
 	servers []string,
-	mirror int,
+	mirror string,
 	id string,
 	release managedModuleRelease,
 	publicKey ed25519.PublicKey,
 ) ([]byte, error) {
+	// 清单来源优先（同源），其余（含镜像）只作传输兜底，
+	// 每份都以清单 sha256/签名校验后才接受。
+	ordered := []string{}
+	if mirror != "" {
+		ordered = append(ordered, mirror)
+	}
+	for _, server := range servers {
+		if server != mirror {
+			ordered = append(ordered, server)
+		}
+	}
 	var failures []string
-	for offset := range servers {
-		server := servers[(mirror+offset)%len(servers)]
+	for _, server := range ordered {
 		address := fmt.Sprintf("%s/v1/modules/%s/%s", server, id, release.Path)
 		raw, err := engine.fetchManagedModuleResource(ctx, address, modulePackageBytes)
 		if err == nil {
