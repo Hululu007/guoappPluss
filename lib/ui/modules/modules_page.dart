@@ -63,12 +63,13 @@ Map<String, String> _missingSources(
 /// 输入接口、启禁站点，与这里的站源模块互不冲突。
 // 在线仓库与影视配置合并一页「仓库与接口」：一个输入框
 // 自动识别接口/仓库地址，相同功能不再两个页签。
-List<String> get _tabLabels => [tr('运行时'), tr('已安装'), tr('仓库与接口'), tr('热加载')];
+List<String> _tabLabelsFor(bool transformed) =>
+    transformed ? [tr('运行时'), tr('已安装'), tr('仓库与接口'), tr('热加载')] : [tr('已安装')];
 
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
-  late final _tabs = TabController(length: _tabLabels.length, vsync: this)
-    ..addListener(_tabChanged);
+  List<String> get _tabLabels => _tabLabelsFor(_store.transformed);
+  late final TabController _tabs;
   List<SourceModule>? _modules;
   String? _error;
   ModuleStore? _index;
@@ -115,7 +116,7 @@ class _ModulesPageState extends State<ModulesPage>
     debugLabel: 'modules-detail',
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
-  final _groupFocus = [for (final _ in _tabLabels) FocusNode()];
+  late final _groupFocus = [for (final _ in _tabLabels) FocusNode()];
   var _detailFocused = false;
 
   LocalStore get _store => widget.store;
@@ -127,6 +128,8 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   void initState() {
     super.initState();
+    _tabs = TabController(length: _tabLabels.length, vsync: this)
+      ..addListener(_tabChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _refresh();
       if (_indexUrl != null) _loadIndex();
@@ -147,7 +150,9 @@ class _ModulesPageState extends State<ModulesPage>
   void _tabChanged() {
     if (!_tabs.indexIsChanging) setState(() {});
     // 热加载页签进页自动扫描 .zip 包。
-    if (_tabs.index == _tabLabels.length - 1) _scanArchives();
+    if (_store.transformed && _tabs.index == _tabLabels.length - 1) {
+      _scanArchives();
+    }
   }
 
   Future<void> _scanArchives() async {
@@ -867,7 +872,8 @@ class _ModulesPageState extends State<ModulesPage>
     final installed = [
       for (final module in modules ?? const <SourceModule>[])
         if (!module.isCatvod &&
-            (_store.configLoaded || module.id == hongguoSourceId))
+            ((_store.transformed && _store.configLoaded) ||
+                module.id == hongguoSourceId))
           module,
     ];
     final canManage = _store.profile.admin && !_store.locked && !_busy;
@@ -1548,23 +1554,22 @@ class _ModulesPageState extends State<ModulesPage>
       Expanded(
         child: TabBarView(
           controller: _tabs,
-          children: [
-            _runtimeTab(),
-            _installedTab(),
-            _combinedTab(),
-            _hotLoadTab(),
-          ],
+          children: _store.transformed
+              ? [_runtimeTab(), _installedTab(), _combinedTab(), _hotLoadTab()]
+              : [_installedTab()],
         ),
       ),
     ],
   );
 
-  Widget _content() => switch (_tabs.index) {
-    0 => _runtimeTab(),
-    1 => _installedTab(),
-    2 => _combinedTab(),
-    _ => _hotLoadTab(),
-  };
+  Widget _content() => !_store.transformed
+      ? _installedTab()
+      : switch (_tabs.index) {
+          0 => _runtimeTab(),
+          1 => _installedTab(),
+          2 => _combinedTab(),
+          _ => _hotLoadTab(),
+        };
 
   void _select(int index) => _tabs.index = index;
 

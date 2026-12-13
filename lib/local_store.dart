@@ -674,7 +674,18 @@ class LocalStore extends ChangeNotifier {
     _notify();
   }
 
-  bool _visibleSource(String id) => configLoaded || id == hongguoSourceId;
+  /// 变身：连点版本号 7 次解锁，模块其他功能
+  /// （运行时/仓库与接口/热加载）变身后才出现。
+  bool get transformed => preferences.getBool('transformed') == true;
+
+  Future<void> setTransformed() async {
+    await preferences.setBool('transformed', true);
+    _cachedSources = null;
+    _notify();
+  }
+
+  bool _visibleSource(String id) =>
+      id == hongguoSourceId || (transformed && configLoaded);
 
   List<SourceSite> get sources {
     _ensureSourceCacheCurrent();
@@ -949,7 +960,7 @@ class LocalStore extends ChangeNotifier {
 
   String get source {
     if (locked) return '';
-    if (!configLoaded) {
+    if (!transformed || !configLoaded) {
       return allowsSource(hongguoSourceId)
           ? hongguoSourceId
           : sources.firstOrNull?.id ?? '';

@@ -8,6 +8,7 @@ import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
+import '../../app_updater.dart';
 import '../../core_bridge.dart';
 import '../../crash_reporter.dart';
 import '../../download_preferences.dart';
@@ -1298,11 +1299,7 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
-          SettingsTile(
-            title: appName,
-            subtitle: appTagline,
-            value: version.isEmpty ? tr('版本未知') : tr('版本 {0}', [version]),
-          ),
+          _VersionTile(store: store, version: version),
           const _UpdateCheckTile(),
           SwitchTile(
             title: tr('启动时检查更新'),
@@ -1585,6 +1582,54 @@ class _RenderingTileState extends State<_RenderingTile> {
     subtitle: tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
     value: _compatible ?? false,
     onChanged: _compatible == null ? null : _switch,
+  );
+}
+
+/// 版本号连点 7 次变身：提示变身成功并自动重启，
+/// 模块其他功能（运行时/仓库与接口/热加载）重启后出现。
+class _VersionTile extends StatefulWidget {
+  const _VersionTile({required this.store, required this.version});
+  final LocalStore store;
+  final String version;
+
+  @override
+  State<_VersionTile> createState() => _VersionTileState();
+}
+
+class _VersionTileState extends State<_VersionTile> {
+  var _taps = 0;
+  DateTime? _lastTap;
+
+  Future<void> _tap() async {
+    if (widget.store.transformed) return;
+    final now = DateTime.now();
+    if (_lastTap == null ||
+        now.difference(_lastTap!) > const Duration(seconds: 2)) {
+      _taps = 0;
+    }
+    _lastTap = now;
+    if (++_taps < 7) return;
+    _taps = 0;
+    await widget.store.setTransformed();
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('变身成功，正在重启'))));
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    if (Platform.isAndroid) {
+      await AppUpdater.restart();
+    } else if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
+      await Process.start(Platform.resolvedExecutable, const []);
+      exit(0);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: appName,
+    subtitle: appTagline,
+    value: widget.version.isEmpty ? tr('版本未知') : tr('版本 {0}', [widget.version]),
+    onTap: _tap,
   );
 }
 
