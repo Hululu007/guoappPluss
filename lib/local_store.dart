@@ -26,6 +26,7 @@ String _recentSearchKey(String query) {
   final normalized = normalizedSearchText(query);
   return normalized.isNotEmpty ? normalized : query.trim();
 }
+
 const _settingsFile = 'settings.json';
 const _displayModes = {'auto', 'television', 'phone', 'pad', 'window'};
 const _themeModes = {'light', 'dark', 'system'};
@@ -654,16 +655,39 @@ class LocalStore extends ChangeNotifier {
       SourceSite.isAvailable(source) &&
       profile.allows(source) &&
       sourceEnabled(source);
+
+  /// 是否已载入配置（影视接口/在线仓库/本地资源）：
+  /// 未载入时正常启动只显示红果一个模块，其余站源
+  /// 载入配置后才显示，清除接口后回到只剩红果。
+  bool get configLoaded =>
+      vodConfigAddress.isNotEmpty ||
+      preferences.getBool('configLoaded') == true ||
+      preferences.getBool('moduleIndexLoaded') == true;
+
+  Future<void> setConfigLoaded(bool loaded) async {
+    if (loaded) {
+      await preferences.setBool('configLoaded', true);
+    } else {
+      await preferences.remove('configLoaded');
+    }
+    _cachedSources = null;
+    _notify();
+  }
+
+  bool _visibleSource(String id) => configLoaded || id == hongguoSourceId;
+
   List<SourceSite> get sources {
     _ensureSourceCacheCurrent();
     return _cachedSources ??= List.unmodifiable(
-      SourceSite.values.where((site) => allowsSource(site.id)),
+      SourceSite.values.where(
+        (site) => allowsSource(site.id) && _visibleSource(site.id),
+      ),
     );
   }
 
   List<SourceSite> get permittedSources => [
     for (final site in SourceSite.values)
-      if (!locked && profile.allows(site.id)) site,
+      if (!locked && profile.allows(site.id) && _visibleSource(site.id)) site,
   ];
 
   bool sourceEnabled(String source) => switch (_settings['sourceSwitches']) {
@@ -925,6 +949,11 @@ class LocalStore extends ChangeNotifier {
 
   String get source {
     if (locked) return '';
+    if (!configLoaded) {
+      return allowsSource(hongguoSourceId)
+          ? hongguoSourceId
+          : sources.firstOrNull?.id ?? '';
+    }
     final transient = _incognitoSource;
     if (transient != null && allowsSource(transient)) return transient;
     final value = _userSettings['source'];
@@ -1208,11 +1237,7 @@ class LocalStore extends ChangeNotifier {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
-      const keepGlobal = {
-        'acceptedTerms',
-        'sourceOrder',
-        'sourceSwitches',
-      };
+      const keepGlobal = {'acceptedTerms', 'sourceOrder', 'sourceSwitches'};
       final global = {
         for (final entry in _settings.entries)
           if (keepGlobal.contains(entry.key)) entry.key: entry.value,
@@ -1921,8 +1946,7 @@ class LocalStore extends ChangeNotifier {
       final searches = library['recentSearches'] as List? ?? [];
       if (searches.length > _maxRecentSearches ||
           searches.any(
-            (value) =>
-                value is! String || value.runes.length > _maxSearchRunes,
+            (value) => value is! String || value.runes.length > _maxSearchRunes,
           )) {
         throw FormatException(tr('备份搜索记录无效'));
       }

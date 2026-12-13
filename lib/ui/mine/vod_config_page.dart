@@ -305,6 +305,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
           }
         }
         await _store.setVodConfigAddress(isUrl || isLocalFile ? input : '');
+        await _store.setConfigLoaded(true);
         try {
           await _store.setSourceOrder([
             for (final site in supported) androidSpiderSiteId(site.key),
@@ -688,6 +689,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         return;
       }
       await _store.setVodConfigAddress('');
+      await _store.setConfigLoaded(false);
       await widget.onClear?.call();
       _controller.clear();
       if (!mounted) return;

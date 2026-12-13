@@ -866,7 +866,9 @@ class _ModulesPageState extends State<ModulesPage>
     final modules = _modules;
     final installed = [
       for (final module in modules ?? const <SourceModule>[])
-        if (!module.isCatvod) module,
+        if (!module.isCatvod &&
+            (_store.configLoaded || module.id == hongguoSourceId))
+          module,
     ];
     final canManage = _store.profile.admin && !_store.locked && !_busy;
     return _list([
@@ -1016,6 +1018,7 @@ class _ModulesPageState extends State<ModulesPage>
       }
       throw error!;
     }
+    await _store.setConfigLoaded(true);
   }
 
   /// 合并页：一个输入框（影视接口/在线仓库自动识别）+
