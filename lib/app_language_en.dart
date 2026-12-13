@@ -32,6 +32,14 @@ const englishTexts = <String, String>{
       'This file does not look like a spider script (no Spider/homeContent entry found)',
   '当前在线仓库': 'Current online repository',
   '仓库与接口': 'Repository & interface',
+  '更新后自动测速并选中最快最稳节点，节点列表可选':
+      'After updating, nodes are speed-tested and the fastest stable one is selected',
+  '订阅已更新，已自动测速选最快最稳节点':
+      'Subscription updated; fastest stable node selected',
+  '自动测速选最快': 'Auto speed test & pick fastest',
+  '全部策略组测速 3 轮，选中最快最稳节点；下方也可手动选':
+      'Tests all groups 3 rounds and selects the fastest stable node; manual pick below',
+  '已选中最快最稳节点': 'Fastest stable node selected',
   '自定义仓库': 'Custom repository',
   '接口 / 仓库地址': 'Interface / repository address',
   '影视接口 config.json 或在线仓库 index.json':

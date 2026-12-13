@@ -331,7 +331,78 @@ func mihomoPickAsset(names []string, prefixes []string) string {
 	return ""
 }
 
-var mihomoDownloadMirrors = []string{"", "https://gh-proxy.org/", "https://gh-proxy.com/", "https://edgeone.gh-proxy.org/"}
+// GitHub 加速镜像（与链接诊断同一批）：下载内核前并发测速，
+// 自动选最快镜像，直连也参与测速；最快失败再按速度顺延。
+var mihomoDownloadMirrors = []string{
+	"",
+	"https://ghproxy.imciel.com/",
+	"https://gh-proxy.org/",
+	"https://gh.nny.de5.net/",
+	"https://gh.llkk.cc/",
+	"https://edgeone.gh-proxy.org/",
+	"https://ghfast.top/",
+	"https://gh-proxy.com/",
+}
+
+// mihomoRankMirrors 并发探测每个镜像拉取目标地址前 64KB 的
+// 耗时，按快到慢排序；探测失败的排最后（仍保留作兜底）。
+func mihomoRankMirrors(ctx context.Context, client *http.Client, address string) []string {
+	type result struct {
+		mirror  string
+		elapsed time.Duration
+		ok      bool
+	}
+	results := make(chan result, len(mihomoDownloadMirrors))
+	for _, mirror := range mihomoDownloadMirrors {
+		go func(mirror string) {
+			probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+			defer cancel()
+			start := time.Now()
+			request, err := http.NewRequestWithContext(probeCtx, http.MethodGet, mirror+address, nil)
+			if err != nil {
+				results <- result{mirror: mirror}
+				return
+			}
+			request.Header.Set("User-Agent", "Candy/mihomo")
+			request.Header.Set("Range", "bytes=0-65535")
+			response, err := client.Do(request)
+			if err != nil {
+				results <- result{mirror: mirror}
+				return
+			}
+			_, readErr := io.Copy(io.Discard, io.LimitReader(response.Body, 65536))
+			response.Body.Close()
+			ok := readErr == nil &&
+				(response.StatusCode == http.StatusOK || response.StatusCode == http.StatusPartialContent)
+			results <- result{mirror: mirror, elapsed: time.Since(start), ok: ok}
+		}(mirror)
+	}
+	ranked := make([]result, 0, len(mihomoDownloadMirrors))
+	for range mihomoDownloadMirrors {
+		ranked = append(ranked, <-results)
+	}
+	sort.SliceStable(ranked, func(i, j int) bool {
+		if ranked[i].ok != ranked[j].ok {
+			return ranked[i].ok
+		}
+		return ranked[i].elapsed < ranked[j].elapsed
+	})
+	mirrors := make([]string, 0, len(ranked))
+	for _, item := range ranked {
+		mirrors = append(mirrors, item.mirror)
+	}
+	return mirrors
+}
+
+func mihomoMirrorLabel(mirror string) string {
+	if mirror == "" {
+		return "GitHub 直连"
+	}
+	if parsed, err := url.Parse(mirror); err == nil && parsed.Host != "" {
+		return parsed.Host
+	}
+	return mirror
+}
 
 func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	if !mihomoSupported() {
@@ -355,9 +426,9 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	}()
 
 	client := &http.Client{Timeout: 120 * time.Second}
-	fetch := func(address string) ([]byte, error) {
+	fetch := func(address string, mirrors []string) ([]byte, error) {
 		var lastErr error
-		for _, mirror := range mihomoDownloadMirrors {
+		for _, mirror := range mirrors {
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, mirror+address, nil)
 			if err != nil {
 				return nil, err
@@ -383,7 +454,7 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	}
 
 	// GitHub API 取最新版资产清单；API 不通时镜像同样重试。
-	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest")
+	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest", mihomoDownloadMirrors)
 	if err != nil {
 		return fmt.Errorf("获取 mihomo 最新版本失败：%v", err)
 	}
@@ -407,8 +478,10 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	if name == "" {
 		return fmt.Errorf("mihomo %s 没有 %s/%s 的内核包", release.TagName, runtime.GOOS, runtime.GOARCH)
 	}
-	m.logf("下载内核 %s（%s）", name, release.TagName)
-	archive, err := fetch(urls[name])
+	// 自动选择最快镜像：并发测速后按速度下载，失败顺延下一镜像。
+	mirrors := mihomoRankMirrors(ctx, client, urls[name])
+	m.logf("下载内核 %s（%s），最快镜像 %s", name, release.TagName, mihomoMirrorLabel(mirrors[0]))
+	archive, err := fetch(urls[name], mirrors)
 	if err != nil {
 		return fmt.Errorf("下载 mihomo 内核失败：%v", err)
 	}
@@ -567,7 +640,18 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 	}
 	m.logf("订阅已更新（%d 字节）", len(data))
 	if running {
-		return m.reload(ctx)
+		if err := m.reload(ctx); err != nil {
+			return err
+		}
+	} else if err := m.start(ctx); err != nil {
+		// 内核未下载等原因起不来：订阅本身已更新成功，
+		// 节点列表等开启内核后可选，不把更新报成失败。
+		m.logf("订阅已更新，内核未开启：%v", err)
+		return nil
+	}
+	// 更新后自动测速并选中最快最稳节点，节点列表立即可选。
+	if err := m.autoSelectBest(ctx); err != nil {
+		m.logf("自动选节点失败：%v", err)
 	}
 	return nil
 }
@@ -926,6 +1010,91 @@ func (m *mihomoManager) delayTest(ctx context.Context, group string) (map[string
 	}
 	m.logf("测速完成：%s 共 %d 个节点有响应", group, len(result))
 	return result, nil
+}
+
+// mihomoPickFastestStable 按多轮测速样本选最快最稳：
+// 成功次数多优先，其次中位延迟低，再次抖动（极差）小。
+func mihomoPickFastestStable(samples map[string][]int) (string, bool) {
+	best := ""
+	bestOK, bestMedian, bestJitter := -1, 0, 0
+	for name, delays := range samples {
+		ok := make([]int, 0, len(delays))
+		for _, delay := range delays {
+			if delay > 0 {
+				ok = append(ok, delay)
+			}
+		}
+		if len(ok) == 0 {
+			continue
+		}
+		sort.Ints(ok)
+		median := ok[len(ok)/2]
+		jitter := ok[len(ok)-1] - ok[0]
+		if len(ok) > bestOK ||
+			(len(ok) == bestOK && (median < bestMedian ||
+				(median == bestMedian && jitter < bestJitter))) {
+			best, bestOK, bestMedian, bestJitter = name, len(ok), median, jitter
+		}
+	}
+	return best, best != ""
+}
+
+// autoSelectBest 全部策略组各测速 3 轮，逐组选中最快最稳
+// 的叶子节点（跳过 DIRECT/REJECT 与子策略组）。
+func (m *mihomoManager) autoSelectBest(ctx context.Context) error {
+	groups, err := m.groups(ctx)
+	if err != nil {
+		return err
+	}
+	groupNames := map[string]bool{}
+	for _, group := range groups {
+		groupNames[group.Name] = true
+	}
+	selected := 0
+	for _, group := range groups {
+		if group.Type != "Selector" && group.Name != "GLOBAL" {
+			continue
+		}
+		leaves := map[string]bool{}
+		for _, option := range group.Options {
+			if option.Name == "DIRECT" || option.Name == "REJECT" ||
+				groupNames[option.Name] {
+				continue
+			}
+			leaves[option.Name] = true
+		}
+		if len(leaves) == 0 {
+			continue
+		}
+		samples := map[string][]int{}
+		for round := 0; round < 3; round++ {
+			delays, err := m.delayTest(ctx, group.Name)
+			if err != nil {
+				return err
+			}
+			for name, delay := range delays {
+				if leaves[name] {
+					samples[name] = append(samples[name], delay)
+				}
+			}
+		}
+		best, ok := mihomoPickFastestStable(samples)
+		if !ok {
+			m.logf("自动选节点：%s 全部节点无响应，保持当前 %s", group.Name, group.Now)
+			continue
+		}
+		if best != group.Now {
+			if err := m.selectNode(ctx, group.Name, best); err != nil {
+				return err
+			}
+		}
+		selected++
+		m.logf("自动选节点：%s → %s（最快最稳）", group.Name, best)
+	}
+	if selected == 0 {
+		return errors.New("没有可测速的节点")
+	}
+	return nil
 }
 
 // autoStartIfEnabled 引擎初始化后调用：自启开且内核与配置

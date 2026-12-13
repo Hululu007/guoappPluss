@@ -555,6 +555,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "mihomoDelay":
 		delays, err := engine.mihomo().delayTest(ctx, input.Source)
 		return map[string]any{"delays": delays}, err
+	case "mihomoAutoSelect":
+		if err := engine.mihomo().autoSelectBest(ctx); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
 	case "controlDownloadBatch":
 		return engine.downloads.controlBatch(ctx, input.JobIDs, input.Command)
 	case "preload":

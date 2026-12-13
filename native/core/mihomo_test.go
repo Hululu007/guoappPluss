@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestMihomoPickAsset(t *testing.T) {
@@ -98,5 +100,70 @@ func TestMihomoLaunchCommandsAndroidLinker(t *testing.T) {
 	got = mihomoLaunchCommandsFor("linux", "amd64", "/data/mihomo", "/data", yes)
 	if len(got) != 1 || got[0][0] != "/data/mihomo" {
 		t.Fatalf("linux launch = %v", got)
+	}
+}
+
+type mihomoMirrorTransport struct{}
+
+func (mihomoMirrorTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	// gh-proxy.org 最快、直连次之、其余慢，验证自动选最快。
+	delay := 120 * time.Millisecond
+	switch request.URL.Host {
+	case "gh-proxy.org":
+		delay = 5 * time.Millisecond
+	case "github.com":
+		delay = 40 * time.Millisecond
+	}
+	select {
+	case <-time.After(delay):
+	case <-request.Context().Done():
+		return nil, request.Context().Err()
+	}
+	return &http.Response{
+		StatusCode: http.StatusPartialContent,
+		Body:       io.NopCloser(strings.NewReader("kernel")),
+		Header:     make(http.Header),
+		Request:    request,
+	}, nil
+}
+
+func TestMihomoRankMirrorsPicksFastest(t *testing.T) {
+	client := &http.Client{Transport: mihomoMirrorTransport{}}
+	ranked := mihomoRankMirrors(
+		context.Background(),
+		client,
+		"https://github.com/MetaCubeX/mihomo/releases/download/v1/mihomo.gz",
+	)
+	if len(ranked) != len(mihomoDownloadMirrors) {
+		t.Fatalf("ranked %d mirrors, want %d", len(ranked), len(mihomoDownloadMirrors))
+	}
+	if ranked[0] != "https://gh-proxy.org/" {
+		t.Fatalf("fastest = %q, want gh-proxy.org", ranked[0])
+	}
+	if ranked[1] != "" {
+		t.Fatalf("second = %q, want direct", ranked[1])
+	}
+}
+
+func TestMihomoPickFastestStable(t *testing.T) {
+	// 快但只成功 1 次 < 稳定成功 3 次；同成功次数比中位与抖动。
+	best, ok := mihomoPickFastestStable(map[string][]int{
+		"flaky-fast": {30, 0, 0},
+		"stable":     {80, 90, 85},
+		"jittery":    {50, 200, 60},
+		"dead":       {0, 0, 0},
+	})
+	if !ok || best != "stable" {
+		t.Fatalf("best = %q ok=%v, want stable", best, ok)
+	}
+	best, ok = mihomoPickFastestStable(map[string][]int{
+		"a": {100, 110, 105},
+		"b": {60, 70, 65},
+	})
+	if !ok || best != "b" {
+		t.Fatalf("best = %q ok=%v, want b", best, ok)
+	}
+	if _, ok := mihomoPickFastestStable(map[string][]int{"x": {0}}); ok {
+		t.Fatal("dead nodes must not be picked")
 	}
 }

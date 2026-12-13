@@ -243,14 +243,14 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
       ),
       SettingsTile(
         title: tr('更新订阅'),
-        subtitle: status.configSource == 'subscription' ? tr('当前配置来自订阅') : null,
+        subtitle: tr('更新后自动测速并选中最快最稳节点，节点列表可选'),
         icon: Icons.sync_rounded,
         value: _busy == 'subscription' ? tr('更新中…') : null,
         enabled: _admin && _busy == null && status.hasSubscription,
         onTap: () => _run(
           'subscription',
           () => _repository.mihomoAction('mihomoUpdateSubscription'),
-          done: tr('订阅已更新'),
+          done: tr('订阅已更新，已自动测速选最快最稳节点'),
         ),
       ),
       SettingsTile(
@@ -268,8 +268,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
   Widget _nodesCard(MihomoStatus status) => SettingsCard(
     children: [
       SettingsTile(
-        title: tr('测速'),
-        subtitle: tr('测试全部策略组节点延迟'),
+        title: tr('自动测速选最快'),
+        subtitle: tr('全部策略组测速 3 轮，选中最快最稳节点；下方也可手动选'),
         icon: Icons.speed_rounded,
         value: _busy == 'delay' ? tr('测速中…') : null,
         enabled: _busy == null && _groups.isNotEmpty,
@@ -280,7 +280,13 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
           title: group.name,
           subtitle: group.now.isEmpty ? null : tr('当前 {0}', [group.now]),
           options: {
-            for (final node in group.options)
+            // 按延迟快到慢排，未测/超时沉底，方便手动选。
+            for (final node in [...group.options]..sort((a, b) {
+              if ((a.delay > 0) != (b.delay > 0)) {
+                return a.delay > 0 ? -1 : 1;
+              }
+              return a.delay.compareTo(b.delay);
+            }))
               node.name: node.delay > 0
                   ? '${node.name} · ${node.delay} ms'
                   : node.name,
@@ -305,14 +311,12 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
     if (_busy != null) return;
     setState(() => _busy = 'delay');
     try {
-      for (final group in _groups) {
-        await _repository.mihomoDelay(group.name);
-      }
-      await _loadGroups();
+      await _repository.mihomoAction('mihomoAutoSelect');
+      await _refresh();
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(tr('测速完成'))));
+        ).showSnackBar(SnackBar(content: Text(tr('已选中最快最稳节点'))));
       }
     } catch (failure) {
       if (mounted) {
