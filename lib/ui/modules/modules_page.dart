@@ -232,16 +232,25 @@ class _ModulesPageState extends State<ModulesPage>
     }
   }
 
+  var _indexGeneration = 0;
+
   Future<void> _loadIndex() async {
+    final generation = ++_indexGeneration;
+    final url = _indexUrl;
     setState(() {
       _index = null;
       _indexError = null;
     });
     try {
-      final index = await _repository.moduleIndex(url: _indexUrl);
-      if (mounted) setState(() => _index = index);
+      final index = await _repository.moduleIndex(url: url);
+      // 快速切仓库时旧请求后返回不能覆盖新仓库列表。
+      if (mounted && generation == _indexGeneration) {
+        setState(() => _index = index);
+      }
     } catch (failure) {
-      if (mounted) setState(() => _indexError = '$failure');
+      if (mounted && generation == _indexGeneration) {
+        setState(() => _indexError = '$failure');
+      }
     }
   }
 
@@ -1034,10 +1043,22 @@ class _ModulesPageState extends State<ModulesPage>
 
   /// 合并页输入框填入在线仓库 index.json：切换仓库并刷新。
   Future<void> _setIndexAddress(String address) async {
+    final previous = _store.preferences.getString('moduleIndexUrl');
     await _store.preferences.setString('moduleIndexUrl', address);
     if (mounted) setState(() {});
     await _loadIndex();
-    if (_indexError != null) throw _indexError!;
+    if (_indexError != null) {
+      // 坏仓库不落盘：回滚到原仓库并重载。
+      if (previous == null) {
+        await _store.preferences.remove('moduleIndexUrl');
+      } else {
+        await _store.preferences.setString('moduleIndexUrl', previous);
+      }
+      if (mounted) setState(() {});
+      final error = _indexError;
+      await _loadIndex();
+      throw error!;
+    }
   }
 
   /// 合并页：一个输入框（影视接口/在线仓库自动识别）+
@@ -1067,17 +1088,13 @@ class _ModulesPageState extends State<ModulesPage>
               title: tr('链接诊断'),
               subtitle: broken > 0
                   ? tr('{0} 条链接已失效，点开看原因与可用镜像', [broken])
-                  : tr('检测仓库、模块与影视接口链接，坏链自动试镜像与备用地址'),
+                  : tr('检测仓库与影视接口链接，坏链自动切镜像'),
               trailing: broken > 0
                   ? Badge(label: Text('$broken'))
                   : const Icon(Icons.chevron_right_rounded),
               onTap: () => openPage<void>(
                 context,
-                (_) => LinkDiagnosticsPage(
-                  store: _store,
-                  installed: _modules ?? const [],
-                  index: _index?.entries ?? const [],
-                ),
+                (_) => LinkDiagnosticsPage(store: _store),
               ),
             ),
           ],
@@ -1577,7 +1594,7 @@ class _ModulesPageState extends State<ModulesPage>
   Widget? _refreshButton() => switch (_tabs.index) {
     2 => BarButton(
       icon: Icons.refresh_rounded,
-      tooltip: tr('刷新'),
+      tooltip: tr('刷新仓库'),
       onPressed: _index == null && _indexError == null ? null : _loadIndex,
     ),
     _ => null,

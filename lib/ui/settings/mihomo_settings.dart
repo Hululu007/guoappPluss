@@ -250,7 +250,7 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         onTap: () => _run(
           'subscription',
           () => _repository.mihomoAction('mihomoUpdateSubscription'),
-          done: tr('订阅已更新，已自动测速选最快最稳节点'),
+          done: tr('订阅已更新'),
         ),
       ),
       SettingsTile(

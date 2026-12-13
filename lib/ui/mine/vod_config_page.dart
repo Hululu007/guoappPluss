@@ -869,7 +869,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
                             label: Text(tr('刷新接口')),
                           ),
                         ),
-                      if (sites != null && sites.isNotEmpty)
+                      if (_store.vodConfigAddress.isNotEmpty)
                         FocusRing(
                           radius: 20,
                           child: OutlinedButton.icon(

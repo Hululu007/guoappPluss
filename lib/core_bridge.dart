@@ -222,7 +222,6 @@ abstract class AppRepository {
     Map<String, dynamic> input = const {},
   }) async => throw AppFailure(tr('当前环境不支持代理内核'));
   Future<List<MihomoGroup>> mihomoGroups() async => const [];
-  Future<Map<String, int>> mihomoDelay(String group) async => const {};
   Future<String> mihomoLocalConfig() async => '';
   final catalogUpdates = CatalogUpdates();
   final _downloadListeners = <VoidCallback>[];
@@ -505,15 +504,6 @@ class NativeRepository extends AppRepository {
     ];
   }
 
-  @override
-  Future<Map<String, int>> mihomoDelay(String group) async {
-    _adminPermission();
-    final data = await _call({'action': 'mihomoDelay', 'source': group});
-    return {
-      for (final entry in (data['delays'] as Map? ?? const {}).entries)
-        if (entry.key is String) entry.key as String: intValue(entry.value),
-    };
-  }
 
   @override
   Future<String> mihomoLocalConfig() async {

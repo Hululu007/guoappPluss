@@ -216,7 +216,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   /// 悬浮窗播放句柄：点集数/播放按钮弹窗播放，不跳播放页。
   PlaybackHandle? _float;
-  Offset? _floatOffset;
+  final _floatOffset = ValueNotifier<Offset?>(null);
   Timer? _floatTapTimer;
 
   /// 打开播放的同步闸：VIP 确认等 await 期间连点不能压两个播放页/
@@ -264,6 +264,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _floatTapTimer?.cancel();
+    _floatOffset.dispose();
     final floating = _float;
     _float = null;
     floating?.session.removeListener(_floatChanged);
@@ -703,7 +704,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       );
       setState(() {
         _setFloat(handle);
-        _floatOffset = null;
+        _floatOffset.value = null;
       });
       details.selectGroup(index ~/ episodeGroupSize);
     } finally {
@@ -718,7 +719,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (floating == null) return;
     setState(() {
       _setFloat(null);
-      _floatOffset = null;
+      _floatOffset.value = null;
     });
     floating.dispose();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -761,7 +762,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final details = _details!;
     setState(() {
       _setFloat(null);
-      _floatOffset = null;
+      _floatOffset.value = null;
     });
     _watching = true;
     _watched = handle;
@@ -1310,19 +1311,27 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       ),
     );
     // 默认停右下（避开顶栏与标题），可拖动；关窗/全屏后重置。
-    final offset = clampOffset(
-      _floatOffset ??
-          Offset(
-            size.width - width - media.padding.right - 12,
-            size.height - height - media.padding.bottom - 76,
-          ),
-    );
+    // 偏移走 ValueNotifier：拖拽只重建悬浮窗，不重建整个详情页。
     final session = handle.session;
-    return Positioned(
-      left: offset.dx,
-      top: offset.dy,
-      width: width,
-      height: height,
+    return ValueListenableBuilder<Offset?>(
+      valueListenable: _floatOffset,
+      builder: (context, stored, child) {
+        final offset = clampOffset(
+          stored ??
+              Offset(
+                size.width - width - media.padding.right - 12,
+                size.height - height - media.padding.bottom - 76,
+              ),
+        );
+        return Positioned(
+          left: offset.dx,
+          top: offset.dy,
+          width: width,
+          height: height,
+          child: child!,
+        );
+      },
+      child:
       child: TweenAnimationBuilder<double>(
         key: ValueKey(handle),
         tween: Tween(begin: 0, end: 1),
@@ -1365,15 +1374,24 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                         _floatTapTimer?.cancel();
                         _floatTapTimer = null;
                       },
-                      onPanUpdate: (drag) => setState(
-                        () => _floatOffset = clampOffset(
-                          (_floatOffset ?? offset) + drag.delta,
-                        ),
-                      ),
-                      onPanEnd: (_) => setState(
-                        () =>
-                            _floatOffset = clampOffset(_floatOffset ?? offset),
-                      ),
+                      onPanUpdate: (drag) {
+                        final current = clampOffset(
+                          _floatOffset.value ??
+                              Offset(
+                                size.width -
+                                    width -
+                                    media.padding.right -
+                                    12,
+                                size.height -
+                                    height -
+                                    media.padding.bottom -
+                                    76,
+                              ),
+                        );
+                        _floatOffset.value = clampOffset(
+                          current + drag.delta,
+                        );
+                      },
                       child: Stack(
                         fit: StackFit.expand,
                         children: [

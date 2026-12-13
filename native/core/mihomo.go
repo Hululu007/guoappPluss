@@ -71,6 +71,7 @@ type mihomoManager struct {
 	lastError   string
 	logs        []string
 	lazyTried   time.Time
+	stoppedByUser bool
 }
 
 func (engine *nativeEngine) mihomo() *mihomoManager {
@@ -161,7 +162,8 @@ func (m *mihomoManager) proxyURL() (*url.URL, error) {
 	m.mu.Lock()
 	running, port := m.running, m.settings.MixedPort
 	ready := m.kernelInstalledLocked() && m.configReadyLocked()
-	lazy := !running && ready && time.Since(m.lazyTried) > 30*time.Second
+	lazy := !running && ready && !m.stoppedByUser &&
+		time.Since(m.lazyTried) > 30*time.Second
 	if lazy {
 		m.lazyTried = time.Now()
 	}
@@ -262,18 +264,32 @@ func (m *mihomoManager) status(ctx context.Context) mihomoStatus {
 	return status
 }
 
-func (m *mihomoManager) saveSettings(input mihomoSettings) error {
+// mihomoSettingsInput 指针区分未传与传空/关：保存订阅地址
+// 不能静默关掉自启，切换自启也不能清掉订阅；传空字符串
+// 明确表示清除订阅。
+type mihomoSettingsInput struct {
+	SubscriptionURL *string `json:"subscriptionUrl,omitempty"`
+	AutoStart       *bool   `json:"autoStart,omitempty"`
+	MixedPort       int     `json:"mixedPort,omitempty"`
+	ControllerPort  int     `json:"controllerPort,omitempty"`
+}
+
+func (m *mihomoManager) saveSettings(input mihomoSettingsInput) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	subscription := strings.TrimSpace(input.SubscriptionURL)
-	if subscription != "" {
-		parsed, err := url.Parse(subscription)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
-			return errors.New("订阅地址无效，请输入 http/https 地址")
+	if input.SubscriptionURL != nil {
+		subscription := strings.TrimSpace(*input.SubscriptionURL)
+		if subscription != "" {
+			parsed, err := url.Parse(subscription)
+			if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" {
+				return errors.New("订阅地址无效，请输入 http/https 地址")
+			}
 		}
 		m.settings.SubscriptionURL = subscription
 	}
-	m.settings.AutoStart = input.AutoStart
+	if input.AutoStart != nil {
+		m.settings.AutoStart = *input.AutoStart
+	}
 	if input.MixedPort != 0 {
 		if input.MixedPort < 1024 || input.MixedPort > 65535 {
 			return errors.New("代理端口应在 1024 至 65535")
@@ -748,6 +764,7 @@ func (m *mihomoManager) start(ctx context.Context) error {
 		return errors.New("iOS 不支持运行 mihomo 内核")
 	}
 	m.mu.Lock()
+	m.stoppedByUser = false
 	if m.running {
 		m.mu.Unlock()
 		return nil
@@ -907,6 +924,8 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 
 func (m *mihomoManager) stop() error {
 	m.mu.Lock()
+	// 手动停止后懒启动不再拉起，开关关得掉；手动开启才清。
+	m.stoppedByUser = true
 	command := m.cmd
 	m.cmd = nil
 	m.running = false

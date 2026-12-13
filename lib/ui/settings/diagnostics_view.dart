@@ -66,7 +66,7 @@ class DiagnosticsView extends StatelessWidget {
                     title: tr('链接诊断'),
                     subtitle: broken > 0
                         ? tr('{0} 条仓库/模块/接口链接已失效', [broken])
-                        : tr('检测在线仓库、模块与影视接口链接，坏链自动试镜像'),
+                        : tr('检测在线仓库与影视接口链接，坏链自动切镜像'),
                     trailing: broken > 0
                         ? Badge(label: Text('$broken'))
                         : const Icon(Icons.chevron_right_rounded),

@@ -4,7 +4,6 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../link_diagnostics.dart';
 import '../../local_store.dart';
-import '../../source_modules.dart';
 import '../settings/settings_rows.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
@@ -13,35 +12,21 @@ import '../widgets/group_card.dart';
 /// 备用/镜像并落盘，换不了的标红报原因，结果可导出复制。
 /// 模块中心与设置「诊断」共用同一页，双主题同规格，TV 焦点可达。
 class LinkDiagnosticsPage extends StatelessWidget {
-  const LinkDiagnosticsPage({
-    super.key,
-    required this.store,
-    this.installed = const [],
-    this.index = const [],
-  });
+  const LinkDiagnosticsPage({super.key, required this.store});
 
   final LocalStore store;
-  final List<SourceModule> installed;
-  final List<ModuleIndexEntry> index;
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: Text(tr('链接诊断'))),
-    body: LinkDiagnosticsView(store: store, installed: installed, index: index),
+    body: LinkDiagnosticsView(store: store),
   );
 }
 
 class LinkDiagnosticsView extends StatefulWidget {
-  const LinkDiagnosticsView({
-    super.key,
-    required this.store,
-    this.installed = const [],
-    this.index = const [],
-  });
+  const LinkDiagnosticsView({super.key, required this.store});
 
   final LocalStore store;
-  final List<SourceModule> installed;
-  final List<ModuleIndexEntry> index;
 
   @override
   State<LinkDiagnosticsView> createState() => _LinkDiagnosticsViewState();
@@ -55,11 +40,7 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
     if (_running) return;
     setState(() => _running = true);
     try {
-      final results = await LinkDiagnostics.runAll(
-        widget.store,
-        installed: widget.installed,
-        index: widget.index,
-      );
+      final results = await LinkDiagnostics.runAll(widget.store);
       if (mounted) setState(() => _results = results);
     } finally {
       if (mounted) setState(() => _running = false);
@@ -78,7 +59,7 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
               icon: Icons.link_rounded,
               title: tr('链接诊断'),
               subtitle: _results.isEmpty
-                  ? tr('检测在线仓库、已安装模块与影视接口是否还活着，坏链自动试镜像与备用地址')
+                  ? tr('检测在线仓库与影视接口是否还活着，坏链自动切镜像')
                   : tr('共 {0} 条，{1} 条坏链', [_results.length, broken]),
               trailing: _running
                   ? const SizedBox(
@@ -87,7 +68,6 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : null,
-              onTap: _running ? null : _run,
             ),
           ],
         ),

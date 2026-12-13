@@ -113,7 +113,7 @@ type nativeInput struct {
 	Token           string                  `json:"token"`
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
-	Mihomo          mihomoSettings          `json:"mihomo"`
+	Mihomo          mihomoSettingsInput     `json:"mihomo"`
 }
 
 type nativeCatalogResult struct {
@@ -552,9 +552,6 @@ func nativeDispatch(input nativeInput) (any, error) {
 			return nil, err
 		}
 		return engine.mihomo().status(ctx), nil
-	case "mihomoDelay":
-		delays, err := engine.mihomo().delayTest(ctx, input.Source)
-		return map[string]any{"delays": delays}, err
 	case "mihomoAutoSelect":
 		if err := engine.mihomo().autoSelectBest(ctx); err != nil {
 			return nil, err

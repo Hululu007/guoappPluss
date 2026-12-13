@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 
 import 'app_language.dart';
 import 'local_store.dart';
-import 'source_modules.dart';
 
 /// 在线仓库 / 影视接口链接诊断（做实版）。
 ///
@@ -215,10 +214,11 @@ Future<LinkCheckResult> checkLink(
         bytes,
         response.headers.contentType?.mimeType ?? '',
       );
+      // 仓库索引/影视接口都是 JSON：返回 zip/binary 是拦截或
+      // 错地址，不能判可用。
       final ok =
           (lastStatus == 200 || lastStatus == 206) &&
-          lastKind != 'empty' &&
-          lastKind != 'html';
+          (lastKind == 'json' || lastKind == 'text');
       if (ok) {
         watch.stop();
         return LinkCheckResult(
@@ -254,13 +254,8 @@ Future<LinkCheckResult> checkLink(
 }
 
 /// 收集诊断目标：只收能自动切换的在线仓库与影视接口
-/// （当前+历史作备用）。模块类换不了的诊断已删，
-/// [installed]/[index] 参数保留兼容调用方，不再生成目标。
-List<LinkTarget> collectLinkTargets(
-  LocalStore store, {
-  List<SourceModule> installed = const [],
-  List<ModuleIndexEntry> index = const [],
-}) {
+/// （当前+最近历史作备用）。模块类换不了的诊断已删。
+List<LinkTarget> collectLinkTargets(LocalStore store) {
   final targets = <LinkTarget>[];
   final seen = <String>{};
   void add(LinkTarget target) {
@@ -311,8 +306,9 @@ List<LinkTarget> collectLinkTargets(
         kind: LinkKind.config,
         name: Uri.tryParse(config)?.host ?? config,
         url: config,
+        // 备用只试最近 3 条历史，逐线路串行不爆炸。
         alternates: [
-          for (final item in store.catvodImportHistory)
+          for (final item in store.catvodImportHistory.take(3))
             if (item != config && item.startsWith('http')) item,
         ],
       ),
@@ -345,18 +341,12 @@ class LinkDiagnostics {
   /// 全量检查（并发 4），结果持久化摘要并更新红点。
   static Future<List<LinkCheckResult>> runAll(
     LocalStore store, {
-    List<SourceModule> installed = const [],
-    List<ModuleIndexEntry> index = const [],
     bool light = false,
   }) async {
     if (_running) return lastResults;
     _running = true;
     try {
-      var targets = collectLinkTargets(
-        store,
-        installed: installed,
-        index: index,
-      );
+      var targets = collectLinkTargets(store);
       if (light) {
         // 启动轻量检查只查仓库/接口/运行时目录，不查每个模块。
         targets = targets
@@ -381,10 +371,14 @@ class LinkDiagnostics {
         for (var i = 0; i < 4 && i < targets.length; i++) worker(),
       ]);
       lastResults = results.whereType<LinkCheckResult>().toList();
-      // 做实：坏站源找到可用镜像/备用就自动切换落盘，
-      // 不等用户再点一键切换；仓库与接口都同口径。
+      // 做实：同内容镜像可用就自动切换落盘；备用仓库/历史
+      // 接口是另一份内容，只提示不落盘，避免地址与已装
+      // 站点不一致、或瞬时失败翻转用户选的仓库。
       for (final result in lastResults) {
-        if (!result.switched) continue;
+        if (!result.switched ||
+            !result.workingUrl.endsWith(result.target.url)) {
+          continue;
+        }
         try {
           switch (result.target.kind) {
             case LinkKind.repo:

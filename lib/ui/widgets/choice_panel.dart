@@ -282,13 +282,29 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             ),
           ],
           SizedBox(height: television ? 20 : 12),
-          Flexible(
+          // 定高滚动：不用 shrinkWrap 全量建格，站源多时只建可见格。
+          SizedBox(
+            height: () {
+              final extent = switch ((form, twoLine)) {
+                (FormFactor.phone, false) => 36.0,
+                (FormFactor.phone, true) => 50.0,
+                (FormFactor.pad || FormFactor.window, false) => 34.0,
+                (FormFactor.pad || FormFactor.window, true) => 48.0,
+                (FormFactor.television, false) => 42.0,
+                (FormFactor.television, true) => 56.0,
+              };
+              final rows = (options.length + columns - 1) ~/ columns;
+              final full =
+                  rows * extent +
+                  (rows > 0 ? (rows - 1) * spacing : 0) +
+                  (television ? 24 : 12);
+              return full.clamp(0.0, television ? 560.0 : 420.0);
+            }(),
             child: Padding(
               padding: EdgeInsets.only(
                 right: form == FormFactor.phone ? 12 : 0,
               ),
               child: GridView.builder(
-                shrinkWrap: true,
                 padding: EdgeInsets.all(television ? 12 : 6),
                 itemCount: options.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
