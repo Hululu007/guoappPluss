@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_language.dart';
+import 'models.dart';
 import 'source_modules.dart';
 
 class ModuleUpdate {
@@ -29,11 +30,13 @@ List<ModuleUpdate> availableModuleUpdates(
   }
   return [
     for (final module in installed)
-      if (latest[module.id] case final entry?)
-        if (module.error.isEmpty &&
-            isNewerModuleVersion(entry.version, module.version) &&
-            ignored[module.id] != entry.version)
-          ModuleUpdate(module, entry),
+      // 红果走内置热更新通道，不在这里重复弹更新。
+      if (module.id != hongguoSourceId)
+        if (latest[module.id] case final entry?)
+          if (module.error.isEmpty &&
+              isNewerModuleVersion(entry.version, module.version) &&
+              ignored[module.id] != entry.version)
+            ModuleUpdate(module, entry),
   ];
 }
 

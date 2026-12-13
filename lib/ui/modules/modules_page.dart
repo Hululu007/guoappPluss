@@ -87,6 +87,7 @@ class _ModulesPageState extends State<ModulesPage>
   /// 清除接口后模块消失。旧版预置仓库选择无载入标记，
   /// 不再默认展示。
   String? get _indexUrl {
+    if (!_store.transformed) return null;
     if (_store.preferences.getBool('moduleIndexLoaded') != true) return null;
     final saved = _store.preferences.getString('moduleIndexUrl');
     if (saved != null &&
@@ -879,11 +880,13 @@ class _ModulesPageState extends State<ModulesPage>
     final canManage = _store.profile.admin && !_store.locked && !_busy;
     return _list([
       _Note(
-        tr(
-          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 仓库与接口」里管，不在这里。',
-        ),
+        _store.transformed
+            ? tr(
+                '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 仓库与接口」里管，不在这里。',
+              )
+            : tr('内置红果站源，不能删除。'),
       ),
-      if (installed.isNotEmpty)
+      if (_store.transformed && installed.isNotEmpty)
         SettingsCard(
           children: [
             SettingsTile(
@@ -902,7 +905,11 @@ class _ModulesPageState extends State<ModulesPage>
       else if (modules == null)
         const _Loading()
       else if (installed.isEmpty)
-        _Note(tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。'))
+        _Note(
+          _store.transformed
+              ? tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。')
+              : tr('还没有已安装的站源模块。'),
+        )
       else
         for (final module in installed)
           _installedCard(module, canManage: canManage),
@@ -927,9 +934,10 @@ class _ModulesPageState extends State<ModulesPage>
               if (!enabled) tr('已禁用'),
               if (module.description.isNotEmpty) module.description,
             ].join(' · '),
-      // 内置红果不能删除：不显示卸载按钮（后端同样拒绝卸载内置原版）。
+      // 内置红果原版不能删除：不显示卸载按钮（后端同样拒绝）；
+      // 同名替换版可卸载，卸载后恢复内置原版。
       actions: [
-        if (module.id != hongguoSourceId)
+        if (!(module.id == hongguoSourceId && module.bundledOriginal))
           FocusRing(
             radius: 20,
             child: IconButton.outlined(
@@ -942,7 +950,11 @@ class _ModulesPageState extends State<ModulesPage>
       ],
       trailing: Switch(
         value: enabled,
-        onChanged: canManage && SourceSite.isAvailable(module.id)
+        // 未变身时红果是唯一站源，不能关掉（关了无站源可恢复）。
+        onChanged:
+            canManage &&
+                SourceSite.isAvailable(module.id) &&
+                (module.id != hongguoSourceId || _store.transformed)
             ? (value) => _toggleInstalled(module, value)
             : null,
       ),

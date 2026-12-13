@@ -20,7 +20,9 @@ Future<void> checkModuleUpdatesAtStartup(
       context.mounted &&
       store.profile.admin &&
       !store.locked &&
-      store.checkUpdates;
+      store.checkUpdates &&
+      store.transformed &&
+      store.configLoaded;
   if (_checked || _checking || !allowed()) return;
   _checking = true;
   final epoch = store.profileEpoch;

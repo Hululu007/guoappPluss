@@ -40,7 +40,7 @@ class PlayerPage extends StatefulWidget {
   final PlaybackHandle handle;
   final ValueNotifier<bool>? padFullscreen;
 
-  /// 从悬浮窗进全屏时返回直接退页回窗，不先退全屏落中间页。
+  /// 全屏返回直接退页，不先退全屏落中间页。
   final bool backExitsPage;
   final ValueChanged<bool>? onWindowFullscreen;
   final VoidCallback? onMiniWindow;

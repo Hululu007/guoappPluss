@@ -1485,9 +1485,7 @@ class NativeRepository extends AppRepository {
   @override
   Future<void> uninstallModule(String id) async {
     _adminPermission();
-    if (id == hongguoSourceId) {
-      throw AppFailure(tr('内置红果不能删除'));
-    }
+    // 内置红果原版由 native 拒绝删除；同名替换版卸载恢复原版。
     if (_androidSpiders.isAndroidSource(id)) {
       await _androidSpiders.uninstall(id);
       _publishSources();

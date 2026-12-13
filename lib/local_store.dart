@@ -712,6 +712,9 @@ class LocalStore extends ChangeNotifier {
   };
 
   Future<void> setSourceEnabled(String source, bool enabled) {
+    if (source == hongguoSourceId && !enabled && !transformed) {
+      return Future.error(StateError(tr('内置红果不能关闭')));
+    }
     if (!SourceSite.isAvailable(source)) {
       return Future.error(StateError(tr('站源无效')));
     }
@@ -1092,6 +1095,9 @@ class LocalStore extends ChangeNotifier {
   });
 
   Future<void> setSource(String value) {
+    if (!_visibleSource(value)) {
+      return Future.error(StateError(tr('该站源尚未载入，不能切换')));
+    }
     if (!allowsSource(value)) {
       return Future.error(StateError(tr('当前用户没有此站源权限')));
     }

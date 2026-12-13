@@ -52,6 +52,14 @@ const englishTexts = <String, String>{
   'xg-modules 个人仓库': 'xg-modules personal repository',
   '选择在线仓库': 'Choose online repository',
   '仓库地址已复制': 'Repository address copied',
+  '内置红果不能关闭': 'The built-in Hongguo source cannot be turned off',
+  '该站源尚未载入，不能切换': 'This source is not loaded yet',
+  '内置红果站源，不能删除。': 'Built-in Hongguo source; it cannot be deleted.',
+  '还没有已安装的站源模块。': 'No source modules installed yet.',
+  '点击复制': 'Tap to copy',
+  '变身成功，请手动重启应用': 'Transformed; please restart the app manually',
+  '已变回，请手动重启应用': 'Transformed back; please restart the app manually',
+  '自动重启失败，请手动重启应用': 'Auto-restart failed; please restart the app manually',
   'Java 爬虫（csp_）已不支持，已跳过该站点':
       'Java (csp_) spiders are no longer supported; site skipped',
   '不是 Python 爬虫站点': 'Not a Python spider site',
@@ -426,7 +434,6 @@ const englishTexts = <String, String>{
   '本地配置快照无效': 'Invalid local settings snapshot',
   '本地配置字段无效': 'Invalid local settings field',
   '关闭': 'Off',
-  '关闭悬浮窗': 'Close floating player',
   '仅限制级': 'Restricted only',
   '全部': 'All',
   '本地用户配置损坏，已锁定访问。原始记录已保留，请重新读取或从备份恢复。':

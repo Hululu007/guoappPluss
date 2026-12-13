@@ -1329,12 +1329,14 @@ class SettingsSection extends StatelessWidget {
           children: [
             SettingsTile(
               title: tr('官方仓库'),
-              subtitle: officialModuleIndexUrl,
+              subtitle: '${tr('点击复制')} · $officialModuleIndexUrl',
+              trailing: const Icon(Icons.copy_rounded, size: 18),
               onTap: () => _copyAddress(context, officialModuleIndexUrl),
             ),
             SettingsTile(
               title: tr('xg-modules 个人仓库'),
-              subtitle: personalModuleIndexUrl,
+              subtitle: '${tr('点击复制')} · $personalModuleIndexUrl',
+              trailing: const Icon(Icons.copy_rounded, size: 18),
               onTap: () => _copyAddress(context, personalModuleIndexUrl),
             ),
           ],
@@ -1631,8 +1633,10 @@ class _VersionTile extends StatefulWidget {
 class _VersionTileState extends State<_VersionTile> {
   var _taps = 0;
   DateTime? _lastTap;
+  var _switching = false;
 
   Future<void> _tap() async {
+    if (_switching) return;
     final now = DateTime.now();
     if (_lastTap == null ||
         now.difference(_lastTap!) > const Duration(seconds: 2)) {
@@ -1641,18 +1645,45 @@ class _VersionTileState extends State<_VersionTile> {
     _lastTap = now;
     if (++_taps < 7) return;
     _taps = 0;
+    _switching = true;
     final transformed = await widget.store.toggleTransformed();
     if (!mounted) return;
+    final canRestart =
+        Platform.isAndroid ||
+        Platform.isWindows ||
+        Platform.isMacOS ||
+        Platform.isLinux;
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(tr(transformed ? '变身成功，正在重启' : '已变回，正在重启'))),
+      SnackBar(
+        content: Text(
+          tr(
+            canRestart
+                ? (transformed ? '变身成功，正在重启' : '已变回，正在重启')
+                : (transformed ? '变身成功，请手动重启应用' : '已变回，请手动重启应用'),
+          ),
+        ),
+      ),
     );
-    await Future<void>.delayed(const Duration(milliseconds: 800));
-    if (Platform.isAndroid) {
-      await AppUpdater.restart();
-    } else if (Platform.isWindows || Platform.isMacOS || Platform.isLinux) {
-      await Process.start(Platform.resolvedExecutable, const []);
-      exit(0);
+    if (!canRestart) {
+      _switching = false;
+      return;
     }
+    await Future<void>.delayed(const Duration(milliseconds: 800));
+    try {
+      if (Platform.isAndroid) {
+        await AppUpdater.restart();
+      } else {
+        await Process.start(Platform.resolvedExecutable, const []);
+        exit(0);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('自动重启失败，请手动重启应用'))));
+      }
+    }
+    _switching = false;
   }
 
   @override

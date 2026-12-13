@@ -44,7 +44,7 @@ class PlaybackPage extends StatefulWidget {
   /// 手机宽视频入页即转横屏全屏，全屏返回直接退页，不落横屏小窗页。
   final bool startFullscreen;
 
-  /// 退页时把句柄交还停靠（供详情悬浮窗取回，含暂停态），
+  /// 退页时把句柄交还停靠（供停靠条取回，含暂停态），
   /// 不受 keepPlayingOnExit 限制。
   final bool returnHandleOnExit;
 
@@ -53,7 +53,7 @@ class PlaybackPage extends StatefulWidget {
 }
 
 class _PlaybackPageState extends State<PlaybackPage> {
-  // 从悬浮窗进全屏时入页即全屏（Pad/桌面/窗口形态同样生效，
+  // 入页即全屏时（Pad/桌面/窗口形态同样生效，
   // 此前 startFullscreen 只被手机宽视频分支消费，其余落中间页
   // 还要再点一次全屏）。
   late final _padFullscreen = ValueNotifier(widget.startFullscreen);

@@ -15,7 +15,7 @@ import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../history/history_page.dart';
-import '../mine/vod_config_page.dart';
+import '../modules/modules_page.dart';
 import '../ranking/ranking_page.dart';
 import '../shell/app_shell.dart';
 import '../swipe/swipe_feed_page.dart';
@@ -382,7 +382,7 @@ class V3HomeState extends State<V3Home> {
               onAction: widget.store.profile.admin
                   ? () => openPage(
                       context,
-                      (_) => VodConfigPage(store: widget.store),
+                      (_) => ModulesPage(store: widget.store),
                     )
                   : null,
             ),

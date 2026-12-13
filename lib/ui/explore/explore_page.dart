@@ -16,7 +16,7 @@ import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../theme/motion.dart';
 import '../detail/detail_page.dart';
-import '../mine/vod_config_page.dart';
+import '../modules/modules_page.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/category_tabs.dart';
 import '../widgets/choice_panel.dart';
@@ -231,7 +231,7 @@ class ExplorePageState extends State<ExplorePage> {
                           onAction: widget.store.profile.admin
                               ? () => openPage(
                                   context,
-                                  (_) => VodConfigPage(store: widget.store),
+                                  (_) => ModulesPage(store: widget.store),
                                 )
                               : null,
                         )
@@ -248,7 +248,7 @@ class ExplorePageState extends State<ExplorePage> {
                           onAction: widget.store.profile.admin
                               ? () => openPage(
                                   context,
-                                  (_) => VodConfigPage(store: widget.store),
+                                  (_) => ModulesPage(store: widget.store),
                                 )
                               : null,
                         ),

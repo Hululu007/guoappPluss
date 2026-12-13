@@ -58,6 +58,7 @@ class SourceModule {
     this.requiresLogin = false,
     this.installed = false,
     this.bundled = false,
+    this.bundledOriginal = true,
     this.previous = '',
     this.token = '',
     this.error = '',
@@ -83,6 +84,7 @@ class SourceModule {
     requiresLogin: json['requiresLogin'] == true,
     installed: json['installed'] == true,
     bundled: json['bundled'] == true,
+    bundledOriginal: json['bundledOriginal'] != false,
     previous: json['previous'] as String? ?? '',
     token: json['token'] as String? ?? '',
     error: json['error'] as String? ?? '',
@@ -105,6 +107,9 @@ class SourceModule {
 
   /// 这个标识在安装包里自带（内置站源）。
   final bool bundled;
+
+  /// 内置原版（不可删除）；同名替换版为 false，卸载恢复原版。
+  final bool bundledOriginal;
   final String previous;
   final String token;
   final String error;

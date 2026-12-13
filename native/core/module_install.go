@@ -40,23 +40,24 @@ type nativeModuleDynamicHosts struct {
 }
 
 type nativeModuleInfo struct {
-	ID            string                    `json:"id"`
-	Name          string                    `json:"name"`
-	Version       string                    `json:"version"`
-	Description   string                    `json:"description"`
-	API           int                       `json:"api,omitempty"`
-	Hosts         []string                  `json:"hosts"`
-	DynamicHosts  *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
-	Capabilities  []string                  `json:"capabilities"`
-	Adult         bool                      `json:"adult"`
-	RequiresLogin bool                      `json:"requiresLogin,omitempty"`
-	Installed     bool                      `json:"installed"`
-	Bundled       bool                      `json:"bundled,omitempty"`
-	Previous      string                    `json:"previous,omitempty"`
-	Token         string                    `json:"token,omitempty"`
-	Error         string                    `json:"error,omitempty"`
-	Runtime       string                    `json:"runtime,omitempty"`
-	ConfigURL     string                    `json:"configUrl,omitempty"`
+	ID              string                    `json:"id"`
+	Name            string                    `json:"name"`
+	Version         string                    `json:"version"`
+	Description     string                    `json:"description"`
+	API             int                       `json:"api,omitempty"`
+	Hosts           []string                  `json:"hosts"`
+	DynamicHosts    *nativeModuleDynamicHosts `json:"dynamicHosts,omitempty"`
+	Capabilities    []string                  `json:"capabilities"`
+	Adult           bool                      `json:"adult"`
+	RequiresLogin   bool                      `json:"requiresLogin,omitempty"`
+	Installed       bool                      `json:"installed"`
+	Bundled         bool                      `json:"bundled,omitempty"`
+	BundledOriginal bool                      `json:"bundledOriginal"`
+	Previous        string                    `json:"previous,omitempty"`
+	Token           string                    `json:"token,omitempty"`
+	Error           string                    `json:"error,omitempty"`
+	Runtime         string                    `json:"runtime,omitempty"`
+	ConfigURL       string                    `json:"configUrl,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -118,6 +119,7 @@ func (engine *nativeEngine) modules() ([]nativeModuleInfo, error) {
 		}
 		info := moduleInfo(module.manifest)
 		info.Bundled = isBundledModule(module.manifest.ID)
+		info.BundledOriginal = info.Bundled && engine.downloader.isBundledOriginalLocked(module.manifest.ID)
 		if info.DynamicHosts != nil {
 			info.DynamicHosts.Active = engine.activeModuleDynamicHosts(module)
 		}

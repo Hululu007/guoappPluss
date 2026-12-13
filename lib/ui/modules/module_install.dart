@@ -79,6 +79,9 @@ Future<String?> applyModuleInstall(
   String indexUrl = '',
 }) async {
   final id = await repository.installModule(module.token);
+  // 热加载/文件/地址装的模块也要显示：安装成功即视为已载入配置，
+  // 否则变身后装完被 configLoaded 门控隐藏、无法使用或卸载。
+  await store.setConfigLoaded(true);
   if (enable && !module.installed) {
     await store.setSourceEnabled(id, true);
   }
@@ -292,4 +295,3 @@ class BatchInstallDialog extends StatelessWidget {
     );
   }
 }
-
