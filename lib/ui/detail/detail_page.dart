@@ -1331,7 +1331,6 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           child: child!,
         );
       },
-      child:
       child: TweenAnimationBuilder<double>(
         key: ValueKey(handle),
         tween: Tween(begin: 0, end: 1),
