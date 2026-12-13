@@ -31,6 +31,15 @@ const englishTexts = <String, String>{
   '这个文件不像爬虫脚本（未找到 Spider/homeContent 入口）':
       'This file does not look like a spider script (no Spider/homeContent entry found)',
   '当前在线仓库': 'Current online repository',
+  '仓库与接口': 'Repository & interface',
+  '自定义仓库': 'Custom repository',
+  '接口 / 仓库地址': 'Interface / repository address',
+  '影视接口 config.json 或在线仓库 index.json':
+      'Video interface config.json or repository index.json',
+  '在线仓库已切换': 'Online repository switched',
+  '原地址不可用，已自动切换到可用镜像/备用地址':
+      'Original address unavailable; switched to a working mirror/backup automatically',
+  '已自动切换到可用镜像/备用地址': 'Switched to a working mirror/backup automatically',
   '官方仓库': 'Official repository',
   'xg-modules 个人仓库': 'xg-modules personal repository',
   '选择在线仓库': 'Choose online repository',

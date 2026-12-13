@@ -62,15 +62,16 @@ Map<String, String> _missingSources(
 /// 不再下载）；已安装页签集中管已装的
 /// 站源模块（禁用/卸载）。播放引擎（MPV/ExoPlayer）随应用内置、
 /// 不单独列；Node/QuickJS 与 JS 引擎重复，BD-J/Thunder 未集成，
-/// 都不列占位行。FongMi 接口站点不在这里管：「模块 › 影视配置」
+/// 都不列占位行。FongMi 接口站点不在这里管：「模块 › 仓库与接口」
 /// 输入接口、启禁站点，与这里的站源模块互不冲突。
+// 在线仓库与影视配置合并一页「仓库与接口」：一个输入框
+// 自动识别接口/仓库地址，相同功能不再两个页签。
 List<String> get _tabLabels => [
   tr('运行时'),
   tr('已安装'),
-  tr('在线仓库'),
+  tr('仓库与接口'),
   tr('内置'),
   tr('热加载'),
-  tr('影视配置'),
 ];
 
 class _ModulesPageState extends State<ModulesPage>
@@ -104,9 +105,16 @@ class _ModulesPageState extends State<ModulesPage>
     // 只认官方/个人仓库及其镜像派生地址（链接诊断一键切换写入），
     // 旧版第三方/自定义地址回落官方仓库。
     if (saved != null &&
-        _indexRepos.values.any(
-          (repo) => saved == repo || saved.endsWith(repo),
-        )) {
+        (_indexRepos.values.any(
+              (repo) => saved == repo || saved.endsWith(repo),
+            ) ||
+            // 合并页输入框填的自定义仓库 index.json 也认，
+            // 界面只显示「自定义仓库」，不显示地址。
+            (saved.startsWith('http') &&
+                Uri.tryParse(saved)?.path.toLowerCase().endsWith(
+                      '/index.json',
+                    ) ==
+                    true))) {
       return saved;
     }
     return _indexRepos.values.first;
@@ -120,7 +128,7 @@ class _ModulesPageState extends State<ModulesPage>
         return tr(entry.key);
       }
     }
-    return tr(_indexRepos.keys.first);
+    return tr('自定义仓库');
   }
 
   /// 需登录模块默认过滤隐藏（Jordan：需登录的不要了），
@@ -172,8 +180,8 @@ class _ModulesPageState extends State<ModulesPage>
 
   void _tabChanged() {
     if (!_tabs.indexIsChanging) setState(() {});
-    // 热加载页签（影视配置之前）进页自动扫描 .zip 包。
-    if (_tabs.index == _tabLabels.length - 2) _scanArchives();
+    // 热加载页签进页自动扫描 .zip 包。
+    if (_tabs.index == _tabLabels.length - 1) _scanArchives();
   }
 
   Future<void> _scanArchives() async {
@@ -807,7 +815,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「模块 › 影视配置」里管。',
+          '爬虫引擎已随应用内置（Python、JS 两个），不用单独下载，装上接口即可用。Java jar（csp_）站点已不支持。接口与站点在「模块 › 仓库与接口」里管。',
         ),
       ),
       if (_error case final error?) _Note(error),
@@ -851,7 +859,7 @@ class _ModulesPageState extends State<ModulesPage>
           runtime.purpose,
           switch (runtime.status) {
             _RuntimeStatus.bundled => tr(
-              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「模块 › 影视配置」里禁止。',
+              '已随应用内置，随应用版本一起更新，不能单独下载或卸载。不用的站点请在「模块 › 仓库与接口」里禁止。',
             ),
             _RuntimeStatus.notOnPlatform => tr(
               'iOS 不包含 Python 引擎，Python 站点会明确标注跳过；本平台请用 JS 爬虫与 type4 接口站。',
@@ -884,7 +892,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 影视配置」里管，不在这里。',
+          '这里集中管理已安装的站源模块：开关禁用后站源从列表隐藏（记录保留），卸载后需重新安装才能用。FongMi 接口的站点在「模块 › 仓库与接口」里管，不在这里。',
         ),
       ),
       if (installed.isNotEmpty)
@@ -1024,6 +1032,30 @@ class _ModulesPageState extends State<ModulesPage>
     await _loadIndex();
   }
 
+  /// 合并页输入框填入在线仓库 index.json：切换仓库并刷新。
+  Future<void> _setIndexAddress(String address) async {
+    await _store.preferences.setString('moduleIndexUrl', address);
+    if (mounted) setState(() {});
+    await _loadIndex();
+    if (_indexError != null) throw _indexError!;
+  }
+
+  /// 合并页：一个输入框（影视接口/在线仓库自动识别）+
+  /// 在线仓库区 + 本地资源/站点，共用一页。
+  Widget _combinedTab() => VodConfigPage(
+    store: _store,
+    embedded: true,
+    onIndexAddress: _setIndexAddress,
+    middleSections: [
+      Text(tr('在线仓库'), style: Theme.of(context).textTheme.titleSmall),
+      const SizedBox(height: 8),
+      for (final section in _catalogSections(bundled: false)) ...[
+        section,
+        const SizedBox(height: 8),
+      ],
+    ],
+  );
+
   List<Widget> _diagnosticsSection() {
     return [
       ValueListenableBuilder<int>(
@@ -1054,7 +1086,10 @@ class _ModulesPageState extends State<ModulesPage>
     ];
   }
 
-  Widget _catalogTab({required bool bundled}) {
+  Widget _catalogTab({required bool bundled}) =>
+      _list(_catalogSections(bundled: bundled));
+
+  List<Widget> _catalogSections({required bool bundled}) {
     final enabled = _canInstall;
     final installed = {for (final module in _modules ?? const []) module.id};
     final missing = _missingSources(_store, _repository);
@@ -1077,7 +1112,7 @@ class _ModulesPageState extends State<ModulesPage>
           missing.containsKey(b.id) ? 0 : 1,
         ),
       );
-    return _list([
+    return [
       if (!bundled) ...[
         GroupCard(
           children: [
@@ -1166,7 +1201,7 @@ class _ModulesPageState extends State<ModulesPage>
             onInstall: enabled ? () => _installIndexed(entry) : null,
             onDownload: enabled ? () => _download(entry) : null,
           ),
-    ]);
+    ];
   }
 
   /// 热加载：.zip 站源包扫描安装，本地文件/下载地址也在此。
@@ -1179,7 +1214,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
+          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 仓库与接口」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
         ),
       ),
       GroupCard(
@@ -1572,10 +1607,9 @@ class _ModulesPageState extends State<ModulesPage>
           children: [
             _runtimeTab(),
             _installedTab(),
-            _catalogTab(bundled: false),
+            _combinedTab(),
             _catalogTab(bundled: true),
             _hotLoadTab(),
-            VodConfigPage(store: _store, embedded: true),
           ],
         ),
       ),
@@ -1585,10 +1619,9 @@ class _ModulesPageState extends State<ModulesPage>
   Widget _content() => switch (_tabs.index) {
     0 => _runtimeTab(),
     1 => _installedTab(),
-    2 => _catalogTab(bundled: false),
+    2 => _combinedTab(),
     3 => _catalogTab(bundled: true),
-    4 => _hotLoadTab(),
-    _ => VodConfigPage(store: _store, embedded: true),
+    _ => _hotLoadTab(),
   };
 
   void _select(int index) => _tabs.index = index;

@@ -9,8 +9,8 @@ import '../settings/settings_rows.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 
-/// 链接诊断页：在线仓库/已安装模块/影视接口逐个检测，坏链标注
-/// 原因，找到可用镜像/备用地址可一键切换，结果可导出复制。
+/// 链接诊断页：在线仓库/影视接口逐个检测，坏链自动切换
+/// 备用/镜像并落盘，换不了的标红报原因，结果可导出复制。
 /// 模块中心与设置「诊断」共用同一页，双主题同规格，TV 焦点可达。
 class LinkDiagnosticsPage extends StatelessWidget {
   const LinkDiagnosticsPage({
@@ -63,30 +63,6 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
       if (mounted) setState(() => _results = results);
     } finally {
       if (mounted) setState(() => _running = false);
-    }
-  }
-
-  /// 一键切换到可用地址：仓库写回 moduleIndexUrl（官方/个人
-  /// 仓库的镜像地址），影视接口写回当前接口地址；模块只提示
-  /// 更新，不擅自改记录。
-  Future<void> _switchTo(LinkCheckResult result) async {
-    final store = widget.store;
-    switch (result.target.kind) {
-      case LinkKind.repo:
-        await store.preferences.setString(
-          'moduleIndexUrl',
-          result.workingUrl,
-        );
-      case LinkKind.config:
-        await store.setVodConfigAddress(result.workingUrl);
-        await store.addCatvodImportHistory(result.workingUrl);
-      case LinkKind.module:
-        break;
-    }
-    if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('已切换到可用地址'))));
-      setState(() {});
     }
   }
 
@@ -172,17 +148,10 @@ class _LinkDiagnosticsViewState extends State<LinkDiagnosticsView> {
                     ]),
                     if (result.reason.isNotEmpty) result.reason,
                     if (result.suggestion.isNotEmpty) result.suggestion,
-                    if (result.switched &&
-                        result.target.kind != LinkKind.repo)
-                      tr('可用地址：{0}', [result.workingUrl]),
+                    if (result.switched) tr('已自动切换到可用镜像/备用地址'),
                   ].join('\n'),
-                  trailing:
-                      result.switched &&
-                          result.target.kind != LinkKind.module
-                      ? TextButton(
-                          onPressed: () => _switchTo(result),
-                          child: Text(tr('一键切换')),
-                        )
+                  trailing: result.switched
+                      ? const Icon(Icons.swap_horiz_rounded)
                       : null,
                 ),
               ],

@@ -1278,10 +1278,15 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final double aspect = session0.aspectKnown
         ? session0.aspectRatio.clamp(9 / 16, 21 / 9).toDouble()
         : 16 / 9;
-    final maxWidth = math.min(availableWidth, aspect < 1 ? 320.0 : 560.0);
+    // 悬浮窗恢复正常尺寸：竖窗不再占大半屏、横窗不再整宽，
+    // 详情内容露得出来，窗是窗、不是第二块播放面。
+    final maxWidth = math.min(
+      availableWidth,
+      aspect < 1 ? 240.0 : math.min(480.0, availableWidth * 0.92),
+    );
     final maxHeight = math.min(
       math.max(0.0, availableHeight),
-      aspect < 1 ? size.height * 0.62 : availableHeight,
+      aspect < 1 ? size.height * 0.48 : availableHeight * 0.6,
     );
     var width = math.max(0.0, math.min(maxWidth, maxHeight * aspect));
     var height = width / aspect;
@@ -1304,11 +1309,12 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         ),
       ),
     );
+    // 默认停右下（避开顶栏与标题），可拖动；关窗/全屏后重置。
     final offset = clampOffset(
       _floatOffset ??
           Offset(
-            (size.width - width) / 2,
-            media.padding.top + kToolbarHeight + 8,
+            size.width - width - media.padding.right - 12,
+            size.height - height - media.padding.bottom - 76,
           ),
     );
     final session = handle.session;

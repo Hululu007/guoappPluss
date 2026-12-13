@@ -26,12 +26,26 @@ import '../widgets/group_card.dart';
 /// 由内置 Python / JS 引擎运行；下面是这个接口对应的站点，
 /// 只能启用/禁止。换接口后旧接口的站点消失、不保留。
 class VodConfigPage extends StatefulWidget {
-  const VodConfigPage({super.key, required this.store, this.embedded = false});
+  const VodConfigPage({
+    super.key,
+    required this.store,
+    this.embedded = false,
+    this.middleSections = const [],
+    this.onIndexAddress,
+  });
   final LocalStore store;
 
-  /// 内嵌在模块页「影视配置」页签时为 true：不套第二层
+  /// 内嵌在模块页「仓库与接口」页签时为 true：不套第二层
   /// AppBar（页签标题已标明），刷新接口按钮挪进按钮行。
   final bool embedded;
+
+  /// 合并页的在线仓库区（当前仓库/诊断/仓库模块），插在
+  /// 输入框与本地资源之间，与影视配置共用一页一个输入框。
+  final List<Widget> middleSections;
+
+  /// 输入的是在线仓库 index.json 时交给模块页切换仓库；
+  /// 为空时只按影视接口载入（独立打开的影视配置页）。
+  final Future<void> Function(String address)? onIndexAddress;
 
   @override
   State<VodConfigPage> createState() => _VodConfigPageState();
@@ -84,6 +98,13 @@ class _VodConfigPageState extends State<VodConfigPage> {
         } catch (_) {}
       }
     });
+  }
+
+  static bool _isIndexAddress(String input) {
+    final uri = Uri.tryParse(input);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.path.toLowerCase().endsWith('/index.json');
   }
 
   void _onInputChanged() {
@@ -151,6 +172,24 @@ class _VodConfigPageState extends State<VodConfigPage> {
   Future<void> _apply({LocalResourceScan? local, String? inputOverride}) async {
     final input = (inputOverride ?? _controller.text).trim();
     if (input.isEmpty || _busy) return;
+    // 合并页一个输入框自动识别：index.json 是在线仓库，
+    // 其余按影视接口载入，相同功能不再两个入口。
+    final onIndex = widget.onIndexAddress;
+    if (onIndex != null && local == null && _isIndexAddress(input)) {
+      setState(() {
+        _busy = true;
+        _error = '';
+      });
+      try {
+        await onIndex(input);
+        _show(tr('在线仓库已切换'));
+      } catch (failure) {
+        if (mounted) setState(() => _error = '$failure');
+      } finally {
+        if (mounted) setState(() => _busy = false);
+      }
+      return;
+    }
     setState(() {
       _busy = true;
       _error = '';
@@ -776,8 +815,12 @@ class _VodConfigPageState extends State<VodConfigPage> {
                     controller: _controller,
                     multiline: true,
                     decoration: InputDecoration(
-                      labelText: tr('点播接口'),
-                      hintText: tr('https://…/config.json、本地文件路径或粘贴 JSON'),
+                      labelText: widget.onIndexAddress == null
+                          ? tr('点播接口')
+                          : tr('接口 / 仓库地址'),
+                      hintText: widget.onIndexAddress == null
+                          ? tr('https://…/config.json、本地文件路径或粘贴 JSON')
+                          : tr('影视接口 config.json 或在线仓库 index.json'),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -861,6 +904,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
                       _error,
                       style: TextStyle(color: theme.colorScheme.error),
                     ),
+                  ],
+                  if (widget.middleSections.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    ...widget.middleSections,
                   ],
                   const SizedBox(height: 20),
                   Text(

@@ -8,13 +8,15 @@ import 'app_language.dart';
 import 'local_store.dart';
 import 'source_modules.dart';
 
-/// 在线仓库 / 模块 / 影视接口链接诊断。
+/// 在线仓库 / 影视接口链接诊断（做实版）。
 ///
-/// 模块会坏、仓库会挂、接口会换域名：逐个检测可用性（状态码、
-/// 耗时、内容形态），GitHub 地址自动走 gh-proxy 等镜像多源重试，
-/// 找到可用线路就给出可一键切换的地址；修不了的明确标注原因与
-/// 换源建议，不静默失败。启动时轻量检查（6 小时内不重复、不
-/// 阻塞启动），坏链数经 [brokenCount] 供模块中心入口红点提示。
+/// 只诊断能自动修复的：仓库与影视接口逐线路检测（原地址、
+/// GitHub 镜像、备用地址），原地址坏、镜像/备用可用时自动
+/// 切换并落盘，不再等用户点「一键切换」；全部线路都坏才
+/// 标红报原因。模块 manifest 这类换不了、只能给建议的
+/// 诊断已删除，不再列一堆无用坏链。启动时轻量检查
+/// （6 小时内不重复、不阻塞启动），坏链数经 [brokenCount]
+/// 供模块中心入口红点提示。
 enum LinkKind { repo, module, config }
 
 class LinkTarget {
@@ -175,7 +177,7 @@ String _reasonFor(int status, String contentKind, Object? error) {
 }
 
 String _suggestionFor(LinkTarget target, bool ok, bool switched) {
-  if (ok && switched) return tr('原地址不可用，已找到可用镜像/备用地址，可一键切换');
+  if (ok && switched) return tr('原地址不可用，已自动切换到可用镜像/备用地址');
   if (ok) return '';
   return switch (target.kind) {
     LinkKind.repo => tr('在模块中心切换到另一个在线仓库（官方/个人）'),
@@ -251,8 +253,9 @@ Future<LinkCheckResult> checkLink(
   );
 }
 
-/// 收集全部诊断目标：在线仓库（官方/个人）、影视接口
-/// （当前+历史）、已安装模块的来源地址与索引模块的仓库 manifest。
+/// 收集诊断目标：只收能自动切换的在线仓库与影视接口
+/// （当前+历史作备用）。模块类换不了的诊断已删，
+/// [installed]/[index] 参数保留兼容调用方，不再生成目标。
 List<LinkTarget> collectLinkTargets(
   LocalStore store, {
   List<SourceModule> installed = const [],
@@ -274,9 +277,15 @@ List<LinkTarget> collectLinkTargets(
   final savedIndexUrl = store.preferences.getString('moduleIndexUrl');
   final indexUrl =
       savedIndexUrl != null &&
-          indexRepos.any(
-            (repo) => savedIndexUrl == repo || savedIndexUrl.endsWith(repo),
-          )
+          (indexRepos.any(
+                (repo) =>
+                    savedIndexUrl == repo || savedIndexUrl.endsWith(repo),
+              ) ||
+              (savedIndexUrl.startsWith('http') &&
+                  Uri.tryParse(savedIndexUrl)?.path.toLowerCase().endsWith(
+                        '/index.json',
+                      ) ==
+                      true))
       ? savedIndexUrl
       : indexRepos.first;
   add(
@@ -285,7 +294,9 @@ List<LinkTarget> collectLinkTargets(
       // 只显示仓库名，不显示内置仓库地址。
       name: indexUrl.endsWith(indexRepos.last)
           ? tr('xg-modules 个人仓库')
-          : tr('官方仓库'),
+          : indexUrl.endsWith(indexRepos.first)
+          ? tr('官方仓库')
+          : tr('自定义仓库'),
       url: indexUrl,
       alternates: [
         for (final other in indexRepos)
@@ -304,28 +315,6 @@ List<LinkTarget> collectLinkTargets(
           for (final item in store.catvodImportHistory)
             if (item != config && item.startsWith('http')) item,
         ],
-      ),
-    );
-  }
-  for (final module in installed) {
-    if (module.configUrl.startsWith('http')) {
-      add(
-        LinkTarget(
-          kind: LinkKind.module,
-          name: module.name,
-          url: module.configUrl,
-        ),
-      );
-    }
-  }
-  for (final entry in index) {
-    if (entry.repo.isEmpty || entry.bundled) continue;
-    add(
-      LinkTarget(
-        kind: LinkKind.module,
-        name: entry.name,
-        url:
-            'https://raw.githubusercontent.com/${entry.repo}/${entry.version}/manifest.json',
       ),
     );
   }
@@ -392,6 +381,27 @@ class LinkDiagnostics {
         for (var i = 0; i < 4 && i < targets.length; i++) worker(),
       ]);
       lastResults = results.whereType<LinkCheckResult>().toList();
+      // 做实：坏站源找到可用镜像/备用就自动切换落盘，
+      // 不等用户再点一键切换；仓库与接口都同口径。
+      for (final result in lastResults) {
+        if (!result.switched) continue;
+        try {
+          switch (result.target.kind) {
+            case LinkKind.repo:
+              await store.preferences.setString(
+                'moduleIndexUrl',
+                result.workingUrl,
+              );
+            case LinkKind.config:
+              await store.setVodConfigAddress(result.workingUrl);
+              await store.addCatvodImportHistory(result.workingUrl);
+            case LinkKind.module:
+              break;
+          }
+        } catch (_) {
+          // 落盘失败不挡诊断结果，下次检查会再试。
+        }
+      }
       final broken = lastResults.where((result) => !result.ok).length;
       brokenCount.value = broken;
       await store.preferences.setString(
