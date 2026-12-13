@@ -399,7 +399,12 @@ func NativeRequest(raw string) (result string) {
 		}
 	}()
 	input := nativeInput{Settings: defaultResourceSettings()}
-	if len(raw) > 1<<20 || json.Unmarshal([]byte(raw), &input) != nil {
+	// 本地 mihomo 配置上限 8MB，入口按 action 放宽，其余 1MB。
+	rawLimit := 1 << 20
+	if strings.Contains(raw, `"mihomoSaveLocalConfig"`) {
+		rawLimit = 9 << 20
+	}
+	if len(raw) > rawLimit || json.Unmarshal([]byte(raw), &input) != nil {
 		return `{"ok":false,"error":"请求格式无效"}`
 	}
 	data, err := nativeDispatch(input)
@@ -464,7 +469,8 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	}
 	duration := 60 * time.Second
-	if input.Action == "mihomoDownload" {
+	if input.Action == "mihomoDownload" || input.Action == "mihomoAutoSelect" ||
+		input.Action == "mihomoUpdateSubscription" || input.Action == "mihomoSaveLocalConfig" {
 		duration = 5 * time.Minute
 	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
 		duration = 10 * time.Minute

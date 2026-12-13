@@ -63,15 +63,15 @@ type mihomoManager struct {
 	mu          sync.Mutex
 	engine      *nativeEngine
 	settings    mihomoSettings
-	loaded      bool
 	cmd         *exec.Cmd
 	running     bool
-	startedAt   time.Time
 	downloading bool
 	lastError   string
 	logs        []string
 	lazyTried   time.Time
 	stoppedByUser bool
+	startMu       sync.Mutex
+	done          chan error
 }
 
 func (engine *nativeEngine) mihomo() *mihomoManager {
@@ -99,10 +99,6 @@ func (m *mihomoManager) kernelPath() string {
 func (m *mihomoManager) load() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.loaded {
-		return
-	}
-	m.loaded = true
 	data, err := os.ReadFile(filepath.Join(m.dir(), "settings.json"))
 	if err == nil {
 		_ = json.Unmarshal(data, &m.settings)
@@ -161,6 +157,10 @@ func (m *mihomoManager) proxyURL() (*url.URL, error) {
 	}
 	m.mu.Lock()
 	running, port := m.running, m.settings.MixedPort
+	if running {
+		m.mu.Unlock()
+		return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}, nil
+	}
 	ready := m.kernelInstalledLocked() && m.configReadyLocked()
 	lazy := !running && ready && !m.stoppedByUser &&
 		time.Since(m.lazyTried) > 30*time.Second
@@ -168,9 +168,6 @@ func (m *mihomoManager) proxyURL() (*url.URL, error) {
 		m.lazyTried = time.Now()
 	}
 	m.mu.Unlock()
-	if running {
-		return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}, nil
-	}
 	if lazy {
 		go func() { _ = m.start(context.Background()) }()
 		return nil, errors.New("mihomo 内核正在启动，请稍后重试")
@@ -297,11 +294,13 @@ func (m *mihomoManager) saveSettings(input mihomoSettingsInput) error {
 		m.settings.MixedPort = input.MixedPort
 	}
 	if input.ControllerPort != 0 {
-		if input.ControllerPort < 1024 || input.ControllerPort > 65535 ||
-			input.ControllerPort == m.settings.MixedPort {
-			return errors.New("控制端口无效或与代理端口相同")
+		if input.ControllerPort < 1024 || input.ControllerPort > 65535 {
+			return errors.New("控制端口无效")
 		}
 		m.settings.ControllerPort = input.ControllerPort
+	}
+	if m.settings.MixedPort == m.settings.ControllerPort {
+		return errors.New("代理端口与控制端口不能相同")
 	}
 	return m.saveLocked()
 }
@@ -429,6 +428,10 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 		return fmt.Errorf("当前平台 %s/%s 没有可用的 mihomo 内核", runtime.GOOS, runtime.GOARCH)
 	}
 	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return errors.New("请先停止内核再更新")
+	}
 	if m.downloading {
 		m.mu.Unlock()
 		return errors.New("内核正在下载")
@@ -505,7 +508,7 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if len(binary) < 1<<20 {
+	if len(binary) < 1<<20 || len(binary) > mihomoMaxKernelBytes {
 		return errors.New("mihomo 内核文件异常")
 	}
 	m.mu.Lock()
@@ -577,6 +580,8 @@ func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
 		"mixed-port": true, "port": true, "socks-port": true, "redir-port": true,
 		"tproxy-port": true, "external-controller": true, "external-ui": true,
 		"secret": true, "allow-lan": true, "bind-address": true, "tun": true,
+		"mode": true, "log-level": true, "authentication": true,
+		"external-controller-tls": true,
 	}
 	var kept []string
 	skipping := false
@@ -587,10 +592,8 @@ func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
 			if skipping {
 				continue
 			}
-		} else if skipping && line != "" {
-			continue // 被剥键的缩进子行
-		} else {
-			skipping = false
+		} else if skipping {
+			continue // 被剥键的缩进子行（含空行不重置）
 		}
 		kept = append(kept, line)
 	}
@@ -682,7 +685,15 @@ func (m *mihomoManager) saveLocalConfig(ctx context.Context, text string) error 
 	}
 	m.logf("本地配置已保存")
 	if running {
-		return m.reload(ctx)
+		if err := m.reload(ctx); err != nil {
+			return err
+		}
+	} else if err := m.start(ctx); err != nil {
+		m.logf("本地配置已保存，内核未开启：%v", err)
+		return nil
+	}
+	if err := m.autoSelectBest(ctx); err != nil {
+		m.logf("自动选节点失败：%v", err)
 	}
 	return nil
 }
@@ -739,10 +750,15 @@ func (m *mihomoManager) reload(ctx context.Context) error {
 	if _, err := m.controller(ctx, http.MethodPut, "/configs?force=true",
 		map[string]string{"path": path}); err != nil {
 		m.logf("配置热重载失败，重启内核：%v", err)
-		if err := m.stop(); err != nil {
+		m.startMu.Lock()
+		defer m.startMu.Unlock()
+		if err := m.stopLocked(); err != nil {
 			return err
 		}
-		return m.start(ctx)
+		m.mu.Lock()
+		m.stoppedByUser = false
+		m.mu.Unlock()
+		return m.startLocked(ctx)
 	}
 	m.logf("配置已热重载")
 	return nil
@@ -760,6 +776,13 @@ func (writer mihomoLogWriter) Write(data []byte) (int, error) {
 }
 
 func (m *mihomoManager) start(ctx context.Context) error {
+	// 串行化 start/stop：懒启动与手动并发不双开内核。
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	return m.startLocked(ctx)
+}
+
+func (m *mihomoManager) startLocked(ctx context.Context) error {
 	if !mihomoSupported() {
 		return errors.New("iOS 不支持运行 mihomo 内核")
 	}
@@ -777,15 +800,28 @@ func (m *mihomoManager) start(ctx context.Context) error {
 		m.mu.Unlock()
 		return errors.New("请先填写订阅地址更新，或保存本地配置")
 	}
-	// 端口被占时顺延，避免与其它代理软件冲突后假死。
+	// 端口被占时顺延（避开另一端口、不超 65535），
+	// 顺延只在本进程生效不落盘，避免端口漂移持久化。
 	for _, port := range []*int{&m.settings.MixedPort, &m.settings.ControllerPort} {
-		for tries := 0; tries < 20; tries++ {
+		other := m.settings.ControllerPort
+		if port == &m.settings.ControllerPort {
+			other = m.settings.MixedPort
+		}
+		for tries := 0; tries < 20 && *port <= 65535; tries++ {
+			if *port == other {
+				*port++
+				continue
+			}
 			listener, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)))
 			if err == nil {
 				listener.Close()
 				break
 			}
 			*port++
+		}
+		if *port > 65535 {
+			m.mu.Unlock()
+			return errors.New("代理端口被占满，无法启动内核")
 		}
 	}
 	// 端口可能顺延，按当前设置重建 config.yaml 头部。
@@ -796,7 +832,6 @@ func (m *mihomoManager) start(ctx context.Context) error {
 	if base, err := os.ReadFile(filepath.Join(m.dir(), source+".yaml")); err == nil {
 		_ = nativeDownloadWrite(filepath.Join(m.dir(), "config.yaml"), m.buildConfigLocked(base))
 	}
-	_ = m.saveLocked()
 	kernel, dir := m.kernelPath(), m.dir()
 	mixedPort := m.settings.MixedPort
 	m.mu.Unlock()
@@ -863,10 +898,12 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 	m.mu.Lock()
 	m.cmd = command
 	m.running = true
-	m.startedAt = time.Now()
 	m.lastError = ""
 	m.mu.Unlock()
 	done := make(chan error, 1)
+	m.mu.Lock()
+	m.done = done
+	m.mu.Unlock()
 	go func() { done <- command.Wait() }()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
@@ -923,17 +960,32 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 }
 
 func (m *mihomoManager) stop() error {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+	return m.stopLocked()
+}
+
+func (m *mihomoManager) stopLocked() error {
 	m.mu.Lock()
 	// 手动停止后懒启动不再拉起，开关关得掉；手动开启才清。
 	m.stoppedByUser = true
 	command := m.cmd
+	done := m.done
 	m.cmd = nil
+	m.done = nil
 	m.running = false
 	m.mu.Unlock()
 	if command == nil || command.Process == nil {
 		return nil
 	}
 	_ = command.Process.Kill()
+	if done != nil {
+		// 等进程真退出再返回，紧接 start 不撞旧端口。
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+		}
+	}
 	m.logf("内核已停止")
 	m.engine.resetNetwork()
 	return nil
@@ -1036,7 +1088,13 @@ func (m *mihomoManager) delayTest(ctx context.Context, group string) (map[string
 func mihomoPickFastestStable(samples map[string][]int) (string, bool) {
 	best := ""
 	bestOK, bestMedian, bestJitter := -1, 0, 0
-	for name, delays := range samples {
+	names := make([]string, 0, len(samples))
+	for name := range samples {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		delays := samples[name]
 		ok := make([]int, 0, len(delays))
 		for _, delay := range delays {
 			if delay > 0 {
@@ -1089,7 +1147,9 @@ func (m *mihomoManager) autoSelectBest(ctx context.Context) error {
 		for round := 0; round < 3; round++ {
 			delays, err := m.delayTest(ctx, group.Name)
 			if err != nil {
-				return err
+				// 单组测速失败不中断全场，其余组照常选。
+				m.logf("自动选节点：%s 测速失败：%v", group.Name, err)
+				break
 			}
 			for name, delay := range delays {
 				if leaves[name] {
