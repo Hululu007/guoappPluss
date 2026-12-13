@@ -13,6 +13,7 @@ abstract class SeamlessQueuePlayer {
     String url, {
     Map<String, String> headers = const {},
     required String tag,
+    Duration start = Duration.zero,
     String? cacheKey,
     bool preCache = true,
     List<ExternalSubtitle> subtitles = const [],
@@ -355,6 +356,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
     String url, {
     Map<String, String> headers = const {},
     required String tag,
+    Duration start = Duration.zero,
     String? cacheKey,
     bool preCache = true,
     List<ExternalSubtitle> subtitles = const [],
@@ -366,6 +368,7 @@ class AndroidExoPlayer extends PlatformPlayer implements SeamlessQueuePlayer {
       'url': url,
       'headers': headers,
       'tag': tag,
+      'startMs': start.inMilliseconds,
       'cacheKey': cacheKey,
       'preCache': preCache,
       'subtitles': [for (final subtitle in subtitles) subtitle.toJson()],

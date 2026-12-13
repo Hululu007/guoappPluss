@@ -8,7 +8,6 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
-import '../../playback_skip.dart';
 import '../app_scope.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -16,6 +15,7 @@ import '../v3/v3_tokens.dart';
 import 'cast_page.dart';
 import 'custom_speed_slider.dart';
 import 'danmaku_settings.dart';
+import 'skip_settings.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
 (Color, ThemeData)? _darkTvPlayerTheme;
@@ -408,37 +408,51 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
                 ),
             ],
           ),
-          if (!session.audio) ...[
-            const SizedBox(height: 18),
-            Text(
-              session.skipRemembered
-                  ? tr('片头 / 片尾跳过 · 本剧记忆')
-                  : tr('片头 / 片尾跳过 · 跟随全局默认'),
-              style: label,
+          const SizedBox(height: 8),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(top: 4, bottom: 8),
+            shape: const Border(),
+            collapsedShape: const Border(),
+            leading: Icon(
+              Icons.double_arrow_rounded,
+              color: session.skipRange.enabled ? colors.primary : null,
             ),
-            const SizedBox(height: 10),
-            _SkipRow(
-              label: tr('片头'),
-              seconds: session.skipRule.introSeconds,
-              onChanged: (seconds) =>
-                  _change(() => session.setSkipSeconds(introSeconds: seconds)),
-            ),
-            const SizedBox(height: 8),
-            _SkipRow(
-              label: tr('片尾'),
-              seconds: session.skipRule.outroSeconds,
-              onChanged: (seconds) =>
-                  _change(() => session.setSkipSeconds(outroSeconds: seconds)),
-            ),
-            if (session.skipRemembered)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => _change(session.clearSkipMemory),
-                  child: Text(tr('清除本剧记忆，跟随全局默认')),
-                ),
+            title: Text(tr('跳过片头片尾')),
+            subtitle: Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: session.skipRange.enabled
+                    ? Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: colors.primary.withValues(alpha: .16),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: Text(
+                          skipRangeSummary(session.skipRange),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: colors.primary,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      )
+                    : Text(
+                        tr('未设置'),
+                        style: TextStyle(fontSize: 12, color: label.color),
+                      ),
               ),
-          ],
+            ),
+            children: [
+              SkipSettingsPanel(session: session, onFailure: onFailure),
+            ],
+          ),
           if (!session.danmakuSupported) ...[
             const SizedBox(height: 8),
             // 入口不消失：明确说是本集不支持，而不是开关坏了。
@@ -579,55 +593,6 @@ String sleepTimerLabel(PlaybackSession session) {
   final time =
       '${at.hour.toString().padLeft(2, '0')}:${at.minute.toString().padLeft(2, '0')}';
   return tr('定时停止 · {0} 暂停', [time]);
-}
-
-/// 片头/片尾秒数：预设档位 + 5 秒步进自定义。
-class _SkipRow extends StatelessWidget {
-  const _SkipRow({
-    required this.label,
-    required this.seconds,
-    required this.onChanged,
-  });
-  final String label;
-  final int seconds;
-  final ValueChanged<int> onChanged;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      SizedBox(width: 36, child: Text(label)),
-      Expanded(
-        child: Wrap(
-          spacing: 9,
-          runSpacing: 9,
-          children: [
-            for (final preset in skipPresetSeconds)
-              _Choice(
-                label: preset == 0 ? tr('关') : '${preset}s',
-                selected: preset == seconds,
-                onSelected: () => onChanged(preset),
-              ),
-            if (!skipPresetSeconds.contains(seconds))
-              _Choice(label: '${seconds}s', selected: true, onSelected: null),
-          ],
-        ),
-      ),
-      IconButton(
-        icon: const Icon(Icons.remove_rounded),
-        tooltip: tr('减少 {0} 秒', [skipStepSeconds]),
-        onPressed: seconds <= 0
-            ? null
-            : () => onChanged(clampSkipSeconds(seconds - skipStepSeconds)),
-      ),
-      IconButton(
-        icon: const Icon(Icons.add_rounded),
-        tooltip: tr('增加 {0} 秒', [skipStepSeconds]),
-        onPressed: seconds >= skipSecondsMax
-            ? null
-            : () => onChanged(clampSkipSeconds(seconds + skipStepSeconds)),
-      ),
-    ],
-  );
 }
 
 class _Choice extends StatelessWidget {

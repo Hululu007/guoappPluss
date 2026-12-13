@@ -13,6 +13,7 @@ import 'danmaku_controller.dart';
 import 'danmaku_style.dart';
 import 'direct_playback.dart';
 import 'diary_service.dart';
+import 'drama_skip_range.dart';
 import 'follow_state.dart';
 import 'ios_mpv_queue_player.dart';
 import 'local_store.dart';
@@ -96,6 +97,7 @@ class PlaybackSession extends ChangeNotifier {
     _quality = preferences.quality;
     _danmakuEnabled = preferences.danmaku;
     _videoFit = preferences.videoFit;
+    _skipRange = store.dramaSkip(detail.drama.id);
     _unmutedVolume = clampVolume(
       store.playerVolume,
       boost: preferences.volumeBoost,
@@ -184,6 +186,9 @@ class PlaybackSession extends ChangeNotifier {
             unawaited(_logVideoOutput(player.state.videoParams));
           }
         }
+        _releaseQueuedDurationIfChanged();
+        _guardAppliedIntro();
+        _checkOutroSkip(position);
         _sync();
       }),
       stream.playing.listen((playing) {
@@ -198,11 +203,20 @@ class PlaybackSession extends ChangeNotifier {
         _sync();
       }),
       stream.buffer.listen((_) => _syncPreload()),
-      for (final changes in [stream.duration, stream.rate])
-        changes.listen((_) {
-          _checkSkip();
-          _sync();
-        }),
+      stream.duration.listen((duration) {
+        if (_awaitingQueuedDuration &&
+            duration > Duration.zero &&
+            !_awaitingIosQueuedPosition) {
+          _awaitingQueuedDuration = false;
+        }
+        _checkSkip();
+        _guardAppliedIntro();
+        _sync();
+      }),
+      stream.rate.listen((_) {
+        _checkSkip();
+        _sync();
+      }),
       stream.tracks.listen((tracks) {
         final next = _hasVideoTrack(tracks)
             ? false
@@ -436,6 +450,7 @@ class PlaybackSession extends ChangeNotifier {
   PlaybackPlan? _standbyPlan;
   int _standbyIndex = -1;
   String _standbySeasonId = '';
+  int _standbyIntroSeconds = 0;
   bool _standbyOpen = false;
   DateTime _standbyAt = DateTime(2000);
   DateTime _standbyRetryAt = DateTime(2000);
@@ -445,9 +460,27 @@ class PlaybackSession extends ChangeNotifier {
   /// 队列里排的是下一季首集时，它的整季详情；切过去时整表换成新季，
   /// 这样跨季与同季切集一样无缝，后续集数/选集也都是新季的。
   DramaDetail? _queuedSeasonDetail;
+  int _queuedIntroSeconds = 0;
   String _queuedTag = '';
   DateTime _queuedAt = DateTime(2000);
   int _queueSequence = 0;
+  DramaSkipRange _skipRange = DramaSkipRange.none;
+  final ValueNotifier<({int id, String message})?> skipNotice = ValueNotifier(
+    null,
+  );
+  int _skipNoticeId = 0;
+  int _consumedSkipNoticeId = 0;
+  double _requestedStart = 0;
+  // 本集打开时的续播点（旧 _checkSkip 片尾续播判定用，与上游
+  // _requestedStart 分开保留，auto-merge 曾把字段改名吞掉）。
+  double _openedAt = 0;
+  int _appliedIntroSeconds = 0;
+  bool _awaitingQueuedDuration = false;
+  Duration _queuedPreviousDuration = Duration.zero;
+  bool _outroArmed = false;
+  bool _outroSkipped = false;
+  bool _outroSuppressedBySeek = false;
+  bool _outroAdvancing = false;
 
   SeamlessQueuePlayer? get _queuePlayer => switch (_player.platform) {
     final SeamlessQueuePlayer queue => queue,
@@ -461,7 +494,6 @@ class PlaybackSession extends ChangeNotifier {
       target.platform is SeamlessQueuePlayer && target.platform is! NativePlayer
       ? plan.decryptedOrRawUrl
       : plan.url;
-  double _openedAt = 0;
   double _speed = 1;
   int _quality = 0;
 
@@ -536,6 +568,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   VideoFit get videoFit => _videoFit;
+  DramaSkipRange get skipRange => _skipRange;
   double get speed => _speed;
   DateTime? get sleepAt => _sleepAt;
   int get sleepMinutes => _sleepMinutes;
@@ -874,6 +907,196 @@ class PlaybackSession extends ChangeNotifier {
     if (!_preloader.loading) _preloader.pause();
   }
 
+  int _effectiveEndMs(int durationMs) {
+    if (durationMs <= 0 || _skipRange.outroSeconds <= 0) return durationMs;
+    final trigger = outroTriggerSeconds(
+      introSeconds: _skipRange.introSeconds,
+      outroSeconds: _skipRange.outroSeconds,
+      durationSeconds: durationMs ~/ 1000,
+    );
+    return trigger != null ? trigger * 1000 : durationMs;
+  }
+
+  void _emitSkipNotice(String message) {
+    if (_closed) return;
+    skipNotice.value = (id: ++_skipNoticeId, message: message);
+  }
+
+  String? takePendingSkipNotice() {
+    if (_closed) return null;
+    final notice = skipNotice.value;
+    if (notice == null || notice.id <= _consumedSkipNoticeId) return null;
+    _consumedSkipNoticeId = notice.id;
+    return notice.message;
+  }
+
+  bool get _awaitingIosQueuedPosition {
+    final platform = player.platform;
+    return platform is IOSMpvQueuePlayer && platform.awaitingQueuedPosition;
+  }
+
+  void _releaseQueuedDurationIfChanged() {
+    if (!_awaitingQueuedDuration || _awaitingIosQueuedPosition) return;
+    final duration = player.state.duration;
+    if (duration > Duration.zero && duration != _queuedPreviousDuration) {
+      _awaitingQueuedDuration = false;
+    }
+  }
+
+  void _applyIntroNotice(int introSeconds, {bool deferGuard = false}) {
+    final fromOutro = _outroAdvancing;
+    _outroAdvancing = false;
+    if (introSeconds <= 0) return;
+    _appliedIntroSeconds = introSeconds;
+    if (!deferGuard) _guardAppliedIntro();
+    if (_appliedIntroSeconds > 0 && _engaged) {
+      _emitSkipNotice(
+        fromOutro ? tr('已跳过片尾并跳过片头') : tr('已跳过片头'),
+      );
+    }
+  }
+
+  void _resetSkipEpisodeState() {
+    _appliedIntroSeconds = 0;
+    _awaitingQueuedDuration = false;
+    _queuedPreviousDuration = Duration.zero;
+    _outroArmed = false;
+    _outroSkipped = false;
+    _outroSuppressedBySeek = false;
+  }
+
+  void _syncOutroStateAfterRangeChange() {
+    _outroSuppressedBySeek = false;
+    final trigger = outroTriggerSeconds(
+      introSeconds: _skipRange.introSeconds,
+      outroSeconds: _skipRange.outroSeconds,
+      durationSeconds: player.state.duration.inSeconds,
+    );
+    if (trigger == null) {
+      _outroArmed = false;
+      _outroSkipped = false;
+    } else if (currentPosition < trigger - 1) {
+      _outroArmed = true;
+      _outroSkipped = false;
+    } else {
+      _outroArmed = false;
+    }
+  }
+
+  void _guardAppliedIntro() {
+    if (_closed ||
+        !ready ||
+        _openedIndex != _index ||
+        _appliedIntroSeconds <= 0 ||
+        _awaitingQueuedDuration) {
+      return;
+    }
+    final duration = player.state.duration;
+    if (duration <= Duration.zero) return;
+    if (duration.inSeconds <=
+        _appliedIntroSeconds + dramaSkipIntroTailGuardSeconds) {
+      _appliedIntroSeconds = 0;
+      unawaited(seekTo(Duration.zero));
+    }
+  }
+
+  void _checkOutroSkip(Duration position) {
+    if (_closed ||
+        !ready ||
+        _openedIndex != _index ||
+        !_playIntent ||
+        player.state.buffering ||
+        player.state.completed ||
+        _outroSkipped ||
+        _outroSuppressedBySeek ||
+        _skipRange.outroSeconds <= 0) {
+      return;
+    }
+    final trigger = outroTriggerSeconds(
+      introSeconds: _skipRange.introSeconds,
+      outroSeconds: _skipRange.outroSeconds,
+      durationSeconds: player.state.duration.inSeconds,
+    );
+    if (trigger == null) return;
+    final posSec = _effectivePosition(position).inMilliseconds / 1000.0;
+    if (posSec < trigger - 1) {
+      _outroArmed = true;
+      return;
+    }
+    if (!_outroArmed || posSec < trigger) return;
+    _outroSkipped = true;
+    final canAdvance =
+        _foreground &&
+        store.playbackPreferences.autoAdvance &&
+        !_sleepAtEpisodeEnd &&
+        (hasNext || detail.nextSeason != null);
+    if (!canAdvance) return;
+    _outroAdvancing = true;
+    _emitSkipNotice(tr('已跳过片尾'));
+    if (hasNext) {
+      unawaited(play(_index + 1));
+    } else {
+      unawaited(_playNextSeason());
+    }
+  }
+
+  int captureIntroSeconds() =>
+      _effectivePosition(player.state.position).inSeconds.clamp(
+        0,
+        dramaSkipMaxSeconds,
+      );
+
+  int? captureOutroSeconds() {
+    final duration = player.state.duration;
+    if (duration <= Duration.zero) return null;
+    return (duration - _effectivePosition(player.state.position)).inSeconds
+        .clamp(0, dramaSkipMaxSeconds);
+  }
+
+  Future<void> setSkipRange(DramaSkipRange next) async {
+    if (!_usable) throw StateError(tr('当前用户已变更'));
+    final normalized = next.normalized();
+    if (normalized == _skipRange) return;
+    final previous = _skipRange;
+    final introChanged = normalized.introSeconds != previous.introSeconds;
+    _skipRange = normalized;
+    _syncOutroStateAfterRangeChange();
+    if (introChanged) {
+      _dropStandby();
+      _dropQueuedNext();
+    }
+    _syncPreload();
+    _notify();
+    try {
+      await store.setDramaSkip(
+        detail.drama.id,
+        normalized,
+        source: detail.drama.source,
+      );
+      if (!_usable) throw StateError(tr('当前用户已变更'));
+    } catch (_) {
+      if (_usable && _skipRange == normalized) {
+        _skipRange = previous;
+        _syncOutroStateAfterRangeChange();
+        if (introChanged) {
+          _dropStandby();
+          _dropQueuedNext();
+        }
+        _syncPreload();
+        _notify();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> setIntroSeconds(int seconds) =>
+      setSkipRange(_skipRange.copyWith(introSeconds: seconds));
+
+  Future<void> setOutroSeconds(int seconds) =>
+      setSkipRange(_skipRange.copyWith(outroSeconds: seconds));
+
+  Future<void> clearSkipRange() => setSkipRange(DramaSkipRange.none);
+
   void _syncPreload() {
     if (_closed || preview) return;
     // 直连播放无站源解析，下一集切集时直接构造计划，不预载。
@@ -901,10 +1124,13 @@ class PlaybackSession extends ChangeNotifier {
     }
     final state = player.state;
     final duration = state.duration.inMilliseconds;
+    final effectiveEnd = _effectiveEndMs(duration);
     final position = state.position.inMilliseconds;
     // 预加载闸门：进度达到 5% 才值得去解析并预取下一集，避免点开就退白耗
     // 流量与播放凭证；拖进度条到中后段自然满足，不再等累计播放时长。
-    if (duration > 0 && position * 20 < duration) {
+    // 设了片尾跳过时 5% 闸门按有效结尾（触发点）算，否则大片尾
+    // 会把闸门推到触发点之后，下一集来不及备好。
+    if (duration > 0 && position * 20 < effectiveEnd) {
       _tracePreload('warmup');
       // 拖回 5% 以内也要停掉已排的预载，不能只挡新排队、
       // 让旧的继续解析预取。已备好的槽位保留（pause 不清槽）。
@@ -916,8 +1142,8 @@ class PlaybackSession extends ChangeNotifier {
     // 参考 FongMi 播满 15 秒准备下一集；但短剧一集常只有 30-90 秒，
     // 等满 15 秒再解析+预取，慢站源赶不上片尾，切集就要加载。
     // 短集按片长五分之一提前（5% 闸门仍在），长集仍是 15 秒。
-    final prepareAt = duration > 0 && duration ~/ 5 < 15000
-        ? duration ~/ 5
+    final prepareAt = effectiveEnd > 0 && effectiveEnd ~/ 5 < 15000
+        ? effectiveEnd ~/ 5
         : 15000;
     if (_standby != null) {
       if (_standbyOpen &&
@@ -978,7 +1204,7 @@ class PlaybackSession extends ChangeNotifier {
       // 同样不取消在途预载，与 standby/queue 分支同口径。
       if (duration <= 0 ||
           position < 2000 ||
-          duration - position > 90000 ||
+          effectiveEnd - position > 90000 ||
           (!local && ahead < 5000)) {
         _pausePreloadUnlessLoading();
         return;
@@ -1100,6 +1326,9 @@ class PlaybackSession extends ChangeNotifier {
 
   /// 片头/片尾跳过：每集各触发一次，判定见 evaluateSkip。
   void _checkSkip() {
+    // 上游按剧片头片尾已为本剧设置时以它为准（_checkOutroSkip +
+    // play 起播点），旧的全局默认/按剧记忆不再叠加触发，避免双跳。
+    if (_skipRange.enabled) return;
     if (_closed ||
         _loading ||
         _error != null ||
@@ -1178,6 +1407,17 @@ class PlaybackSession extends ChangeNotifier {
     if (platform is IOSMpvQueuePlayer && platform.hasQueuedNext) return;
     final duration = player.state.duration;
     final position = player.state.position;
+    // 上游片头守卫：片头几乎吃完整集时从 0 重播且不再套片头；
+    // 但暂停中拖到片尾不能擅自恢复（我们定版口径），故加 _playIntent。
+    if (_playIntent &&
+        _appliedIntroSeconds > 0 &&
+        duration > Duration.zero &&
+        duration.inSeconds <=
+            _appliedIntroSeconds + dramaSkipIntroTailGuardSeconds) {
+      _appliedIntroSeconds = 0;
+      unawaited(play(_index, position: 0, applyIntro: false));
+      return;
+    }
     // 暂停中拖到片尾触发 completed 不能擅自连播/恢复：
     // 播放意图为假时只走停播分支（与 _checkSkip 同口径）。
     final autoAdvance = _autoAdvance && _playIntent;
@@ -1353,6 +1593,9 @@ class PlaybackSession extends ChangeNotifier {
         lineId: line?.id ?? '',
       );
       _nextSeasonDetail = null;
+      _skipRange = store.dramaSkip(detail.drama.id);
+      _resetSkipEpisodeState();
+      _dropQueuedNext();
       _openedIndex = -1;
       _index = index;
       _online = false;
@@ -1362,6 +1605,7 @@ class PlaybackSession extends ChangeNotifier {
       await play(index, position: position, playWhenReady: _playIntent);
       return true;
     } catch (error) {
+      _outroAdvancing = false;
       _diary('[Play] 切换${season.label}失败：${_diagnostic(error)}');
       if (_current(ticket)) _stop();
       _notify();
@@ -1604,6 +1848,7 @@ class PlaybackSession extends ChangeNotifier {
         );
         _nextSeasonDetail = null;
         _nextSeasonLoading = false;
+        _skipRange = store.dramaSkip(detail.drama.id);
         _openedIndex = -1;
         _online = false;
         _triedLines.clear();
@@ -1764,6 +2009,7 @@ class PlaybackSession extends ChangeNotifier {
     PlaybackRecoveryAction? recovery,
     bool playWhenReady = true,
     bool autoSwitch = false,
+    bool applyIntro = true,
   }) async {
     if (!_usable || index < 0 || index >= detail.episodes.length) return;
     _queueRetryAt = DateTime(2000);
@@ -1780,10 +2026,18 @@ class PlaybackSession extends ChangeNotifier {
         _triedSources.clear();
       }
     }
+    final skipIntro =
+        applyIntro &&
+        recovery == null &&
+        position <= 0 &&
+        _skipRange.introSeconds > 0;
+    final introSeconds = skipIntro ? _skipRange.introSeconds : 0;
+    final effectivePosition = skipIntro ? introSeconds.toDouble() : position;
     if (recovery == null &&
         position == 0 &&
         _standbyIsCurrentSeason &&
         _standbyIndex == index &&
+        _standbyIntroSeconds == introSeconds &&
         !_online) {
       return _swap(index, playWhenReady);
     }
@@ -1791,6 +2045,8 @@ class PlaybackSession extends ChangeNotifier {
         position == 0 &&
         _queuedPlan != null &&
         _queuedIndex == index &&
+        // 跨季队列项的片头是新季的设置，与本季 introSeconds 无关。
+        (_queuedSeasonDetail != null || _queuedIntroSeconds == introSeconds) &&
         !_online) {
       final queue = _queuePlayer;
       if (queue != null) {
@@ -1831,12 +2087,14 @@ class PlaybackSession extends ChangeNotifier {
     _pendingError = false;
     _errorTimer?.cancel();
     _health.reset();
+    _resetSkipEpisodeState();
     if (recovery == null) {
       _recovery.reset();
       _playIntent = playWhenReady;
       if (index != _index || position == 0) _resetSkip();
     }
-    _resumePosition = position;
+    _requestedStart = position;
+    _resumePosition = effectivePosition;
     _seekAllowDropUntil = null;
     _openedAt = position;
     _outroResumeCheckPending = position > 0;
@@ -1903,8 +2161,8 @@ class PlaybackSession extends ChangeNotifier {
           Media(
             _mediaUrl(player, plan),
             httpHeaders: plan.headers,
-            start: position > 0
-                ? Duration(milliseconds: (position * 1000).round())
+            start: effectivePosition > 0
+                ? Duration(milliseconds: (effectivePosition * 1000).round())
                 : null,
             extras: _mediaExtras(
               'ep:$index:${++_queueSequence}',
@@ -1922,6 +2180,7 @@ class PlaybackSession extends ChangeNotifier {
         await _setRate(_rate);
         if (!_current(ticket)) return;
         _loading = false;
+        _applyIntroNotice(skipIntro ? introSeconds : 0);
         final keepPlaying = _foreground && _playIntent;
         if (Platform.isIOS && startPlaying != keepPlaying) {
           await (keepPlaying ? player.play() : player.pause());
@@ -1947,6 +2206,7 @@ class PlaybackSession extends ChangeNotifier {
             return;
           }
           if (_current(ticket)) {
+            _outroAdvancing = false;
             _diary('[Play] 无法播放：${_diagnostic(error)}');
             _loading = false;
             _localFailure = error is AppFailure && error.code == 'local_media';
@@ -1971,6 +2231,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _swap(int index, bool playWhenReady) async {
     final plan = _standbyPlan!;
     final next = _standby!;
+    final introSeconds = _standbyIntroSeconds;
     final previous = _player;
     final previousPlan = _plan;
     final volume = previous.state.volume;
@@ -1983,10 +2244,12 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _health.reset();
     _recovery.reset();
+    _resetSkipEpisodeState();
     _playIntent = playWhenReady;
-    _resumePosition = 0;
-    _seekAllowDropUntil = null;
+    _requestedStart = 0;
     _openedAt = 0;
+    _resumePosition = introSeconds.toDouble();
+    _seekAllowDropUntil = null;
     _index = index;
     _audioDetected = false;
     _resetSkip();
@@ -1997,6 +2260,7 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = null;
     _standbyIndex = -1;
     _standbySeasonId = '';
+    _standbyIntroSeconds = 0;
     _standbyOpen = false;
     _player = next;
     _standby = previous;
@@ -2004,6 +2268,7 @@ class PlaybackSession extends ChangeNotifier {
     _bind();
     _openedIndex = index;
     _acceptErrors = true;
+    _applyIntroNotice(introSeconds);
     final stopping = previous.stop().catchError((Object _) {});
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     danmaku.setPlan(plan);
@@ -2049,14 +2314,16 @@ class PlaybackSession extends ChangeNotifier {
       );
       if (plan == null) return;
       final tag = 'ep:$next:${++_queueSequence}';
+      final intro = _skipRange.intro;
       _queuedIndex = next;
+      _queuedIntroSeconds = _skipRange.introSeconds;
       _queuedPlan = plan;
       _queuedTag = tag;
       _queuedAt = DateTime.now();
       _armQueueExpiry();
       unawaited(
         (queue is IOSMpvQueuePlayer
-                ? queue.setNextPlan(plan, tag: tag)
+                ? queue.setNextPlan(plan, tag: tag, start: intro)
                 : queue.setNextItem(
                     _mediaUrl(player, plan),
                     headers: plan.headers,
@@ -2064,6 +2331,7 @@ class PlaybackSession extends ChangeNotifier {
                     cacheKey: _cacheKey(detail.drama, detail.episodes[next]),
                     preCache: store.playbackPreferences.preload,
                     subtitles: plan.subtitles,
+                    start: intro,
                   ))
             .then((_) {
               if (queue is IOSMpvQueuePlayer && _queuedTag == tag) {
@@ -2109,8 +2377,15 @@ class PlaybackSession extends ChangeNotifier {
     }
     _standbyPlan = plan;
     _standbySeasonId = detail.drama.id;
+    _standbyIntroSeconds = _skipRange.introSeconds;
     unawaited(
-      _open(standby, plan, drama: detail.drama, episode: detail.episodes[next]),
+      _open(
+        standby,
+        plan,
+        drama: detail.drama,
+        episode: detail.episodes[next],
+        start: _skipRange.intro,
+      ),
     );
   }
 
@@ -2160,7 +2435,10 @@ class PlaybackSession extends ChangeNotifier {
       );
       if (plan == null) return;
       final tag = 'season:${season.drama.id}:0:${++_queueSequence}';
+      // 下一季首集的片头按新季自己的按剧设置，不能套本季 _skipRange。
+      final nextSkip = store.dramaSkip(seasonDetail.drama.id);
       _queuedIndex = 0;
+      _queuedIntroSeconds = nextSkip.introSeconds;
       _queuedPlan = plan;
       _queuedTag = tag;
       _queuedAt = DateTime.now();
@@ -2169,11 +2447,12 @@ class PlaybackSession extends ChangeNotifier {
       _diary('[Play] ${season.label}首集已排入队列，跨季连播');
       unawaited(
         (queue is IOSMpvQueuePlayer
-                ? queue.setNextPlan(plan, tag: tag)
+                ? queue.setNextPlan(plan, tag: tag, start: nextSkip.intro)
                 : queue.setNextItem(
                     _mediaUrl(player, plan),
                     headers: plan.headers,
                     tag: tag,
+                    start: nextSkip.intro,
                     cacheKey: _cacheKey(
                       seasonDetail.drama,
                       seasonDetail.episodes.first,
@@ -2195,7 +2474,9 @@ class PlaybackSession extends ChangeNotifier {
     if (!state.playing ||
         state.buffering ||
         state.duration <= Duration.zero ||
-        state.position < state.duration - const Duration(seconds: 90)) {
+        state.position <
+            Duration(milliseconds: _effectiveEndMs(state.duration.inMilliseconds)) -
+                const Duration(seconds: 90)) {
       return;
     }
     if (standby == null ||
@@ -2217,12 +2498,14 @@ class PlaybackSession extends ChangeNotifier {
     }
     _standbyPlan = plan;
     _standbySeasonId = season.drama.id;
+    _standbyIntroSeconds = store.dramaSkip(season.drama.id).introSeconds;
     unawaited(
       _open(
         standby,
         plan,
         drama: seasonDetail.drama,
         episode: seasonDetail.episodes.first,
+        start: Duration(seconds: _standbyIntroSeconds),
       ),
     );
   }
@@ -2246,6 +2529,7 @@ class PlaybackSession extends ChangeNotifier {
   }) {
     final plan = _queuedPlan;
     if (plan == null || _closed) return;
+    final introSeconds = _queuedIntroSeconds;
     _queueRetryAt = DateTime(2000);
     final previousPlan = _plan;
     // 手动切集（advance）与自动连播一样先存上一集进度；
@@ -2256,12 +2540,14 @@ class PlaybackSession extends ChangeNotifier {
     _queueExpiryTimer = null;
     _queuedPlan = null;
     _queuedIndex = -1;
+    _queuedIntroSeconds = 0;
     _queuedTag = '';
     final seasonDetail = _queuedSeasonDetail;
     _queuedSeasonDetail = null;
     if (seasonDetail != null) {
       // 跨季：整表换成新季，后续预载/选集/进度都按新季走。
       detail = seasonDetail;
+      _skipRange = store.dramaSkip(detail.drama.id);
       _nextSeasonDetail = null;
       _nextSeasonLoading = false;
       _triedLines.clear();
@@ -2278,10 +2564,12 @@ class PlaybackSession extends ChangeNotifier {
     _errorTimer?.cancel();
     _health.reset();
     _recovery.reset();
+    _resetSkipEpisodeState();
     _playIntent = playWhenReady;
-    _resumePosition = 0;
-    _seekAllowDropUntil = null;
+    _requestedStart = 0;
     _openedAt = 0;
+    _resumePosition = introSeconds.toDouble();
+    _seekAllowDropUntil = null;
     _index = index;
     _openedIndex = index;
     _audioDetected = false;
@@ -2292,6 +2580,11 @@ class PlaybackSession extends ChangeNotifier {
     _loading = false;
     _plan = plan;
     _acceptErrors = true;
+    if (introSeconds > 0) {
+      _awaitingQueuedDuration = true;
+      _queuedPreviousDuration = player.state.duration;
+    }
+    _applyIntroNotice(introSeconds, deferGuard: true);
     if (previousPlan != null) unawaited(_release(previousPlan.session));
     unawaited(_applySubtitles(player, plan));
     danmaku.setPlan(plan);
@@ -2331,6 +2624,7 @@ class PlaybackSession extends ChangeNotifier {
         _queuedIndex >= 0 || plan != null || _queuedTag.isNotEmpty;
     _queuedPlan = null;
     _queuedIndex = -1;
+    _queuedIntroSeconds = 0;
     _queuedTag = '';
     if (hadQueued) {
       unawaited(_queuePlayer?.clearNextItem().catchError((Object _) {}));
@@ -2343,6 +2637,7 @@ class PlaybackSession extends ChangeNotifier {
     PlaybackPlan plan, {
     Drama? drama,
     Episode? episode,
+    Duration start = Duration.zero,
   }) async {
     try {
       await _configure(standby, plan);
@@ -2352,6 +2647,7 @@ class PlaybackSession extends ChangeNotifier {
         Media(
           plan.url,
           httpHeaders: plan.headers,
+          start: start > Duration.zero ? start : null,
           extras: drama != null && episode != null
               ? {
                   'cacheKey': _cacheKey(drama, episode),
@@ -2388,6 +2684,7 @@ class PlaybackSession extends ChangeNotifier {
     final opened = _standbyOpen || plan != null;
     _standbyPlan = null;
     _standbyIndex = -1;
+    _standbyIntroSeconds = 0;
     _standbyOpen = false;
     if (opened) unawaited(_standby?.stop().catchError((Object _) {}));
     if (plan != null) unawaited(_release(plan.session));
@@ -2530,14 +2827,19 @@ class PlaybackSession extends ChangeNotifier {
     // （预览会话由注册方守卫挡下）。
     onEngaged?.call();
     if (index != _index ||
-        (position - _openedAt).abs() > .5 ||
+        (position - _requestedStart).abs() > .5 ||
         _error != null) {
       unawaited(play(index, position: position));
       return;
     }
     _playIntent = true;
     if (!wasEngaged) unawaited(_limitCache(player, false));
-    if (ready) unawaited(player.play());
+    if (ready) {
+      unawaited(player.play());
+      if (!wasEngaged && _appliedIntroSeconds > 0) {
+        _emitSkipNotice(tr('已跳过片头'));
+      }
+    }
     _notify();
   }
 
@@ -2550,7 +2852,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> retryFromStart() {
     _triedLines.clear();
     _triedSources.clear();
-    return play(_index);
+    return play(_index, applyIntro: false);
   }
 
   Future<void> switchOnline() {
@@ -2785,6 +3087,24 @@ class PlaybackSession extends ChangeNotifier {
     if (!_usable || !ready) return false;
     // 显式拖动后不再按续播点预置片尾跳过（见 _checkSkip）。
     _outroResumeCheckPending = false;
+    _appliedIntroSeconds = 0;
+    _awaitingQueuedDuration = false;
+    final trigger = outroTriggerSeconds(
+      introSeconds: _skipRange.introSeconds,
+      outroSeconds: _skipRange.outroSeconds,
+      durationSeconds: player.state.duration.inSeconds,
+    );
+    if (trigger != null) {
+      final targetSec = target.inMilliseconds / 1000.0;
+      if (targetSec >= trigger) {
+        _outroArmed = false;
+        _outroSuppressedBySeek = true;
+      } else if (targetSec < trigger - 1) {
+        _outroSuppressedBySeek = false;
+        _outroArmed = true;
+        _outroSkipped = false;
+      }
+    }
     _cancelResumeWatchdog();
     final ticket = ++_seekSequence;
     final generation = _generation;
@@ -3295,6 +3615,7 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> _disposeSession() async {
     final progress = saveProgress();
     _closed = true;
+    skipNotice.dispose();
     _generation++;
     store.removeListener(_accessChanged);
     store.removeListener(_syncDanmakuOptions);

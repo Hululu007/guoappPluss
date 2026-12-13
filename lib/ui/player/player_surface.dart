@@ -29,6 +29,7 @@ import 'player_lock.dart';
 import 'player_season_strip.dart';
 import 'player_status.dart';
 import 'player_video.dart';
+import 'skip_settings.dart';
 import 'swipe_controls.dart';
 
 String formatClock(Duration value) {
@@ -38,7 +39,7 @@ String formatClock(Duration value) {
   return seconds >= 3600 ? '${seconds ~/ 3600}:$clock' : clock;
 }
 
-enum _Popup { quality, speed, fit, sleep, volume }
+enum _Popup { quality, speed, fit, skip, sleep, volume }
 
 class PlayerSurface extends StatefulWidget {
   const PlayerSurface({
@@ -118,7 +119,28 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   void initState() {
     super.initState();
     _session.addListener(_bind);
+    _session.skipNotice.addListener(_onSkipNotice);
     _bind();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onSkipNotice());
+  }
+
+  @override
+  void didUpdateWidget(PlayerSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.handle.session, _session)) {
+      oldWidget.handle.session.removeListener(_bind);
+      oldWidget.handle.session.skipNotice.removeListener(_onSkipNotice);
+      _session.addListener(_bind);
+      _session.skipNotice.addListener(_onSkipNotice);
+      _bind();
+      WidgetsBinding.instance.addPostFrameCallback((_) => _onSkipNotice());
+    }
+  }
+
+  void _onSkipNotice() {
+    if (!mounted) return;
+    final message = _session.takePendingSkipNotice();
+    if (message != null) widget.onSay(message);
   }
 
   void _bind() {
@@ -153,6 +175,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   @override
   void dispose() {
     _session.removeListener(_bind);
+    _session.skipNotice.removeListener(_onSkipNotice);
     _hideTimer?.cancel();
     _pointerTimer?.cancel();
     _closeTimer?.cancel();
@@ -604,8 +627,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 child: CompositedTransformFollower(
                   link: _links[popup]!,
                   showWhenUnlinked: false,
-                  targetAnchor: Alignment.topCenter,
-                  followerAnchor: Alignment.bottomCenter,
+                  targetAnchor: popup == _Popup.skip
+                      ? Alignment.topRight
+                      : Alignment.topCenter,
+                  followerAnchor: popup == _Popup.skip
+                      ? Alignment.bottomRight
+                      : Alignment.bottomCenter,
                   offset: const Offset(0, -6),
                   child: MouseRegion(
                     onEnter: (_) => _closeTimer?.cancel(),
@@ -848,6 +875,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         : 1.0;
     final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
         .clamp(0.0, max);
+    final skip = skipTrackFractions(_session.skipRange, duration);
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
         trackHeight: 4,
@@ -857,6 +885,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         secondaryActiveTrackColor: Colors.white.withValues(alpha: .4),
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 8),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+        trackShape: SkipProgressTrackShape(
+          introFraction: skip.intro,
+          outroFraction: skip.outro,
+          markerColor: colors.primaryFixedDim.withValues(alpha: .72),
+        ),
       ),
       child: ContainedSlider(
         slider: Slider(
@@ -982,6 +1015,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final showVolume = !widget.touch && fits(_iconSlot);
     final showDanmakuSettings = showDanmaku && fits(_iconSlot);
     final showFit = !_session.audio && fits(_iconSlot);
+    final showSkip = fits(_iconSlot);
     final showMiniWindow = widget.onMiniWindow != null && fits(_iconSlot);
     final showSleep = fits(_iconSlot);
     final showBackground =
@@ -1072,6 +1106,16 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               tr('画面比例 · {0}', [_session.videoFit.label]),
               () => _open(_Popup.fit),
               color: _session.videoFit == VideoFit.auto ? null : colors.primary,
+            ),
+          ),
+        if (showSkip)
+          _popupTarget(
+            _Popup.skip,
+            _icon(
+              Icons.double_arrow_rounded,
+              tr('跳过片头片尾 · {0}', [skipRangeSummary(_session.skipRange)]),
+              () => _open(_Popup.skip),
+              color: _session.skipRange.enabled ? colors.primary : null,
             ),
           ),
         if (showSleep)
@@ -1357,6 +1401,79 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         label: (value) => value.label,
         onSelected: (value) => _change(() => _session.setVideoFit(value)),
       ),
+      _Popup.skip => () {
+        final dark = playerTheme(context);
+        final maxHeight = (MediaQuery.sizeOf(context).height - 120).clamp(
+          180.0,
+          440.0,
+        );
+        return Theme(
+          data: dark,
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: dark.colorScheme.onSurface),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: 316, maxHeight: maxHeight),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 8,
+                  children: [
+                    Row(
+                      spacing: 6,
+                      children: [
+                        const Icon(
+                          Icons.double_arrow_rounded,
+                          size: 16,
+                          color: Colors.white,
+                        ),
+                        Expanded(
+                          child: Text(
+                            tr('跳过片头片尾'),
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        if (_session.skipRange.enabled)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: dark.colorScheme.primary.withValues(
+                                alpha: .2,
+                              ),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              tr('已开启'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: dark.colorScheme.primary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    SkipSettingsPanel(
+                      session: _session,
+                      onFailure: _saveFailed,
+                      overlay: true,
+                      onFeedback: widget.onSay,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }(),
       _Popup.sleep => _options<SleepChoice>(
         values: sleepChoices,
         selected: sleepChoices.firstWhere(
