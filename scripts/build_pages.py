@@ -13,7 +13,7 @@ import json
 import os
 import re
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = os.environ.get("GITHUB_REPOSITORY", "jiaguoliang2022/guoapp")
@@ -142,6 +142,15 @@ def asset_chip(asset: dict, label: str) -> str:
     )
 
 
+def _cst_date(iso: str) -> str:
+    """Release 发布时间是 UTC，页面按北京时间显示日期，避免凌晨发版差一天。"""
+    try:
+        moment = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+    except ValueError:
+        return iso[:10]
+    return (moment + timedelta(hours=8)).strftime("%Y-%m-%d")
+
+
 def _latest_data(release: dict) -> dict:
     assets = release.get("assets", [])
     phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(
@@ -153,7 +162,7 @@ def _latest_data(release: dict) -> dict:
         "phone": phone,
         "version": release.get("name") or release.get("tag_name", ""),
         "digest": match.group(1) if match else "",
-        "date": (release.get("published_at") or release.get("created_at") or "")[:10],
+        "date": _cst_date(release.get("published_at") or release.get("created_at") or ""),
         "notes": changelog(release.get("body") or ""),
         "size": size_label(phone["size"]) if phone else "",
     }
@@ -165,16 +174,35 @@ def render_hero(release: dict) -> str:
     primary = ""
     if phone:
         title, note, url = mirror_urls(phone["browser_download_url"])[0]
+        # 主按钮带上各平台加速地址，页面脚本按访客设备自动换成对应包。
+        platform_urls = {}
+        for key, needle, flavor in (
+            ("win", "windows-x64-setup.exe", ""), ("mac", "macos-universal.dmg", ""),
+            ("linux", "linux-x86_64.AppImage", ""), ("ios", "ios-unsigned.ipa", ""),
+            ("tv", "-arm64-v8a.apk", "tv"),
+        ):
+            asset = pick(data["assets"], needle, flavor)
+            if asset:
+                platform_urls[key] = accelerated(asset["browser_download_url"])
+        data_attrs = "".join(
+            f' data-{key}="{html.escape(value)}"' for key, value in platform_urls.items()
+        )
         primary = (
-            f'<a class="btn primary" href="{html.escape(url)}">下载安卓版'
+            f'<a class="btn primary" id="primaryDl" href="{html.escape(url)}"{data_attrs}>下载安卓版'
             f'<span>{html.escape(title)} · {data["size"]}</span></a>'
         )
     return f"""
 <section class="hero">
   <p class="eyebrow">手机 · 电视 · 电脑 · 同一个糖果</p>
   <h1>让生活<br>多一点<em>甜</em></h1>
-  <p class="lead">糖果是全端短剧应用：安卓手机、电视盒子、Windows、macOS、Linux、iOS 都能装。
-  内置红果站源开箱即看，站源还能像插件一样自己装、自己换；追剧、弹幕、离线下载、后台播放，该有的都在。</p>
+  <p class="lead">糖果是全端短剧应用：安卓手机、电视盒子、Windows、macOS、Linux、iOS，一套全端。
+  内置红果开箱即看，无缝连播不转圈；进阶还能导入 FongMi / TVBox 影视接口与 Python、JS 站源，
+  内容自己说了算。界面干净，打开就是剧。</p>
+  <div class="trust">
+    <span><b>全端</b> 6 个平台</span><span><b>红果</b> 开箱即看</span>
+    <span><b>无缝</b> 连播预载</span><span><b>站源</b> 自由扩展</span>
+    <span><b>开源</b> GPL-3.0</span>
+  </div>
   <div class="meta">
     <span>版本 <strong>{html.escape(data["version"])}</strong></span>
     <span>安卓包 <strong>{data["size"]}</strong></span>
@@ -222,7 +250,7 @@ def render_download(release: dict) -> str:
   <div class="group"><h3 class="group-title">安卓手机 / 平板 · 按架构</h3><div class="chips">{mobile_cards}</div></div>
   <div class="group"><h3 class="group-title">安卓电视 / 盒子 · 加速下载</h3><div class="chips">{tv_cards}</div></div>
   <div class="group"><h3 class="group-title">电脑与 iOS · 加速下载</h3><div class="chips">{desktop_cards}</div></div>
-  <details class="digest"><summary>SHA-256 校验（安卓手机包）</summary><code>{html.escape(data["digest"])}</code></details>
+  <details class="digest"><summary>Android 签名证书 SHA-256 指纹（核对安装包真伪）</summary><code>{html.escape(data["digest"])}</code></details>
 </section>
 """
 
@@ -242,7 +270,7 @@ def render_history(items: list[dict]) -> str:
             "<tr>"
             f'<td class="v">{html.escape(display(release.get("tag_name", ""), release.get("name", "")))}</td>'
             f"<td>{html.escape(summary)}</td>"
-            f'<td class="d">{html.escape((release.get("published_at") or "")[:10])}<br>{size_label(phone["size"])}</td>'
+            f'<td class="d">{html.escape(_cst_date(release.get("published_at") or ""))}<br>{size_label(phone["size"])}</td>'
             f'<td class="a"><a href="{html.escape(accelerated(phone["browser_download_url"]))}">加速下载</a>'
             f'<span class="alt">{alt_links(phone["browser_download_url"])}</span>'
             f'<a href="{html.escape(release["html_url"])}">Release</a></td>'
@@ -266,8 +294,13 @@ PAGE = """<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>糖果 Candy · 全端短剧应用下载</title>
-<meta name="description" content="糖果是全端短剧应用：安卓手机、电视、Windows、macOS、Linux、iOS。内置红果站源，模块化站源管理，弹幕、离线下载、后台播放、应用内更新。">
+<title>糖果 Candy · 全端短剧，手机电视电脑一个就够</title>
+<meta name="description" content="糖果是全端短剧应用：安卓手机、电视盒子、Windows、macOS、Linux、iOS 一套全端。内置红果开箱即看，无缝连播不转圈；进阶可导入 FongMi/TVBox 影视接口与 Python/JS 站源，全端一致。弹幕、听剧、投屏、离线下载、追剧备份都在。">
+<meta name="theme-color" content="#0e1014">
+<meta property="og:type" content="website">
+<meta property="og:title" content="糖果 Candy · 全端短剧应用">
+<meta property="og:description" content="手机、电视、电脑同一个糖果：红果开箱即看，无缝连播，进阶站源自由扩展。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%238b5cf6'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='32' cy='32' r='17' fill='url(%23g)'/%3E%3Cpath d='M17 24 L3 14 L8 32 L3 50 L17 40 Z M47 24 L61 14 L56 32 L61 50 L47 40 Z' fill='url(%23g)' opacity='.75'/%3E%3C/svg%3E">
 <style>
 :root {
   color-scheme: dark;
@@ -374,11 +407,37 @@ td.a .alt a { color: var(--muted2); font-weight: 400; font-size: 11.5px; margin-
 .foot { margin-top: 56px; padding-top: 22px; border-top: 1px solid var(--line);
   color: var(--muted2); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 8px 22px; }
 .foot a { color: var(--muted); text-decoration: none; }
+.trust { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+.trust span { padding: 6px 13px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--card); color: var(--muted); font-size: 12.5px; }
+.trust b { color: #c4b5fd; font-weight: 700; }
+.why { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 28px; }
+.why-col { background: var(--card); border: 1px solid var(--line); border-radius: 18px; padding: 22px; }
+.why-col.hot { border-color: rgba(139,92,246,.55); background: linear-gradient(160deg, rgba(139,92,246,.16), rgba(59,130,246,.08)); }
+.why-col h3 { margin: 0 0 14px; font-size: 15px; color: var(--muted); }
+.why-col.hot h3 { color: var(--text); }
+.why-col ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.why-col li { color: var(--muted); font-size: 13.5px; padding-left: 20px; position: relative; }
+.why-col li::before { content: "—"; position: absolute; left: 0; color: var(--muted2); }
+.why-col.hot li { color: var(--text); }
+.why-col.hot li::before { content: "✓"; color: #a78bfa; font-weight: 800; }
+.card { transition: border-color .2s, transform .2s; }
+.card:hover { border-color: rgba(167,139,250,.5); transform: translateY(-2px); }
+a:focus-visible, summary:focus-visible { outline: 2px solid #a78bfa; outline-offset: 3px; border-radius: 6px; }
+.sticky-dl { display: none; }
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } .card { transition: none; } }
+@media (max-width: 820px) { .why { grid-template-columns: 1fr; } }
 @media (max-width: 820px) { .grid, .steps { grid-template-columns: 1fr 1fr; } .points { grid-template-columns: 1fr; } }
 @media (max-width: 560px) {
   .grid, .steps, .mirrors { grid-template-columns: 1fr; }
   .nav-links a:not(.nav-dl) { display: none; }
   .hero { padding-top: 48px; }
+  .wrap { padding-bottom: 110px; }
+  .sticky-dl { display: flex; position: fixed; left: 14px; right: 14px; z-index: 10;
+    bottom: calc(12px + env(safe-area-inset-bottom)); padding: 15px; border-radius: 999px;
+    background: var(--grad); color: #fff; font-weight: 800; font-size: 15px;
+    align-items: center; justify-content: center; text-decoration: none;
+    box-shadow: 0 12px 36px rgba(99,102,241,.45); }
 }
 </style>
 </head>
@@ -386,7 +445,7 @@ td.a .alt a { color: var(--muted2); font-weight: 400; font-size: 11.5px; margin-
 <nav><div class="nav-in">
   <a class="logo" href="#">糖果<small>CANDY</small></a>
   <div class="nav-links">
-    <a href="#features">功能</a><a href="#player">播放</a><a href="#start">上手</a>
+    <a href="#why">为什么选糖果</a><a href="#features">功能</a><a href="#player">播放</a><a href="#start">上手</a>
     <a href="#faq">常见问题</a><a href="#history">版本记录</a>
     <a class="nav-dl" href="#download">下载</a>
   </div>
@@ -394,28 +453,50 @@ td.a .alt a { color: var(--muted2); font-weight: 400; font-size: 11.5px; margin-
 <main class="wrap">
 __HERO__
 
+<section class="section" id="why">
+  <p class="kicker">为什么选糖果</p>
+  <h2>普通短剧 App 只管一台手机，糖果管你所有屏幕。</h2>
+  <p class="sub">糖果的定位很简单：打开就能看短剧，换个设备还是同一个糖果；想玩进阶的，站源自己说了算。</p>
+  <div class="why">
+    <div class="why-col"><h3>普通短剧应用</h3><ul>
+      <li>只有手机版，电视、电脑看不了</li>
+      <li>内容锁死在一家，剧荒只能换 App</li>
+      <li>广告、会员、商城入口堆满首页</li>
+      <li>一集一加载，连播总在转圈</li>
+      <li>换机之后追剧和进度全丢</li>
+    </ul></div>
+    <div class="why-col hot"><h3>糖果 Candy</h3><ul>
+      <li>手机、电视盒子、Windows、macOS、Linux、iOS 全端都有</li>
+      <li>内置红果开箱即看，进阶可导入影视接口与站源自己扩展</li>
+      <li>界面干净，没有营销入口，打开就是剧</li>
+      <li>下一集提前预载，无缝连播不断档</li>
+      <li>追剧、历史可导出备份，换机带走</li>
+    </ul></div>
+  </div>
+</section>
+
 <section class="section" id="features">
   <p class="kicker">功能一览</p>
   <h2>找剧、追剧、看剧，一处搞定。</h2>
   <div class="grid">
-    <div class="card"><div class="ic">▦</div><h3>发现 · 榜单 · 分类</h3>
-      <p>首页推荐、热门榜单、题材分类一路往下翻，点海报进详情，选集、追剧、下载都在一页。</p></div>
-    <div class="card"><div class="ic">◈</div><h3>模块化站源</h3>
-      <p>内置红果站源开箱即看；站源以模块管理，可在线安装、导出备份、从本地文件热加载，换源不用换 App。</p></div>
-    <div class="card"><div class="ic">▶</div><h3>预载与整集缓存</h3>
+    <div class="card"><div class="ic">▦</div><h3>刷一刷 · 榜单 · 分类</h3>
+      <p>首页推荐、刷一刷、热门榜单、题材分类一路往下翻，点海报进详情，选集、追剧、下载都在一页，不跳戏。</p></div>
+    <div class="card"><div class="ic">◈</div><h3>红果开箱即看</h3>
+      <p>内置红果站源，装完打开就能看，不用先学配置；红果模块自动跟随更新，不用手动维护。</p></div>
+    <div class="card"><div class="ic">⬢</div><h3>进阶站源，自由扩展</h3>
+      <p>兼容 FongMi / TVBox 影视接口，Python、JS、type4 站源内置引擎直接跑，本地文件也能导入；同一份配置全端一致。</p></div>
+    <div class="card"><div class="ic">▶</div><h3>无缝连播</h3>
       <p>播放进度到 5% 就提前预载下一集，短剧整集缓存到本地，自动连播不转圈，回看直接命中缓存。</p></div>
-    <div class="card"><div class="ic">≡</div><h3>弹幕</h3>
-      <p>开关、位置、行数、字号都能调，播放页里直接改，不用退出去翻设置。</p></div>
-    <div class="card"><div class="ic">↓</div><h3>离线下载</h3>
-      <p>整集下载到本地，没网也能看；下载管理里统一查看与清理。</p></div>
-    <div class="card"><div class="ic">◐</div><h3>后台与小窗播放</h3>
-      <p>切后台、息屏继续播，退出播放页有小窗续播，进度按秒保存，下次接着看。</p></div>
+    <div class="card"><div class="ic">⏭</div><h3>按剧跳过片头片尾</h3>
+      <p>每部剧单独记跳过区间，一键设为当前进度，长按微调，进度条上有刻度；换剧不串设置。</p></div>
+    <div class="card"><div class="ic">≡</div><h3>弹幕 · 听剧 · 投屏</h3>
+      <p>弹幕开关、位置、行数、字号播放页里直接调；听剧模式放下手机也能追，投屏到电视大屏看。</p></div>
+    <div class="card"><div class="ic">↓</div><h3>离线下载与后台播放</h3>
+      <p>整集下载到本地没网也能看；切后台、息屏继续播，进度按秒保存，下次接着看。</p></div>
     <div class="card"><div class="ic">◎</div><h3>追剧 · 历史 · 备份</h3>
-      <p>追剧与观看历史本机管理，可导出备份文件，换机时在新设备恢复。</p></div>
-    <div class="card"><div class="ic">↻</div><h3>应用内更新</h3>
-      <p>多条加速线路自动切换，断点续传不重下，下载完做完整性校验，坏包不会装进手机。</p></div>
-    <div class="card"><div class="ic">✦</div><h3>V3 界面与电视焦点</h3>
-      <p>深色玻璃界面与皮肤色板，手机、平板、电脑、电视各有适配布局；电视端遥控焦点专门打磨，选剧不迷路。</p></div>
+      <p>追剧与观看历史本机管理，可导出备份文件，换机时在新设备恢复，站源模块也能一起带走。</p></div>
+    <div class="card"><div class="ic">✦</div><h3>各端各有样子</h3>
+      <p>双主题与皮肤色板，手机竖屏、电视横屏遥控、电脑鼠标键盘分别适配，空间都留给剧本身。</p></div>
   </div>
 </section>
 
@@ -425,12 +506,16 @@ __HERO__
   <div class="points">
     <div class="point"><strong>下一集不用等。</strong>
       <span>进度到 5% 就开始预载，拖进度条到中后段也立即触发；短剧整集缓存，自动连播无缝衔接。</span></div>
+    <div class="point"><strong>片头片尾按剧跳。</strong>
+      <span>这部剧的片头多长就记多长，下一部不误伤；倍速也能自定义，慢看快刷都顺手。</span></div>
     <div class="point"><strong>弹幕归你管。</strong>
       <span>播放页内开关弹幕，位置、行数、字号随手调，竖屏也不会挡住画面。</span></div>
     <div class="point"><strong>放下手机也不停。</strong>
-      <span>后台、息屏、小窗三种续播，回来点开就是刚才那一秒。</span></div>
+      <span>后台、息屏、听剧三种续播，回来点开就是刚才那一秒；想看大屏一键投屏。</span></div>
     <div class="point"><strong>电视上用遥控器选。</strong>
       <span>电视版单独适配横屏与遥控焦点，方向键选剧、确定开播，不用学新操作。</span></div>
+    <div class="point"><strong>更新不用到处找包。</strong>
+      <span>应用内更新多条加速线路自动切换，断点续传，下载完校验完整性，坏包不会装进手机。</span></div>
   </div>
 </section>
 
@@ -481,6 +566,10 @@ __DOWNLOAD__
       <p>IPA 未签名是正常状态，需要用自己的 Apple ID 证书或侧载工具签名后才能安装，这是 iOS 的限制，不是包坏了。</p></details>
     <details><summary>应用内更新下载慢或失败？</summary>
       <p>更新会自动在多条加速线路间切换并断点续传，下载完还会校验完整性；一直失败可以到本页手动下最新包覆盖安装，追剧与记录不会丢。</p></details>
+    <details><summary>为什么打开只有红果？进阶站源在哪？</summary>
+      <p>默认只显示红果，是为了打开就能看、界面干净。进阶的影视接口、站源模块等功能默认收起，载入你自己的接口配置后才会显示对应站源，清理接口后又恢复清爽。</p></details>
+    <details><summary>能导入 FongMi / TVBox 的影视接口吗？</summary>
+      <p>能。糖果兼容 FongMi / TVBox 影视接口，Python、JS、type4 站源由内置引擎直接运行，也可以把站源文件放到本地导入；同一份配置在手机、电视、电脑上表现一致。</p></details>
     <details><summary>换手机了，追剧和进度怎么带走？</summary>
       <p>在旧设备「设置 → 备份」导出备份文件，新设备在同一处恢复即可；站源模块也可以先导出备份，再在新设备导入。</p></details>
   </div>
@@ -494,6 +583,27 @@ __HISTORY__
   <a href="https://github.com/__REPO__/releases">全部版本</a>
 </footer>
 </main>
+<a class="sticky-dl" id="stickyDl" href="#download">下载糖果</a>
+<script>
+// 按当前设备把主下载按钮换成对应平台的包，识别不了就保持安卓版。
+(function () {
+  var btn = document.getElementById('primaryDl');
+  var sticky = document.getElementById('stickyDl');
+  if (!btn) return;
+  var ua = navigator.userAgent || '';
+  var pick = null;
+  if (/Windows/i.test(ua)) pick = ['win', '下载 Windows 版'];
+  else if (/Macintosh|Mac OS X/i.test(ua) && !/iPhone|iPad/i.test(ua)) pick = ['mac', '下载 macOS 版'];
+  else if (/Linux/i.test(ua) && !/Android/i.test(ua)) pick = ['linux', '下载 Linux 版'];
+  else if (/iPhone|iPad|iPod/i.test(ua)) pick = ['ios', '下载 iOS 版（未签名）'];
+  else if (/Android/i.test(ua) && /TV|Box|BRAVIA|AFT/i.test(ua)) pick = ['tv', '下载电视版'];
+  if (pick && btn.dataset[pick[0]]) {
+    btn.href = btn.dataset[pick[0]];
+    btn.firstChild.textContent = pick[1];
+  }
+  if (sticky) { sticky.href = btn.href; sticky.textContent = btn.firstChild.textContent.trim(); }
+})();
+</script>
 </body>
 </html>
 """
