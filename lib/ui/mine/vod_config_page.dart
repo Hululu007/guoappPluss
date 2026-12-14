@@ -255,7 +255,23 @@ class _VodConfigPageState extends State<VodConfigPage> {
       // 限制级默认不预选；取消则保留当前接口不动。
       var selected = supported;
       if (sites.any((site) => site.subscription)) {
-        final picked = await showDialog<Set<String>>(
+        // 已载入的同一订阅刷新时不重复弹框：按已装条目
+        // 自动勾选，换订阅/首次载入才弹选择。
+        Set<String>? picked;
+        if (input == _store.vodConfigAddress) {
+          final installedIds = {
+            for (final module in await _repository.modules()) module.id,
+          };
+          final already = {
+            for (final site in sites)
+              if (site.subscription &&
+                  installedIds.contains(androidSpiderSiteId(site.key)))
+                site.key,
+          };
+          if (already.isNotEmpty) picked = already;
+        }
+        if (!mounted) return;
+        picked ??= await showDialog<Set<String>>(
           context: context,
           builder: (_) => _SubscriptionPickerDialog(sites: sites),
         );
