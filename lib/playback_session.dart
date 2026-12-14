@@ -109,7 +109,8 @@ class PlaybackSession extends ChangeNotifier {
     danmaku = DanmakuController(repository)
       ..setEnabled(_danmakuEnabled)
       ..setMergeWindow(preferences.danmakuMerge)
-      ..setBlockedWords(preferences.danmakuWords);
+      ..setBlockedWords(preferences.danmakuWords)
+      ..setBlockEnabled(preferences.danmakuBlockEnabled);
     store.addListener(_accessChanged);
     store.addListener(_syncDanmakuOptions);
     store.addListener(_syncVolumeBoost);
@@ -771,6 +772,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     // 自动连播/预加载偏好中途关闭时，立即丢弃已排队的下一集与预载，
     // 不能等播完才发现设置没生效（上游 e8c6928）。
+    danmaku.setBlockEnabled(preferences.danmakuBlockEnabled);
     if (!preferences.preload) {
       _preloader.clear();
       _dropStandby();
@@ -3686,6 +3688,11 @@ class PlaybackSession extends ChangeNotifier {
   Future<void> setDanmakuWords(List<String> words) async {
     final normalized = normalizeDanmakuWords(words);
     await _savePreferences(_preferences.copyWith(danmakuWords: normalized));
+    _notify();
+  }
+
+  Future<void> setDanmakuBlockEnabled(bool enabled) async {
+    await _savePreferences(_preferences.copyWith(danmakuBlockEnabled: enabled));
     _notify();
   }
 

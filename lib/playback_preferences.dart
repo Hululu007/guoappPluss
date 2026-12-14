@@ -127,7 +127,6 @@ const danmakuSpeedMin = .5;
 const danmakuSpeedMax = 2.0;
 
 const danmakuWordLength = 40;
-const danmakuWordLimit = 60;
 
 /// 音量增强开启后的上限（200 约 +6dB）；关闭时上限为 100。
 const volumeBoostMax = 200.0;
@@ -156,6 +155,7 @@ class PlaybackPreferences {
     this.danmakuSpeed = 1,
     this.danmakuMerge = DanmakuMerge.ten,
     this.danmakuWords = const [],
+    this.danmakuBlockEnabled = true,
     this.preload = true,
     this.androidEngine = AndroidPlayerEngine.exoplayer,
     this.televisionDecoder = TelevisionDecoder.optimized,
@@ -206,6 +206,7 @@ class PlaybackPreferences {
   String get boostLabel =>
       tr('{0} 倍速', [boostSpeed % 1 == 0 ? boostSpeed.toInt() : boostSpeed]);
   final List<String> danmakuWords;
+  final bool danmakuBlockEnabled;
   final bool preload;
   final AndroidPlayerEngine androidEngine;
   final TelevisionDecoder televisionDecoder;
@@ -257,6 +258,7 @@ class PlaybackPreferences {
     DanmakuMerge? danmakuMerge,
     double? boostSpeed,
     List<String>? danmakuWords,
+    bool? danmakuBlockEnabled,
     bool? preload,
     AndroidPlayerEngine? androidEngine,
     TelevisionDecoder? televisionDecoder,
@@ -299,6 +301,7 @@ class PlaybackPreferences {
     danmakuMerge: danmakuMerge ?? this.danmakuMerge,
     boostSpeed: boostSpeed ?? this.boostSpeed,
     danmakuWords: danmakuWords ?? this.danmakuWords,
+    danmakuBlockEnabled: danmakuBlockEnabled ?? this.danmakuBlockEnabled,
     preload: preload ?? this.preload,
     androidEngine: androidEngine ?? this.androidEngine,
     televisionDecoder: televisionDecoder ?? this.televisionDecoder,
@@ -344,6 +347,7 @@ class PlaybackPreferences {
     'danmakuMerge': danmakuMerge.name,
     'boostSpeed': boostSpeed,
     'danmakuWords': danmakuWords,
+    'danmakuBlockEnabled': danmakuBlockEnabled,
     'preload': preload,
     if (androidEngine != AndroidPlayerEngine.exoplayer)
       'androidEngine': androidEngine.name,
@@ -435,6 +439,7 @@ class PlaybackPreferences {
           DanmakuMerge.values.asNameMap()[value['danmakuMerge']] ??
           DanmakuMerge.ten,
       danmakuWords: normalizeDanmakuWords(value['danmakuWords']),
+      danmakuBlockEnabled: value['danmakuBlockEnabled'] as bool? ?? true,
       preload: preload,
       androidEngine:
           AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??
@@ -486,7 +491,6 @@ List<String> normalizeDanmakuWords(Object? value) {
     final key = normalizedSearchText(word);
     if (key.isEmpty || !keys.add(key)) continue;
     words.add(word);
-    if (words.length >= danmakuWordLimit) break;
   }
   return List.unmodifiable(words);
 }
