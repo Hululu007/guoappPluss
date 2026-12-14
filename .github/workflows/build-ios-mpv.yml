@@ -63,7 +63,7 @@ jobs:
           name: apple-libmpv-${{ matrix.platform }}
           path: dist/apple-mpv/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Upload to ios-native-deps prerelease
         if: ${{ inputs.publish }}
         env:

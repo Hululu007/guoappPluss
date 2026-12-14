@@ -53,7 +53,7 @@ jobs:
           name: linux-libmpv-x86_64
           path: dist/linux-mpv/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
       - name: Upload to linux-native-deps prerelease
         if: ${{ inputs.publish }}
         env:

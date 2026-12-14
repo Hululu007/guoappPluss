@@ -348,7 +348,7 @@ jobs:
           name: android
           path: dist/android/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   windows:
     needs: prepare
@@ -386,7 +386,7 @@ jobs:
           name: windows
           path: dist/windows/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   ios:
     needs: prepare
@@ -435,7 +435,7 @@ jobs:
           name: ios-unsigned
           path: dist/ios/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   macos:
     needs: prepare
@@ -483,7 +483,7 @@ jobs:
           name: macos
           path: dist/macos/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   linux:
     needs: prepare
@@ -523,7 +523,7 @@ jobs:
           name: linux
           path: dist/linux/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 1
 
   release:
     # checks/checks-go 按设计不阻塞出包，故不进 needs：此前 release
