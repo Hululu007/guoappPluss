@@ -36,6 +36,16 @@ class ModulesPage extends StatefulWidget {
   State<ModulesPage> createState() => _ModulesPageState();
 }
 
+/// 判整包：已确认整包但过大/损坏时 parse 层抛中文
+/// FormatException，转成界面直接显示的 AppFailure。
+bool _isModuleBundle(Uint8List bytes) {
+  try {
+    return parseModuleBundle(bytes) != null;
+  } on FormatException catch (failure) {
+    throw AppFailure(failure.message);
+  }
+}
+
 Map<String, String> _missingSources(
   LocalStore store,
   AppRepository repository,
@@ -353,8 +363,11 @@ class _ModulesPageState extends State<ModulesPage>
       await File(location).writeAsBytes(await file.readAsBytes());
     }
     final String resolvedLocation = location;
+    if (await File(resolvedLocation).length() > moduleArchiveMaxBytes) {
+      throw AppFailure(tr('安装包过大，请拆成多个整包或逐个导入模块包'));
+    }
     final bytes = await File(resolvedLocation).readAsBytes();
-    if (parseModuleBundle(bytes) != null) {
+    if (_isModuleBundle(bytes)) {
       final count = await installModuleArchiveBytes(
         _repository,
         _store,
@@ -1267,6 +1280,7 @@ class _ModulesPageState extends State<ModulesPage>
               SettingsTile(
                 title: file.name,
                 subtitle: [
+                  if (file.directoryLabel.isNotEmpty) file.directoryLabel,
                   file.sizeLabel,
                   if (file.modifiedLabel.isNotEmpty) file.modifiedLabel,
                   if (installed.contains(_archiveId(file))) tr('已安装，会覆盖更新'),
@@ -1432,8 +1446,11 @@ class _ModulesPageState extends State<ModulesPage>
   }
 
   Future<void> _installArchive(ModuleArchiveFile file) => _run(() async {
+    if (file.size > moduleArchiveMaxBytes) {
+      throw AppFailure(tr('安装包过大，请拆成多个整包或逐个导入模块包'));
+    }
     final bytes = await readModuleArchiveBytes(file);
-    if (parseModuleBundle(bytes) != null) {
+    if (_isModuleBundle(bytes)) {
       final count = await installModuleArchiveBytes(
         _repository,
         _store,
@@ -1503,8 +1520,11 @@ class _ModulesPageState extends State<ModulesPage>
       for (final file in files) {
         if (_store.locked || _store.profileEpoch != epoch) break;
         try {
+          if (file.size > moduleArchiveMaxBytes) {
+            throw AppFailure(tr('安装包过大，请拆成多个整包或逐个导入模块包'));
+          }
           final bytes = await readModuleArchiveBytes(file);
-          if (parseModuleBundle(bytes) != null) {
+          if (_isModuleBundle(bytes)) {
             succeeded += await installModuleArchiveBytes(
               _repository,
               _store,

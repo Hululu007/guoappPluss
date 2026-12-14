@@ -24,46 +24,53 @@ Future<int> installModuleArchiveBytes(
   required String name,
   bool Function()? canContinue,
 }) async {
-  final bundle = parseModuleBundle(bytes);
-  if (bundle != null) {
-    var succeeded = 0;
-    final failures = <String>[];
-    for (final item in bundle) {
-      if (canContinue != null && !canContinue()) break;
-      try {
-        succeeded += await installModuleArchiveBytes(
-          repository,
-          store,
-          item.bytes,
-          name: item.name,
-          canContinue: canContinue,
-        );
-      } catch (failure) {
-        failures.add('${item.name}：$failure');
-      }
-    }
-    if (failures.isNotEmpty && succeeded == 0) {
-      throw AppFailure(failures.join('；'));
-    }
-    return succeeded;
+  // 整包（含套层文件夹/套整包）先展开成叶子模块包再逐个装；
+  // 已确认整包但过大/损坏时 parse 层抛中文 FormatException，
+  // 转成界面能直接显示的 AppFailure。
+  final List<ModuleBundleItem> packages;
+  try {
+    packages = expandModulePackages(bytes, name);
+  } on FormatException catch (failure) {
+    throw AppFailure(failure.message);
   }
-  if (bytes.length > 8 * 1024 * 1024) {
+  var succeeded = 0;
+  final failures = <String>[];
+  for (final package in packages) {
+    if (canContinue != null && !canContinue()) break;
+    try {
+      await _installSinglePackage(repository, store, package);
+      succeeded++;
+    } catch (failure) {
+      failures.add('${package.name}：$failure');
+    }
+  }
+  if (failures.isNotEmpty && succeeded == 0) {
+    throw AppFailure(failures.join('；'));
+  }
+  return succeeded;
+}
+
+Future<void> _installSinglePackage(
+  AppRepository repository,
+  LocalStore store,
+  ModuleBundleItem package,
+) async {
+  if (package.bytes.length > 8 * 1024 * 1024) {
     throw AppFailure(tr('模块包超过 8MB，已跳过'));
   }
   final temp = File(
     path_lib.join(
       (await getApplicationCacheDirectory()).path,
-      'module-install-$name',
+      'module-install-${package.name}',
     ),
   );
-  await temp.writeAsBytes(bytes, flush: true);
+  await temp.writeAsBytes(package.bytes, flush: true);
   try {
     await applyModuleInstall(
       repository,
       store,
       await repository.prepareModule(file: temp.path),
     );
-    return 1;
   } finally {
     try {
       await temp.delete();

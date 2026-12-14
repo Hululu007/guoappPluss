@@ -312,18 +312,33 @@ class UpdaterBridge(
     private fun listModuleArchives(result: MethodChannel.Result) {
         try {
             val rows = mutableListOf<Map<String, Any>>()
-            // 同一文件会被路径扫描和 MediaStore 各看到一次，按「文件名+大小」
-            // 去重；同名但大小不同是两个包，都要列出来。
+            // 同一文件会被路径扫描和 MediaStore 各看到一次，按相对
+            // 扫描目录（Download/Candy/modules）的路径去重；
+            // 同名同大小但在不同子目录是两个包，不能误杀。
+            // 大小写不敏感：MediaStore 相对路径与实际目录大小写
+            // 可能不一致。
             val seen = mutableSetOf<String>()
             if (moduleArchiveAccess() == "path") {
-                // 含子目录：用户拷包时常连文件夹一起拷，只扫一层会漏。
-                moduleDirectory().walkTopDown().maxDepth(3).forEach { file ->
-                    if (!file.isFile || !file.name.endsWith(".zip", true)) return@forEach
-                    if (!seen.add("${file.name}\u0000${file.length()}")) return@forEach
+                val root = moduleDirectory()
+                // 含子目录：用户拷包时常连文件夹一起拷（整包目录里
+                // 还有 modules 子目录），只扫一层会漏。walkTopDown
+                // 的 maxDepth 把根目录算第 0 层（旧值 3 只扫到 2 层
+                // 子目录，连文件夹拷入的整包就漏了），5 = 根下最多
+                // 4 层子目录里的包，与桌面端扫描口径一致；限深同时
+                // 防符号链接环无限递归。隐藏目录不扫。
+                val walk = root.walkTopDown().maxDepth(5)
+                    .onEnter { dir -> dir == root || !dir.name.startsWith(".") }
+                for (file in walk) {
+                    if (rows.size >= 5000) break
+                    if (!file.isFile || !file.name.endsWith(".zip", true)) continue
+                    val relative = file.relativeTo(root).path
+                        .replace(File.separatorChar, '/')
+                    if (!seen.add(relative.lowercase())) continue
                     rows.add(
                         mapOf(
                             "name" to file.name,
                             "location" to file.absolutePath,
+                            "relative" to relative,
                             "size" to file.length(),
                             "modified" to file.lastModified(),
                         ),
@@ -336,12 +351,15 @@ class UpdaterBridge(
                     MediaStore.Downloads.DISPLAY_NAME,
                     MediaStore.Downloads.SIZE,
                     MediaStore.Downloads.DATE_MODIFIED,
+                    MediaStore.Downloads.RELATIVE_PATH,
                 )
+                // LIKE 对 ASCII 大小写不敏感，目录大小写不一致也
+                // 能命中；% 跨层级，子目录里的包一并列出。
                 activity.contentResolver.query(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection,
-                    "(${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
-                        "${MediaStore.Downloads.RELATIVE_PATH} = ? OR " +
+                    "(${MediaStore.Downloads.RELATIVE_PATH} LIKE ? OR " +
+                        "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? OR " +
                         "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?)",
                     arrayOf(
                         "Download/Candy/modules",
@@ -351,12 +369,32 @@ class UpdaterBridge(
                     "${MediaStore.Downloads.DATE_MODIFIED} DESC",
                 )?.use { cursor ->
                     while (cursor.moveToNext()) {
+                        if (rows.size >= 5000) break
                         val name = cursor.getString(1) ?: continue
-                        if (!name.endsWith(".zip", true) ||
-                            !seen.add("$name\u0000${cursor.getLong(2)}")
+                        if (!name.endsWith(".zip", true)) continue
+                        // 相对路径去掉 Download/Candy/modules 前缀，
+                        // 与路径扫描的相对口径对齐后去重。
+                        val relativePath = (cursor.getString(4) ?: "")
+                            .trim('/')
+                        val prefix = "Download/Candy/modules"
+                        val sub = when {
+                            relativePath.equals(prefix, true) -> ""
+                            relativePath.startsWith("$prefix/", true) ->
+                                relativePath.substring(prefix.length + 1)
+                            else -> continue
+                        }
+                        // 与路径扫描同一口径：隐藏目录不列，
+                        // 子目录最多 4 层（LIKE 的 % 本身不限深）。
+                        val subParts =
+                            if (sub.isEmpty()) emptyList() else sub.split('/')
+                        if (subParts.size > 4 ||
+                            subParts.any { it.startsWith(".") }
                         ) {
                             continue
                         }
+                        val relative =
+                            if (sub.isEmpty()) name else "$sub/$name"
+                        if (!seen.add(relative.lowercase())) continue
                         val uri = ContentUris.withAppendedId(
                             MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                             cursor.getLong(0),
@@ -365,6 +403,7 @@ class UpdaterBridge(
                             mapOf(
                                 "name" to name,
                                 "location" to uri.toString(),
+                                "relative" to relative,
                                 "size" to cursor.getLong(2),
                                 "modified" to cursor.getLong(3) * 1000L,
                             ),

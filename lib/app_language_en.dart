@@ -2120,6 +2120,17 @@ const englishTexts = <String, String>{
   '时长 · 偏爱 · 日历': 'Time · favorites · calendar',
   '下载到的模块包为空': 'The downloaded module package is empty',
   '模块包超过 8MB，已跳过': 'Module package exceeds 8MB; skipped',
+  '安装包过大，请拆成多个整包或逐个导入模块包':
+      'Package too large; split it into smaller bundles or import modules one by one',
+  '整包里没有找到模块包（.zip），请检查打包内容':
+      'No module packages (.zip) found in this bundle; check its contents',
+  '整包过大：模块 {0} 超过 {1}MB，请拆分后逐个导入':
+      'Bundle too large: module {0} exceeds {1}MB; split it and import separately',
+  '整包过大：内层模块总大小超过 {0}MB，请拆成多个整包导入':
+      'Bundle too large: inner modules exceed {0}MB in total; split into multiple bundles',
+  '整包已损坏：内层模块包都无法解压，请重新打包':
+      'Bundle is damaged: none of the inner module packages could be extracted; repack it',
+  '整包嵌套层级过深，已停止拆包': 'Bundle nesting is too deep; unpacking stopped',
   '已替换内置站源，卸载后会恢复随包内置的版本。': 'Built-in source replaced; uninstalling restores the version bundled with the app.',
   '已安装 {0} 个模块': 'Installed {0} modules',
   '没有需要安装的模块': 'No modules need installing',
