@@ -246,25 +246,58 @@ class _ModulesPageState extends State<ModulesPage>
 
   Widget _installedSortRow() {
     final sort = _installedSort;
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      crossAxisAlignment: WrapCrossAlignment.center,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(tr('排序'), style: Theme.of(context).textTheme.titleSmall),
-        for (final option in _InstalledSort.values)
-          FocusRing(
-            radius: 999,
-            child: ChoiceChip(
-              key: ValueKey('installed-sort-${option.name}'),
-              label: Text(option.label),
-              showCheckmark: false,
-              selected: sort == option,
-              onSelected: (_) => _setInstalledSort(option),
-            ),
-          ),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(tr('排序'), style: Theme.of(context).textTheme.titleSmall),
+            for (final option in _InstalledSort.values)
+              FocusRing(
+                radius: 999,
+                child: ChoiceChip(
+                  key: ValueKey('installed-sort-${option.name}'),
+                  label: Text(option.label),
+                  showCheckmark: false,
+                  selected: sort == option,
+                  onSelected: (_) => _setInstalledSort(option),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          sort == _InstalledSort.defaultOrder
+              ? tr('默认顺序即手动顺序：用每行的上移/下移调整，自动保存，站源列表同序。')
+              : tr('手动顺序在「默认顺序」下用上移/下移调整，切回默认顺序即按手动序。'),
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
       ],
     );
+  }
+
+  /// 手动排序：默认顺序下上移/下移一格，写入 sourceOrder 持久化，
+  /// 已安装列表与站源列表同序；其它排序模式只是展示副本，不动手动序。
+  Future<void> _moveInstalled(
+    List<SourceModule> ordered,
+    int index,
+    int delta,
+  ) async {
+    final target = index + delta;
+    if (target < 0 || target >= ordered.length) return;
+    final ids = [for (final module in ordered) module.id];
+    final moved = ids.removeAt(index);
+    ids.insert(target, moved);
+    try {
+      await _store.setSourceOrder(ids);
+    } catch (failure) {
+      _show('$failure');
+      return;
+    }
+    await _refresh();
   }
 
   final _groupsScope = FocusScopeNode(
@@ -1079,13 +1112,23 @@ class _ModulesPageState extends State<ModulesPage>
         )
       else ...[
         if (installed.length > 1) _installedSortRow(),
-        for (final module in sorted)
-          _installedCard(module, canManage: canManage),
+        for (var i = 0; i < sorted.length; i++)
+          _installedCard(
+            sorted[i],
+            canManage: canManage,
+            index: i,
+            ordered: sorted,
+          ),
       ],
     ]);
   }
 
-  Widget _installedCard(SourceModule module, {required bool canManage}) {
+  Widget _installedCard(
+    SourceModule module, {
+    required bool canManage,
+    required int index,
+    required List<SourceModule> ordered,
+  }) {
     final (icon, iconColor) = _moduleIcon(module.runtime, module.name);
     final enabled = _store.sourceEnabled(module.id);
     return _ModuleCard(
@@ -1110,6 +1153,31 @@ class _ModulesPageState extends State<ModulesPage>
       // 内置红果原版不能删除：不显示卸载按钮（后端同样拒绝）；
       // 同名替换版可卸载，卸载后恢复内置原版。
       actions: [
+        if (_installedSort == _InstalledSort.defaultOrder &&
+            ordered.length > 1) ...[
+          FocusRing(
+            radius: 20,
+            child: IconButton.outlined(
+              visualDensity: VisualDensity.compact,
+              tooltip: tr('上移'),
+              onPressed: canManage && index > 0
+                  ? () => _moveInstalled(ordered, index, -1)
+                  : null,
+              icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 18),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: IconButton.outlined(
+              visualDensity: VisualDensity.compact,
+              tooltip: tr('下移'),
+              onPressed: canManage && index < ordered.length - 1
+                  ? () => _moveInstalled(ordered, index, 1)
+                  : null,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 18),
+            ),
+          ),
+        ],
         if (!(module.id == hongguoSourceId && module.bundledOriginal))
           FocusRing(
             radius: 20,
