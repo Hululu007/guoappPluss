@@ -755,12 +755,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         AppScope.sidebarRoomyOf(context) &&
         (!v3Window || AppScope.ultraWideOf(context));
     final expanded = roomy && widget.store.sideBarExpanded;
-    // PC 界面精简：侧栏三态（展开/图标栏/完全隐藏），空间留给
-    // 内容。菜单钮或 Ctrl+B 循环切换；隐藏后鼠标移到左缘或
-    // Ctrl+B 找回。窄窗不展开文字栏，但仍可隐藏。
-    final hidden = widget.store.sideBarHidden;
+    // PC 侧栏常驻不隐藏（Jordan 定版）：超宽屏菜单钮/Ctrl+B 只在
+    // 展开文字栏与图标栏之间切换，窄窗固定图标栏不给按钮。
+    // 平板保留原三态（展开/图标栏/隐藏，左缘悬停或 Ctrl+B 找回）。
+    final desktopWindow = AppScope.formFactorOf(context) == FormFactor.window;
+    final hidden = !desktopWindow && widget.store.sideBarHidden;
     void cycleSidebar() {
-      if (hidden) {
+      if (desktopWindow) {
+        if (roomy) widget.store.setSideBarExpanded(!expanded);
+      } else if (hidden) {
         widget.store.setSideBarHidden(false);
         widget.store.setSideBarExpanded(false);
       } else if (expanded) {
@@ -787,7 +790,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               expanded: expanded,
               badged: _badged,
               onSelect: _tap,
-              onToggle: cycleSidebar,
+              // PC 窄窗侧栏固定图标栏，菜单钮点了也没变化就不显示。
+              onToggle: desktopWindow && !roomy ? null : cycleSidebar,
             ),
           Expanded(
             child: RepaintBoundary(
@@ -805,12 +809,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ],
       ),
     );
-    // PC 快捷键：Ctrl+B 侧栏三态、Ctrl+K/Ctrl+F 搜索、
+    // PC 快捷键：Ctrl+B 侧栏展开/收起（超宽屏）、Ctrl+K/Ctrl+F 搜索、
     // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
     return CallbackShortcuts(
       bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyB, control: true):
-            cycleSidebar,
+        if (!desktopWindow || roomy)
+          const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+              cycleSidebar,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _openSearchShortcut,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
@@ -1068,27 +1073,28 @@ class _SideBarState extends State<_SideBar> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: metrics.spacing,
               children: [
-                Padding(
-                  padding: EdgeInsets.only(bottom: metrics.menuGap),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: SizedBox(
-                      width: 56,
-                      height: 48,
-                      child: onToggle == null
-                          ? null
-                          : Center(
-                              child: BarButton(
-                                icon: Icons.menu_rounded,
-                                tooltip: expanded
-                                    ? tr('收起侧栏（Ctrl+B）')
-                                    : tr('隐藏侧栏（Ctrl+B）'),
-                                onPressed: onToggle,
-                              ),
-                            ),
+                if (onToggle != null)
+                  Padding(
+                    padding: EdgeInsets.only(bottom: metrics.menuGap),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: SizedBox(
+                        width: 56,
+                        height: 48,
+                        child: Center(
+                          child: BarButton(
+                            icon: Icons.menu_rounded,
+                            tooltip: expanded
+                                ? tr('收起侧栏（Ctrl+B）')
+                                : desktop
+                                ? tr('展开侧栏（Ctrl+B）')
+                                : tr('隐藏侧栏（Ctrl+B）'),
+                            onPressed: onToggle,
+                          ),
+                        ),
+                      ),
                     ),
                   ),
-                ),
                 for (final tab in widget.tabs)
                   _SideItem(
                     v3: widget.v3,

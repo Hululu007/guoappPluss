@@ -63,6 +63,14 @@ std::optional<int> IntArgument(const flutter::EncodableMap& args,
   return std::nullopt;
 }
 
+COLORREF ColorRefArgument(const flutter::EncodableMap& args, const char* key,
+                          COLORREF fallback) {
+  const auto value = IntArgument(args, key);
+  if (!value) return fallback;
+  const uint32_t argb = static_cast<uint32_t>(*value);
+  return RGB((argb >> 16) & 0xFF, (argb >> 8) & 0xFF, argb & 0xFF);
+}
+
 bool BoolArgument(const flutter::EncodableMap& args, const char* key) {
   const auto found = args.find(flutter::EncodableValue(key));
   if (found == args.end()) return false;
@@ -214,6 +222,17 @@ bool FlutterWindow::OnCreate() {
         if (call.method_name() == "setMiniEdgeSnap") {
           const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
           edge_snap_.SetEnabled(args && BoolArgument(*args, "enabled"));
+          result->Success();
+          return;
+        }
+        if (call.method_name() == "setTitleBarTheme") {
+          const auto* args = std::get_if<flutter::EncodableMap>(call.arguments());
+          if (args) {
+            SetTitleBarTheme(
+                BoolArgument(*args, "dark"),
+                ColorRefArgument(*args, "caption", RGB(0x17, 0x12, 0x0F)),
+                ColorRefArgument(*args, "text", RGB(0xF5, 0xF0, 0xEA)));
+          }
           result->Success();
           return;
         }

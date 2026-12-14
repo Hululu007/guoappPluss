@@ -18,6 +18,7 @@ import '../local_store.dart';
 import '../models.dart';
 import '../remote/remote_server.dart';
 import '../theme_color.dart';
+import '../window_title_bar.dart';
 import 'app_scope.dart';
 import 'cover_blur.dart';
 import 'detail/detail_page.dart';
@@ -474,60 +475,71 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       themeMode: v3
           ? ThemeMode.dark
           : AppTheme.mode(store?.themeMode ?? 'system'),
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-        value: AppTheme.systemBars(Theme.of(context).brightness),
-        child: Listener(
-          behavior: HitTestBehavior.translucent,
-          onPointerDown: _pointerDown,
-          child: Shortcuts(
-            shortcuts: const {
-              SingleActivator(LogicalKeyboardKey.select, includeRepeats: false):
-                  ActivateIntent(),
-              SingleActivator(
-                LogicalKeyboardKey.gameButtonA,
-                includeRepeats: false,
-              ): ActivateIntent(),
-            },
-            child: AppScope(
-              repository: widget.repository,
-              backgroundPlayback: _backgroundPlayback,
-              formFactor: formFactor,
-              systemColorAvailable: _systemColor != null,
-              version: widget.version,
-              child: CoverBlurScope(
-                mode: coverBlur,
-                enabled: !television && (store?.blurCoversButton ?? false),
-                everywhere: store?.blurAllCovers ?? false,
-                onToggle: () => setState(
-                  () => _coverBlur = coverBlur == CoverBlur.off
-                      ? CoverBlur.all
-                      : CoverBlur.off,
-                ),
-                child: WindowBreakpoints(
-                  child: Builder(
-                    builder: (context) {
-                      final phone =
-                          AppScope.formFactorOf(context) == FormFactor.phone;
-                      if (phone != _phone) {
-                        _phone = phone;
-                        unawaited(AppDevice.setPhoneMode(phone));
-                      }
-                      return FocusOutlineMotion(
-                        child: FocusOutlineLayer(
-                          child: FocusTraversalGroup(
-                            policy: _traversalPolicy,
-                            child: child!,
+      builder: (context, child) {
+        final theme = Theme.of(context);
+        // PC 标题栏跟随应用主题，不再系统浅色一条白压暖黑界面。
+        syncWindowTitleBar(
+          theme.brightness,
+          theme.scaffoldBackgroundColor,
+          theme.colorScheme.onSurface,
+        );
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: AppTheme.systemBars(theme.brightness),
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: _pointerDown,
+            child: Shortcuts(
+              shortcuts: const {
+                SingleActivator(
+                  LogicalKeyboardKey.select,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+                SingleActivator(
+                  LogicalKeyboardKey.gameButtonA,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+              },
+              child: AppScope(
+                repository: widget.repository,
+                backgroundPlayback: _backgroundPlayback,
+                formFactor: formFactor,
+                systemColorAvailable: _systemColor != null,
+                version: widget.version,
+                child: CoverBlurScope(
+                  mode: coverBlur,
+                  enabled: !television && (store?.blurCoversButton ?? false),
+                  everywhere: store?.blurAllCovers ?? false,
+                  onToggle: () => setState(
+                    () => _coverBlur = coverBlur == CoverBlur.off
+                        ? CoverBlur.all
+                        : CoverBlur.off,
+                  ),
+                  child: WindowBreakpoints(
+                    child: Builder(
+                      builder: (context) {
+                        final phone =
+                            AppScope.formFactorOf(context) == FormFactor.phone;
+                        if (phone != _phone) {
+                          _phone = phone;
+                          unawaited(AppDevice.setPhoneMode(phone));
+                        }
+                        return FocusOutlineMotion(
+                          child: FocusOutlineLayer(
+                            child: FocusTraversalGroup(
+                              policy: _traversalPolicy,
+                              child: child!,
+                            ),
                           ),
-                        ),
-                      );
-                    },
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-      ),
+        );
+      },
       themeAnimationDuration: Motion.long,
       themeAnimationCurve: Motion.standard,
       home: switch (store) {

@@ -2240,6 +2240,7 @@ const englishTexts = <String, String>{
   '好剧 · 好时光': 'Great shows · great times',
   '收起侧栏（Ctrl+B）': 'Collapse sidebar (Ctrl+B)',
   '隐藏侧栏（Ctrl+B）': 'Hide sidebar (Ctrl+B)',
+  '展开侧栏（Ctrl+B）': 'Expand sidebar (Ctrl+B)',
   '还没有站源': 'No sources yet',
   '先添加一个站源模块，再回来发现好剧': 'Add a source module first, then come back to discover great shows',
   '没有找到结果': 'No results found',

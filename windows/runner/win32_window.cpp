@@ -15,16 +15,19 @@ namespace {
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
+// Windows 11 caption/border/text colors; older Windows ignores them
+// and falls back to the immersive dark/light frame.
+#ifndef DWMWA_BORDER_COLOR
+#define DWMWA_BORDER_COLOR 34
+#endif
+#ifndef DWMWA_CAPTION_COLOR
+#define DWMWA_CAPTION_COLOR 35
+#endif
+#ifndef DWMWA_TEXT_COLOR
+#define DWMWA_TEXT_COLOR 36
+#endif
 
 constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
-
-/// Registry key for app theme preference.
-///
-/// A value of 0 indicates apps should use dark mode. A non-zero or missing
-/// value indicates apps should use light mode.
-constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
-  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -278,17 +281,26 @@ void Win32Window::OnDestroy() {
   // No-op; provided for subclasses.
 }
 
-void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
-  DWORD light_mode_size = sizeof(light_mode);
-  LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-                               kGetPreferredBrightnessRegValue,
-                               RRF_RT_REG_DWORD, nullptr, &light_mode,
-                               &light_mode_size);
-
-  if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
+void Win32Window::SetTitleBarTheme(bool dark, COLORREF caption,
+                                   COLORREF text) {
+  title_bar_dark_ = dark;
+  title_bar_caption_ = caption;
+  title_bar_text_ = text;
+  if (window_handle_) {
+    UpdateTheme(window_handle_);
   }
+}
+
+void Win32Window::UpdateTheme(HWND const window) {
+  // App theme wins over the system theme: a white caption bar over
+  // the warm-dark UI (or the reverse) looks broken.
+  BOOL enable_dark_mode = title_bar_dark_ ? TRUE : FALSE;
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
+  DwmSetWindowAttribute(window, DWMWA_CAPTION_COLOR, &title_bar_caption_,
+                        sizeof(title_bar_caption_));
+  DwmSetWindowAttribute(window, DWMWA_TEXT_COLOR, &title_bar_text_,
+                        sizeof(title_bar_text_));
+  DwmSetWindowAttribute(window, DWMWA_BORDER_COLOR, &title_bar_caption_,
+                        sizeof(title_bar_caption_));
 }

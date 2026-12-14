@@ -49,6 +49,11 @@ class Win32Window {
   // window properties. Returns nullptr if the window has been destroyed.
   HWND GetHandle();
 
+  // Title bar follows the app theme instead of the system theme:
+  // dark/light plus caption and text colors (COLORREF). Defaults to
+  // the app's warm-dark theme so first paint has no white title bar.
+  void SetTitleBarTheme(bool dark, COLORREF caption, COLORREF text);
+
   // If true, closing this window will quit the application.
   void SetQuitOnClose(bool quit_on_close);
 
@@ -87,10 +92,13 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
-  // Update the window frame's theme to match the system theme.
-  static void UpdateTheme(HWND const window);
+  // Apply the stored title-bar theme to the window frame.
+  void UpdateTheme(HWND const window);
 
   bool quit_on_close_ = false;
+  bool title_bar_dark_ = true;
+  COLORREF title_bar_caption_ = RGB(0x17, 0x12, 0x0F);
+  COLORREF title_bar_text_ = RGB(0xF5, 0xF0, 0xEA);
 
   // window handle for top level window.
   HWND window_handle_ = nullptr;
