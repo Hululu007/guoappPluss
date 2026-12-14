@@ -72,6 +72,10 @@ type ModuleCatvod struct {
 	APIURL      string          `json:"apiUrl,omitempty"`
 	CodeHash    string          `json:"codeHash,omitempty"`
 	UpdatedAt   string          `json:"updatedAt,omitempty"`
+	// Idj 标记 idj1 插件模块：运行时走 __idjAdapt 适配，
+	// 刷新按插件地址拉新版，不走订阅 sites 匹配。
+	Idj     bool   `json:"idj,omitempty"`
+	IdjType string `json:"idjType,omitempty"`
 }
 
 var (
@@ -246,6 +250,28 @@ func catvodProgram(manifest ModuleManifest, code []byte) (*goja.Program, error) 
 		siteKey = manifest.Catvod.SiteKey
 	}
 	siteKeyJSON, _ := json.Marshal(siteKey)
+	if manifest.Catvod != nil && manifest.Catvod.Idj {
+		// idj 插件：插件代码在内层函数里拿到 idj 宿主面
+		// （host.http/codec/url/crypto/storage/settings），
+		// 导出对象经 __idjAdapt 转 FongMi 五入口再进
+		// __catvodAdapt，标准模块函数面完全复用。
+		settings := "{}"
+		if len(manifest.Catvod.Ext) > 0 {
+			var parsed map[string]any
+			if json.Unmarshal(manifest.Catvod.Ext, &parsed) == nil {
+				if raw, err := json.Marshal(parsed); err == nil {
+					settings = string(raw)
+				}
+			}
+		}
+		wrapped := "(function(module, exports, host) {\nvar __cvSiteKey = " +
+			string(siteKeyJSON) + ";\n" + catvodShim +
+			"\nvar __catvodExports = {};\n(function(host) {\n" + transformed +
+			"\n})(__idjMakeHost(" + settings + "));\n" +
+			"var __cvDefault = __catvodExports.default || module.exports;\n" +
+			"module.exports = __catvodAdapt(__idjAdapt(__cvDefault), \"\");\n})"
+		return goja.Compile(manifest.ID+"/"+moduleEntry, wrapped, true)
+	}
 	wrapped := "(function(module, exports, host) {\nvar __cvSiteKey = " +
 		string(siteKeyJSON) + ";\n" + catvodShim +
 		"\nvar __catvodExports = {};\n(function() {\n" + transformed +
@@ -644,6 +670,13 @@ type catvodSite struct {
 	Supported   bool            `json:"supported"`
 	Reason      string          `json:"reason,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
+	// Adult/Idj/Subscription 供 Dart 选择对话框：订阅条目
+	// 可选装、限制级默认不预选，不一次性全装。
+	Adult        bool   `json:"adult,omitempty"`
+	Idj          bool   `json:"idj,omitempty"`
+	IdjType      string `json:"idjType,omitempty"`
+	Version      string `json:"version,omitempty"`
+	Subscription bool   `json:"subscription,omitempty"`
 
 	// malformed 标记字段形态完全不对的站点（占位条目）：
 	// 分类时保留跳过原因，不被 type0 等推断覆盖。
@@ -675,11 +708,17 @@ func (config *catvodConfig) UnmarshalJSON(raw []byte) error {
 		}
 		sitesRaw, ok := fields.get("sites", "site", "data")
 		if !ok {
-			// 无 sites 的配置（只有 lives/parses 等）按空
-			// 配置处理，调用方给出明确提示。
-			config.Sites = nil
+			// 无 sites 不等于无站点：idj 订阅（plugins/cms）、
+			// 多仓（urls）、只有直播、单个插件包都在这里
+			// 合成站点或明确标注，不再静默吞掉。
+			config.Sites = synthesizeSubscriptionSites(fields)
 			return nil
 		}
+		// sites 与 plugins/cms 并存的混合配置：两边都认，
+		// 订阅条目追加在后（选择对话框口径一致）。
+		defer func() {
+			config.Sites = append(config.Sites, synthesizeSubscriptionSitesMode(fields, false)...)
+		}()
 		if json.Unmarshal(sitesRaw, &items) != nil &&
 			json.Unmarshal(sitesRaw, &keyed) != nil {
 			return errors.New("sites 形态无效")
@@ -753,6 +792,11 @@ func (site *catvodSite) UnmarshalJSON(raw []byte) error {
 	site.Supported, _ = fields.boolean("supported")
 	site.Reason = fields.string("reason")
 	site.ConfigURL = fields.string("configUrl", "configURL", "config_url")
+	site.Adult, _ = fields.boolean("adult", "isAdult", "nsfw")
+	site.Idj, _ = fields.boolean("idj")
+	site.IdjType = fields.string("idjType")
+	site.Version = fields.string("version", "ver")
+	site.Subscription, _ = fields.boolean("subscription")
 	return nil
 }
 
@@ -1207,6 +1251,10 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		site.Name = site.Key
 	}
 	originalAPI := site.API
+	if site.Idj {
+		classifyIdjSite(site, base)
+		return
+	}
 	// 模块包 .zip 写在 sites 里不是爬虫站点：相对路径照样按
 	// config 所在目录解析并校验存在/范围，给明确去向，不再
 	// 笼统报「不是 JS 爬虫」。
@@ -1900,64 +1948,75 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 		return nativeModuleInfo{}, errors.New(site.Reason)
 	}
 	var code []byte
-	description := "FongMi JS 爬虫（catvod 兼容层）。该模块可访问任意公网网站，请只安装你信任的来源。"
-	if site.Type == 4 {
-		code = []byte(catvodType4Adapter)
-		description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
+	var manifest ModuleManifest
+	if site.Idj {
+		// idj 插件：下载 .idjplugin 转模块清单，代码原样
+		// 存 main.js，运行时 __idjAdapt 适配契约。
+		var err error
+		manifest, code, err = engine.fetchIdjPlugin(ctx, site)
+		if err != nil {
+			return nativeModuleInfo{}, err
+		}
 	} else {
-		// 脚本缓存（FongMi 级别）：同站同 api 已装时复用本地代码，
-		// 重载接口不重下载 JS（更新走 catvodRefresh 哈希比对链）。
-		// 本地脚本不走缓存：api 是回环本地资源/file:// 时本地
-		// 读便宜且文件随时被编辑，只比 api 地址命中旧缓存会
-		// 让改了的脚本刷新不生效。
-		installedDir := filepath.Join(
-			engine.downloader.moduleRoot(), catvodModuleID(site.Key))
-		if !isCatvodLocalAddress(site.API) {
-			if installed, err := readModuleManifest(installedDir); err == nil &&
-				installed.manifest.Catvod != nil &&
-				installed.manifest.Catvod.Type == site.Type &&
-				installed.manifest.Catvod.APIURL == site.API {
-				if cached, err := os.ReadFile(
-					filepath.Join(installedDir, moduleEntry)); err == nil &&
-					len(cached) > 0 {
-					code = cached
+		description := "FongMi JS 爬虫（catvod 兼容层）。该模块可访问任意公网网站，请只安装你信任的来源。"
+		if site.Type == 4 {
+			code = []byte(catvodType4Adapter)
+			description = "type4 JSON 接口站（CMS JSON 协议，内置适配器）。该模块会访问该接口及播放地址，请只安装你信任的来源。"
+		} else {
+			// 脚本缓存（FongMi 级别）：同站同 api 已装时复用本地代码，
+			// 重载接口不重下载 JS（更新走 catvodRefresh 哈希比对链）。
+			// 本地脚本不走缓存：api 是回环本地资源/file:// 时本地
+			// 读便宜且文件随时被编辑，只比 api 地址命中旧缓存会
+			// 让改了的脚本刷新不生效。
+			installedDir := filepath.Join(
+				engine.downloader.moduleRoot(), catvodModuleID(site.Key))
+			if !isCatvodLocalAddress(site.API) {
+				if installed, err := readModuleManifest(installedDir); err == nil &&
+					installed.manifest.Catvod != nil &&
+					installed.manifest.Catvod.Type == site.Type &&
+					installed.manifest.Catvod.APIURL == site.API {
+					if cached, err := os.ReadFile(
+						filepath.Join(installedDir, moduleEntry)); err == nil &&
+						len(cached) > 0 {
+						code = cached
+					}
+				}
+			}
+			if len(code) == 0 {
+				var err error
+				code, err = engine.fetchCatvodCode(ctx, site.API)
+				if err != nil {
+					return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
 				}
 			}
 		}
-		if len(code) == 0 {
-			var err error
-			code, err = engine.fetchCatvodCode(ctx, site.API)
-			if err != nil {
-				return nativeModuleInfo{}, fmt.Errorf("下载爬虫失败：%w", err)
-			}
+		adult := site.Adult
+		manifest = ModuleManifest{
+			ID:                catvodModuleID(site.Key),
+			Name:              site.Name,
+			Version:           "1.0.0",
+			Description:       description,
+			Runtime:           moduleRuntimeCatvod,
+			API:               1,
+			Hosts:             []string{},
+			Capabilities:      []string{},
+			Adult:             &adult,
+			AllowEmptyCatalog: true,
+			Catvod: &ModuleCatvod{
+				SiteKey: site.Key, Type: site.Type, Ext: site.Ext,
+				PlayURL: site.PlayURL, Categories: site.Categories,
+				Searchable: site.searchableValue(), QuickSearch: intValue(site.QuickSearch),
+				Filterable: site.filterableValue(),
+				// 回环地址落盘去掉令牌（重启即过期，刷新时改写补当前）。
+				ConfigURL: stripCatvodLocalToken(site.ConfigURL),
+				APIURL:    stripCatvodLocalToken(site.API),
+				CodeHash:  catvodCodeHash(code),
+				UpdatedAt: time.Now().UTC().Format(time.RFC3339),
+			},
 		}
-	}
-	adult := false
-	manifest := ModuleManifest{
-		ID:                catvodModuleID(site.Key),
-		Name:              site.Name,
-		Version:           "1.0.0",
-		Description:       description,
-		Runtime:           moduleRuntimeCatvod,
-		API:               1,
-		Hosts:             []string{},
-		Capabilities:      []string{},
-		Adult:             &adult,
-		AllowEmptyCatalog: true,
-		Catvod: &ModuleCatvod{
-			SiteKey: site.Key, Type: site.Type, Ext: site.Ext,
-			PlayURL: site.PlayURL, Categories: site.Categories,
-			Searchable: site.searchableValue(), QuickSearch: intValue(site.QuickSearch),
-			Filterable: site.filterableValue(),
-			// 回环地址落盘去掉令牌（重启即过期，刷新时改写补当前）。
-			ConfigURL: stripCatvodLocalToken(site.ConfigURL),
-			APIURL:    stripCatvodLocalToken(site.API),
-			CodeHash:  catvodCodeHash(code),
-			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-		},
-	}
-	if site.searchableValue() != 0 {
-		manifest.Capabilities = append(manifest.Capabilities, "search")
+		if site.searchableValue() != 0 {
+			manifest.Capabilities = append(manifest.Capabilities, "search")
+		}
 	}
 	manifestRaw, err := json.Marshal(manifest)
 	if err != nil {
@@ -2037,6 +2096,19 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 	result := catvodRefreshResult{ID: id, Name: manifest.Name}
 	if manifest.Runtime != moduleRuntimeCatvod || manifest.Catvod == nil {
 		return result, errors.New("不是 catvod 爬虫模块")
+	}
+	if manifest.Catvod.Idj {
+		// idj 插件按插件地址刷新，不拉订阅配置匹配 sites
+		// （订阅里没有 sites，旧链会误报站点消失）。
+		if !force && !isCatvodLocalAddress(manifest.Catvod.APIURL) {
+			stamp := filepath.Join(directory, ".catvod-checked")
+			if info, err := os.Stat(stamp); err == nil &&
+				time.Since(info.ModTime()) < catvodCheckInterval {
+				result.Skipped = true
+				return result, nil
+			}
+		}
+		return engine.refreshIdjModule(ctx, id, manifest, directory)
 	}
 	stamp := filepath.Join(directory, ".catvod-checked")
 	// 本地脚本不吃节流：本地读便宜且文件随时被编辑，重载

@@ -162,7 +162,7 @@ void main() {
     },
   );
 
-  test('scanCandyConfigFiles finds user configs with sites only', () async {
+  test('scanCandyConfigFiles finds configs and subscriptions', () async {
     final root = await Directory.systemTemp.createTemp('local-configs');
     addTearDown(() => root.delete(recursive: true));
     void write(String relative, String content) {
@@ -173,15 +173,30 @@ void main() {
 
     write('config.json', '{"sites":[{"key":"a","api":"./py/甲.py"}]}');
     write('py/config.json', '{"sites":[{"key":"b","api":"../js/乙.js"}]}');
+    write(
+      'all-subscription.json',
+      '{"name":"全部源","plugins":[{"id":"com.idj.a","name":"甲","manifest":"https://example.invalid/a.idjplugin","type":"video","adult":false},{"id":"com.idj.b","name":"乙","manifest":"https://example.invalid/b.idjplugin","type":"video","adult":true}],"cms":[]}',
+    );
+    write(
+      'demo.idjplugin',
+      '{"manifest":{"id":"com.idj.demo","name":"演示","type":"video","adult":false},"files":{"main.js":"export default {}"}}',
+    );
     write('modules/manifest.json', '{"id":"x"}');
     write('js/坏.json', 'not json');
     write('js/空.json', '{"sites":[]}');
     final configs = scanCandyConfigFiles(root);
     expect(configs.map((config) => config.relativePath), [
+      'all-subscription.json',
       'config.json',
+      'demo.idjplugin',
       'py/config.json',
     ]);
-    expect(configs.map((config) => config.siteCount), [1, 1]);
+    expect(configs.map((config) => config.siteCount), [2, 1, 1, 1]);
+    final subscription = configs.first;
+    expect(subscription.kind, 'subscription');
+    expect(subscription.name, '全部源');
+    expect(subscription.adultCount, 1);
+    expect(configs[2].kind, 'plugin');
   });
 
   test(

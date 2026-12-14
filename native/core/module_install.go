@@ -146,6 +146,15 @@ func (engine *nativeEngine) prepareModule(ctx context.Context, file, address, in
 	if err != nil {
 		return nativeModuleInfo{}, err
 	}
+	// .idjplugin 整包（JSON）直接装：转成模块 zip 再走
+	// 同一条暂存→安装链，热加载/文件/地址三入口一致。
+	if isIdjPackageBytes(raw) {
+		packed, packErr := packIdjModule(raw)
+		if packErr != nil {
+			return nativeModuleInfo{}, packErr
+		}
+		raw = packed
+	}
 	module, err := unpackModule(raw)
 	if err != nil {
 		return nativeModuleInfo{}, err

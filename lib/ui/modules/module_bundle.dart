@@ -117,8 +117,9 @@ List<ModuleBundleItem>? _parseModuleBundle(Uint8List bytes) {
     final prefix = slash < 0 ? '' : manifest.name.substring(0, slash + 1);
     final byPath = <String, _ZipEntry>{};
     for (final entry in entries) {
+      final lowerEntry = entry.name.toLowerCase();
       if (entry.name.startsWith(prefix) &&
-          entry.name.toLowerCase().endsWith('.zip')) {
+          (lowerEntry.endsWith('.zip') || lowerEntry.endsWith('.idjplugin'))) {
         byPath[entry.name] = entry; // 同路径重复条目以最后一个为准。
       }
     }

@@ -357,6 +357,8 @@ func (catvod *ModuleCatvod) UnmarshalJSON(raw []byte) error {
 	catvod.APIURL = fields.string("apiUrl", "apiURL", "api_url", "api")
 	catvod.CodeHash = strings.ToLower(fields.string("codeHash", "code_hash"))
 	catvod.UpdatedAt = fields.string("updatedAt", "updated_at")
+	catvod.Idj, _ = fields.boolean("idj")
+	catvod.IdjType = fields.string("idjType", "idj_type")
 	return nil
 }
 

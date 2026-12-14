@@ -2555,3 +2555,348 @@ function __catvodAdapt(SpiderClass, extend) {
     },
   };
 }
+
+// ---- idj1 插件兼容（i短剧上游契约）----
+// 插件 export default {home,category,search,detail,play}，
+// 单参数对象入、普通对象出，联网走 host.http.*。这里把
+// idj 宿主面建在既有 net/cookie/cache 原语上（同一网络
+// 策略：公网标准端口、禁内网），再把契约转成 FongMi
+// 五入口对象交给 __catvodAdapt，标准模块面完全复用。
+function __idjError(code, message) {
+  const error = new Error(__cvStr(message) || __cvStr(code));
+  error.code = __cvStr(code);
+  return error;
+}
+function __idjBytes(value) {
+  if (value instanceof Uint8Array) return value;
+  if (value instanceof ArrayBuffer) return new Uint8Array(value);
+  if (ArrayBuffer.isView && ArrayBuffer.isView(value)) {
+    return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  }
+  if (Array.isArray(value)) return new Uint8Array(value.map((v) => Number(v) & 255));
+  return host.utf8Encode(__cvStr(value));
+}
+function __idjMakeHost(settings) {
+  const jar = __cvCookieJar();
+  async function request(options) {
+    const opts = __cvObj(options) ? options : {};
+    const url = __cvStr(opts.url);
+    if (!url) throw __idjError("E_INTERNAL", "host.http 缺少 url");
+    const response = await __cvSharedNet.req(url, {
+      method: __cvStr(opts.method || (opts.body !== undefined || opts.data !== undefined ? "POST" : "GET")),
+      headers: opts.headers || opts.header,
+      body: opts.body !== undefined ? opts.body : opts.data,
+      timeout: Number(opts.timeout) || 0,
+      cookie: true,
+      redirect: opts.redirect,
+    });
+    if (response.error) throw __idjError("E_NETWORK", response.error);
+    const body = typeof response.content === "string"
+      ? response.content : host.utf8Decode(__cvBytes(response.content));
+    return {
+      status: response.code,
+      ok: response.ok,
+      url: response.url,
+      headers: response.headers || {},
+      body,
+      text: body,
+      json() { return JSON.parse(body); },
+    };
+  }
+  const storage = {
+    get(key, fallback) {
+      const value = __cvHostCache.get("idj:" + __cvStr(key));
+      return value === null || value === undefined
+        ? (fallback !== undefined ? fallback : null) : value;
+    },
+    set(key, value) { return __cvHostCache.set("idj:" + __cvStr(key), value); },
+    remove(key) { return __cvHostCache.remove("idj:" + __cvStr(key)); },
+    clear() {
+      for (const key of __cvHostCache.keys()) {
+        if (key.startsWith("idj:")) __cvHostCache.remove(key);
+      }
+    },
+  };
+  return {
+    http: {
+      get(url, options) {
+        return request(Object.assign({}, options || {}, {url: __cvStr(url), method: "GET"}));
+      },
+      post(url, body, options) {
+        return request(Object.assign({}, options || {}, {url: __cvStr(url), method: "POST", body}));
+      },
+      request(options, extra) {
+        if (typeof options === "string") {
+          return request(Object.assign({}, extra || {}, {url: options}));
+        }
+        return request(options);
+      },
+    },
+    codec: {
+      base64Decode(value, options) {
+        let text = __cvStr(value).trim().replace(/-/g, "+").replace(/_/g, "/");
+        while (text.length % 4) text += "=";
+        const bytes = host.base64Decode(text);
+        const to = __cvObj(options) ? __cvStr(options.to) : "";
+        if (to === "utf8" || to === "text") return host.utf8Decode(bytes);
+        if (to === "hex") return host.hexEncode(bytes);
+        return bytes;
+      },
+      base64Encode(value) { return host.base64Encode(__idjBytes(value)); },
+      hexEncode(value) { return host.hexEncode(__idjBytes(value)); },
+      hexDecode(value, options) {
+        const bytes = host.hexDecode(__cvStr(value));
+        const to = __cvObj(options) ? __cvStr(options.to) : "";
+        return to === "utf8" || to === "text" ? host.utf8Decode(bytes) : bytes;
+      },
+      gunzip(value, options) {
+        const bytes = host.gunzip(__idjBytes(value));
+        const to = __cvObj(options) ? __cvStr(options.to) : "";
+        return to === "utf8" || to === "text" ? host.utf8Decode(bytes) : bytes;
+      },
+      utf8Encode(value) { return host.utf8Encode(__cvStr(value)); },
+      utf8Decode(value) { return host.utf8Decode(__idjBytes(value)); },
+    },
+    crypto: {
+      md5(value) { return host.hexEncode(host.md5(__idjBytes(value))); },
+      sha1(value) { return CryptoJS.SHA1(__cvStr(value)).toString(); },
+      sha256(value) { return host.hexEncode(host.sha256(__idjBytes(value))); },
+      sha512(value) { return host.hexEncode(host.sha512(__idjBytes(value))); },
+      hmac(algorithm, key, value) {
+        const name = __cvStr(algorithm).toLowerCase().replace("-", "");
+        const fn = {sha1: CryptoJS.HmacSHA1, sha256: CryptoJS.HmacSHA256,
+          sha512: CryptoJS.HmacSHA512, md5: CryptoJS.HmacMD5}[name];
+        if (!fn) throw __idjError("E_UNSUPPORTED", "不支持的 HMAC 算法 " + algorithm);
+        return fn(__cvStr(value), __cvStr(key)).toString();
+      },
+      aes: {
+        encrypt(value, key, options) {
+          const opts = __cvObj(options) ? options : {};
+          return CryptoJS.AES.encrypt(__cvStr(value),
+            CryptoJS.enc.Utf8.parse(__cvStr(key)),
+            {iv: CryptoJS.enc.Utf8.parse(__cvStr(opts.iv || "")),
+             mode: CryptoJS.mode[__cvStr(opts.mode || "CBC").toUpperCase()] || CryptoJS.mode.CBC,
+             padding: CryptoJS.pad.Pkcs7}).toString();
+        },
+        decrypt(value, key, options) {
+          const opts = __cvObj(options) ? options : {};
+          return CryptoJS.AES.decrypt(__cvStr(value),
+            CryptoJS.enc.Utf8.parse(__cvStr(key)),
+            {iv: CryptoJS.enc.Utf8.parse(__cvStr(opts.iv || "")),
+             mode: CryptoJS.mode[__cvStr(opts.mode || "CBC").toUpperCase()] || CryptoJS.mode.CBC,
+             padding: CryptoJS.pad.Pkcs7}).toString(CryptoJS.enc.Utf8);
+        },
+      },
+      randomBytes(size) { return host.randomBytes(Number(size) || 0); },
+    },
+    url: {
+      resolve(base, ref) {
+        try { return host.resolveUrl(__cvStr(base), __cvStr(ref)); }
+        catch (_) { return __cvStr(ref); }
+      },
+      parse(value) { return host.parseUrl(__cvStr(value)); },
+      encode(value) { return encodeURIComponent(__cvStr(value)); },
+      decode(value) {
+        try { return decodeURIComponent(__cvStr(value)); }
+        catch (_) { return __cvStr(value); }
+      },
+    },
+    html: {
+      parse(text) { return __cvParseDocument(__cvStr(text), ""); },
+    },
+    m3u8: {
+      parse(text, baseUrl) {
+        const lines = __cvStr(text).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+        const segments = [];
+        const variants = [];
+        for (let i = 0; i < lines.length; i++) {
+          if (lines[i].startsWith("#EXT-X-STREAM-INF")) {
+            const next = lines[i + 1] || "";
+            if (next && !next.startsWith("#")) {
+              variants.push({url: __cvResolveUrl(next, __cvStr(baseUrl)), info: lines[i]});
+            }
+          } else if (!lines[i].startsWith("#")) {
+            segments.push(__cvResolveUrl(lines[i], __cvStr(baseUrl)));
+          }
+        }
+        return {segments, variants, isMaster: variants.length > 0};
+      },
+    },
+    storage,
+    settings: __cvObj(settings) ? settings : {},
+    cookies: {
+      get(url) { return jar.get(url); },
+      set(url, cookie) { return jar.set(url, cookie); },
+      remove(url, name) { return jar.remove(url, name); },
+      clear(url) { return jar.clear(url); },
+    },
+    log() {
+      __cvLog("[idj]", Array.prototype.map.call(arguments, __cvStr).join(" "));
+    },
+    error: __idjError,
+  };
+}
+function __idjVod(item) {
+  const entry = __cvObj(item) ? item : {};
+  return {
+    vod_id: __cvStr(entry.id ?? entry.vod_id),
+    vod_name: __cvStr(entry.title ?? entry.name ?? entry.vod_name),
+    vod_pic: __cvStr(entry.cover ?? entry.pic ?? entry.vod_pic),
+    vod_remarks: __cvStr(entry.remarks ?? entry.remark ?? entry.vod_remarks),
+    vod_year: __cvStr(entry.year ?? entry.vod_year),
+    vod_content: __cvStr(entry.desc ?? entry.description ?? entry.vod_content),
+    vod_class: Array.isArray(entry.tags) ? entry.tags.map(__cvStr).join(" ")
+      : __cvStr(entry.category ?? entry.vod_class),
+    vod_score: __cvStr(entry.score ?? entry.rating ?? entry.vod_score),
+  };
+}
+function __idjPage(result, pg) {
+  const data = __cvObj(result) ? result : {};
+  const items = Array.isArray(data.items) ? data.items
+    : (Array.isArray(data.list) ? data.list : []);
+  const page = Number(data.page) || Number(pg) || 1;
+  const pagecount = Number(data.pagecount) || 0;
+  return {
+    list: items.map(__idjVod),
+    page,
+    pagecount: pagecount > 0 ? pagecount
+      : (data.hasMore ? page + 1 : page),
+    limit: items.length || 20,
+  };
+}
+function __idjAdapt(entries) {
+  if (!__cvObj(entries) ||
+      !["home", "category", "detail", "play", "search"].some(
+        (name) => typeof entries[name] === "function")) {
+    throw new Error("idj 插件未导出 home/category/detail/play");
+  }
+  let homeCache = null;
+  async function home() {
+    if (!homeCache) {
+      homeCache = typeof entries.home === "function"
+        ? await entries.home({}) : {categories: [], items: []};
+    }
+    return __cvObj(homeCache) ? homeCache : {categories: [], items: []};
+  }
+  return {
+    init: async () => {
+      if (typeof entries.init === "function") await entries.init({});
+    },
+    homeContent: async () => {
+      const data = await home();
+      const categories = Array.isArray(data.categories) ? data.categories : [];
+      return {
+        class: categories.map((item) => ({
+          type_id: __cvStr(__cvObj(item) ? (item.id ?? item.type_id) : item),
+          type_name: __cvStr(__cvObj(item) ? (item.name ?? item.type_name) : item),
+        })).filter((item) => item.type_id && item.type_name),
+        list: (Array.isArray(data.items) ? data.items : []).map(__idjVod),
+      };
+    },
+    homeVideoContent: async () => {
+      const data = await home();
+      return {list: (Array.isArray(data.items) ? data.items : []).map(__idjVod)};
+    },
+    categoryContent: async (tid, pg, filter, extend) => {
+      if (typeof entries.category !== "function") {
+        const data = await home();
+        return __idjPage({items: data.items || [], page: 1, hasMore: false}, pg);
+      }
+      const filters = __cvObj(extend) ? extend : {};
+      return __idjPage(await entries.category({
+        id: __cvStr(tid), page: Number(pg) || 1, filters,
+      }), pg);
+    },
+    searchContent: async (key, quick, pg) => {
+      if (typeof entries.search !== "function") {
+        return {list: [], page: 1, pagecount: 1};
+      }
+      return __idjPage(await entries.search({
+        keyword: __cvStr(key), page: Number(pg) || 1,
+      }), pg);
+    },
+    detailContent: async (ids) => {
+      const id = __cvStr(Array.isArray(ids) ? ids[0] : ids);
+      const data = await entries.detail({id});
+      if (!__cvObj(data)) throw new Error("插件未返回详情");
+      if (data.mode === "list" && Array.isArray(data.items)) {
+        // 二级列表：子卡片当线路集，点击继续 detail 递归。
+        const episodes = data.items.map((item) => {
+          const entry = __cvObj(item) ? item : {};
+          return __cvStr(entry.title ?? entry.name) + "$" +
+            "idj-list:" + __cvStr(entry.id);
+        }).filter((part) => !part.endsWith("$idj-list:"));
+        return {list: [Object.assign(__idjVod(data), {
+          vod_id: __cvStr(data.id || id),
+          vod_play_from: "列表",
+          vod_play_url: episodes.join("#"),
+        })]};
+      }
+      const lines = Array.isArray(data.lines) ? data.lines : [];
+      const from = [];
+      const urls = [];
+      for (const line of lines) {
+        if (!__cvObj(line)) continue;
+        const episodes = (Array.isArray(line.episodes) ? line.episodes : [])
+          .map((episode, index) => {
+            const entry = __cvObj(episode) ? episode : {};
+            const episodeId = __cvStr(entry.id ?? entry.episodeId ?? entry.url);
+            if (!episodeId) return "";
+            const name = __cvStr(entry.name ?? entry.title) ||
+              "第" + (index + 1) + "集";
+            // 集 id 可能含 $/#，编码后进 vod_play_url 不串格。
+            return name.replace(/[$#]/g, " ") + "$" +
+              "idj:" + encodeURIComponent(episodeId);
+          }).filter(Boolean);
+        if (!episodes.length) continue;
+        from.push(__cvStr(line.name) || "线路" + (from.length + 1));
+        urls.push(episodes.join("#"));
+      }
+      return {list: [Object.assign(__idjVod(data), {
+        vod_id: __cvStr(data.id || id),
+        vod_actor: __cvStr(data.actor),
+        vod_director: __cvStr(data.director),
+        vod_area: __cvStr(data.area),
+        vod_play_from: from.join("$$$"),
+        vod_play_url: urls.join("$$$"),
+      })]};
+    },
+    playerContent: async (flag, id) => {
+      const raw = __cvStr(id);
+      if (raw.startsWith("idj-list:")) {
+        throw new Error("这是二级列表条目，请从详情页点开");
+      }
+      const episodeId = raw.startsWith("idj:")
+        ? decodeURIComponent(raw.slice(4)) : raw;
+      const data = await entries.play({
+        line: __cvStr(flag), episodeId, id: episodeId,
+      });
+      const result = __cvObj(data) ? data : {};
+      const streams = Array.isArray(result.streams) ? result.streams : [];
+      const stream = streams.find((item) => __cvObj(item) && item.url) ||
+        (result.url ? result : null);
+      if (!stream) throw new Error("插件未返回播放地址");
+      return {
+        parse: 0,
+        url: __cvStr(stream.url),
+        header: __cvObj(stream.headers) ? stream.headers
+          : (__cvObj(stream.header) ? stream.header : {}),
+      };
+    },
+    danmaku: async (id, emit) => {
+      if (typeof entries.danmaku !== "function") return function () {};
+      const data = await entries.danmaku({episodeId: __cvStr(id), id: __cvStr(id)});
+      const items = __cvObj(data) && Array.isArray(data.items) ? data.items : [];
+      for (const item of items) {
+        if (!__cvObj(item)) continue;
+        emit({
+          time: Number(item.time) || (Number(item.progress) || 0) / 1000,
+          text: __cvStr(item.text),
+          color: item.color,
+          mode: item.mode,
+        });
+      }
+      return function () {};
+    },
+  };
+}

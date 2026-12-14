@@ -175,7 +175,9 @@ List<ModuleArchiveFile> scanCandyArchives(Directory candyDirectory) {
         }
         continue;
       }
-      if (!name.toLowerCase().endsWith('.zip') || name.startsWith('._')) {
+      final lowerName = name.toLowerCase();
+      if (!(lowerName.endsWith('.zip') || lowerName.endsWith('.idjplugin')) ||
+          name.startsWith('._')) {
         continue;
       }
       final isFile =

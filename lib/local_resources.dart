@@ -242,6 +242,9 @@ class CandyConfigFile {
     required this.path,
     required this.relativePath,
     required this.siteCount,
+    this.kind = 'sites',
+    this.name = '',
+    this.adultCount = 0,
   });
 
   final String path;
@@ -249,11 +252,88 @@ class CandyConfigFile {
   /// 相对 Candy 根目录的路径（正斜杠）。
   final String relativePath;
   final int siteCount;
+
+  /// sites（影视配置）/ subscription（idj 插件订阅，
+  /// plugins+cms）/ plugin（单个 .idjplugin）/
+  /// multiRepo（多仓）/ lives（只有直播）。
+  final String kind;
+
+  /// 订阅/插件自带名称（全部源等），无则为空。
+  final String name;
+
+  /// 订阅里限制级条数，列表里提前标明。
+  final int adultCount;
+}
+
+/// 识别一份 Candy 里 JSON 的形态：sites 配置、idj 订阅
+/// （plugins/cms，无 sites，此前被过滤静默不识别）、单个
+/// 插件包/manifest、多仓、只有直播。识别不了返回 null，
+/// 模块 manifest 等无关 JSON 不列。
+({String kind, String name, int count, int adultCount})? candyConfigShape(
+  Object? decoded,
+) {
+  if (decoded is List) {
+    return decoded.isEmpty
+        ? null
+        : (kind: 'sites', name: '', count: decoded.length, adultCount: 0);
+  }
+  if (decoded is! Map) return null;
+  int listLength(Object? value) => value is List ? value.length : 0;
+  final sites = listLength(
+    decoded['sites'] ?? decoded['site'] ?? decoded['data'],
+  );
+  final plugins = decoded['plugins'] is List
+      ? decoded['plugins'] as List
+      : const [];
+  final cms = listLength(decoded['cms']);
+  if (plugins.isNotEmpty || cms > 0) {
+    final adult = plugins
+        .where((item) => item is Map && item['adult'] == true)
+        .length;
+    return (
+      kind: 'subscription',
+      name: decoded['name']?.toString() ?? '',
+      count: sites + plugins.length + cms,
+      adultCount: adult,
+    );
+  }
+  if (sites > 0) {
+    return (kind: 'sites', name: '', count: sites, adultCount: 0);
+  }
+  final manifest = decoded['manifest'];
+  if (manifest is Map && manifest['id'] != null) {
+    return (
+      kind: 'plugin',
+      name: manifest['name']?.toString() ?? '',
+      count: 1,
+      adultCount: manifest['adult'] == true ? 1 : 0,
+    );
+  }
+  if (decoded['id'] != null &&
+      decoded['entry'] != null &&
+      decoded['type'] != null) {
+    return (
+      kind: 'plugin',
+      name: decoded['name']?.toString() ?? '',
+      count: 1,
+      adultCount: decoded['adult'] == true ? 1 : 0,
+    );
+  }
+  final repos = listLength(decoded['urls'] ?? decoded['storeHouse']);
+  if (repos > 0) {
+    return (kind: 'multiRepo', name: '', count: repos, adultCount: 0);
+  }
+  final lives = listLength(decoded['lives'] ?? decoded['live']);
+  if (lives > 0) {
+    return (kind: 'lives', name: '', count: lives, adultCount: 0);
+  }
+  return null;
 }
 
 /// 递归扫描 Candy 目录里的 config JSON（限深 5 层、最多 50
-/// 份、单份 4MB，隐藏目录与依赖目录跳过）；只认能解析出
-/// 非空 sites 的 JSON，模块 manifest 等无关 JSON 不列。
+/// 份、单份 4MB，隐藏目录与依赖目录跳过）；认 sites 配置、
+/// idj 订阅（plugins/cms）、单个 .idjplugin/插件 manifest、
+/// 多仓与直播配置，模块 manifest 等无关 JSON 不列。
 /// 目录不可读返回空，不抛错。
 List<CandyConfigFile> scanCandyConfigFiles(Directory root) {
   if (!root.existsSync()) return const [];
@@ -292,23 +372,25 @@ List<CandyConfigFile> scanCandyConfigFiles(Directory root) {
         if (depth < 5) stack.add((entity, relative, depth + 1));
         continue;
       }
+      final lowerName = name.toLowerCase();
       if (entity is! File ||
           name.startsWith('.') ||
-          !name.toLowerCase().endsWith('.json')) {
+          !(lowerName.endsWith('.json') || lowerName.endsWith('.idjplugin'))) {
         continue;
       }
       try {
         final length = entity.lengthSync();
         if (length == 0 || length > 4 << 20) continue;
-        final decoded = jsonDecode(entity.readAsStringSync());
-        if (decoded is! Map) continue;
-        final sites = decoded['sites'];
-        if (sites is! List || sites.isEmpty) continue;
+        final shape = candyConfigShape(jsonDecode(entity.readAsStringSync()));
+        if (shape == null) continue;
         found.add(
           CandyConfigFile(
             path: entity.absolute.path,
             relativePath: relative,
-            siteCount: sites.length,
+            siteCount: shape.count,
+            kind: shape.kind,
+            name: shape.name,
+            adultCount: shape.adultCount,
           ),
         );
         if (found.length >= 50) break;

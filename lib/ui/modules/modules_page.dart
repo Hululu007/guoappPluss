@@ -490,7 +490,7 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['zip'],
+        allowedExtensions: ['zip', 'idjplugin'],
       );
     } on PlatformException catch (error) {
       if (error.code == 'explorer_not_found') {

@@ -334,7 +334,7 @@ class UpdaterBridge(
                     .onEnter { dir -> dir == root || !dir.name.startsWith(".") }
                 for (file in walk) {
                     if (rows.size >= 5000) break
-                    if (!file.isFile || !file.name.endsWith(".zip", true)) continue
+                    if (!file.isFile || !(file.name.endsWith(".zip", true) || file.name.endsWith(".idjplugin", true))) continue
                     val relative = file.relativeTo(root).path
                         .replace(File.separatorChar, '/')
                     if (!seen.add(relative.lowercase())) continue
@@ -378,7 +378,7 @@ class UpdaterBridge(
                     while (cursor.moveToNext()) {
                         if (rows.size >= 5000) break
                         val name = cursor.getString(1) ?: continue
-                        if (!name.endsWith(".zip", true)) continue
+                        if (!(name.endsWith(".zip", true) || name.endsWith(".idjplugin", true))) continue
                         // 相对路径去掉 Download/Candy 前缀，与路径
                         // 扫描的相对口径对齐后去重。
                         val relativePath = (cursor.getString(4) ?: "")

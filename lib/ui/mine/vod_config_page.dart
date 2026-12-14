@@ -251,13 +251,35 @@ class _VodConfigPageState extends State<VodConfigPage> {
         });
         return;
       }
+      // 订阅（plugins/cms）条目可选装：400 条不一次性全装，
+      // 限制级默认不预选；取消则保留当前接口不动。
+      var selected = supported;
+      if (sites.any((site) => site.subscription)) {
+        final picked = await showDialog<Set<String>>(
+          context: context,
+          builder: (_) => _SubscriptionPickerDialog(sites: sites),
+        );
+        if (!mounted) return;
+        if (picked == null) {
+          setState(() => _error = tr('已取消载入订阅，当前接口未切换'));
+          return;
+        }
+        selected = [
+          for (final site in supported)
+            if (!site.subscription || picked.contains(site.key)) site,
+        ];
+        if (selected.isEmpty) {
+          setState(() => _error = tr('没有勾选要安装的条目，当前接口未切换'));
+          return;
+        }
+      }
       final installedBefore = await _repository.modules();
       if (!mounted) return;
       setState(() {
         _installing = true;
         _cancelRequested = false;
         _done = 0;
-        _total = supported.length;
+        _total = selected.length;
         _current = '';
       });
       var succeeded = 0;
@@ -268,8 +290,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
       Future<void> worker() async {
         while (!_cancelRequested) {
           final index = next++;
-          if (index >= supported.length) return;
-          final site = supported[index];
+          if (index >= selected.length) return;
+          final site = selected[index];
           if (mounted) setState(() => _current = site.name);
           try {
             final module = await _repository
@@ -290,10 +312,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
       }
 
       await Future.wait([
-        for (var i = 0; i < 6 && i < supported.length; i++) worker(),
+        for (var i = 0; i < 6 && i < selected.length; i++) worker(),
       ]);
       if (!mounted) return;
-      final cancelled = _cancelRequested && _done < supported.length;
+      final cancelled = _cancelRequested && _done < selected.length;
       if (succeeded == 0) {
         // 全部失败不换接口：旧站点保留，免得一次坏接口清空。
         setState(
@@ -308,7 +330,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
       final removeFailures = <String>[];
       if (!cancelled) {
         final keepIds = {
-          for (final site in supported) androidSpiderSiteId(site.key),
+          for (final site in selected) androidSpiderSiteId(site.key),
         };
         for (final stale in replacedCatvodSites(
           installed: installedBefore,
@@ -334,7 +356,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
         await _store.setConfigLoaded(true);
         try {
           await _store.setSourceOrder([
-            for (final site in supported) androidSpiderSiteId(site.key),
+            for (final site in selected) androidSpiderSiteId(site.key),
           ]);
         } catch (_) {}
       }
@@ -361,7 +383,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
           tr('已载入 {0} 个站点', [succeeded]),
           if (removed > 0) tr('旧接口 {0} 个站点已消失', [removed]),
           if (cancelled)
-            tr('已取消，当前接口未切换，剩余 {0} 个未安装', [supported.length - _done]),
+            tr('已取消，当前接口未切换，剩余 {0} 个未安装', [selected.length - _done]),
           if (removeFailures.isNotEmpty)
             tr('{0} 个旧站移除失败：{1}', [
               removeFailures.length,
@@ -1021,9 +1043,32 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           SettingsTile(
                             icon: Icons.description_outlined,
                             title: config.relativePath,
-                            subtitle: tr('{0} 个站点 · 相对路径以配置文件所在目录为基准', [
-                              config.siteCount,
-                            ]),
+                            subtitle: switch (config.kind) {
+                              'subscription' => tr(
+                                '{0}插件订阅 · {1} 条{2} · 点选后载入可选装',
+                                [
+                                  config.name.isEmpty
+                                      ? ''
+                                      : '${config.name} · ',
+                                  config.siteCount,
+                                  config.adultCount > 0
+                                      ? tr('（含限制级 {0} 条，默认不装）', [
+                                          config.adultCount,
+                                        ])
+                                      : '',
+                                ],
+                              ),
+                              'plugin' => tr('idj 插件{0} · 点选后载入安装', [
+                                config.name.isEmpty ? '' : ' · ${config.name}',
+                              ]),
+                              'multiRepo' => tr('多仓配置 · {0} 个仓库 · 载入后逐个选', [
+                                config.siteCount,
+                              ]),
+                              'lives' => tr('只有直播源 · 糖果已不支持直播'),
+                              _ => tr('{0} 个站点 · 相对路径以配置文件所在目录为基准', [
+                                config.siteCount,
+                              ]),
+                            },
                             onTap: _busy
                                 ? null
                                 : () {
@@ -1300,6 +1345,157 @@ class _LocalFileBrowserState extends State<_LocalFileBrowser> {
                   for (final path in _selected) File(path),
                 ]),
           child: Text(tr('添加 {0} 个', [_selected.length])),
+        ),
+      ],
+    );
+  }
+}
+
+/// 订阅选择安装：plugins/cms 条目列出可选装，限制级默认
+/// 不勾选并标注，漫画/小说/音乐/直播等不支持条目置灰
+/// 说明原因；非订阅站点（混合配置的 sites）不在此列、
+/// 照常载入。返回勾选的订阅条目 key 集合，取消返回 null。
+class _SubscriptionPickerDialog extends StatefulWidget {
+  const _SubscriptionPickerDialog({required this.sites});
+  final List<CatvodSite> sites;
+
+  @override
+  State<_SubscriptionPickerDialog> createState() =>
+      _SubscriptionPickerDialogState();
+}
+
+class _SubscriptionPickerDialogState extends State<_SubscriptionPickerDialog> {
+  final _search = TextEditingController();
+  late final List<CatvodSite> _entries = [
+    for (final site in widget.sites)
+      if (site.subscription) site,
+  ];
+  late final Set<String> _selected = {
+    for (final site in _entries)
+      if (site.supported && !site.adult) site.key,
+  };
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final query = _search.text.trim().toLowerCase();
+    final visible = [
+      for (final site in _entries)
+        if (query.isEmpty || site.name.toLowerCase().contains(query)) site,
+    ];
+    final adultCount = _entries.where((site) => site.adult).length;
+    final unsupportedCount = _entries.where((site) => !site.supported).length;
+    return AlertDialog(
+      title: Text(tr('选择要安装的订阅条目')),
+      content: SizedBox(
+        width: 560,
+        height: 520,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              tr('共 {0} 条，已勾选 {1} 条。限制级 {2} 条默认不装，勾选才会安装；不支持的 {3} 条已置灰。', [
+                _entries.length,
+                _selected.length,
+                adultCount,
+                unsupportedCount,
+              ]),
+              style: theme.textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: _search,
+              decoration: InputDecoration(
+                hintText: tr('搜索名称'),
+                prefixIcon: const Icon(Icons.search_rounded),
+                isDense: true,
+              ),
+              onChanged: (_) => setState(() {}),
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () => setState(() {
+                    _selected.addAll([
+                      for (final site in visible)
+                        if (site.supported && !site.adult) site.key,
+                    ]);
+                  }),
+                  child: Text(tr('全选非限制级')),
+                ),
+                TextButton(
+                  onPressed: () => setState(_selected.clear),
+                  child: Text(tr('全不选')),
+                ),
+              ],
+            ),
+            Expanded(
+              child: ListView.builder(
+                itemCount: visible.length,
+                itemBuilder: (context, index) {
+                  final site = visible[index];
+                  final typeLabel = switch (site.idjType) {
+                    'video' => tr('视频'),
+                    'shortdrama' => tr('短剧'),
+                    'comic' => tr('漫画'),
+                    'novel' => tr('小说'),
+                    'music' => tr('音乐'),
+                    'live' => tr('直播'),
+                    _ => site.type == 4 ? tr('采集站') : '',
+                  };
+                  return CheckboxListTile(
+                    dense: true,
+                    value: _selected.contains(site.key),
+                    onChanged: site.supported
+                        ? (checked) => setState(() {
+                            if (checked ?? false) {
+                              _selected.add(site.key);
+                            } else {
+                              _selected.remove(site.key);
+                            }
+                          })
+                        : null,
+                    title: Text(
+                      site.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    subtitle: Text(
+                      [
+                        if (typeLabel.isNotEmpty) typeLabel,
+                        if (site.version.isNotEmpty) site.version,
+                        if (site.adult) tr('限制级'),
+                        if (!site.supported) site.reason,
+                      ].join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: site.adult
+                          ? TextStyle(color: theme.colorScheme.error)
+                          : null,
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(tr('取消')),
+        ),
+        FilledButton(
+          onPressed: _selected.isEmpty
+              ? null
+              : () => Navigator.pop(context, _selected),
+          child: Text(tr('安装勾选的 {0} 条', [_selected.length])),
         ),
       ],
     );

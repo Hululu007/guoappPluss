@@ -421,6 +421,11 @@ class CatvodSite {
     required this.supported,
     this.type = 0,
     this.reason = '',
+    this.adult = false,
+    this.idj = false,
+    this.idjType = '',
+    this.version = '',
+    this.subscription = false,
   });
 
   factory CatvodSite.fromJson(Map<String, dynamic> json) => CatvodSite(
@@ -431,6 +436,11 @@ class CatvodSite {
     type: flexModuleInt(json['type'], 0),
     supported: flexModuleBool(json['supported']),
     reason: flexModuleString(json['reason']),
+    adult: flexModuleBool(json['adult'] ?? json['isAdult'] ?? json['nsfw']),
+    idj: flexModuleBool(json['idj']),
+    idjType: flexModuleString(json['idjType']),
+    version: flexModuleString(json['version'] ?? json['ver']),
+    subscription: flexModuleBool(json['subscription']),
   );
 
   /// 原始站点 JSON，安装时原样回传核心。
@@ -443,6 +453,19 @@ class CatvodSite {
   final int type;
   final bool supported;
   final String reason;
+
+  /// 限制级（订阅插件 adult 标记）：选择安装时默认不预选，
+  /// 装好后按限制级口径标注/模糊封面。
+  final bool adult;
+
+  /// idj1 插件站点（订阅 plugins 合成）。
+  final bool idj;
+  final String idjType;
+  final String version;
+
+  /// 来自订阅（plugins/cms）：载入时弹选择对话框可选装，
+  /// 不一次性全装。
+  final bool subscription;
 
   /// Python 爬虫（.py，安卓/PC 内置引擎可装，iOS 不支持；
   /// /py/ 下缺点号的 ...py 同样认，与 Go/Dart 分类对齐）。

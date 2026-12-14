@@ -2,6 +2,12 @@
 
 每个版本一节，标题为 `pubspec.yaml` 中的完整版本号。发布工作流会把对应一节写入 GitHub Release 说明。
 
+## 2.5.54+248
+
+- idj 插件订阅兼容：上游订阅 JSON（plugins/cms、无 sites，如 all-subscription.json）放 Candy 根目录能识别，影视配置页列出名称与条数，点选载入后弹选择对话框可选装（限制级默认不装、漫画/小说/音乐/直播置灰说明），网络地址/本地文件/相对路径/粘贴文本同一口径；cms 采集站按 type4 载入。视频/短剧插件转成模块运行（home/category/search/detail/play 全链路、host.http 等宿主面、integrity 校验、按插件地址检查更新）。
+- 单个 .idjplugin 插件包：放 Candy 热加载目录、文件选择、下载地址、整包内嵌都能直接安装；单个插件 manifest.json 地址按 entry 同目录补脚本。
+- 无 sites 的其它格式不再静默不识别：多仓（urls/storeHouse）逐个列出提示单独载入、只有直播明确说明、模块仓库索引指去在线仓库入口；sites 与 plugins/cms 并存的混合配置两边都认。
+
 ## 2.5.53+247
 
 - py/js 热加载 403 未载入修复：重启后旧令牌/旧端口的回环地址自动改写自愈，落盘不再存令牌，文件名带 # 等特殊字符也能载入；JS 重启后首次打开恒语法错误修复；py/js 脚本 UTF-16/GBK 编码自动转码；本地 config 中文/空格文件名可导入。
