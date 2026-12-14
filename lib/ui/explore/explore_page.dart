@@ -12,6 +12,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../shell/app_shell.dart';
+import '../calendar/calendar_page.dart';
 import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../theme/motion.dart';
@@ -344,6 +345,15 @@ class ExplorePageState extends State<ExplorePage> {
                                 ),
                                 const SizedBox(width: 5),
                                 BarButton(
+                                  icon: Icons.calendar_month_rounded,
+                                  tooltip: tr('新剧日历'),
+                                  onPressed: () => openPage(
+                                    context,
+                                    (_) => CalendarPage(store: widget.store),
+                                  ),
+                                ),
+                                const SizedBox(width: 5),
+                                BarButton(
                                   icon: Icons.shuffle_rounded,
                                   tooltip: tr('刷一刷'),
                                   onPressed: () => openPage(
@@ -399,6 +409,14 @@ class ExplorePageState extends State<ExplorePage> {
                                 onPressed: () => openPage(
                                   context,
                                   (_) => RankingsPage(store: widget.store),
+                                ),
+                              ),
+                              BarButton(
+                                icon: Icons.calendar_month_rounded,
+                                tooltip: tr('新剧日历'),
+                                onPressed: () => openPage(
+                                  context,
+                                  (_) => CalendarPage(store: widget.store),
                                 ),
                               ),
                               BarButton(

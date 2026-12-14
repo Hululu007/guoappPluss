@@ -26,6 +26,7 @@ import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
+import '../calendar/calendar_page.dart';
 import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -657,6 +658,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             expanded: expanded,
             badged: _badged,
             onSelect: _tap,
+            onCalendar: () =>
+                openPage(context, (_) => CalendarPage(store: widget.store)),
             onToggle: cycleSidebar,
           ),
           Expanded(
@@ -942,6 +945,40 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                   ),
                                 ),
                               ),
+                            if (source != null)
+                              FocusRing(
+                                radius: 999,
+                                child: Material(
+                                  color: Colors.transparent,
+                                  shape: const StadiumBorder(),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    focusColor: Colors.transparent,
+                                    onTap: () => _topAction(
+                                      () => openPage(
+                                        context,
+                                        (_) => CalendarPage(store: store),
+                                      ),
+                                    ),
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: television ? 32 : 24,
+                                        vertical: television ? 14 : 11,
+                                      ),
+                                      child: Text(
+                                        tr('新剧日历'),
+                                        style: TextStyle(
+                                          fontSize: television ? 19 : 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: dark
+                                              ? V3.textSecondary
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -1187,6 +1224,7 @@ class _SideBar extends StatefulWidget {
     required this.expanded,
     required this.badged,
     required this.onSelect,
+    required this.onCalendar,
     this.onToggle,
   });
   final List<AppTab> tabs;
@@ -1194,6 +1232,7 @@ class _SideBar extends StatefulWidget {
   final bool expanded;
   final Widget Function(AppTab tab, Widget icon) badged;
   final ValueChanged<AppTab> onSelect;
+  final VoidCallback onCalendar;
   final VoidCallback? onToggle;
 
   /// V3 侧栏：暖黑底 + 选中白色胶囊黑字（短剧之家风格）。
@@ -1275,6 +1314,71 @@ class _SideBarState extends State<_SideBar> {
                     badged: widget.badged,
                     onTap: () => widget.onSelect(tab),
                   ),
+                _SideAction(
+                  v3: widget.v3,
+                  icon: Icons.calendar_month_rounded,
+                  label: tr('新剧日历'),
+                  expanded: expanded,
+                  metrics: metrics,
+                  onTap: widget.onCalendar,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SideAction extends StatelessWidget {
+  const _SideAction({
+    required this.v3,
+    required this.icon,
+    required this.label,
+    required this.expanded,
+    required this.metrics,
+    required this.onTap,
+  });
+  final bool v3;
+  final IconData icon;
+  final String label;
+  final bool expanded;
+  final _SideMetrics metrics;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final color = v3 ? V3.textTertiary : colors.onSurfaceVariant;
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: SizedBox(
+          height: metrics.itemHeight,
+          child: Padding(
+            padding: EdgeInsets.only(left: metrics.labelPadding.left),
+            child: Row(
+              children: [
+                Icon(icon, color: color, size: metrics.iconSize),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: AnimatedOpacity(
+                    opacity: expanded ? 1 : 0,
+                    duration: Motion.of(context, Motion.short),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: metrics.labelSize,
+                        color: color,
+                      ),
+                    ),
+                  ),
+                ),
               ],
             ),
           ),
