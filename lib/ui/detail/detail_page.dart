@@ -2958,18 +2958,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   }
 
   Widget _wideGroupBar(DramaDetails details, _Metrics m) {
-    // 分组只留胶囊：段少时平铺换行，段多时横滑；不再另设
-    // 「全部」选段面板与胶囊重复（当前段由胶囊高亮标明）。
-    if (details.groupCount <= 8) {
-      return Wrap(
-        spacing: 9,
-        runSpacing: 9,
-        children: [
-          for (var group = 0; group < details.groupCount; group++)
-            _groupChip(details, m, group),
-        ],
-      );
-    }
+    // 快速选集恒为单行横排横滑（Jordan 定版），不再平铺换行占
+    // 纵向空间；当前段由胶囊高亮标明并自动滚入可见区。
     return SizedBox(
       height: m.chip + 6,
       child: ListView.separated(
