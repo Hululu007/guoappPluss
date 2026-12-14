@@ -13,6 +13,12 @@ import (
 	fhttp "github.com/bogdanfinn/fhttp"
 )
 
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (fn roundTripperFunc) RoundTrip(request *http.Request) (*http.Response, error) {
+	return fn(request)
+}
+
 type stubBrowserClient struct {
 	closed atomic.Int32
 }
@@ -375,24 +381,25 @@ func TestReserveReleasesGateImmediatelyOnCancelAndFailure(t *testing.T) {
 		}))
 		defer server.Close()
 
-		host, _, _ := net.SplitHostPort(server.Listener.Addr().String())
-		directory := writeTestModule(t, `{"id":"reservetest","name":"预约测试","runtime":"js","api":1,"adult":false,"hosts":["`+host+`"]}`, `
+		// 静态 hosts 已拒绝 IP 字面量：用声明域名 + 传输层
+		// 改写到本地测试服务器，保持预约释放的测试意图。
+		directory := writeTestModule(t, `{"id":"reservetest","name":"预约测试","runtime":"js","api":1,"adult":false,"hosts":["gate.example.invalid"]}`, `
 module.exports = {
   categories(force) {
-    const ticket = host.reserve({ url: "`+server.URL+`/a" });
+    const ticket = host.reserve({ url: "https://gate.example.invalid/a" });
     if (force) {
       throw new Error("aborted before fetch");
     }
-    const response = host.fetch({ url: "`+server.URL+`/ok", ticket });
+    const response = host.fetch({ url: "https://gate.example.invalid/ok", ticket });
     return [{ id: "ok", name: response.body }];
   },
   catalogPage() {
-    const ticket = host.reserve({ url: "`+server.URL+`/b" });
+    const ticket = host.reserve({ url: "https://gate.example.invalid/b" });
     try {
       host.fetch({ url: "https://disallowed.invalid/x", ticket });
     } catch (error) {
-      const nextTicket = host.reserve({ url: "`+server.URL+`/c" });
-      const response = host.fetch({ url: "`+server.URL+`/ok", ticket: nextTicket });
+      const nextTicket = host.reserve({ url: "https://gate.example.invalid/c" });
+      const response = host.fetch({ url: "https://gate.example.invalid/ok", ticket: nextTicket });
       return { items: [{ id: host.dramaId("1"), title: response.body }], hasMore: false };
     }
     return { items: [], hasMore: false };
@@ -402,7 +409,13 @@ module.exports = {
 		if err != nil {
 			t.Fatal(err)
 		}
-		downloader := &Downloader{client: server.Client(), limiter: newRequestLimiter(3, 0)}
+		rewrite := roundTripperFunc(func(request *http.Request) (*http.Response, error) {
+			clone := request.Clone(request.Context())
+			target, _ := http.NewRequest(http.MethodGet, server.URL, nil)
+			clone.URL.Scheme, clone.URL.Host = target.URL.Scheme, target.URL.Host
+			return http.DefaultTransport.RoundTrip(clone)
+		})
+		downloader := &Downloader{client: &http.Client{Transport: rewrite}, limiter: newRequestLimiter(3, 0)}
 		p := module.provider(downloader)
 
 		if _, err := p.Categories(context.Background(), true); err == nil {

@@ -271,7 +271,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _openPendingFollow() async {
     final id = await FollowNotifier.takePendingDramaId();
     if (id == null || !mounted) return;
-    final drama = widget.store.favorites
+    final drama = widget.store.favoritesAll
         .where((item) => item.id == id)
         .firstOrNull;
     if (drama == null) {
@@ -636,6 +636,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final roomy = AppScope.sidebarRoomyOf(context);
     final expanded = roomy && widget.store.sideBarExpanded;
     void cycleSidebar() {
+      // 窄窗口侧栏强制图标态：菜单钮/Ctrl+B 是死键，不写偏好，
+      // 免得窗口变宽后侧栏状态被窄窗时的误触改掉。
+      if (!roomy) return;
       if (widget.store.sideBarHidden) {
         widget.store.setSideBarHidden(false);
       }
@@ -660,7 +663,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             onSelect: _tap,
             onCalendar: () =>
                 openPage(context, (_) => CalendarPage(store: widget.store)),
-            onToggle: cycleSidebar,
+            // 窄窗口隐藏菜单钮（点了也没反应，不留死键）。
+            onToggle: roomy ? cycleSidebar : null,
           ),
           Expanded(
             child: RepaintBoundary(
@@ -1049,6 +1053,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             size: television ? 54 : 42,
                             icon: Icons.settings_outlined,
                             tooltip: tr('设置'),
+                            // 齿轮是「我的」tab 的顶栏落点：挂上
+                            // _tabFocus[mine]，_followFocus 切页与
+                            // 我的页按上回顶栏才有焦点可落。
+                            focusNode: television
+                                ? _tabFocus[AppTab.mine.index]
+                                : null,
                             onPressed: () => _tap(AppTab.mine),
                           ),
                         ),

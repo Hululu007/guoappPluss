@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -549,5 +551,62 @@ func BenchmarkDownloadSnapshotSinceHit(b *testing.B) {
 		if _, err := manager.snapshotSince(fp); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestStableDownloadIdentityStripsSignature(t *testing.T) {
+	a := stableDownloadIdentity("https://cdn.example.com/v/seg1.ts?token=aaa&expires=111&id=42")
+	b := stableDownloadIdentity("https://cdn.example.com/v/seg1.ts?expires=222&token=bbb&id=42")
+	if a != b {
+		t.Fatalf("signature change changed identity: %q vs %q", a, b)
+	}
+	if !strings.Contains(a, "id=42") {
+		t.Fatalf("content param dropped: %q", a)
+	}
+	other := stableDownloadIdentity("https://cdn.example.com/v/seg1.ts?token=aaa&id=43")
+	if other == a {
+		t.Fatal("different content id must differ")
+	}
+	amz := stableDownloadIdentity("https://cdn.example.com/v.mp4?X-Amz-Signature=x&X-Amz-Expires=9")
+	if strings.Contains(amz, "X-Amz") {
+		t.Fatalf("aws signature params kept: %q", amz)
+	}
+	if nativeDownloadAssetName("https://cdn.example.com/s.ts?sign=1", ".ts") !=
+		nativeDownloadAssetName("https://cdn.example.com/s.ts?sign=2", ".ts") {
+		t.Fatal("asset name changed with signature")
+	}
+}
+
+func TestDownloadSegmentReuseAcrossSignatureRefresh(t *testing.T) {
+	hits := 0
+	server := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			hits++
+			writer.Header().Set("Content-Type", "video/mp2t")
+			_, _ = writer.Write([]byte("segment-bytes"))
+		}))
+	defer server.Close()
+	manager := &nativeDownloads{engine: &nativeEngine{
+		downloader: &Downloader{client: server.Client()}}}
+	target := filepath.Join(t.TempDir(), "seg.ts")
+	size, err := manager.downloadSegment(context.Background(),
+		server.URL+"/seg.ts?token=old&expires=1", "", target, false)
+	if err != nil || size != int64(len("segment-bytes")) || hits != 1 {
+		t.Fatalf("first download size=%d hits=%d err=%v", size, hits, err)
+	}
+	// 签名刷新：同身份+长度校验通过，直接复用不发请求。
+	size, err = manager.downloadSegment(context.Background(),
+		server.URL+"/seg.ts?token=new&expires=2", "", target, false)
+	if err != nil || size != int64(len("segment-bytes")) || hits != 1 {
+		t.Fatalf("reuse after signature refresh size=%d hits=%d err=%v", size, hits, err)
+	}
+	// 文件被截断：长度对不上 sidecar，必须重下。
+	if err := os.WriteFile(target, []byte("seg"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	size, err = manager.downloadSegment(context.Background(),
+		server.URL+"/seg.ts?token=new&expires=2", "", target, false)
+	if err != nil || size != int64(len("segment-bytes")) || hits != 2 {
+		t.Fatalf("truncated segment not redownloaded size=%d hits=%d err=%v", size, hits, err)
 	}
 }

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -90,14 +91,55 @@ func (d *Downloader) sniffWebMedia(ctx context.Context, media ProviderMedia) (Pr
 		return media, nil
 	}
 	pageURL := media.URL
-	if media.Credentials != nil {
-		ctx = providerMediaContext(ctx, media.Credentials)
-		if media.Credentials.Cookie != "" {
-			ctx = context.WithValue(ctx, providerTextCookieKey{}, media.Credentials.Cookie)
+	pageHost := ""
+	if parsed, err := url.Parse(pageURL); err == nil {
+		pageHost = parsed.Host
+	}
+	// 嗅探目标由站源/页面内容决定（iframe 可指向任意第三方），
+	// 全程走公网守卫：拨号层拒绝内网/环回解析，防 SSRF。
+	// 凭据（Cookie/播放头）只发原始页面同 host；跨 host 的
+	// iframe 与重定向一律剥离，UA 不是凭据可保留。
+	baseCtx := withPublicNetworkOnly(ctx)
+	// 清掉调用方 ctx 里可能继承的 Cookie/媒体凭据，跨 host
+	// 时绝不带出；同 host 在 sniffCtx 里按 media 凭据加回。
+	baseCtx = providerMediaContext(baseCtx, nil)
+	baseCtx = context.WithValue(baseCtx, providerTextCookieKey{}, "")
+	if media.Credentials != nil && media.Credentials.UserAgent != "" {
+		baseCtx = context.WithValue(baseCtx, providerTextUserAgentKey{}, media.Credentials.UserAgent)
+	}
+	credentials := media.Credentials
+	baseCtx = withRedirectValidator(baseCtx, func(next *http.Request, via []*http.Request) error {
+		if next == nil || next.URL == nil {
+			return fmt.Errorf("嗅探重定向目标无效")
 		}
-		if media.Credentials.UserAgent != "" {
-			ctx = context.WithValue(ctx, providerTextUserAgentKey{}, media.Credentials.UserAgent)
+		if !strings.EqualFold(next.URL.Host, pageHost) {
+			next.Header.Del("Cookie")
+			next.Header.Del("Authorization")
+			next.Header.Del("Proxy-Authorization")
+			if credentials != nil {
+				for name := range credentials.Headers {
+					next.Header.Del(name)
+				}
+			}
+			for name := range next.Header {
+				if isSensitiveMediaHeader(name) {
+					next.Header.Del(name)
+				}
+			}
 		}
+		return nil
+	})
+	sniffCtx := func(target string) context.Context {
+		parsed, err := url.Parse(target)
+		if err != nil || credentials == nil || pageHost == "" ||
+			!strings.EqualFold(parsed.Host, pageHost) {
+			return baseCtx
+		}
+		sameHost := providerMediaContext(baseCtx, credentials)
+		if credentials.Cookie != "" {
+			sameHost = context.WithValue(sameHost, providerTextCookieKey{}, credentials.Cookie)
+		}
+		return sameHost
 	}
 	referer := media.Referer
 	if referer == "" && media.Credentials != nil {
@@ -121,7 +163,7 @@ func (d *Downloader) sniffWebMedia(ctx context.Context, media ProviderMedia) (Pr
 		}
 		seen[item.address] = true
 		pages++
-		html, err := d.fetchProviderRequest(ctx, item.address, referer, nil)
+		html, err := d.fetchProviderRequest(sniffCtx(item.address), item.address, referer, nil)
 		if err != nil || html == "" {
 			continue
 		}

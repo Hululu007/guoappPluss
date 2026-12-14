@@ -343,15 +343,18 @@ class ExplorePageState extends State<ExplorePage> {
                                     (_) => RankingsPage(store: widget.store),
                                   ),
                                 ),
-                                const SizedBox(width: 5),
-                                BarButton(
-                                  icon: Icons.calendar_month_rounded,
-                                  tooltip: tr('新剧日历'),
-                                  onPressed: () => openPage(
-                                    context,
-                                    (_) => CalendarPage(store: widget.store),
+                                // 有侧栏（平板/PC）时日历只留侧栏一处。
+                                if (form == FormFactor.phone) ...[
+                                  const SizedBox(width: 5),
+                                  BarButton(
+                                    icon: Icons.calendar_month_rounded,
+                                    tooltip: tr('新剧日历'),
+                                    onPressed: () => openPage(
+                                      context,
+                                      (_) => CalendarPage(store: widget.store),
+                                    ),
                                   ),
-                                ),
+                                ],
                                 const SizedBox(width: 5),
                                 BarButton(
                                   icon: Icons.shuffle_rounded,
@@ -411,14 +414,15 @@ class ExplorePageState extends State<ExplorePage> {
                                   (_) => RankingsPage(store: widget.store),
                                 ),
                               ),
-                              BarButton(
-                                icon: Icons.calendar_month_rounded,
-                                tooltip: tr('新剧日历'),
-                                onPressed: () => openPage(
-                                  context,
-                                  (_) => CalendarPage(store: widget.store),
+                              if (form == FormFactor.phone)
+                                BarButton(
+                                  icon: Icons.calendar_month_rounded,
+                                  tooltip: tr('新剧日历'),
+                                  onPressed: () => openPage(
+                                    context,
+                                    (_) => CalendarPage(store: widget.store),
+                                  ),
                                 ),
-                              ),
                               BarButton(
                                 icon: Icons.shuffle_rounded,
                                 tooltip: tr('刷一刷'),

@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
 
 import 'android_spiders.dart';
@@ -24,33 +26,49 @@ import 'ui/modules/module_install.dart';
 /// 新放进去的爬虫热加载进来、删掉的随之消失。脚本 api 写
 /// 本机 file:// 绝对路径，安装走与接口导入相同的 prepareCatvod
 /// 链，同目录依赖文件也在原地可达。
+/// 无令牌的基地址（仅作识别/展示口径，实际请求必须带令牌）。
 const localConfigUrl = 'http://127.0.0.1:9979/local/config.json';
 const _localPort = 9979;
 
+/// 回环服务随机令牌：同机其它应用/网页也能打 127.0.0.1，
+/// 无令牌就能读走 py/js 脚本与配置。每次进程启动生成新令牌，
+/// 只经 config URL（?token=）下发给自家导入链，服务端逐请求
+/// 校验；旧进程的地址令牌失效，启动刷新会生成新地址同步。
+final _localToken = () {
+  final random = Random.secure();
+  return [
+    for (var i = 0; i < 16; i++)
+      random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+}();
+
 /// 9979 被别的软件占时服务顺延到后续端口，实际地址随之变；
-/// 判断「当前接口是本地资源」认回环任意端口的这个路径。
+/// 判断「当前接口是本地资源」认回环任意端口的这个路径
+/// （带不带令牌都认，旧版存下的无令牌地址也要识别出来刷新）。
 bool isLocalConfigUrl(String? address) =>
     address != null &&
     RegExp(
-      r'^http://127\.0\.0\.1:\d+/local/config\.json$',
+      r'^http://127\.0\.0\.1:\d+/local/config\.json(\?token=[0-9a-f]+)?$',
     ).hasMatch(address.trim());
 
 String localConfigUrlForPort(int port) =>
-    'http://127.0.0.1:$port/local/config.json';
+    'http://127.0.0.1:$port/local/config.json?token=$_localToken';
 const _androidCandyPath = '/storage/emulated/0/Download/Candy';
 
 class LocalResourceScan {
   const LocalResourceScan({
     required this.rootPath,
     required this.sites,
-    this.configUrl = localConfigUrl,
+    this._configUrl,
   });
 
   final String rootPath;
   final List<SmartLoadSite> sites;
+  final String? _configUrl;
 
-  /// 回环服务实际地址：默认 9979，被占顺延后是实际端口。
-  final String configUrl;
+  /// 回环服务实际地址（带令牌）：默认 9979，被占顺延后是实际端口。
+  String get configUrl =>
+      _configUrl ?? localConfigUrlForPort(LocalResourceServer.port);
 
   int get pythonCount => sites.where((site) => site.isPython).length;
   int get jsCount => sites.length - pythonCount;
@@ -217,7 +235,8 @@ Future<LocalResourceScan> refreshLocalResources() async {
   );
 }
 
-/// 回环配置服务：只绑 127.0.0.1:9979，只读。
+/// 回环配置服务：只绑 127.0.0.1:9979，只读，逐请求校验
+/// 随机令牌（config URL 的 ?token=）。
 /// `/local/config.json` 每次请求现扫现生成（放新文件不用重启
 /// 也能被重新载入读到）；`/local/py/…`、`/local/js/…` 供脚本
 /// 与同目录依赖文件，路径穿越一律拒绝。
@@ -268,7 +287,9 @@ class LocalResourceServer {
     return port;
   }
 
-  /// 探 9979 上是不是自家本地资源服务（回配置 JSON）。
+  /// 探 9979 上是不是自家本地资源服务（带本进程令牌回配置
+  /// JSON）。上个进程残留的服务令牌不同、探不通，按被占顺延
+  /// 端口另起，不复用无令牌校验口径的旧服务。
   static Future<bool> _probeOwnServer(int candidate) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
     try {
@@ -300,6 +321,13 @@ class LocalResourceServer {
         await response.close();
         return;
       }
+      // 令牌校验：同机其它应用/网页打回环端口一律拒绝，
+      // 配置与脚本文件都不外泄。
+      if (request.uri.queryParameters['token'] != _localToken) {
+        response.statusCode = HttpStatus.forbidden;
+        await response.close();
+        return;
+      }
       final segments = request.uri.pathSegments;
       if (segments.length == 2 &&
           segments[0] == 'local' &&
@@ -315,17 +343,42 @@ class LocalResourceServer {
       if (segments.length >= 3 &&
           segments[0] == 'local' &&
           (segments[1] == 'py' || segments[1] == 'js') &&
-          !segments.contains('..')) {
-        final relative = segments.sublist(1).join('/');
-        final file = File('$_rootPath/$relative');
-        final normalized = file.absolute.path;
-        if (!normalized.startsWith('$_rootPath/${segments[1]}/') ||
-            !await file.exists()) {
+          // 单段里混入分隔符（%2F/%5C 解码）或 .. 一律拒绝，
+          // 不让它拼出目录外路径。
+          segments.every(
+            (segment) =>
+                segment.isNotEmpty &&
+                segment != '..' &&
+                !segment.contains('/') &&
+                !segment.contains('\\'),
+          )) {
+        final file = File(
+          path_lib.joinAll([_rootPath, ...segments.sublist(1)]),
+        );
+        // 符号链接先 resolve 再判定：py/ 里放指向目录外的链接
+        // 不能把任意文件读出来。判定用 path 包 isWithin 按
+        // 平台分隔符/大小写口径比，旧 startsWith 拼 '/' 在
+        // Windows 上恒不匹配、文件请求恒 404。
+        final String resolvedDir;
+        final String resolvedFile;
+        try {
+          resolvedDir = await Directory(
+            path_lib.join(_rootPath, segments[1]),
+          ).resolveSymbolicLinks();
+          resolvedFile = await file.resolveSymbolicLinks();
+        } catch (_) {
           response.statusCode = HttpStatus.notFound;
           await response.close();
           return;
         }
-        final length = await file.length();
+        if (!path_lib.isWithin(resolvedDir, resolvedFile) ||
+            !await File(resolvedFile).exists()) {
+          response.statusCode = HttpStatus.notFound;
+          await response.close();
+          return;
+        }
+        final resolved = File(resolvedFile);
+        final length = await resolved.length();
         response.headers.contentType = ContentType(
           'text',
           'plain',
@@ -333,7 +386,7 @@ class LocalResourceServer {
         );
         response.headers.contentLength = length;
         if (request.method == 'GET') {
-          await response.addStream(file.openRead());
+          await response.addStream(resolved.openRead());
         }
         await response.close();
         return;

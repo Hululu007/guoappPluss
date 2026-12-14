@@ -598,3 +598,52 @@ module.exports = {
 		t.Fatal("oversized redirect batch was allowed")
 	}
 }
+
+func TestModuleCacheTotalLimitLRU(t *testing.T) {
+	provider := &jsProvider{cache: map[string]moduleCacheEntry{}}
+	base := time.Now().Add(-time.Hour)
+	big := strings.Repeat("x", 2<<20)
+	keys := []string{"catvod:old", "a", "b", "c", "d", "e", "f", "g"}
+	for index, key := range keys {
+		provider.cache[key] = moduleCacheEntry{
+			value: big, lastUsed: base.Add(time.Duration(index) * time.Minute)}
+	}
+	// 摸一下 a 使其成为最近使用，b 成为普通键里最久未用。
+	if _, found := provider.cached("a"); !found {
+		t.Fatal("seeded cache entry a missing")
+	}
+	if err := provider.storeCache("new", "v", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, found := provider.cache["b"]; found {
+		t.Fatal("LRU victim b was not evicted over total limit")
+	}
+	for _, key := range []string{"catvod:old", "a", "new"} {
+		if _, found := provider.cache[key]; !found {
+			t.Fatalf("cache entry %s wrongly evicted", key)
+		}
+	}
+	var total int64
+	for key, entry := range provider.cache {
+		total += moduleCacheEntryBytes(key, entry)
+	}
+	if total > moduleCacheTotalBytes {
+		t.Fatalf("cache total %d exceeds limit %d", total, moduleCacheTotalBytes)
+	}
+}
+
+func TestHostFetchLimitClamped(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(
+		func(writer http.ResponseWriter, request *http.Request) {
+			_, _ = writer.Write([]byte(strings.Repeat("x", ProviderMaxBodyBytes+1)))
+		}))
+	defer server.Close()
+	downloader := &Downloader{client: server.Client()}
+	response, err := downloader.Fetch(context.Background(), HTTPRequest{
+		Label: "test", Method: http.MethodGet, URL: server.URL,
+		Limit: 1 << 40, AnyStatus: true,
+	})
+	if err == nil || !response.Oversized {
+		t.Fatalf("oversized response with huge limit: err=%v response=%+v", err, response)
+	}
+}

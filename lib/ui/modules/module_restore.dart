@@ -49,7 +49,18 @@ Future<bool> restoreHotloadModules(
     final candidates = <String, SourceModule>{};
     for (final file in files) {
       try {
+        // 读入内存前先查大小：公共目录里塞个几百 MB 的 zip
+        // 不能整包读进来再判（整包上限 128MB，与 readZipFiles
+        // 总量口径一致）。size 未知（0）时读后按实际长度再查。
+        if (file.size > 128 * 1024 * 1024) {
+          DiaryService.add('[Modules] 热加载恢复跳过 ${file.name}：包超过 128MB');
+          continue;
+        }
         final bytes = await readModuleArchiveBytes(file);
+        if (bytes.length > 128 * 1024 * 1024) {
+          DiaryService.add('[Modules] 热加载恢复跳过 ${file.name}：包超过 128MB');
+          continue;
+        }
         final items = parseModuleBundle(bytes);
         final packages = items == null
             ? [(name: file.name, bytes: bytes)]

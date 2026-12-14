@@ -34,6 +34,7 @@ class _RankingsPageState extends State<RankingsPage> {
   List<RankingBoard> _boards = const [];
   int _boardIndex = 0;
   final _pages = <String, RankingPage>{};
+  final _boardErrors = <String, String>{};
   final _loadingBoards = <String>{};
   List<Drama> _fallback = const [];
 
@@ -80,16 +81,31 @@ class _RankingsPageState extends State<RankingsPage> {
       var fallback = const <Drama>[];
       if (boards.isNotEmpty) {
         // 各榜单首屏并行拉，切换胶囊不用再等。
+        String? failure;
         final results = await Future.wait([
           for (final board in boards)
             _repository
                 .rankings(board, force: force)
-                .then<RankingPage?>((page) => page, onError: (_) => null),
+                .then<RankingPage?>(
+                  (page) => page,
+                  onError: (Object error) {
+                    failure ??= '$error';
+                    _boardErrors[board.id] = '$error';
+                    return null;
+                  },
+                ),
         ]);
+        var succeeded = 0;
         for (var i = 0; i < boards.length; i++) {
           final page = results[i];
           if (page == null) continue;
+          succeeded++;
           _pages[boards[i].id] = page;
+          _boardErrors.remove(boards[i].id);
+        }
+        // 全部榜单都拉失败是失败、不是「榜单还没有内容」。
+        if (succeeded == 0 && failure != null) {
+          throw AppFailure(failure!);
         }
       }
       if (boards.isEmpty && source.isNotEmpty) {
@@ -127,7 +143,11 @@ class _RankingsPageState extends State<RankingsPage> {
     }
   }
 
-  Future<void> _loadBoard(RankingBoard board, {bool more = false}) async {
+  Future<void> _loadBoard(
+    RankingBoard board, {
+    bool more = false,
+    bool force = false,
+  }) async {
     final current = _pages[board.id];
     if (more && (current == null || !current.hasMore)) return;
     if (!_loadingBoards.add(board.id)) return;
@@ -135,9 +155,11 @@ class _RankingsPageState extends State<RankingsPage> {
       final page = await _repository.rankings(
         board,
         page: more ? (current?.page ?? 1) + 1 : 1,
+        force: force,
       );
       if (!mounted) return;
       setState(() {
+        _boardErrors.remove(board.id);
         _pages[board.id] = more && current != null
             ? RankingPage(
                 items: [...current.items, ...page.items],
@@ -151,9 +173,14 @@ class _RankingsPageState extends State<RankingsPage> {
       });
     } catch (error) {
       if (mounted && !more) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('$error')));
+        // 记下单榜错误：正文区显示失败+重试，不伪装空榜单；
+        // 已有缓存内容时仍展示内容，只弹提示。
+        setState(() => _boardErrors[board.id] = '$error');
+        if (current != null) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text('$error')));
+        }
       }
     } finally {
       _loadingBoards.remove(board.id);
@@ -265,10 +292,22 @@ class _RankingsPageState extends State<RankingsPage> {
           ),
         Expanded(
           child: items.isEmpty
-              ? StatusView(
-                  title: tr('这个榜单还没有内容'),
-                  icon: Icons.leaderboard_outlined,
-                )
+              ? _boards.isNotEmpty &&
+                        _boardErrors[_boards[_boardIndex].id] != null
+                    ? StatusView(
+                        title: tr('榜单加载失败'),
+                        message: _boardErrors[_boards[_boardIndex].id],
+                        icon: Icons.leaderboard_outlined,
+                        action: tr('重试'),
+                        autofocus: AppScope.of(context).television,
+                        onAction: () => unawaited(
+                          _loadBoard(_boards[_boardIndex], force: true),
+                        ),
+                      )
+                    : StatusView(
+                        title: tr('这个榜单还没有内容'),
+                        icon: Icons.leaderboard_outlined,
+                      )
               : RefreshIndicator(
                   color: Colors.white,
                   backgroundColor: V3.bgCard,

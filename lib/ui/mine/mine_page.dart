@@ -64,6 +64,22 @@ class MinePage extends StatelessWidget {
   void _openHistory(BuildContext context) =>
       openPage<void>(context, (_) => HistoryPage(store: store));
 
+  /// 最近观看自动换源标注（与历史页同文案），未换源不显示。
+  Widget? _historyNote({EdgeInsetsGeometry? padding}) {
+    final note = store.historyAutoSwitchNote;
+    if (note == null || store.history.isEmpty) return null;
+    return Padding(
+      padding: padding ?? EdgeInsets.zero,
+      child: Row(
+        spacing: 5,
+        children: [
+          const Icon(Icons.swap_horiz_rounded, size: 15),
+          Flexible(child: Text(note, style: const TextStyle(fontSize: 13))),
+        ],
+      ),
+    );
+  }
+
   void _openDownloads(BuildContext context) => openPage<void>(
     context,
     (_) => DownloadsPage(
@@ -332,6 +348,7 @@ class MinePage extends StatelessWidget {
           action: tr('全部'),
           onAction: () => _openHistory(context),
         ),
+        ?_historyNote(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6)),
         const SizedBox(height: 6),
         if (history.isEmpty)
           const Padding(
@@ -425,6 +442,7 @@ class MinePage extends StatelessWidget {
                         ),
                       ),
                     ),
+                    ?_historyNote(),
                     if (recent.isEmpty)
                       const _EmptyHistory(height: 200)
                     else
@@ -477,6 +495,18 @@ class MinePage extends StatelessWidget {
                           onTap: () => _openModules(context),
                         ),
                       ),
+                    Expanded(
+                      child: _TelevisionEntry(
+                        icon: Icons.download_rounded,
+                        v3: _v3,
+                        color: const Color(0xFF8B5CF6),
+                        title: tr('我的下载'),
+                        subtitle: store.canDownload
+                            ? tr('离线观看 · 下载管理')
+                            : tr('无权限'),
+                        onTap: () => _openDownloads(context),
+                      ),
+                    ),
                     Expanded(
                       child: _TelevisionEntry(
                         icon: Icons.music_note_outlined,
@@ -648,6 +678,9 @@ class _MineWideBody extends StatelessWidget {
           action: tr('全部'),
           onAction: () => page._openHistory(context),
           padding: split ? const EdgeInsets.only(left: 4) : sectionPadding,
+        ),
+        ?page._historyNote(
+          padding: EdgeInsets.fromLTRB(split ? 4 : 20, 0, 0, 8),
         ),
         const SizedBox(height: 10),
         page._historyGrid(context, layout.columns, desktop: desktop),

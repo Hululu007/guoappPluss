@@ -632,17 +632,23 @@ class V3HomeState extends State<V3Home> {
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 5),
-                                        V3CircleButton(
-                                          icon: Icons.calendar_month_rounded,
-                                          tooltip: tr('新剧日历'),
-                                          onTap: () => openPage(
-                                            context,
-                                            (_) => CalendarPage(
-                                              store: widget.store,
+                                        // 有侧栏（平板/PC）时日历只留侧栏
+                                        // 一处，首页顶栏不再重复；手机/TV
+                                        // 无侧栏，保留顶栏入口。
+                                        if (form == FormFactor.phone ||
+                                            form == FormFactor.television) ...[
+                                          const SizedBox(width: 5),
+                                          V3CircleButton(
+                                            icon: Icons.calendar_month_rounded,
+                                            tooltip: tr('新剧日历'),
+                                            onTap: () => openPage(
+                                              context,
+                                              (_) => CalendarPage(
+                                                store: widget.store,
+                                              ),
                                             ),
                                           ),
-                                        ),
+                                        ],
                                       ],
                                     ),
                                   ],
@@ -704,6 +710,7 @@ class V3HomeState extends State<V3Home> {
                             ),
                             onOpen: (entry) =>
                                 _open(entry.drama, autoplay: true),
+                            note: widget.store.historyAutoSwitchNote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('继续观看'), drama),
                           ),
@@ -832,6 +839,7 @@ class V3HomeState extends State<V3Home> {
                             ),
                             onOpen: (entry) =>
                                 _open(entry.drama, autoplay: true),
+                            note: widget.store.historyAutoSwitchNote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('继续观看'), drama),
                           ),
@@ -2089,8 +2097,12 @@ class _ContinueRail extends StatefulWidget {
     this.onTitleTap,
     this.landscape = false,
     this.onCardFocus,
+    this.note,
   });
   final List<WatchEntry> entries;
+
+  /// 自动换源标注（当前模块无记录时），与历史页同文案。
+  final String? note;
   final VoidCallback? onTitleTap;
   final double width;
   final double inset;
@@ -2136,6 +2148,29 @@ class _ContinueRailState extends State<_ContinueRail> {
           onTitleTap: widget.onTitleTap,
           television: landscape,
         ),
+        if (widget.note case final note?)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Row(
+              spacing: 5,
+              children: [
+                const Icon(
+                  Icons.swap_horiz_rounded,
+                  size: 15,
+                  color: V3.textTertiary,
+                ),
+                Flexible(
+                  child: Text(
+                    note,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      color: V3.textTertiary,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         const SizedBox(height: V3.railGap),
         SizedBox(
           height: landscape ? width * 9 / 16 : width * 1.5 + 66,

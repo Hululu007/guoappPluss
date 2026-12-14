@@ -962,6 +962,23 @@ class _FollowPageState extends State<FollowPage> {
           padding: EdgeInsets.only(top: top),
           sliver: SliverList.list(children: header),
         ),
+        // 追剧按模块隔离：当前模块无追剧自动换源时标注来源模块。
+        if (widget.store.favoritesAutoSwitchNote case final note?
+            when view.follows.isNotEmpty)
+          SliverPadding(
+            padding: EdgeInsets.fromLTRB(inset, 10, inset, 0),
+            sliver: SliverToBoxAdapter(
+              child: Row(
+                spacing: 5,
+                children: [
+                  const Icon(Icons.swap_horiz_rounded, size: 15),
+                  Flexible(
+                    child: Text(note, style: const TextStyle(fontSize: 13)),
+                  ),
+                ],
+              ),
+            ),
+          ),
         if (view.shown.isEmpty)
           SliverFillRemaining(
             hasScrollBody: false,

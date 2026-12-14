@@ -143,8 +143,18 @@ class _DownloadsPageState extends State<DownloadsPage>
     if (mounted) setState(() => _selection = null);
   }
 
+  /// 门控后可见的下载任务：未变身/未载入配置时隐藏模块的
+  /// 下载不出现在列表与 chips 里（记录保留，变身载入后恢复）。
+  List<DownloadJob> get _visibleJobs {
+    final gated = {for (final site in widget.store.gatedSources()) site.id};
+    return [
+      for (final job in widget.downloads.jobs)
+        if (gated.contains(job.drama.source)) job,
+    ];
+  }
+
   _View _viewFor(int index) {
-    final jobs = widget.downloads.jobs;
+    final jobs = _visibleJobs;
     final sources = index == 2
         ? const <SourceSite>[]
         : downloadSources(
@@ -154,6 +164,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                     for (final job in jobs)
                       if (job.completed) job,
                   ],
+            allowed: widget.store.gatedSources(),
           );
     final source = sources.any((site) => site.id == _sources[index])
         ? _sources[index]
@@ -286,7 +297,7 @@ class _DownloadsPageState extends State<DownloadsPage>
 
   Widget _clearMerges({bool icon = true}) => _textButton(
     tr('清除已结束'),
-    widget.merges.tasks.any((task) => task.finished)
+    _visibleMerges.any((task) => task.finished)
         ? widget.merges.clearFinished
         : null,
     icon: icon ? Icons.clear_all_rounded : null,
@@ -397,8 +408,9 @@ class _DownloadsPageState extends State<DownloadsPage>
   }
 
   Widget _tabBar(double inset) {
-    final pending = pendingDownloads(widget.downloads.jobs).length;
-    final downloaded = downloadedDramas(widget.downloads.jobs).length;
+    final jobs = _visibleJobs;
+    final pending = pendingDownloads(jobs).length;
+    final downloaded = downloadedDramas(jobs).length;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: inset),
       child: TabBar(
@@ -414,9 +426,11 @@ class _DownloadsPageState extends State<DownloadsPage>
           Tab(text: pending == 0 ? tr('下载中') : tr('下载中 {0}', [pending])),
           Tab(text: downloaded == 0 ? tr('已下载') : tr('已下载 {0}', [downloaded])),
           Tab(
-            text: widget.merges.active == 0
+            text: _visibleMerges.where((task) => !task.finished).isEmpty
                 ? tr('合并')
-                : tr('合并 {0}', [widget.merges.active]),
+                : tr('合并 {0}', [
+                    _visibleMerges.where((task) => !task.finished).length,
+                  ]),
           ),
         ],
       ),
@@ -714,8 +728,17 @@ class _DownloadsPageState extends State<DownloadsPage>
     tr('集下载'),
   );
 
+  /// 门控后可见的合并任务（隐藏模块的剧名同样不泄漏）。
+  List<MergeTask> get _visibleMerges {
+    final gated = {for (final site in widget.store.gatedSources()) site.id};
+    return [
+      for (final task in widget.merges.tasks)
+        if (gated.contains(task.drama.source)) task,
+    ];
+  }
+
   Widget _mergeList(BuildContext context) {
-    final tasks = widget.merges.tasks.reversed.toList();
+    final tasks = _visibleMerges.reversed.toList();
     if (tasks.isEmpty) {
       return StatusView(
         title: tr('没有合并任务'),

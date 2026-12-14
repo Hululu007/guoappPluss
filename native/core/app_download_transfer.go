@@ -33,10 +33,64 @@ type nativeDownloadBundle struct {
 }
 
 type nativeDownloadFileState struct {
+	// URL 存稳定身份（剥离签名 query 后），不是原始签名地址：
+	// 签名过期刷新后身份不变，断点/分片才能复用。
 	URL       string `json:"url"`
 	Validator string `json:"validator"`
 	Total     int64  `json:"total"`
 	Complete  bool   `json:"complete"`
+}
+
+// stableDownloadIdentity 下载内容的稳定身份：scheme+host+path
+// +非签名 query。CDN 签名参数（token/sign/expires/X-Amz-* 等）
+// 每次解析都会变，含进指纹/文件名/续传元数据会导致已下
+// 分片整目录清零；剥离后签名刷新仍是同一身份。内容区分
+// 参数（id 等）保留，复用时另有大小/校验器校验兜底。
+func stableDownloadIdentity(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" {
+		return raw
+	}
+	query := parsed.Query()
+	for key := range query {
+		if isDownloadSignatureParam(key) {
+			delete(query, key)
+		}
+	}
+	identity := strings.ToLower(parsed.Scheme) + "://" +
+		strings.ToLower(parsed.Host) + parsed.EscapedPath()
+	if encoded := query.Encode(); encoded != "" {
+		identity += "?" + encoded
+	}
+	return identity
+}
+
+func isDownloadSignatureParam(key string) bool {
+	lower := strings.ToLower(key)
+	for _, prefix := range []string{
+		"x-amz-", "x-goog-", "x-oss-", "x-cos-", "q-sign-", "x-cdn-",
+	} {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	if strings.Contains(lower, "signature") ||
+		strings.Contains(lower, "secret") ||
+		strings.Contains(lower, "token") {
+		return true
+	}
+	switch lower {
+	case "sign", "sig", "auth", "auth_key", "authkey", "expires",
+		"expire", "expiry", "exp", "deadline", "policy", "credential",
+		"credentials", "key-pair-id", "session", "ticket", "nonce",
+		"hash", "checksum", "password", "secure", "verify",
+		"verification", "hmac", "awsaccesskeyid", "q-ak",
+		"q-key-time", "q-header-list", "q-url-param-list",
+		"t", "ts", "timestamp", "time", "wstime", "date",
+		"rand", "random", "uid", "k", "s", "e":
+		return true
+	}
+	return false
 }
 
 func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDownloadJob, media ProviderMedia) (nativeDownloadResult, error) {
@@ -62,7 +116,7 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 	var sep [1]byte
 	_, _ = io.WriteString(hasher, entry)
 	_, _ = hasher.Write(sep[:])
-	_, _ = io.WriteString(hasher, media.URL)
+	_, _ = io.WriteString(hasher, stableDownloadIdentity(media.URL))
 	_, _ = hasher.Write(sep[:])
 	_, _ = io.WriteString(hasher, hex.EncodeToString(media.CENCKey))
 	_, _ = hasher.Write(sep[:])
@@ -70,7 +124,7 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 	if hls {
 		for _, asset := range bundle.assets {
 			_, _ = hasher.Write(sep[:])
-			_, _ = io.WriteString(hasher, asset.address)
+			_, _ = io.WriteString(hasher, stableDownloadIdentity(asset.address))
 			_, _ = hasher.Write(sep[:])
 			_, _ = hasher.Write(asset.data)
 		}
@@ -210,8 +264,19 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 }
 
 func (manager *nativeDownloads) downloadSegment(ctx context.Context, address, referer, target string, key bool) (int64, error) {
-	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 && (!key || info.Size() == 16) {
-		return info.Size(), nil
+	// 分片复用按稳定身份+长度校验：sidecar 记录完成时的身份
+	// 与总长，文件大小对不上（截断/串内容）就重下，不只看
+	// 文件存在且非空。签名刷新身份不变，可直接复用。
+	if data, err := os.ReadFile(target + ".json"); err == nil {
+		var state nativeDownloadFileState
+		if json.Unmarshal(data, &state) == nil && state.Complete &&
+			state.URL == stableDownloadIdentity(address) && state.Total > 0 {
+			if info, err := os.Stat(target); err == nil &&
+				info.Mode().IsRegular() && info.Size() == state.Total &&
+				(!key || info.Size() == 16) {
+				return info.Size(), nil
+			}
+		}
 	}
 	if !IsProviderHTTPMediaURL(address) {
 		return 0, errors.New("媒体下载地址无效")
@@ -311,6 +376,11 @@ func (manager *nativeDownloads) downloadSegment(ctx context.Context, address, re
 		_ = os.Remove(partPath)
 		return received, err
 	}
+	encoded, _ := json.Marshal(nativeDownloadFileState{
+		URL: stableDownloadIdentity(address), Total: received, Complete: true})
+	if err = nativeDownloadWrite(target+".json", encoded); err != nil {
+		return received, err
+	}
 	return received, nil
 }
 
@@ -339,7 +409,7 @@ func (manager *nativeDownloads) downloadFile(ctx context.Context, address, refer
 	if data, err := os.ReadFile(target + ".json"); err == nil {
 		_ = json.Unmarshal(data, &metadata)
 	}
-	if metadata.URL != address {
+	if metadata.URL != stableDownloadIdentity(address) {
 		metadata = nativeDownloadFileState{}
 	}
 	if metadata.Complete {
@@ -433,7 +503,7 @@ func (manager *nativeDownloads) downloadFileAttempt(ctx context.Context, address
 	if key && (total > 64 || offset > 0) {
 		return 0, false, errors.New("视频密钥格式无效")
 	}
-	metadata := nativeDownloadFileState{URL: address, Validator: validator, Total: total}
+	metadata := nativeDownloadFileState{URL: stableDownloadIdentity(address), Validator: validator, Total: total}
 	encoded, _ := json.Marshal(metadata)
 	if err := nativeDownloadWrite(target+".json", encoded); err != nil {
 		return 0, false, err

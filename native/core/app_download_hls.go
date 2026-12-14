@@ -57,12 +57,23 @@ func nativeHLSSelect(lines []string, quality int) ([]string, int, bool) {
 	if len(variants) == 0 {
 		return lines, 0, false
 	}
+	// 与播放线路共用 pickPreferredQuality：不高于偏好的最高档，
+	// 全高于选最低档；同档取码率最高。档位全未知（无
+	// RESOLUTION）时 target=0，退化为取码率最高。
+	heights := make([]int, 0, len(variants))
+	for _, candidate := range variants {
+		heights = append(heights, candidate.height)
+	}
+	target := pickPreferredQuality(quality, heights)
 	best := variants[0]
-	for _, candidate := range variants[1:] {
-		exact, bestExact := quality > 0 && candidate.height == quality, quality > 0 && best.height == quality
-		if (exact && !bestExact) || (exact == bestExact && (candidate.height > best.height ||
-			(candidate.height == best.height && candidate.bandwidth > best.bandwidth))) {
-			best = candidate
+	bestSet := false
+	for _, candidate := range variants {
+		if target > 0 && candidate.height != target {
+			continue
+		}
+		if !bestSet || candidate.bandwidth > best.bandwidth ||
+			(candidate.bandwidth == best.bandwidth && candidate.height > best.height) {
+			best, bestSet = candidate, true
 		}
 	}
 	delete(excluded, best.line)
@@ -99,7 +110,10 @@ func nativeHLSSelect(lines []string, quality int) ([]string, int, bool) {
 }
 
 func nativeDownloadAssetName(address, extension string) string {
-	digest := sha256.Sum256([]byte(address))
+	// 文件名按稳定身份（剥离签名 query）哈希：签名刷新后
+	// 同一分片落到同一文件，配合 sidecar 长度校验复用，
+	// 不再因签名变化整批重下。
+	digest := sha256.Sum256([]byte(stableDownloadIdentity(address)))
 	return hex.EncodeToString(digest[:16]) + extension
 }
 

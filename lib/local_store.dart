@@ -21,6 +21,10 @@ import 'theme_color.dart';
 
 const _usersFile = LocalFiles.marker;
 const _maxRecentSearches = 100;
+
+/// 历史上限：每模块 300 条（切模块不互相挤掉），总量 900 条防爆。
+const _maxHistoryPerModule = 300;
+const _maxHistoryTotal = 900;
 const _maxSearchRunes = 80;
 
 String _recentSearchKey(String query) {
@@ -736,7 +740,10 @@ class LocalStore extends ChangeNotifier {
     if (source == hongguoSourceId && !enabled && !transformed) {
       return Future.error(StateError(tr('内置红果不能关闭')));
     }
-    if (!SourceSite.isAvailable(source)) {
+    // 只校验 id 形态，不要求站源当前可用：清除配置后已装模块
+    // 的站源可能不在可用列表里，仍要能禁用（开关先记下，
+    // 重新载入配置后按开关显隐）。
+    if (!validSourceId(source)) {
       return Future.error(StateError(tr('站源无效')));
     }
     final epoch = _epoch;
@@ -831,6 +838,14 @@ class LocalStore extends ChangeNotifier {
   bool get historyAutoSwitched =>
       historyAll.isNotEmpty && historyModule != _moduleOf(source);
 
+  /// 自动换源标注文案（历史页/首页继续观看/我的页最近观看共用），
+  /// 未换源时为 null。
+  String? get historyAutoSwitchNote => historyAutoSwitched
+      ? tr('当前模块无记录，已自动换源：{0}', [
+          SourceSite.byId(history.first.drama.source).groupName,
+        ])
+      : null;
+
   /// 观看记录按模块分开：启动哪个模块显示哪个模块的；
   /// 当前模块无记录自动换源到最近看过的模块。
   List<WatchEntry> get history {
@@ -842,9 +857,10 @@ class LocalStore extends ChangeNotifier {
     );
   }
 
-  List<Drama> get favorites {
+  /// 全部模块追剧（后台更新检查/统计/日历等全量用途）。
+  List<Drama> get favoritesAll {
     _ensureSourceCacheCurrent();
-    return _cachedFavorites ??= List.unmodifiable(
+    return List.unmodifiable(
       _favorites.values
           .where(
             (drama) =>
@@ -852,6 +868,40 @@ class LocalStore extends ChangeNotifier {
           )
           .toList()
           .reversed,
+    );
+  }
+
+  /// 追剧实际展示的模块：与 [historyModule] 同口径——当前模块
+  /// 有追剧就显示当前模块；没有时自动换到最近收藏的可用模块
+  /// （只换展示，不改当前站源）。
+  String get favoritesModule {
+    final all = favoritesAll;
+    if (all.isEmpty) return _moduleOf(source);
+    final current = _moduleOf(source);
+    if (all.any((drama) => _moduleOf(drama.source) == current)) {
+      return current;
+    }
+    return _moduleOf(all.first.source);
+  }
+
+  /// 是否因当前模块无追剧自动换了展示模块。
+  bool get favoritesAutoSwitched =>
+      favoritesAll.isNotEmpty && favoritesModule != _moduleOf(source);
+
+  /// 自动换源标注文案（追剧页用），未换源时为 null。
+  String? get favoritesAutoSwitchNote => favoritesAutoSwitched
+      ? tr('当前模块无追剧，已自动换源：{0}', [
+          SourceSite.byId(favorites.first.source).groupName,
+        ])
+      : null;
+
+  /// 追剧按模块分开：与观看记录同口径，追剧页/首页速递随之隔离。
+  List<Drama> get favorites {
+    _ensureSourceCacheCurrent();
+    if (_cachedFavorites case final cached?) return cached;
+    final module = favoritesModule;
+    return _cachedFavorites = List.unmodifiable(
+      favoritesAll.where((drama) => _moduleOf(drama.source) == module),
     );
   }
 
@@ -1052,28 +1102,34 @@ class LocalStore extends ChangeNotifier {
     return sources.firstOrNull?.id ?? '';
   }
 
-  DownloadPreferences get downloadPreferences {
-    if (locked) return const DownloadPreferences();
-    if (_cachedDownload case final cached?) return cached;
+  DownloadPreferences _downloadFromSettings() {
     try {
-      return _cachedDownload = DownloadPreferences.fromJson(
+      return DownloadPreferences.fromJson(
         Map<String, dynamic>.from(_userSettings['downloadPreferences'] as Map),
       );
     } catch (_) {
-      return _cachedDownload = const DownloadPreferences();
+      return const DownloadPreferences();
     }
+  }
+
+  PlaybackPreferences _playbackFromSettings() {
+    try {
+      return PlaybackPreferences.fromJson(
+        Map<String, dynamic>.from(_userSettings['playback'] as Map),
+      );
+    } catch (_) {
+      return const PlaybackPreferences();
+    }
+  }
+
+  DownloadPreferences get downloadPreferences {
+    if (locked) return const DownloadPreferences();
+    return _cachedDownload ??= _downloadFromSettings();
   }
 
   PlaybackPreferences get playbackPreferences {
     if (locked) return const PlaybackPreferences();
-    if (_cachedPlayback case final cached?) return cached;
-    try {
-      return _cachedPlayback = PlaybackPreferences.fromJson(
-        Map<String, dynamic>.from(_userSettings['playback'] as Map),
-      );
-    } catch (_) {
-      return _cachedPlayback = const PlaybackPreferences();
-    }
+    return _cachedPlayback ??= _playbackFromSettings();
   }
 
   List<String> get recentSearches {
@@ -1175,6 +1231,7 @@ class LocalStore extends ChangeNotifier {
       ].take(_maxRecentSearches).toList();
       final settings = {..._userSettings, 'recentSearches': entries};
       await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
       _notify();
     });
   }
@@ -1185,6 +1242,7 @@ class LocalStore extends ChangeNotifier {
       if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
       final settings = {..._userSettings, 'recentSearches': const <String>[]};
       await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
       _notify();
     });
   }
@@ -1201,6 +1259,7 @@ class LocalStore extends ChangeNotifier {
       if (entries.length == current.length) return;
       final settings = {..._userSettings, 'recentSearches': entries};
       await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
       _notify();
     });
   }
@@ -1341,15 +1400,51 @@ class LocalStore extends ChangeNotifier {
       _setting('acceptedTerms', version);
   Future<void> setIgnoredUpdate(String version) =>
       _setting('ignoredUpdate', version);
-  Future<void> setPlaybackPreferences(PlaybackPreferences value) {
-    PlaybackPreferences.fromJson(value.toJson());
-    return _userSetting('playback', value.toJson());
+
+  /// 在写入队列内读当前播放偏好再 [update]：调用方传 copyWith
+  /// 闭包而不是整表快照，连续拨多个开关时后写的不会用旧快照
+  /// 把先写的冲掉。
+  Future<void> updatePlaybackPreferences(
+    PlaybackPreferences Function(PlaybackPreferences current) update,
+  ) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      final next = update(_playbackFromSettings());
+      PlaybackPreferences.fromJson(next.toJson());
+      final settings = {..._userSettings, 'playback': next.toJson()};
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _cachedPlayback = null;
+      _notify();
+    });
   }
 
-  Future<void> setDownloadPreferences(DownloadPreferences value) {
-    DownloadPreferences.fromJson(value.toJson());
-    return _userSetting('downloadPreferences', value.toJson());
+  /// 同 [updatePlaybackPreferences]，下载偏好版。
+  Future<void> updateDownloadPreferences(
+    DownloadPreferences Function(DownloadPreferences current) update,
+  ) {
+    final epoch = _epoch;
+    return _queue(() async {
+      if (locked || epoch != _epoch) throw StateError(tr('当前用户已变更，请重试'));
+      final next = update(_downloadFromSettings());
+      DownloadPreferences.fromJson(next.toJson());
+      final settings = {..._userSettings, 'downloadPreferences': next.toJson()};
+      await _write(_userFile(_current, 'settings'), settings);
+      _userSettings = settings;
+      _cachedDownload = null;
+      _notify();
+    });
   }
+
+  /// 整表写入（兼容入口）：新代码用 [updatePlaybackPreferences]，
+  /// 快照可能冲掉队列里先写的开关。
+  Future<void> setPlaybackPreferences(PlaybackPreferences value) =>
+      updatePlaybackPreferences((_) => value);
+
+  /// 整表写入（兼容入口）：新代码用 [updateDownloadPreferences]。
+  Future<void> setDownloadPreferences(DownloadPreferences value) =>
+      updateDownloadPreferences((_) => value);
 
   /// 重置播放设置：只清当前用户的播放/弹幕/手势偏好与播放器窗口状态，
   /// 历史、收藏、追剧、接口、模块都不动。
@@ -1681,7 +1776,19 @@ class LocalStore extends ChangeNotifier {
           if (other.drama.id != id) other,
         current,
       ]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-      await _saveHistory(sorted.take(300), flush: !quiet);
+      // 上限按模块算：一个模块看满 300 条不挤掉其他模块的记录；
+      // 总量 900 封顶防爆（sorted 已按更新时间倒序，先保最近的）。
+      final perModule = <String, int>{};
+      final kept = <WatchEntry>[];
+      for (final item in sorted) {
+        if (kept.length >= _maxHistoryTotal) break;
+        final module = _moduleOf(item.drama.source);
+        final count = perModule[module] ?? 0;
+        if (count >= _maxHistoryPerModule) continue;
+        perModule[module] = count + 1;
+        kept.add(item);
+      }
+      await _saveHistory(kept, flush: !quiet);
       // 观看统计每日日志：只记刚刚真实推进的播放（旧时间戳的
       // 补记也不计，避免日历被污染）。
       final delta = WatchLog.deltaSeconds(previousEntry, current);

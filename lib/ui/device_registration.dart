@@ -9,8 +9,14 @@ import 'settings/settings_page.dart';
 import 'update_prompt.dart';
 import 'widgets/focus_ring.dart';
 
-var _devicesReady = false;
+/// 已确认注册完成的站源 id（跨重挂载保留，避免每次进壳都查一遍）。
+final _registeredDeviceSources = <String>{};
 
+/// 设备注册门：只对门控后可见的站源（store.sources 口径：
+/// 已变身+已载入配置+已启用+当前用户可用）拦截。未变身/未载入
+/// 配置/被禁用/无权限的站源一律 fail-open 直接进入，弹窗里
+/// 也不出现隐藏站源名。启动后新载入配置带出需注册的可见站源时，
+/// 监听 store 变化补注册（不卸载已进入的内容）。
 class DeviceRegistrationGate extends StatefulWidget {
   const DeviceRegistrationGate({
     super.key,
@@ -25,43 +31,78 @@ class DeviceRegistrationGate extends StatefulWidget {
 }
 
 class _DeviceRegistrationGateState extends State<DeviceRegistrationGate> {
+  bool _ready = false;
+  bool _checking = false;
+
+  /// 当前可见且需注册、尚未确认注册的站源。
+  List<SourceSite> get _unchecked => [
+    for (final site in widget.store.sources)
+      if (site.devices && !_registeredDeviceSources.contains(site.id)) site,
+  ];
+
   @override
   void initState() {
     super.initState();
-    if (!_devicesReady) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _open());
-    }
-  }
-
-  Future<void> _open() async {
-    if (!mounted) return;
-    final repository = AppScope.of(context).repository;
-    final pending = <SourceSite>[
-      for (final site in SourceSite.values.where((site) => site.devices))
-        if (!await repository.sourceDevices(site.id).catchError((_) => false))
-          site,
-    ];
-    var ready = pending.isEmpty;
-    if (!ready && mounted) {
-      await runStartupChecks(context, widget.store, checkModules: false);
-      if (!mounted) return;
-      ready =
-          await showDialog<bool>(
-            context: context,
-            barrierDismissible: false,
-            builder: (_) => _RegistrationDialog(
-              repository: repository,
-              store: widget.store,
-              sources: pending,
-            ),
-          ) ??
-          false;
-    }
-    if (ready && mounted) setState(() => _devicesReady = true);
+    widget.store.addListener(_sourcesChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
   @override
-  Widget build(BuildContext context) => _devicesReady
+  void dispose() {
+    widget.store.removeListener(_sourcesChanged);
+    super.dispose();
+  }
+
+  void _sourcesChanged() {
+    if (_checking || _unchecked.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+  }
+
+  Future<void> _open() async {
+    if (!mounted || _checking) return;
+    _checking = true;
+    try {
+      final repository = AppScope.of(context).repository;
+      final pending = <SourceSite>[];
+      for (final site in _unchecked) {
+        if (await repository.sourceDevices(site.id).catchError((_) => false)) {
+          _registeredDeviceSources.add(site.id);
+        } else {
+          pending.add(site);
+        }
+      }
+      var ready = pending.isEmpty;
+      if (!ready && mounted) {
+        await runStartupChecks(context, widget.store, checkModules: false);
+        if (!mounted) return;
+        ready =
+            await showDialog<bool>(
+              context: context,
+              barrierDismissible: false,
+              builder: (_) => _RegistrationDialog(
+                repository: repository,
+                store: widget.store,
+                sources: pending,
+              ),
+            ) ??
+            false;
+        if (ready) {
+          _registeredDeviceSources.addAll(pending.map((site) => site.id));
+        }
+      }
+      if (ready && mounted && !_ready) setState(() => _ready = true);
+    } finally {
+      _checking = false;
+      // 检查期间新载入的可见站源补一轮（已进入时才补，
+      // 初始拦截失败不循环弹窗）。
+      if (mounted && _ready && _unchecked.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => _ready
       ? widget.child
       : const Scaffold(body: Center(child: CircularProgressIndicator()));
 }

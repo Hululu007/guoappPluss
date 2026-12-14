@@ -51,7 +51,7 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
         builder: (context, _) {
           final stats = WatchStats.of(
             history: store.historyAll,
-            followingCount: store.favorites.length,
+            followingCount: store.favoritesAll.length,
           );
           final log = WatchLog(store.preferences, profileId: store.profile.id);
           return ListView(

@@ -26,6 +26,29 @@ type nativePlaybackChoice struct {
 	created         time.Time
 }
 
+// pickPreferredQuality 清晰度共用选择（播放线路、HLS 预载、
+// 下载选档同一口径）：选不高于偏好的最高档；全部高于偏好时
+// 选最低档（不因无精确档就跳到最高档浪费流量/存储）；
+// 偏好<=0 表示不限，选最高档。available 无正数档位返回 0。
+func pickPreferredQuality(preferred int, available []int) int {
+	best, lowest := 0, 0
+	for _, quality := range available {
+		if quality <= 0 {
+			continue
+		}
+		if lowest == 0 || quality < lowest {
+			lowest = quality
+		}
+		if quality > best && (preferred <= 0 || quality <= preferred) {
+			best = quality
+		}
+	}
+	if best > 0 {
+		return best
+	}
+	return lowest
+}
+
 func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoice {
 	choice := nativePlaybackChoice{qualities: []int{}}
 	seen := map[string]bool{}
@@ -50,14 +73,20 @@ func nativePlaybackChoices(media ProviderMedia, quality int) nativePlaybackChoic
 		choice.qualities = append(choice.qualities, value)
 	}
 	sort.Sort(sort.Reverse(sort.IntSlice(choice.qualities)))
-	if quality > 0 && qualities[quality] {
-		filtered := make([]ProviderMedia, 0, len(choice.media))
-		for _, option := range choice.media {
-			if option.Quality == quality {
-				filtered = append(filtered, option)
+	if quality > 0 {
+		// 无精确档时选不高于偏好的最高档，全高于选最低档，
+		// 不再保留全部线路让首选落到最高档。
+		if chosen := pickPreferredQuality(quality, choice.qualities); chosen > 0 {
+			filtered := make([]ProviderMedia, 0, len(choice.media))
+			for _, option := range choice.media {
+				if option.Quality == chosen {
+					filtered = append(filtered, option)
+				}
+			}
+			if len(filtered) > 0 {
+				choice.media = filtered
 			}
 		}
-		choice.media = filtered
 	}
 	return choice
 }

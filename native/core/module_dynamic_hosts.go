@@ -138,6 +138,105 @@ func (cfg *ModuleDynamicHosts) fingerprint() string {
 	return hex.EncodeToString(sum[:])
 }
 
+// validateStaticHosts 校验清单静态 hosts 并归一化（小写、
+// 去尾点、去重）：拒绝 IP 字面量、localhost/局域网后缀、
+// 单标签内网名与 *.com 级公共后缀通配——这些声明等于让
+// 模块直达内网或任意站点。正常域名、子域通配
+// （*.example.com、*.cdn.example.com）放行。
+func validateStaticHosts(manifest *ModuleManifest) error {
+	normalized := make([]string, 0, len(manifest.Hosts))
+	seen := map[string]bool{}
+	for _, raw := range manifest.Hosts {
+		entry := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(raw), "."))
+		if entry == "" {
+			return errors.New("模块清单 hosts 包含空项")
+		}
+		if strings.ContainsAny(entry, " \t\r\n/:?#@[]") || strings.Contains(entry, "://") {
+			return fmt.Errorf("模块清单 hosts 格式无效：%s", raw)
+		}
+		host := entry
+		wildcard := false
+		if suffix, ok := strings.CutPrefix(entry, "*."); ok {
+			wildcard, host = true, suffix
+		}
+		if strings.Contains(host, "*") {
+			return fmt.Errorf("模块清单 hosts 通配格式无效：%s", raw)
+		}
+		labels := strings.Split(host, ".")
+		for _, label := range labels {
+			if label == "" {
+				return fmt.Errorf("模块清单 hosts 格式无效：%s", raw)
+			}
+		}
+		if _, err := netip.ParseAddr(host); err == nil || allNumericHostLabels(labels) {
+			return fmt.Errorf("模块清单 hosts 不能使用 IP 地址：%s", raw)
+		}
+		if len(labels) < 2 {
+			return fmt.Errorf("模块清单 hosts 须为完整域名：%s", raw)
+		}
+		tld := labels[len(labels)-1]
+		switch tld {
+		case "localhost", "local", "localdomain", "internal",
+			"intranet", "corp", "home", "lan", "arpa":
+			return fmt.Errorf("模块清单 hosts 不能使用本地/内网后缀：%s", raw)
+		}
+		if isASCIIHost(host) {
+			// 公共后缀本身（com、co.uk、github.io）不是可声明的
+			// 站点；*.公共后缀 更是任意站点通配，一并拒绝。
+			if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
+				if wildcard {
+					return fmt.Errorf("模块清单 hosts 不能通配公共后缀：%s", raw)
+				}
+				return fmt.Errorf("模块清单 hosts 不能是公共后缀：%s", raw)
+			}
+		}
+		if !seen[entry] {
+			seen[entry] = true
+			normalized = append(normalized, entry)
+		}
+	}
+	manifest.Hosts = normalized
+	return nil
+}
+
+// allNumericHostLabels 识别 2130706433、0177.0.0.1、0x7f.1
+// 这类非标准 IP 写法（netip 不解析，但系统解析器可能认）。
+func allNumericHostLabels(labels []string) bool {
+	for _, label := range labels {
+		digits := label
+		if rest, ok := strings.CutPrefix(digits, "0x"); ok {
+			digits = rest
+			if digits == "" {
+				return false
+			}
+			for _, ch := range digits {
+				if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+					return false
+				}
+			}
+			continue
+		}
+		if digits == "" {
+			return false
+		}
+		for _, ch := range digits {
+			if ch < '0' || ch > '9' {
+				return false
+			}
+		}
+	}
+	return len(labels) > 0
+}
+
+func isASCIIHost(host string) bool {
+	for index := 0; index < len(host); index++ {
+		if host[index] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
 func validateDynamicHosts(manifest *ModuleManifest) error {
 	cfg := manifest.DynamicHosts
 	if cfg == nil {

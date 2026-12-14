@@ -15,10 +15,15 @@ class BarButton extends StatelessWidget {
     required this.tooltip,
     required this.onPressed,
     this.size = V3.headerCircleSize,
+    this.focusNode,
   });
   final IconData icon;
   final String tooltip;
   final VoidCallback? onPressed;
+
+  /// TV 顶栏等需要固定焦点落点的钮传入（如设置齿轮挂
+  /// _tabFocus[mine]，内容区按上/返回时焦点才有处可回）。
+  final FocusNode? focusNode;
 
   /// 默认与首页顶栏圆钮同尺寸；分类行等矮行可传小一号。
   final double size;
@@ -35,6 +40,7 @@ class BarButton extends StatelessWidget {
         radius: size / 2,
         child: IconButton(
           tooltip: tooltip,
+          focusNode: focusNode,
           onPressed: onPressed,
           icon: Icon(icon, size: size * 0.5),
           style: IconButton.styleFrom(

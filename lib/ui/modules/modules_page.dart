@@ -870,11 +870,14 @@ class _ModulesPageState extends State<ModulesPage>
   /// 避免单接口模型下两处改同一批站点。
   Widget _installedTab() {
     final modules = _modules;
+    // 变身状态下已安装页列全部已装模块：清除影视配置后
+    // configLoaded 变假，站源在别处被门控隐藏，但已装模块
+    // 不能变孤儿——这里仍要能卸载/禁用。未变身只露红果，
+    // 站源显隐门控（gatedSources/sources）不变。
     final installed = [
       for (final module in modules ?? const <SourceModule>[])
         if (!module.isCatvod &&
-            ((_store.transformed && _store.configLoaded) ||
-                module.id == hongguoSourceId))
+            (_store.transformed || module.id == hongguoSourceId))
           module,
     ];
     final canManage = _store.profile.admin && !_store.locked && !_busy;
@@ -931,6 +934,8 @@ class _ModulesPageState extends State<ModulesPage>
               if (module.loginRequired) tr('需登录 · 已下线'),
               if (module.bundled) tr('内置站源'),
               if (_store.source == module.id) tr('当前站源'),
+              if (!_store.configLoaded && module.id != hongguoSourceId)
+                tr('未载入配置'),
               if (!enabled) tr('已禁用'),
               if (module.description.isNotEmpty) module.description,
             ].join(' · '),
@@ -952,9 +957,9 @@ class _ModulesPageState extends State<ModulesPage>
         value: enabled,
         // 未变身时红果是唯一站源，不能关掉；但旧版遗留的
         // 关闭状态必须能开回来，否则无站源死路。
+        // 不要求站源当前可用：清除配置后的已装模块也要能禁用。
         onChanged:
             canManage &&
-                SourceSite.isAvailable(module.id) &&
                 (module.id != hongguoSourceId || _store.transformed || !enabled)
             ? (value) => _toggleInstalled(module, value)
             : null,

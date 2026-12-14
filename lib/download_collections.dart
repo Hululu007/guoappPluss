@@ -84,8 +84,13 @@ List<DownloadedDrama> downloadedDramas(Iterable<DownloadJob> jobs) {
   ];
 }
 
-List<SourceSite> downloadSources(Iterable<DownloadJob> jobs) => [
-  for (final site in SourceSite.values)
+/// 下载列表里出现的站源（chips）：[allowed] 传门控后的站源
+/// （store.gatedSources），未变身时不泄漏隐藏模块名。
+List<SourceSite> downloadSources(
+  Iterable<DownloadJob> jobs, {
+  Iterable<SourceSite>? allowed,
+}) => [
+  for (final site in allowed ?? SourceSite.values)
     if (jobs.any((job) => job.drama.source == site.id)) site,
 ];
 

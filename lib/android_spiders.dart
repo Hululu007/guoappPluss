@@ -25,8 +25,11 @@ import 'web_sniff.dart';
 ///
 /// 通道契约（与安卓侧约定，勿单方改）：
 /// - method `validate`：args 与 `call` 相同（method/args 可空），
-///   原生侧加载脚本并 init(ext) 成功即返回任意值，失败抛
-///   PlatformException（message 为可读原因）。
+///   原生侧仅静态校验（Python 只 ast.parse/compile 查语法与
+///   Spider 入口痕迹，绝不 exec 顶层——确认安装前不能先跑
+///   未确认脚本），成功返回任意值，失败抛 PlatformException
+///   （message 为可读原因）。桌面子进程宿主同一口径
+///   （spider_runner.validate）。
 /// - method `call`：args 为 {kind, siteId, scriptPath,
 ///   ext, method, args}，返回 JSON 字符串（爬虫原始
 ///   返回值序列化）；method 取 homeContent/homeVideoContent/
@@ -1008,6 +1011,11 @@ class AndroidSpiderService {
   final Future<String?> Function(String url, Map<String, String> headers)?
   _sniffer;
 
+  /// 嗅探代理解析（core_bridge 注入）：按站源有效代理设置返回
+  /// 代理地址，null 为不强制代理（auto/direct）；显式代理不可用
+  /// 时抛错，不让嗅探静默直连。
+  Future<String?> Function(String source)? proxyUrlResolver;
+
   File? _file;
   Directory? _directory;
   List<AndroidSpiderSite> _sites = const [];
@@ -1127,9 +1135,9 @@ class AndroidSpiderService {
     final token = '$androidSpiderTokenPrefix${site.id}:${_pendingSeq++}';
     _pending[token] = site;
     // 载入速度对齐 FongMi：FongMi 导入接口只解析配置、站点点开
-    // 才加载脚本；此前 prepare 同步 validate 会逐站 exec 脚本顶层
-    // （加载器还要联网下主体），20 个 py 站串行校验拖慢整批载入，
-    // 且校验失败本来就不拒装。改后台校验：prepare 下载落盘即返回，
+    // 才加载脚本。validate 现在只是静态校验（不 exec 顶层，
+    // 确认安装前不跑未确认脚本），但逐站串行仍拖慢整批载入，
+    // 且校验失败本来就不拒装。后台校验：prepare 下载落盘即返回，
     // 校验结果异步回填 failure 标记（暂存/已装都更新），
     // 点开时真加载成功 _call 会清标记。
     unawaited(_validateInBackground(site, token));
@@ -1769,6 +1777,7 @@ class AndroidSpiderService {
       );
     }
     // parse=1 网页嗅探：静态提取 + 安卓 WebView 真加载找直链。
+    final proxyUrl = await proxyUrlResolver?.call(drama.source);
     final sniffed =
         await (_sniffer?.call(target.address, target.headers) ??
             sniffMediaUrl(
@@ -1776,6 +1785,7 @@ class AndroidSpiderService {
               target.headers,
               channel: _channel,
               android: _android,
+              proxyUrl: proxyUrl,
             ));
     if (sniffed == null || sniffed.isEmpty) {
       throw AndroidSpiderFailure(tr('网页嗅探未找到播放地址，请重试或换线路'));

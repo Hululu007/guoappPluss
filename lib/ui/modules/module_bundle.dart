@@ -55,9 +55,63 @@ List<ModuleBundleItem>? parseModuleBundle(Uint8List bytes) {
   return items.isEmpty ? null : items;
 }
 
+/// 限量收集 sink：累计超限只记标记不再存，调用方随即 abort，
+/// 不让伪造小 size 的条目 inflate 出任意大内存（zip 炸弹）。
+class _LimitedBytesSink implements Sink<List<int>> {
+  _LimitedBytesSink(this.limit);
+  final int limit;
+  final chunks = <List<int>>[];
+  var total = 0;
+  var exceeded = false;
+
+  @override
+  void add(List<int> data) {
+    total += data.length;
+    if (total > limit) {
+      exceeded = true;
+      chunks.clear();
+      return;
+    }
+    if (!exceeded) chunks.add(data);
+  }
+
+  @override
+  void close() {}
+}
+
+/// 流式 inflate 并限量：输入分片喂、输出累计一超 [limit]
+/// 立即 abort 返回 null。旧实现 ZLibDecoder.convert 一次性
+/// 解压，中央目录 size 写小、实际膨胀巨大的包能撑爆内存，
+/// 事后 length 校验根本来不及。
+Uint8List? _inflateLimited(Uint8List compressed, int limit) {
+  final sink = _LimitedBytesSink(limit);
+  final conversion = ZLibDecoder(windowBits: -15).startChunkedConversion(sink);
+  try {
+    // 8KB 分片：单片膨胀上限约千倍，超限前最多多解几 MB。
+    for (var start = 0; start < compressed.length; start += 8192) {
+      final end = start + 8192 > compressed.length
+          ? compressed.length
+          : start + 8192;
+      conversion.add(compressed.sublist(start, end));
+      if (sink.exceeded) return null;
+    }
+    conversion.close();
+  } catch (_) {
+    return null;
+  }
+  if (sink.exceeded) return null;
+  final out = Uint8List(sink.total);
+  var offset = 0;
+  for (final chunk in sink.chunks) {
+    out.setRange(offset, offset + chunk.length, chunk);
+    offset += chunk.length;
+  }
+  return out;
+}
+
 /// 读 zip 全部文件（store/deflate），失败返回 null。防 zip 炸弹：
-/// 单文件与总量都设上限，路径穿越条目直接丢弃。
-/// 智能加载本地包 zip 共用同一读取口径。
+/// 单文件与总量都设上限，inflate 流式限量、累计超限 abort，
+/// 路径穿越条目直接丢弃。智能加载本地包 zip 共用同一读取口径。
 Map<String, Uint8List>? readZipFiles(Uint8List bytes) {
   if (bytes.length < 22) return null;
   final data = bytes.buffer.asByteData(bytes.offsetInBytes, bytes.length);
@@ -112,21 +166,15 @@ Map<String, Uint8List>? readZipFiles(Uint8List bytes) {
     final localExtraLength = data.getUint16(localOffset + 28, Endian.little);
     final start = localOffset + 30 + localNameLength + localExtraLength;
     if (start + compressedSize > bytes.length) return null;
-    final compressed = bytes.sublist(start, start + compressedSize);
-    final Uint8List content;
-    try {
-      content = switch (method) {
-        0 => Uint8List.fromList(compressed),
-        8 => Uint8List.fromList(
-          ZLibDecoder(windowBits: -15).convert(compressed),
-        ),
-        _ => Uint8List(0),
-      };
-    } catch (_) {
-      return null;
-    }
     if (method != 0 && method != 8) continue;
-    if (content.length != size) return null;
+    final compressed = bytes.sublist(start, start + compressedSize);
+    // 实际输出以中央目录声明 size 为限（事后本就要求等长）：
+    // store 压缩长超声明直接拒不拷贝；deflate 流式限量解压。
+    final Uint8List? content = switch (method) {
+      0 => compressedSize == size ? Uint8List.fromList(compressed) : null,
+      _ => _inflateLimited(compressed, size),
+    };
+    if (content == null || content.length != size) return null;
     files[name] = content;
   }
   return files;

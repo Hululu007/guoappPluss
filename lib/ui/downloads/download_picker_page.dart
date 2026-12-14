@@ -123,14 +123,12 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         onSelected: (value) {
           switch (value) {
             case 'vip':
-              widget.store.setDownloadPreferences(
-                preferences.copyWith(includeVip: !preferences.includeVip),
+              widget.store.updateDownloadPreferences(
+                (p) => p.copyWith(includeVip: !p.includeVip),
               );
             case 'danmaku':
-              widget.store.setDownloadPreferences(
-                preferences.copyWith(
-                  downloadDanmaku: !preferences.downloadDanmaku,
-                ),
+              widget.store.updateDownloadPreferences(
+                (p) => p.copyWith(downloadDanmaku: !p.downloadDanmaku),
               );
             case 'clear':
               setState(_selected.clear);
@@ -251,8 +249,8 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
               borderRadius: BorderRadius.circular(16),
             ),
             initialValue: preferences.quality,
-            onSelected: (quality) => widget.store.setDownloadPreferences(
-              preferences.copyWith(quality: quality),
+            onSelected: (quality) => widget.store.updateDownloadPreferences(
+              (p) => p.copyWith(quality: quality),
             ),
             itemBuilder: (_) => [
               for (final quality in DownloadPreferences.qualities)

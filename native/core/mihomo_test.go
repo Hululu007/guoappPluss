@@ -5,10 +5,15 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -233,5 +238,333 @@ func TestConvertMihomoSubscriptionFormats(t *testing.T) {
 	}
 	if _, err := convertMihomoSubscription([]byte("not a subscription")); err == nil {
 		t.Fatal("garbage should fail")
+	}
+}
+
+// parseYAMLSubset 真解析 buildMihomoYAML 产物（缩进 map/list、
+// JSON 引号标量、{} / [] 的子集），断言嵌套结构而非子串存在。
+// 旧序列化把 ws-opts.headers 打成 map[Host:...] 时这里必然失败。
+type yamlLine struct {
+	indent int
+	text   string
+}
+
+func parseYAMLSubset(t *testing.T, text string) any {
+	t.Helper()
+	var lines []yamlLine
+	for _, raw := range strings.Split(text, "\n") {
+		if strings.TrimSpace(raw) == "" {
+			continue
+		}
+		indent := len(raw) - len(strings.TrimLeft(raw, " "))
+		lines = append(lines, yamlLine{indent, strings.TrimSpace(raw)})
+	}
+	pos := 0
+	var parseBlock func(indent int) any
+	parseScalar := func(value string) any {
+		switch {
+		case value == "{}":
+			return map[string]any{}
+		case value == "[]":
+			return []any{}
+		case strings.HasPrefix(value, `"`):
+			var decoded string
+			if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+				t.Fatalf("bad quoted scalar %q: %v", value, err)
+			}
+			return decoded
+		case value == "true" || value == "false":
+			return value == "true"
+		default:
+			if number, err := strconv.ParseFloat(value, 64); err == nil {
+				return number
+			}
+			return value
+		}
+	}
+	splitKey := func(text string) (string, string, bool) {
+		if strings.HasPrefix(text, `"`) {
+			for i := 1; i < len(text); i++ {
+				if text[i] == '\\' {
+					i++
+					continue
+				}
+				if text[i] == '"' {
+					rest := strings.TrimSpace(text[i+1:])
+					if !strings.HasPrefix(rest, ":") {
+						return "", "", false
+					}
+					var key string
+					if err := json.Unmarshal([]byte(text[:i+1]), &key); err != nil {
+						return "", "", false
+					}
+					return key, strings.TrimSpace(rest[1:]), true
+				}
+			}
+			return "", "", false
+		}
+		key, rest, found := strings.Cut(text, ":")
+		if !found || strings.ContainsAny(key, " \t") {
+			return "", "", false
+		}
+		return key, strings.TrimSpace(rest), true
+	}
+	parseMap := func(indent int, first string) map[string]any {
+		result := map[string]any{}
+		pending := first
+		for {
+			var text string
+			if pending != "" {
+				text, pending = pending, ""
+			} else {
+				if pos >= len(lines) || lines[pos].indent != indent ||
+					strings.HasPrefix(lines[pos].text, "- ") {
+					break
+				}
+				text = lines[pos].text
+				pos++
+			}
+			key, rest, ok := splitKey(text)
+			if !ok {
+				t.Fatalf("yaml map line not key: value: %q", text)
+			}
+			if rest != "" {
+				result[key] = parseScalar(rest)
+			} else if pos < len(lines) && lines[pos].indent > indent {
+				result[key] = parseBlock(lines[pos].indent)
+			} else {
+				result[key] = nil
+			}
+		}
+		return result
+	}
+	parseBlock = func(indent int) any {
+		if pos < len(lines) && lines[pos].indent == indent &&
+			strings.HasPrefix(lines[pos].text, "- ") {
+			var result []any
+			for pos < len(lines) && lines[pos].indent == indent &&
+				strings.HasPrefix(lines[pos].text, "- ") {
+				content := strings.TrimSpace(strings.TrimPrefix(lines[pos].text, "- "))
+				pos++
+				if _, _, isKey := splitKey(content); isKey {
+					result = append(result, parseMap(indent+2, content))
+				} else if content == "" && pos < len(lines) && lines[pos].indent > indent {
+					result = append(result, parseBlock(lines[pos].indent))
+				} else {
+					result = append(result, parseScalar(content))
+				}
+			}
+			return result
+		}
+		return parseMap(indent, "")
+	}
+	parsed := parseBlock(0)
+	if pos != len(lines) {
+		t.Fatalf("yaml parse stopped at line %d/%d: %+v\n%s", pos, len(lines), lines[pos], text)
+	}
+	return parsed
+}
+
+func TestMihomoYAMLNestedMapsParse(t *testing.T) {
+	vmess := base64.StdEncoding.EncodeToString([]byte(`{"ps":"vm1","add":"vm.example","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","scy":"auto","net":"ws","host":"cdn.example","path":"/ws","tls":"tls"}`))
+	inputs := map[string]string{
+		"vmess-ws":   "vmess://" + vmess + "\n",
+		"vless-ws":   "vless://11111111-2222-3333-4444-555555555555@vl.example:443?security=tls&sni=vl.example&type=ws&host=cdn.example&path=%2Fws#vl1\n",
+		"clash-json": `{"proxies":[{"name":"cj1","type":"vmess","server":"cj.example","port":443,"uuid":"11111111-2222-3333-4444-555555555555","alterId":0,"cipher":"auto","network":"ws","ws-opts":{"path":"/ws","headers":{"Host":"cdn.example","X-Test":"1"}}}]}`,
+	}
+	for name, input := range inputs {
+		out, err := convertMihomoSubscription([]byte(input))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if strings.Contains(string(out), "map[") {
+			t.Fatalf("%s: nested map serialized as Go syntax:\n%s", name, out)
+		}
+		root, ok := parseYAMLSubset(t, string(out)).(map[string]any)
+		if !ok {
+			t.Fatalf("%s: root not a map:\n%s", name, out)
+		}
+		proxies, ok := root["proxies"].([]any)
+		if !ok || len(proxies) != 1 {
+			t.Fatalf("%s: proxies = %#v\n%s", name, root["proxies"], out)
+		}
+		proxy, ok := proxies[0].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: proxy not a map: %#v", name, proxies[0])
+		}
+		wsOpts, ok := proxy["ws-opts"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: ws-opts not a map: %#v\n%s", name, proxy["ws-opts"], out)
+		}
+		if wsOpts["path"] != "/ws" {
+			t.Fatalf("%s: ws-opts.path = %#v", name, wsOpts["path"])
+		}
+		headers, ok := wsOpts["headers"].(map[string]any)
+		if !ok {
+			t.Fatalf("%s: ws-opts.headers not a map: %#v\n%s", name, wsOpts["headers"], out)
+		}
+		if headers["Host"] != "cdn.example" {
+			t.Fatalf("%s: headers.Host = %#v", name, headers["Host"])
+		}
+		if name == "clash-json" && headers["X-Test"] != "1" {
+			t.Fatalf("clash-json: headers.X-Test = %#v", headers["X-Test"])
+		}
+		groups, ok := root["proxy-groups"].([]any)
+		if !ok || len(groups) != 2 {
+			t.Fatalf("%s: proxy-groups = %#v", name, root["proxy-groups"])
+		}
+	}
+}
+
+func TestMihomoValidConfigStructural(t *testing.T) {
+	valid := []string{
+		"proxies:\n  - name: n1\n    type: ss\n",
+		"proxies: [{name: n1, type: ss}]\n",
+		"proxy-providers:\n  sub:\n    type: http\n    url: https://example.com/sub\n",
+		"proxy-providers: {sub: {type: http}}\n",
+	}
+	for _, text := range valid {
+		if !mihomoValidConfig([]byte(text)) {
+			t.Fatalf("valid config rejected:\n%s", text)
+		}
+	}
+	invalid := []string{
+		"# proxies:\nfoo: bar\n",
+		"proxies: # 注释不算节点\nproxy-groups:\n  - name: G\n",
+		"proxies: []\n",
+		"proxies:\nproxy-groups:\n  - name: G\n    proxies: [DIRECT]\n",
+		"proxy-providers: {}\n",
+		"proxy-providers:\nrules:\n  - MATCH,DIRECT\n",
+		"foo: bar\n",
+	}
+	for _, text := range invalid {
+		if mihomoValidConfig([]byte(text)) {
+			t.Fatalf("invalid config accepted:\n%s", text)
+		}
+	}
+}
+
+func TestMihomoApplyConfigRollback(t *testing.T) {
+	dir := t.TempDir()
+	manager := &mihomoManager{
+		engine:   &nativeEngine{directory: dir},
+		settings: mihomoSettings{MixedPort: 31600, ControllerPort: 19090, Secret: "s"},
+	}
+	good := []byte("proxies:\n  - name: n1\n    type: ss\n    server: a.example\n    port: 8388\n    cipher: aes-256-gcm\n    password: x\n")
+	manager.mu.Lock()
+	backup, err := manager.applyConfigLocked(good, "subscription")
+	manager.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backup.hadConfig {
+		t.Fatal("first apply should have no previous config")
+	}
+	configPath := filepath.Join(manager.dir(), "config.yaml")
+	firstConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 垃圾配置（注释冒充 proxies）校验失败，旧配置不动。
+	manager.mu.Lock()
+	_, err = manager.applyConfigLocked([]byte("# proxies:\nfoo: bar\n"), "subscription")
+	manager.mu.Unlock()
+	if err == nil {
+		t.Fatal("garbage config should be rejected")
+	}
+	if data, _ := os.ReadFile(configPath); string(data) != string(firstConfig) {
+		t.Fatal("rejected config overwrote old config")
+	}
+	// 新配置落盘后回滚，恢复旧文件与来源。
+	newer := []byte("proxies:\n  - name: n2\n    type: ss\n    server: b.example\n    port: 8388\n    cipher: aes-256-gcm\n    password: y\n")
+	manager.mu.Lock()
+	backup, err = manager.applyConfigLocked(newer, "local")
+	manager.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !backup.hadConfig || manager.settings.ConfigSource != "local" {
+		t.Fatalf("backup/source wrong: %+v source=%q", backup, manager.settings.ConfigSource)
+	}
+	manager.rollbackConfig(backup)
+	if data, _ := os.ReadFile(configPath); string(data) != string(firstConfig) {
+		t.Fatalf("rollback did not restore config:\n%s", data)
+	}
+	if manager.settings.ConfigSource != "subscription" {
+		t.Fatalf("rollback source = %q", manager.settings.ConfigSource)
+	}
+	if _, err := os.Stat(filepath.Join(manager.dir(), "local.yaml")); !os.IsNotExist(err) {
+		t.Fatal("rollback should remove newly created local.yaml")
+	}
+	if _, err := os.Stat(configPath + ".candidate"); !os.IsNotExist(err) {
+		t.Fatal("candidate file left behind")
+	}
+}
+
+func TestMihomoLazyStartSingleflightCooldown(t *testing.T) {
+	dir := t.TempDir()
+	manager := &mihomoManager{
+		engine: &nativeEngine{directory: dir},
+		settings: mihomoSettings{
+			MixedPort: 39160, ControllerPort: 39161, Secret: "s",
+			ConfigSource: "subscription",
+		},
+	}
+	if err := os.MkdirAll(manager.dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	countPath := filepath.Join(manager.dir(), "launches")
+	// 假内核：记录启动次数后立即退出（>1MB 才算已安装）。
+	kernel := "#!/bin/sh\necho x >> \"" + countPath + "\"\nexit 1\n#" +
+		strings.Repeat("x", 1<<20) + "\n"
+	if err := os.WriteFile(manager.kernelPath(), []byte(kernel), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := []byte("proxies:\n  - name: n1\n    type: ss\n")
+	for _, name := range []string{"config.yaml", "subscription.yaml"} {
+		if err := os.WriteFile(filepath.Join(manager.dir(), name), config, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launches := func() int {
+		data, _ := os.ReadFile(countPath)
+		return strings.Count(string(data), "x\n")
+	}
+	// 并发懒启动合并为一次 start，全部拿到同一失败。
+	var wait sync.WaitGroup
+	errs := make([]error, 8)
+	for index := range errs {
+		wait.Add(1)
+		go func(index int) {
+			defer wait.Done()
+			_, errs[index] = manager.proxyURL(context.Background())
+		}(index)
+	}
+	wait.Wait()
+	for _, err := range errs {
+		if err == nil {
+			t.Fatal("lazy start of failing kernel should error")
+		}
+	}
+	if got := launches(); got != 1 {
+		t.Fatalf("concurrent lazy starts launched kernel %d times, want 1", got)
+	}
+	// 冷却内直接报错，不再拉起。
+	if _, err := manager.proxyURL(context.Background()); err == nil ||
+		!strings.Contains(err.Error(), "冷却") {
+		t.Fatalf("cooldown error = %v", err)
+	}
+	if got := launches(); got != 1 {
+		t.Fatalf("cooldown retry launched kernel, total %d", got)
+	}
+	// 冷却过期后允许重试。
+	manager.mu.Lock()
+	manager.lazyTried = time.Now().Add(-mihomoLazyCooldown - time.Second)
+	manager.mu.Unlock()
+	if _, err := manager.proxyURL(context.Background()); err == nil {
+		t.Fatal("retry after cooldown should attempt and fail")
+	}
+	if got := launches(); got != 2 {
+		t.Fatalf("after cooldown launches = %d, want 2", got)
 	}
 }

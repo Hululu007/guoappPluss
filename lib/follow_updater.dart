@@ -89,7 +89,7 @@ class FollowUpdater extends ChangeNotifier {
     if (_timer != null || !repository.supportsSourceManagement || !_valid) {
       return;
     }
-    _seenFavoriteIds = {for (final drama in store.favorites) drama.id};
+    _seenFavoriteIds = {for (final drama in store.favoritesAll) drama.id};
     store.addListener(_onStoreChanged);
     _listening = true;
     _timer = Timer(startDelay, () {
@@ -123,7 +123,7 @@ class FollowUpdater extends ChangeNotifier {
 
   void _onStoreChanged() {
     if (!_valid) return;
-    final current = store.favorites;
+    final current = store.favoritesAll;
     final ids = {for (final drama in current) drama.id};
     final addedUnseeded = current.any((drama) {
       if (_seenFavoriteIds.contains(drama.id) ||
@@ -220,7 +220,7 @@ class FollowUpdater extends ChangeNotifier {
   }) {
     final now = _clock();
     final never = DateTime.fromMillisecondsSinceEpoch(_never);
-    final follows = store.favorites;
+    final follows = store.favoritesAll;
     final roots = _seriesRoots(follows);
 
     DateTime oldest(Drama drama, bool detail, bool seasons) {
@@ -295,9 +295,9 @@ class FollowUpdater extends ChangeNotifier {
   }
 
   Map<String, _UpdateSnapshot> _snapshotUpdates(String? source) {
-    final favoriteIds = {for (final drama in store.favorites) drama.id};
+    final favoriteIds = {for (final drama in store.favoritesAll) drama.id};
     final snapshots = <String, _UpdateSnapshot>{};
-    for (final drama in store.favorites) {
+    for (final drama in store.favoritesAll) {
       if (store.isIncognito(drama.source)) continue;
       if (source != null && source.isNotEmpty && drama.source != source) {
         continue;
@@ -320,7 +320,7 @@ class FollowUpdater extends ChangeNotifier {
   int _countNewUpdates(Map<String, _UpdateSnapshot> before, String? source) {
     final after = _snapshotUpdates(source);
     final follows = [
-      for (final drama in store.favorites)
+      for (final drama in store.favoritesAll)
         if (!store.isIncognito(drama.source) &&
             (source == null || source.isEmpty || drama.source == source))
           drama,
@@ -500,7 +500,7 @@ class FollowUpdater extends ChangeNotifier {
   }
 
   List<FollowUpdateNotice> _currentNotices() {
-    final favoriteIds = {for (final drama in store.favorites) drama.id};
+    final favoriteIds = {for (final drama in store.favoritesAll) drama.id};
     // 预约的剧更新时文案点明是预约提醒；预计上线日到日未更新也提醒一次。
     final reservations = ReservationBook(
       store.preferences,
@@ -508,7 +508,7 @@ class FollowUpdater extends ChangeNotifier {
     ).active;
     final reservedIds = {for (final item in reservations) item.id};
     final notices = <FollowUpdateNotice>[];
-    for (final drama in store.favorites) {
+    for (final drama in store.favoritesAll) {
       if (store.isIncognito(drama.source)) continue;
       final state = store.following(drama.id);
       if (state == null) continue;

@@ -67,7 +67,12 @@ class DanmakuSettings extends StatelessWidget {
 
   final PlaybackSession? session;
   final PlaybackPreferences? preferences;
-  final ValueChanged<PlaybackPreferences>? save;
+
+  /// updater 形式：队列内读当前偏好 copyWith，不传整表快照。
+  final void Function(
+    PlaybackPreferences Function(PlaybackPreferences current),
+  )?
+  save;
   final VoidCallback? onFailure;
 
   final bool dense;
@@ -83,7 +88,9 @@ class DanmakuSettings extends StatelessWidget {
     }
   }
 
-  void _save(PlaybackPreferences next) => save?.call(next);
+  void _save(
+    PlaybackPreferences Function(PlaybackPreferences current) update,
+  ) => save?.call(update);
 
   double get _scale => _preferences.danmakuScale;
   double get _opacity => _preferences.danmakuOpacity;
@@ -163,7 +170,7 @@ class DanmakuSettings extends StatelessWidget {
     List<String>? words,
   }) async {
     _save(
-      _preferences.copyWith(
+      (p) => p.copyWith(
         danmakuScale: scale,
         danmakuColor: color,
         danmakuOpacity: opacity,

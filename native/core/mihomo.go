@@ -61,16 +61,20 @@ type mihomoSettings struct {
 }
 
 type mihomoManager struct {
-	mu            sync.Mutex
-	engine        *nativeEngine
-	settings      mihomoSettings
-	cmd           *exec.Cmd
-	running       bool
-	ready         bool
-	downloading   bool
-	lastError     string
-	logs          []string
+	mu          sync.Mutex
+	engine      *nativeEngine
+	settings    mihomoSettings
+	cmd         *exec.Cmd
+	running     bool
+	ready       bool
+	downloading bool
+	lastError   string
+	logs        []string
+	// lazyTried/lazyErr 懒启动失败冷却：冷却内 proxyURL
+	// 直接报错，不让每批请求都排队重试拉起坏内核。
 	lazyTried     time.Time
+	lazyErr       error
+	lazyStart     *mihomoLazyStart
 	stoppedByUser bool
 	startMu       sync.Mutex
 	// done 广播关闭：launch 探活、退出监听、stop 三方都要等
@@ -81,6 +85,15 @@ type mihomoManager struct {
 	// 再更新，旧下载完成不得覆盖新配置。
 	configGen int64
 }
+
+// mihomoLazyStart 一次在途懒启动：并发 proxyURL 合并等待
+// 同一次 start，共享结果（singleflight）。
+type mihomoLazyStart struct {
+	done chan struct{}
+	err  error
+}
+
+const mihomoLazyCooldown = 30 * time.Second
 
 func (engine *nativeEngine) mihomo() *mihomoManager {
 	engine.mihomoOnce.Do(func() {
@@ -264,21 +277,49 @@ func (m *mihomoManager) proxyURL(ctx context.Context) (*url.URL, error) {
 	}
 	ready := m.kernelInstalledLocked() && m.configReadyLocked()
 	stopped := m.stoppedByUser
-	m.mu.Unlock()
 	if !ready {
+		m.mu.Unlock()
 		return nil, errors.New("mihomo 内核未就绪：请在设置「网络与代理」下载内核并填写订阅或本地配置")
 	}
 	if stopped {
+		m.mu.Unlock()
 		return nil, errors.New("mihomo 内核未开启：请在设置「网络与代理」开启")
 	}
-	done := make(chan error, 1)
-	go func() { done <- m.start(context.Background()) }()
+	// singleflight：已有在途懒启动就合并等待同一次结果，
+	// 不再每请求各起一个 goroutine 排队串行重试 start。
+	attempt := m.lazyStart
+	if attempt == nil {
+		if m.lazyErr != nil && time.Since(m.lazyTried) < mihomoLazyCooldown {
+			err := m.lazyErr
+			m.mu.Unlock()
+			return nil, fmt.Errorf("mihomo 内核启动失败（冷却中，请稍后重试）：%w", err)
+		}
+		attempt = &mihomoLazyStart{done: make(chan struct{})}
+		m.lazyStart = attempt
+		go func() {
+			err := m.start(context.Background())
+			m.mu.Lock()
+			if m.lazyStart == attempt {
+				m.lazyStart = nil
+			}
+			if err != nil {
+				m.lazyTried = time.Now()
+				m.lazyErr = err
+			} else {
+				m.lazyErr = nil
+			}
+			attempt.err = err
+			m.mu.Unlock()
+			close(attempt.done)
+		}()
+	}
+	m.mu.Unlock()
 	timer := time.NewTimer(12 * time.Second)
 	defer timer.Stop()
 	select {
-	case err := <-done:
-		if err != nil {
-			return nil, fmt.Errorf("mihomo 内核启动失败：%w", err)
+	case <-attempt.done:
+		if attempt.err != nil {
+			return nil, fmt.Errorf("mihomo 内核启动失败：%w", attempt.err)
 		}
 	case <-ctx.Done():
 		return nil, ctx.Err()
@@ -885,34 +926,214 @@ func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
 	return []byte(header + strings.Join(kept, "\n"))
 }
 
+// mihomoValidConfig 结构校验：顶层 proxies 须有至少一个
+// 节点条目，或 proxy-providers 须有至少一个 provider。
+// 注释里写 proxies:、空列表 proxies: [] 都不算有效——
+// 旧实现 strings.Contains 会把这类垃圾配置放行并覆盖旧配置。
 func mihomoValidConfig(data []byte) bool {
-	text := string(data)
-	return strings.Contains(text, "proxies:") || strings.Contains(text, "proxy-providers:")
+	section := ""
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimSuffix(line, "\r")
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if key := mihomoTopLevelKey(line); key != "" {
+			section = key
+			if key != "proxies" && key != "proxy-providers" {
+				continue
+			}
+			// 同行 flow 形态：proxies: [{...}] / proxy-providers: {a: {...}}
+			_, rest, _ := strings.Cut(line, ":")
+			rest = strings.TrimSpace(rest)
+			if rest != "" && rest != "[]" && rest != "{}" &&
+				!strings.HasPrefix(rest, "#") &&
+				!strings.HasPrefix(rest, "&") &&
+				!strings.HasPrefix(rest, "*") &&
+				!strings.HasPrefix(rest, "!") {
+				return true
+			}
+			continue
+		}
+		switch section {
+		case "proxies":
+			if strings.HasPrefix(trimmed, "- ") || trimmed == "-" {
+				return true
+			}
+		case "proxy-providers":
+			// provider 是映射条目：缩进的 key: 行。
+			if line[0] == ' ' || line[0] == '\t' {
+				if key, _, found := strings.Cut(trimmed, ":"); found &&
+					key != "" && !strings.ContainsAny(key, " \t") {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
-func (m *mihomoManager) applyConfigLocked(base []byte, source string) error {
+// mihomoConfigBackup 新配置生效前的旧配置快照：reload/重启
+// 失败时回滚文件与 ConfigSource，旧节点选择随旧配置保留。
+type mihomoConfigBackup struct {
+	source         string
+	prevSource     string
+	hadConfig      bool
+	prevConfig     []byte
+	hadSourceFile  bool
+	prevSourceFile []byte
+}
+
+// applyConfigLocked 校验并落盘新配置：先转换+结构校验，
+// 写候选临时文件，校验通过才 rename 覆盖正式文件；
+// 返回旧配置备份供激活失败回滚。校验失败旧配置原样不动。
+func (m *mihomoManager) applyConfigLocked(base []byte, source string) (mihomoConfigBackup, error) {
+	backup := mihomoConfigBackup{source: source, prevSource: m.settings.ConfigSource}
 	if len(base) == 0 || len(base) > mihomoMaxConfigBytes {
-		return errors.New("配置为空或过大")
+		return backup, errors.New("配置为空或过大")
 	}
 	converted, err := convertMihomoSubscription(base)
 	if err != nil {
-		return err
+		return backup, err
 	}
 	base = converted
 	if !mihomoValidConfig(base) {
-		return errors.New("配置里没有 proxies 节点，不是有效的 Clash/mihomo 配置")
+		return backup, errors.New("配置里没有 proxies 节点，不是有效的 Clash/mihomo 配置")
+	}
+	built := m.buildConfigLocked(base)
+	if !mihomoValidConfig(built) {
+		return backup, errors.New("配置里没有 proxies 节点，不是有效的 Clash/mihomo 配置")
 	}
 	if err := os.MkdirAll(m.dir(), 0700); err != nil {
-		return err
+		return backup, err
 	}
-	if err := nativeDownloadWrite(filepath.Join(m.dir(), source+".yaml"), base); err != nil {
-		return err
+	sourcePath := filepath.Join(m.dir(), source+".yaml")
+	configPath := filepath.Join(m.dir(), "config.yaml")
+	if data, err := os.ReadFile(configPath); err == nil {
+		backup.hadConfig, backup.prevConfig = true, data
 	}
-	if err := nativeDownloadWrite(filepath.Join(m.dir(), "config.yaml"), m.buildConfigLocked(base)); err != nil {
-		return err
+	if data, err := os.ReadFile(sourcePath); err == nil {
+		backup.hadSourceFile, backup.prevSourceFile = true, data
+	}
+	sourceCandidate := sourcePath + ".candidate"
+	configCandidate := configPath + ".candidate"
+	cleanup := func() {
+		_ = os.Remove(sourceCandidate)
+		_ = os.Remove(configCandidate)
+	}
+	if err := nativeDownloadWrite(sourceCandidate, base); err != nil {
+		cleanup()
+		return backup, err
+	}
+	if err := nativeDownloadWrite(configCandidate, built); err != nil {
+		cleanup()
+		return backup, err
+	}
+	// 候选文件回读再校验一遍，确认落盘内容结构完整才覆盖。
+	for _, candidate := range []string{sourceCandidate, configCandidate} {
+		data, err := os.ReadFile(candidate)
+		if err != nil || !mihomoValidConfig(data) {
+			cleanup()
+			return backup, errors.New("新配置校验失败，已保留旧配置")
+		}
+	}
+	if err := os.Rename(sourceCandidate, sourcePath); err != nil {
+		cleanup()
+		return backup, err
+	}
+	if err := os.Rename(configCandidate, configPath); err != nil {
+		cleanup()
+		_ = m.restoreConfigLocked(backup)
+		return backup, err
 	}
 	m.settings.ConfigSource = source
-	return m.saveLocked()
+	if err := m.saveLocked(); err != nil {
+		_ = m.restoreConfigLocked(backup)
+		return backup, err
+	}
+	return backup, nil
+}
+
+// restoreConfigLocked 回滚到备份的旧配置（文件与来源）。
+func (m *mihomoManager) restoreConfigLocked(backup mihomoConfigBackup) error {
+	sourcePath := filepath.Join(m.dir(), backup.source+".yaml")
+	configPath := filepath.Join(m.dir(), "config.yaml")
+	var firstErr error
+	restore := func(path string, existed bool, data []byte) {
+		var err error
+		if existed {
+			err = nativeDownloadWrite(path, data)
+		} else {
+			err = os.Remove(path)
+			if errors.Is(err, os.ErrNotExist) {
+				err = nil
+			}
+		}
+		if err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	restore(sourcePath, backup.hadSourceFile, backup.prevSourceFile)
+	restore(configPath, backup.hadConfig, backup.prevConfig)
+	m.settings.ConfigSource = backup.prevSource
+	if err := m.saveLocked(); err != nil && firstErr == nil {
+		firstErr = err
+	}
+	return firstErr
+}
+
+func (m *mihomoManager) rollbackConfig(backup mihomoConfigBackup) {
+	m.mu.Lock()
+	err := m.restoreConfigLocked(backup)
+	m.mu.Unlock()
+	if err != nil {
+		m.logf("回滚旧配置失败：%v", err)
+	}
+}
+
+// activateConfig 新配置落盘后激活：运行中热重载、未运行则
+// 启动；失败回滚旧配置并尽量恢复旧内核。手动选过的节点
+// 不被更新覆盖：仅首次配置（此前无配置）自动选最快节点，
+// 一键开启与手动「自动选择」另行触发 autoSelectBest。
+func (m *mihomoManager) activateConfig(ctx context.Context, backup mihomoConfigBackup, running, stoppedByUser bool, label string) error {
+	if stoppedByUser && !running {
+		// 用户已手动停内核：只落配置（已结构校验），不复活内核。
+		m.logf("%s，内核保持停止（用户已手动停止）", label)
+		return nil
+	}
+	var activateErr error
+	if running {
+		activateErr = m.reload(ctx)
+	} else {
+		activateErr = m.start(ctx)
+	}
+	if activateErr != nil {
+		m.mu.Lock()
+		kernelInstalled := m.kernelInstalledLocked()
+		m.mu.Unlock()
+		if !kernelInstalled {
+			// 内核未下载：配置本身已更新成功，开启内核后可选节点。
+			m.logf("%s，内核未开启：%v", label, activateErr)
+			return nil
+		}
+		if !backup.hadConfig {
+			// 无旧配置可回滚：保留新配置供修正，明确报错。
+			return fmt.Errorf("%s，但内核加载新配置失败：%w", label, activateErr)
+		}
+		m.rollbackConfig(backup)
+		// 恢复旧内核：热重载失败可能已停掉进程，reload 会
+		// 在控制面不可达时走重启路径拉起旧配置。
+		if err := m.reload(ctx); err != nil {
+			m.logf("回滚后恢复旧内核失败：%v", err)
+		}
+		return fmt.Errorf("新配置加载失败，已回滚旧配置：%w", activateErr)
+	}
+	if !backup.hadConfig {
+		if err := m.autoSelectBest(ctx); err != nil {
+			m.logf("自动选节点失败：%v", err)
+		}
+	}
+	return nil
 }
 
 func (m *mihomoManager) updateSubscription(ctx context.Context) error {
@@ -945,7 +1166,7 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 		m.mu.Unlock()
 		return errors.New("订阅地址已变更，本次更新已丢弃，请重新更新")
 	}
-	err = m.applyConfigLocked(data, "subscription")
+	backup, err := m.applyConfigLocked(data, "subscription")
 	running := m.running
 	stoppedByUser := m.stoppedByUser
 	m.mu.Unlock()
@@ -953,33 +1174,14 @@ func (m *mihomoManager) updateSubscription(ctx context.Context) error {
 		return err
 	}
 	m.logf("订阅已更新（%d 字节）", len(data))
-	if running {
-		if err := m.reload(ctx); err != nil {
-			return err
-		}
-	} else if stoppedByUser {
-		// 用户已手动停内核：更新订阅只落配置，不复活内核；
-		// 手动开启后照常可选节点。
-		m.logf("订阅已更新，内核保持停止（用户已手动停止）")
-		return nil
-	} else if err := m.start(ctx); err != nil {
-		// 内核未下载等原因起不来：订阅本身已更新成功，
-		// 节点列表等开启内核后可选，不把更新报成失败。
-		m.logf("订阅已更新，内核未开启：%v", err)
-		return nil
-	}
-	// 更新后自动测速并选中最快最稳节点，节点列表立即可选。
-	if err := m.autoSelectBest(ctx); err != nil {
-		m.logf("自动选节点失败：%v", err)
-	}
-	return nil
+	return m.activateConfig(ctx, backup, running, stoppedByUser, "订阅已更新")
 }
 
 func (m *mihomoManager) saveLocalConfig(ctx context.Context, text string) error {
 	m.mu.Lock()
 	// 存本地配置使在途订阅下载过期，完成时不得覆盖本地配置。
 	m.configGen++
-	err := m.applyConfigLocked([]byte(text), "local")
+	backup, err := m.applyConfigLocked([]byte(text), "local")
 	running := m.running
 	stoppedByUser := m.stoppedByUser
 	m.mu.Unlock()
@@ -987,21 +1189,7 @@ func (m *mihomoManager) saveLocalConfig(ctx context.Context, text string) error 
 		return err
 	}
 	m.logf("本地配置已保存")
-	if running {
-		if err := m.reload(ctx); err != nil {
-			return err
-		}
-	} else if stoppedByUser {
-		m.logf("本地配置已保存，内核保持停止（用户已手动停止）")
-		return nil
-	} else if err := m.start(ctx); err != nil {
-		m.logf("本地配置已保存，内核未开启：%v", err)
-		return nil
-	}
-	if err := m.autoSelectBest(ctx); err != nil {
-		m.logf("自动选节点失败：%v", err)
-	}
-	return nil
+	return m.activateConfig(ctx, backup, running, stoppedByUser, "本地配置已保存")
 }
 
 func (m *mihomoManager) localConfigText() string {
@@ -1152,6 +1340,10 @@ func (m *mihomoManager) startLocked(ctx context.Context) error {
 			m.logf("内核启动方式 %s 失败：%v", args[0], err)
 			continue
 		}
+		// 手动/自动启动成功清掉懒启动失败冷却。
+		m.mu.Lock()
+		m.lazyErr = nil
+		m.mu.Unlock()
 		return nil
 	}
 	m.mu.Lock()

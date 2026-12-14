@@ -144,11 +144,15 @@ List<String> extractSniffFrameUrls(String html, String pageUrl) {
 /// 嗅探入口：返回媒体直链，找不到返回 null（上层报错提示换线路）。
 /// [headers] 为 playerContent 返回的 header（Referer/Cookie/UA 等），
 /// 静态拉取与 WebView 加载都带上。
+/// [proxyUrl] 为用户显式设置的代理（手动/mihomo）：静态拉取经
+/// HttpClient.findProxy 走代理；安卓 WebView 段原生侧暂无代理
+/// 注入通道，设了代理时跳过该段，宁可嗅探失败也不直连泄漏。
 Future<String?> sniffMediaUrl(
   String pageUrl,
   Map<String, String> headers, {
   MethodChannel? channel,
   bool? android,
+  String? proxyUrl,
   Future<String?> Function(String url, Map<String, String> headers)?
   pageFetcher,
 }) async {
@@ -156,7 +160,8 @@ Future<String?> sniffMediaUrl(
   if (!_sniffableUrl(pageUrl)) return null;
   final originHost = Uri.parse(pageUrl).host.toLowerCase();
   // 第一段：静态提取（全平台，iframe 递归两层、总页数封顶防失控）。
-  final fetch = pageFetcher ?? _fetchPage;
+  final fetch =
+      pageFetcher ?? (url, scoped) => _fetchPage(url, scoped, proxyUrl);
   final queue = <(String, int)>[(pageUrl, 0)];
   final seen = <String>{};
   var pages = 0;
@@ -192,7 +197,9 @@ Future<String?> sniffMediaUrl(
     }
   }
   // 第二段：安卓 WebView 真加载嗅探（JS 动态拼地址/点击后出流）。
-  if (android ?? Platform.isAndroid) {
+  // 显式代理时 WebView 无法注入代理，跳过防直连（见上）。
+  if ((proxyUrl == null || proxyUrl.isEmpty) &&
+      (android ?? Platform.isAndroid)) {
     try {
       final result = await (channel ?? const MethodChannel(webSniffChannelName))
           .invokeMethod<String>('sniff', {'url': pageUrl, 'headers': headers})
@@ -207,8 +214,41 @@ Future<String?> sniffMediaUrl(
   return null;
 }
 
-Future<String?> _fetchPage(String url, Map<String, String> headers) async {
+Future<String?> _fetchPage(
+  String url,
+  Map<String, String> headers,
+  String? proxyUrl,
+) async {
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  if (proxyUrl != null && proxyUrl.isNotEmpty) {
+    // HttpClient 只支持 HTTP 代理（findProxy 的 PROXY 指令）；
+    // socks 等不支持的代理形态宁可不拉取，也不静默直连。
+    final proxy = Uri.tryParse(proxyUrl);
+    if (proxy == null ||
+        (proxy.scheme != 'http' && proxy.scheme != 'https') ||
+        proxy.host.isEmpty) {
+      client.close(force: true);
+      return null;
+    }
+    final port = proxy.hasPort ? proxy.port : 80;
+    client.findProxy = (_) => 'PROXY ${proxy.host}:$port';
+    if (proxy.userInfo.isNotEmpty) {
+      final split = proxy.userInfo.indexOf(':');
+      client.addProxyCredentials(
+        proxy.host,
+        port,
+        '',
+        HttpClientBasicCredentials(
+          Uri.decodeComponent(
+            split < 0 ? proxy.userInfo : proxy.userInfo.substring(0, split),
+          ),
+          split < 0
+              ? ''
+              : Uri.decodeComponent(proxy.userInfo.substring(split + 1)),
+        ),
+      );
+    }
+  }
   try {
     var current = url;
     var currentHeaders = headers;

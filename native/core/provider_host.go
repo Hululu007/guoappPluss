@@ -190,6 +190,11 @@ func (d *Downloader) Fetch(ctx context.Context, input HTTPRequest) (HTTPResponse
 	if limit <= 0 {
 		limit = 4 << 20
 	}
+	// 模块声明的 limit 不设上限会把任意大响应全量读进内存；
+	// 钳制到与目录请求相同的 20MB 硬上限。
+	if limit > ProviderMaxBodyBytes {
+		limit = ProviderMaxBodyBytes
+	}
 	if background, _ := ctx.Value(BackgroundCatalogKey{}).(bool); background && (timeout <= 0 || timeout > 8*time.Second) {
 		timeout = 8 * time.Second
 	}

@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -39,6 +40,9 @@ var moduleGzipWriterPool = sync.Pool{
 const (
 	moduleCacheEntries    = 512
 	moduleCacheValueBytes = 1 << 20
+	// 每模块缓存总量上限：条数上限挡不住 512×1MB，
+	// 超限按 LRU 淘汰（过期优先、catvod 持久键最后）。
+	moduleCacheTotalBytes = 16 << 20
 	moduleRandomBytes     = 1024
 	moduleSleepLimit      = time.Minute
 	moduleHTMLBytes       = 8 << 20
@@ -46,8 +50,9 @@ const (
 )
 
 type moduleCacheEntry struct {
-	value   string
-	expires time.Time
+	value    string
+	expires  time.Time
+	lastUsed time.Time
 }
 
 type jsReserveRequest struct {
@@ -393,42 +398,88 @@ func (p *jsProvider) cached(key string) (string, bool) {
 		delete(p.cache, key)
 		return "", false
 	}
+	if found {
+		entry.lastUsed = time.Now()
+		p.cache[key] = entry
+	}
 	return entry.value, found
+}
+
+func moduleCacheEntryBytes(key string, entry moduleCacheEntry) int64 {
+	return int64(len(key) + len(entry.value))
+}
+
+// evictCacheLocked 把缓存压回条数与总量上限：过期项先走，
+// 其余按最近使用时间 LRU 淘汰；catvod: 持久键（本地存储
+// 语义）最后淘汰，避免普通缓存压力冲掉登录态。keep 是
+// 刚写入的键，不淘汰它自己。
+func (p *jsProvider) evictCacheLocked(keep string) (evictedPersistent bool) {
+	var total int64
+	for key, entry := range p.cache {
+		total += moduleCacheEntryBytes(key, entry)
+	}
+	now := time.Now()
+	for len(p.cache) > moduleCacheEntries || total > moduleCacheTotalBytes {
+		victim := ""
+		victimRank := 3 // 0 过期 / 1 普通 LRU / 2 catvod 持久键
+		var victimUsed time.Time
+		for key, entry := range p.cache {
+			if key == keep {
+				continue
+			}
+			rank := 1
+			switch {
+			case !entry.expires.IsZero() && !now.Before(entry.expires):
+				rank = 0
+			case strings.HasPrefix(key, "catvod:"):
+				rank = 2
+			}
+			if victim == "" || rank < victimRank ||
+				(rank == victimRank && entry.lastUsed.Before(victimUsed)) {
+				victim, victimRank, victimUsed = key, rank, entry.lastUsed
+			}
+		}
+		if victim == "" {
+			return evictedPersistent
+		}
+		if strings.HasPrefix(victim, "catvod:") {
+			evictedPersistent = true
+		}
+		total -= moduleCacheEntryBytes(victim, p.cache[victim])
+		delete(p.cache, victim)
+	}
+	return evictedPersistent
 }
 
 func (p *jsProvider) storeCache(key, value string, ttl time.Duration) error {
 	p.cacheMu.Lock()
 	defer p.cacheMu.Unlock()
 	p.loadPersistentCacheLocked()
-	defer p.savePersistentCacheLocked(key)
+	evictedPersistent := false
+	defer func() {
+		// 淘汰掉 catvod 持久键时也要落盘，否则重启后复活。
+		if evictedPersistent && !strings.HasPrefix(key, "catvod:") {
+			p.savePersistentCacheLocked("catvod:")
+			return
+		}
+		p.savePersistentCacheLocked(key)
+	}()
 	if value == "" {
 		delete(p.cache, key)
 		return nil
 	}
-	if _, found := p.cache[key]; !found && len(p.cache) >= moduleCacheEntries {
-		now := time.Now()
-		for name, entry := range p.cache {
-			if !entry.expires.IsZero() && !now.Before(entry.expires) {
-				delete(p.cache, name)
-			}
-		}
-		for name, entry := range p.cache {
-			if len(p.cache) < moduleCacheEntries {
-				break
-			}
-			if !entry.expires.IsZero() {
-				delete(p.cache, name)
-			}
-		}
-		if len(p.cache) >= moduleCacheEntries {
-			return errors.New("不过期的缓存项过多")
-		}
+	if int64(len(key)+len(value)) > moduleCacheTotalBytes {
+		return errors.New("缓存内容过大")
 	}
-	entry := moduleCacheEntry{value: value}
+	if p.cache == nil {
+		p.cache = map[string]moduleCacheEntry{}
+	}
+	entry := moduleCacheEntry{value: value, lastUsed: time.Now()}
 	if ttl > 0 {
 		entry.expires = time.Now().Add(ttl)
 	}
 	p.cache[key] = entry
+	evictedPersistent = p.evictCacheLocked(key)
 	return nil
 }
 
@@ -597,19 +648,37 @@ func (p *jsProvider) loadPersistentCacheLocked() {
 	if path == "" {
 		return
 	}
-	raw, err := os.ReadFile(path)
+	// 持久化文件限量读：异常大的文件不能全量进内存；
+	// 超限整份丢弃（写入侧本来就封顶 4MB）。
+	file, err := os.Open(path)
 	if err != nil {
+		return
+	}
+	raw, err := io.ReadAll(io.LimitReader(file, moduleCacheTotalBytes+1))
+	_ = file.Close()
+	if err != nil || int64(len(raw)) > moduleCacheTotalBytes {
 		return
 	}
 	var stored map[string]string
 	if json.Unmarshal(raw, &stored) != nil {
 		return
 	}
-	for key, value := range stored {
-		if strings.HasPrefix(key, "catvod:") {
-			p.cache[key] = moduleCacheEntry{value: value}
+	if p.cache == nil {
+		p.cache = map[string]moduleCacheEntry{}
+	}
+	keys := make([]string, 0, len(stored))
+	for key := range stored {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	now := time.Now()
+	for _, key := range keys {
+		value := stored[key]
+		if strings.HasPrefix(key, "catvod:") && len(value) <= moduleCacheValueBytes {
+			p.cache[key] = moduleCacheEntry{value: value, lastUsed: now}
 		}
 	}
+	_ = p.evictCacheLocked("")
 }
 
 func (p *jsProvider) savePersistentCacheLocked(changedKey string) {

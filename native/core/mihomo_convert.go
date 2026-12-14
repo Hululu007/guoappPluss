@@ -159,32 +159,9 @@ func buildMihomoYAML(proxies []mihomoProxy) []byte {
 				prefix = "  - "
 				first = false
 			}
-			switch v := value.(type) {
-			case map[string]any:
-				fmt.Fprintf(&b, "%s%s:\n", prefix, key)
-				subKeys := make([]string, 0, len(v))
-				for k := range v {
-					subKeys = append(subKeys, k)
-				}
-				sort.Strings(subKeys)
-				for _, k := range subKeys {
-					if list, ok := v[k].([]string); ok {
-						fmt.Fprintf(&b, "      %s:\n", k)
-						for _, item := range list {
-							fmt.Fprintf(&b, "        - %s\n", yamlScalar(item))
-						}
-					} else {
-						fmt.Fprintf(&b, "      %s: %s\n", k, yamlValue(v[k]))
-					}
-				}
-			case []string:
-				fmt.Fprintf(&b, "%s%s:\n", prefix, key)
-				for _, item := range v {
-					fmt.Fprintf(&b, "      - %s\n", yamlScalar(item))
-				}
-			default:
-				fmt.Fprintf(&b, "%s%s: %s\n", prefix, key, yamlValue(value))
-			}
+			// 顶层键列固定在第 4 列（"  - name" 与 "    type" 对齐），
+			// 嵌套 map/list 递归按列缩进，如 ws-opts.headers.Host。
+			writeYAMLField(&b, prefix, 4, key, value)
 		}
 		done := map[string]bool{}
 		for _, key := range keysOrder {
@@ -224,10 +201,113 @@ func yamlValue(value any) string {
 		return strconv.FormatBool(v)
 	case int:
 		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
 	case float64:
 		return strconv.FormatFloat(v, 'f', -1, 64)
+	case nil:
+		return "null"
 	default:
 		return yamlScalar(fmt.Sprint(v))
+	}
+}
+
+var yamlPlainKeyPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+func yamlKey(key string) string {
+	if yamlPlainKeyPattern.MatchString(key) {
+		return key
+	}
+	return yamlScalar(key)
+}
+
+// writeYAMLField 递归序列化一个字段：嵌套 map（ws-opts.headers、
+// plugin-opts 等）与 list 逐层缩进输出，绝不能把 map 用 %v 打成
+// map[Host:...] 这种非法 YAML。prefix 是本行键之前的部分，
+// keyColumn 是键所在列（0 起），子级在其基础上 +2。
+func writeYAMLField(b *strings.Builder, prefix string, keyColumn int, key string, value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s%s: {}\n", prefix, yamlKey(key))
+			return
+		}
+		fmt.Fprintf(b, "%s%s:\n", prefix, yamlKey(key))
+		childPrefix := strings.Repeat(" ", keyColumn+2)
+		subKeys := make([]string, 0, len(v))
+		for k := range v {
+			subKeys = append(subKeys, k)
+		}
+		sort.Strings(subKeys)
+		for _, k := range subKeys {
+			writeYAMLField(b, childPrefix, keyColumn+2, k, v[k])
+		}
+	case []string:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s%s: []\n", prefix, yamlKey(key))
+			return
+		}
+		fmt.Fprintf(b, "%s%s:\n", prefix, yamlKey(key))
+		for _, item := range v {
+			fmt.Fprintf(b, "%s- %s\n", strings.Repeat(" ", keyColumn+2), yamlScalar(item))
+		}
+	case []any:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s%s: []\n", prefix, yamlKey(key))
+			return
+		}
+		fmt.Fprintf(b, "%s%s:\n", prefix, yamlKey(key))
+		itemPrefix := strings.Repeat(" ", keyColumn+2) + "- "
+		for _, item := range v {
+			writeYAMLListItem(b, itemPrefix, keyColumn+4, item)
+		}
+	default:
+		fmt.Fprintf(b, "%s%s: %s\n", prefix, yamlKey(key), yamlValue(value))
+	}
+}
+
+// writeYAMLListItem 序列化 list 元素：标量直接写，map 以
+// "- key: value" 起头、其余键与首键对齐，嵌套 list 再递归。
+func writeYAMLListItem(b *strings.Builder, prefix string, keyColumn int, value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s{}\n", prefix)
+			return
+		}
+		subKeys := make([]string, 0, len(v))
+		for k := range v {
+			subKeys = append(subKeys, k)
+		}
+		sort.Strings(subKeys)
+		for index, k := range subKeys {
+			fieldPrefix := strings.Repeat(" ", keyColumn)
+			if index == 0 {
+				fieldPrefix = prefix
+			}
+			writeYAMLField(b, fieldPrefix, keyColumn, k, v[k])
+		}
+	case []any:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s[]\n", prefix)
+			return
+		}
+		fmt.Fprintf(b, "%s\n", strings.TrimRight(prefix, " "))
+		itemPrefix := strings.Repeat(" ", keyColumn) + "- "
+		for _, item := range v {
+			writeYAMLListItem(b, itemPrefix, keyColumn+2, item)
+		}
+	case []string:
+		if len(v) == 0 {
+			fmt.Fprintf(b, "%s[]\n", prefix)
+			return
+		}
+		fmt.Fprintf(b, "%s\n", strings.TrimRight(prefix, " "))
+		for _, item := range v {
+			fmt.Fprintf(b, "%s- %s\n", strings.Repeat(" ", keyColumn), yamlScalar(item))
+		}
+	default:
+		fmt.Fprintf(b, "%s%s\n", prefix, yamlValue(value))
 	}
 }
 
@@ -602,12 +682,13 @@ func convertJSONProxy(obj map[string]any) mihomoProxy {
 	server := str("server", "add", "address")
 	port := num("server_port", "port")
 	name := str("tag", "name", "ps", "remarks")
-	// Clash JSON 已是 clash 字段形态：原样透传标量字段。
+	// Clash JSON 已是 clash 字段形态：原样透传全部字段，
+	// 含 ws-opts.headers 等嵌套 map/list（序列化层递归输出）。
 	if _, clash := obj["cipher"]; clash || typ == "ss" && str("password") != "" && server != "" {
 		proxy := mihomoProxy{}
 		for key, value := range obj {
 			switch value.(type) {
-			case string, float64, bool:
+			case string, float64, bool, map[string]any, []any:
 				proxy[key] = value
 			}
 		}

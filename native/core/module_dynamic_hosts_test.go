@@ -713,3 +713,38 @@ func TestDynamicHostsDirectoryIgnoredByModuleScanner(t *testing.T) {
 		t.Fatalf("modules() exposed hidden dynamic hosts directory: %+v, %v", items, err)
 	}
 }
+
+func TestStaticHostsManifestValidation(t *testing.T) {
+	manifest := func(hosts string) string {
+		return `{"id":"statichost","name":"静态","runtime":"js","api":1,"adult":false,"hosts":[` + hosts + `]}`
+	}
+	for _, hosts := range []string{
+		`"127.0.0.1"`, `"10.0.0.5"`, `"::1"`, `"[::1]"`, `"2130706433"`,
+		`"0177.0.0.1"`, `"localhost"`, `"*.localhost"`, `"api.localhost"`,
+		`"router"`, `"nas.local"`, `"*.com"`, `"*.co.uk"`, `"*.github.io"`,
+		`"*"`, `"co.uk"`, `"https://api.example.com"`, `"api.example.com:8443"`,
+		`"api..example.com"`, `""`,
+	} {
+		if _, _, err := parseModuleManifest([]byte(manifest(hosts))); err == nil {
+			t.Fatalf("hosts %s should be rejected", hosts)
+		}
+	}
+	for hosts, want := range map[string]string{
+		`"api.example.com"`:     "api.example.com",
+		`"*.example.com"`:       "*.example.com",
+		`"*.cdn.example.com"`:   "*.cdn.example.com",
+		`"API.Example.COM."`:    "api.example.com",
+		`"nav.demo-site.org"`:   "nav.demo-site.org",
+		`"api.example.invalid"`: "api.example.invalid",
+		`"foo.github.io"`:       "foo.github.io",
+		`"*.foo.github.io"`:     "*.foo.github.io",
+	} {
+		parsed, _, err := parseModuleManifest([]byte(manifest(hosts)))
+		if err != nil {
+			t.Fatalf("hosts %s should be allowed: %v", hosts, err)
+		}
+		if len(parsed.Hosts) != 1 || parsed.Hosts[0] != want {
+			t.Fatalf("hosts %s normalized = %v, want [%s]", hosts, parsed.Hosts, want)
+		}
+	}
+}

@@ -5,8 +5,9 @@
 老面，见 base/spider.py）同一运行器：入口参数个数按签名截断，
 返回 dict/list/str/bytes/None 都容忍，统一转 JSON 字符串。
 
-- ``validate(script_path)``：只编译/加载脚本类并查入口，不实例化、不 init
-  （避免触发网络）。注意脚本顶层代码仍会执行，这是加载 .py 的固有行为。
+- ``validate(script_path)``：仅 ast.parse/compile 查语法与 Spider
+  入口痕迹，绝不 exec 顶层代码——确认安装前校验不能先把未确认
+  脚本跑起来（顶层联网/落盘/任意代码）。真加载只发生在 call。
 - ``call(script_path, ext, method, args_json, site_key)``：按
   scriptPath+ext+siteKey（+文件 mtime/大小）缓存已 init 的实例，
   init 前注入 siteKey/缓存目录，调用入口，dict/str 结果统一转 JSON。
@@ -20,6 +21,7 @@ detailContent[[id]]、searchContent[key,false,pg]、playerContent[flag,id,[]]。
 安全提示：.py 是任意代码，与 App 同进程同权限运行，无沙箱隔离。
 """
 
+import ast
 import hashlib
 import importlib.util
 import inspect
@@ -94,9 +96,10 @@ _EXTRA_METHODS = (
 _instances = {}
 _locks = {}
 _guard = threading.Lock()
-# 脚本类缓存：validate 与首次 call 共用同一份已执行顶层的类。
+# 脚本类缓存：首次 call exec 顶层后缓存类，后续 call 复用。
 # 加载器形态脚本顶层会联网下载主脚本，每次 exec 都重下是导入
 # 超时/识别失败的主因之一；按路径+mtime+大小缓存，文件变了重载。
+# validate 不进此缓存：它不 exec，只做静态检查。
 _classes = {}
 _load_lock = threading.Lock()
 _create_lock = threading.Lock()
@@ -118,7 +121,7 @@ def _load_class(script_path):
 
     串行加载：exec 期间要改 sys.path 并注册模块，批量导入并发
     执行会互相串扰（平名 import 拿到别站的同名依赖）。
-    结果按路径+mtime+大小缓存，validate 后首次 call 不再
+    结果按路径+mtime+大小缓存，首次 call exec 后后续不再
     重复执行顶层（加载器脚本不再二次联网下载主脚本）。
     """
     try:
@@ -257,27 +260,83 @@ def _find_spider(namespace, module_name):
 
 
 def validate(script_path):
-    """只加载类 + 查入口，不实例化、不 init。成功返回 True。
+    """静态校验：只 ast.parse/compile 查语法与 Spider 入口痕迹。
 
-    exec 壳形态下顶层代码本身可能已下载/执行主脚本，这是
-    加载 .py 的固有行为，validate 无法避免。
+    绝不 exec 顶层代码：validate 在用户确认安装前就跑（导入
+    后台校验/刷新校验），顶层联网下载、落盘或任意副作用不能
+    先于确认发生。真加载（exec+init）只在 call 时。
+    入口痕迹认：Spider 类定义/赋值/import、带入口方法的类、
+    继承 *Spider 的类、顶层 exec/eval 加载器壳（主体运行时
+    才下载，静态看不到 Spider，凭壳痕迹放行，call 时再真判）。
     """
-    clazz = _load_class(script_path)
-    target = clazz if inspect.isclass(clazz) else type(clazz)
-    if inspect.isclass(target) and issubclass(target, _BaseSpider):
-        # 基类给每个入口都有默认实现，光 hasattr 恒真；
-        # 至少覆写一个入口才算真爬虫（也防选错 helper 子类）。
-        overridden = any(
-            getattr(target, name, None) is not getattr(_BaseSpider, name, None)
-            for name in _ENTRY_METHODS
+    if not os.path.isfile(script_path):
+        raise SpiderError("Python 脚本不存在：%s" % script_path)
+    try:
+        with open(script_path, "rb") as handle:
+            source = handle.read()
+    except OSError as exc:
+        _fail("读取 Python 脚本", exc)
+    try:
+        tree = ast.parse(source, script_path)
+        compile(tree, script_path, "exec")
+    except SyntaxError as exc:
+        raise SpiderError(
+            "Python 脚本语法错误（第 %s 行）：%s" % (exc.lineno, exc.msg)
         )
-        if not overridden:
-            raise SpiderError(
-                "Python 爬虫未覆写任何入口方法（homeContent 等）：%s"
-                % script_path)
-    elif not any(hasattr(clazz, name) for name in _ENTRY_METHODS):
-        raise SpiderError("Python 爬虫未实现入口方法（homeContent 等）：%s" % script_path)
+    except ValueError as exc:  # 源码含 NUL 等 ast 拒绝的形态
+        raise SpiderError("Python 脚本无法解析：%s" % exc)
+    if not _has_spider_trace(tree):
+        raise SpiderError(
+            "Python 脚本中未找到 Spider 入口（类定义/赋值/import）：%s"
+            % script_path)
     return True
+
+
+def _base_name(node):
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    if isinstance(node, ast.Subscript):
+        return _base_name(node.value)
+    return ""
+
+
+def _has_spider_trace(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            if node.name == "Spider":
+                return True
+            if any(_base_name(base).endswith("Spider")
+                   for base in node.bases):
+                return True
+            if any(isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                   and item.name in _ENTRY_METHODS
+                   for item in node.body):
+                return True
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) \
+                else [node.target]
+            if any(isinstance(target, ast.Name) and target.id == "Spider"
+                   for target in targets):
+                return True
+        elif isinstance(node, ast.ImportFrom):
+            if any((alias.asname or alias.name) == "Spider"
+                   for alias in node.names):
+                return True
+    # 加载器壳：顶层（含顶层 if/try/with 内，不进函数/类体）
+    # exec/eval 主体脚本，Spider 只在运行时出现。
+    stack = list(tree.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                             ast.ClassDef, ast.Lambda)):
+            continue
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) \
+                and node.func.id in ("exec", "eval"):
+            return True
+        stack.extend(ast.iter_child_nodes(node))
+    return False
 
 
 def _ext_text(ext):

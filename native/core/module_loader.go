@@ -215,6 +215,9 @@ func parseModuleManifest(raw []byte) (ModuleManifest, map[reflect.Type]bool, err
 	if manifest.Adult == nil {
 		return manifest, nil, errors.New("模块缺少 adult 声明")
 	}
+	if err := validateStaticHosts(&manifest); err != nil {
+		return manifest, nil, err
+	}
 	if err := validateDynamicHosts(&manifest); err != nil {
 		return manifest, nil, err
 	}

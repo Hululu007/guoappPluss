@@ -89,7 +89,7 @@ abstract final class ReserveRecommend {
     final taste = incognito
         ? TasteProfile.build()
         : TasteProfile.build(
-            favorites: store.favorites,
+            favorites: store.favoritesAll,
             history: store.historyAll,
             recentSearches: store.recentSearches,
           );

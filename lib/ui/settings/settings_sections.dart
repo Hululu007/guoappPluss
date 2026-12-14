@@ -93,6 +93,16 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   ),
   (title: tr('解码方式'), keywords: '解码 硬解 软解 黑屏', group: SettingsGroup.playback),
   (
+    title: tr('60帧补帧'),
+    keywords: '补帧 插帧 60帧 流畅 mpv',
+    group: SettingsGroup.playback,
+  ),
+  (
+    title: tr('画质增强'),
+    keywords: '画质 增强 锐化 缩放 去色带 mpv',
+    group: SettingsGroup.playback,
+  ),
+  (
     title: tr('后台播放'),
     keywords: '后台 听剧 锁屏 小窗 画中画',
     group: SettingsGroup.playback,
@@ -438,8 +448,10 @@ class SettingsSection extends StatelessWidget {
 
   List<Widget> _danmaku(BuildContext context) {
     final preferences = store.playbackPreferences;
-    void savePreferences(PlaybackPreferences next) =>
-        saveSetting(context, () => store.setPlaybackPreferences(next));
+    // updater 形式：队列内读当前值 copyWith，连拨开关不互相冲掉。
+    void savePreferences(
+      PlaybackPreferences Function(PlaybackPreferences current) update,
+    ) => saveSetting(context, () => store.updatePlaybackPreferences(update));
     return [
       SettingsCard(
         children: [
@@ -448,7 +460,7 @@ class SettingsSection extends StatelessWidget {
             subtitle: tr('与播放页的弹幕开关同步'),
             value: preferences.danmaku,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(danmaku: value)),
+                savePreferences((p) => p.copyWith(danmaku: value)),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
@@ -468,8 +480,10 @@ class SettingsSection extends StatelessWidget {
     final admin = store.profile.admin;
     final resource = editor.settings;
     final editable = resource != null && !editor.saving;
-    void savePreferences(PlaybackPreferences next) =>
-        saveSetting(context, () => store.setPlaybackPreferences(next));
+    // updater 形式：队列内读当前值 copyWith，连拨开关不互相冲掉。
+    void savePreferences(
+      PlaybackPreferences Function(PlaybackPreferences current) update,
+    ) => saveSetting(context, () => store.updatePlaybackPreferences(update));
     return [
       _speedCard(preferences, savePreferences),
       _qualityCard(preferences, savePreferences),
@@ -484,7 +498,7 @@ class SettingsSection extends StatelessWidget {
             },
             value: preferences.failureMode,
             onChanged: (mode) =>
-                savePreferences(preferences.copyWith(failureMode: mode)),
+                savePreferences((p) => p.copyWith(failureMode: mode)),
           ),
         ],
       ),
@@ -496,32 +510,30 @@ class SettingsSection extends StatelessWidget {
             options: {for (final speed in boostSpeeds) speed: '${speed}x'},
             value: preferences.boostSpeed,
             onChanged: (speed) =>
-                savePreferences(preferences.copyWith(boostSpeed: speed)),
+                savePreferences((p) => p.copyWith(boostSpeed: speed)),
           ),
           SwitchTile(
             title: tr('音量增强'),
             subtitle: tr('音量可调到 200%（约 +6dB），适合片源声音偏小的视频；过大可能破音'),
             value: preferences.volumeBoost,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(volumeBoost: value)),
+                savePreferences((p) => p.copyWith(volumeBoost: value)),
           ),
           ValueTile<int>(
             title: tr('片头跳过'),
             subtitle: tr('全局默认；播放页里可按剧单独调整并记忆'),
             options: _skipOptions(preferences.skipIntroSeconds),
             value: preferences.skipIntroSeconds,
-            onChanged: (seconds) => savePreferences(
-              preferences.copyWith(skipIntroSeconds: seconds),
-            ),
+            onChanged: (seconds) =>
+                savePreferences((p) => p.copyWith(skipIntroSeconds: seconds)),
           ),
           ValueTile<int>(
             title: tr('片尾跳过'),
             subtitle: tr('剩余时长到设定秒数时自动下一集，无下一集则结束'),
             options: _skipOptions(preferences.skipOutroSeconds),
             value: preferences.skipOutroSeconds,
-            onChanged: (seconds) => savePreferences(
-              preferences.copyWith(skipOutroSeconds: seconds),
-            ),
+            onChanged: (seconds) =>
+                savePreferences((p) => p.copyWith(skipOutroSeconds: seconds)),
           ),
         ],
       ),
@@ -551,7 +563,7 @@ class SettingsSection extends StatelessWidget {
               options: _androidEngines,
               value: preferences.androidEngine,
               onChanged: (engine) =>
-                  savePreferences(preferences.copyWith(androidEngine: engine)),
+                  savePreferences((p) => p.copyWith(androidEngine: engine)),
             ),
           ValueTile<TelevisionDecoder>(
             title: tr('解码方式'),
@@ -575,9 +587,8 @@ class SettingsSection extends StatelessWidget {
                     preferences.televisionDecoder != TelevisionDecoder.software
                 ? TelevisionDecoder.optimized
                 : preferences.televisionDecoder,
-            onChanged: (decoder) => savePreferences(
-              preferences.copyWith(televisionDecoder: decoder),
-            ),
+            onChanged: (decoder) =>
+                savePreferences((p) => p.copyWith(televisionDecoder: decoder)),
           ),
           if (Platform.isAndroid) const _RenderingTile(),
           SwitchTile(
@@ -585,23 +596,28 @@ class SettingsSection extends StatelessWidget {
             subtitle: tr('本集播完后自动连播下一集'),
             value: preferences.autoAdvance,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(autoAdvance: value)),
+                savePreferences((p) => p.copyWith(autoAdvance: value)),
           ),
           SwitchTile(
             title: tr('看完自动推荐'),
             subtitle: preferences.autoAdvance
                 ? tr('整部或整季看完后直接接着播同类同风格的剧，无限连播；关闭后看完就停')
                 : tr('需同时开启自动播放下一集；关闭后看完就停，不自动推荐'),
-            value: preferences.reserveRecommend,
-            onChanged: (value) =>
-                savePreferences(preferences.copyWith(reserveRecommend: value)),
+            // 显示有效值：自动连播关时即使存的是开，也显示关
+            // 并禁用（与预开/状态栏等门控开关一致，存值不丢）。
+            value: preferences.autoAdvance && preferences.reserveRecommend,
+            onChanged: preferences.autoAdvance
+                ? (value) => savePreferences(
+                    (p) => p.copyWith(reserveRecommend: value),
+                  )
+                : null,
           ),
           SwitchTile(
             title: tr('预加载下一集'),
             subtitle: tr('播放中提前解析并缓冲下一集'),
             value: preferences.preload,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(preload: value)),
+                savePreferences((p) => p.copyWith(preload: value)),
           ),
           // iOS 的 standby 播放器恒为 null（playback_handle），
           // 预开开关在 iOS 上拨了也不生效，直接不显示。
@@ -618,7 +634,7 @@ class SettingsSection extends StatelessWidget {
                   preferences.preopens(television: television),
               onChanged: preferences.preload
                   ? (value) =>
-                        savePreferences(preferences.copyWith(preopen: value))
+                        savePreferences((p) => p.copyWith(preopen: value))
                   : null,
             ),
           ?_editorError(),
@@ -643,7 +659,7 @@ class SettingsSection extends StatelessWidget {
                   : tr('窗口竖长时横屏视频画面居中，滚轮切集，点选集右边的按钮进入全屏'),
               value: preferences.portraitStyleForWide,
               onChanged: (value) => savePreferences(
-                preferences.copyWith(portraitStyleForWide: value),
+                (p) => p.copyWith(portraitStyleForWide: value),
               ),
             ),
           if (!television)
@@ -652,7 +668,7 @@ class SettingsSection extends StatelessWidget {
               subtitle: tr('跳过详情页直接进入播放，返回时回到列表；全季/相关季在播放页选集面板顶部切换'),
               value: preferences.directPlay,
               onChanged: (value) =>
-                  savePreferences(preferences.copyWith(directPlay: value)),
+                  savePreferences((p) => p.copyWith(directPlay: value)),
             ),
         ],
       ),
@@ -668,14 +684,14 @@ class SettingsSection extends StatelessWidget {
               subtitle: tr('左侧双击快退，右侧双击快进，关闭时均为暂停'),
               value: preferences.doubleTapSeek,
               onChanged: (value) =>
-                  savePreferences(preferences.copyWith(doubleTapSeek: value)),
+                  savePreferences((p) => p.copyWith(doubleTapSeek: value)),
             ),
             SwitchTile(
               title: tr('滑动调节亮度/音量'),
               subtitle: tr('横屏全屏时左侧上下滑动调整亮度，右侧上下滑动调整音量'),
               value: preferences.swipeLevels,
               onChanged: (value) =>
-                  savePreferences(preferences.copyWith(swipeLevels: value)),
+                  savePreferences((p) => p.copyWith(swipeLevels: value)),
             ),
             SwitchTile(
               title: tr('上下滑动切换剧集'),
@@ -684,15 +700,14 @@ class SettingsSection extends StatelessWidget {
                   : tr('横屏全屏时上滑下一集、下滑上一集；滑够距离松手才切换，防误触'),
               value: preferences.swipeEpisodes,
               onChanged: (value) =>
-                  savePreferences(preferences.copyWith(swipeEpisodes: value)),
+                  savePreferences((p) => p.copyWith(swipeEpisodes: value)),
             ),
             SwitchTile(
               title: tr('竖屏自动隐藏播控'),
               subtitle: tr('竖屏播放几秒后隐藏标题、进度条和选集，单击暂停时重新显示'),
               value: preferences.autoHideControls,
-              onChanged: (value) => savePreferences(
-                preferences.copyWith(autoHideControls: value),
-              ),
+              onChanged: (value) =>
+                  savePreferences((p) => p.copyWith(autoHideControls: value)),
             ),
             SwitchTile(
               title: tr('状态栏跟随播控隐藏'),
@@ -704,7 +719,7 @@ class SettingsSection extends StatelessWidget {
               value: preferences.autoHideControls && preferences.hideSystemBars,
               onChanged: preferences.autoHideControls
                   ? (value) => savePreferences(
-                      preferences.copyWith(hideSystemBars: value),
+                      (p) => p.copyWith(hideSystemBars: value),
                     )
                   : null,
             ),
@@ -713,7 +728,7 @@ class SettingsSection extends StatelessWidget {
               subtitle: tr('横屏全屏播控隐藏后，在画面底边保留一条细进度线'),
               value: preferences.progressLine,
               onChanged: (value) =>
-                  savePreferences(preferences.copyWith(progressLine: value)),
+                  savePreferences((p) => p.copyWith(progressLine: value)),
             ),
           ],
         ),
@@ -729,14 +744,14 @@ class SettingsSection extends StatelessWidget {
             subtitle: tr('全屏播放时在画面顶部显示当前时间'),
             value: preferences.showClock,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(showClock: value)),
+                savePreferences((p) => p.copyWith(showClock: value)),
           ),
           SwitchTile(
             title: tr('全屏显示网速'),
             subtitle: tr('全屏播放时在画面顶部显示当前下载速度'),
             value: preferences.showNetworkSpeed,
             onChanged: (value) =>
-                savePreferences(preferences.copyWith(showNetworkSpeed: value)),
+                savePreferences((p) => p.copyWith(showNetworkSpeed: value)),
           ),
         ],
       ),
@@ -755,7 +770,7 @@ class SettingsSection extends StatelessWidget {
                     : tr('最小化后继续播放，可用键盘媒体键和系统媒体控件控制'),
                 value: preferences.backgroundPlayback,
                 onChanged: (value) => savePreferences(
-                  preferences.copyWith(backgroundPlayback: value),
+                  (p) => p.copyWith(backgroundPlayback: value),
                 ),
               ),
             if (!television)
@@ -764,7 +779,7 @@ class SettingsSection extends StatelessWidget {
                 subtitle: tr('播放中返回主界面时保持音频播放，在底部显示控制条'),
                 value: preferences.keepPlayingOnExit,
                 onChanged: (value) => savePreferences(
-                  preferences.copyWith(keepPlayingOnExit: value),
+                  (p) => p.copyWith(keepPlayingOnExit: value),
                 ),
               ),
             if ((Platform.isAndroid || Platform.isIOS) && !television)
@@ -773,7 +788,7 @@ class SettingsSection extends StatelessWidget {
                 subtitle: tr('播放中回到桌面时自动进入画中画'),
                 value: preferences.autoPictureInPicture,
                 onChanged: (value) => savePreferences(
-                  preferences.copyWith(autoPictureInPicture: value),
+                  (p) => p.copyWith(autoPictureInPicture: value),
                 ),
               ),
           ],
@@ -817,7 +832,7 @@ class SettingsSection extends StatelessWidget {
 
   Widget _speedCard(
     PlaybackPreferences preferences,
-    void Function(PlaybackPreferences) save,
+    void Function(PlaybackPreferences Function(PlaybackPreferences)) save,
   ) => GroupCard(
     padding: const EdgeInsets.all(14),
     children: [
@@ -837,12 +852,11 @@ class SettingsSection extends StatelessWidget {
               for (final speed in playbackSpeeds) speed: _speedLabel(speed),
             },
             value: preferences.speed,
-            onChanged: (speed) => save(preferences.copyWith(speed: speed)),
+            onChanged: (speed) => save((p) => p.copyWith(speed: speed)),
           ),
           CustomSpeedSlider(
             speed: preferences.speed,
-            onSelected: (speed) async =>
-                save(preferences.copyWith(speed: speed)),
+            onSelected: (speed) async => save((p) => p.copyWith(speed: speed)),
           ),
         ],
       ),
@@ -851,7 +865,7 @@ class SettingsSection extends StatelessWidget {
 
   Widget _qualityCard(
     PlaybackPreferences preferences,
-    void Function(PlaybackPreferences) save,
+    void Function(PlaybackPreferences Function(PlaybackPreferences)) save,
   ) {
     final qualities = <int>{
       0,
@@ -882,8 +896,7 @@ class SettingsSection extends StatelessWidget {
                   quality: quality == 0 ? tr('自动') : '${quality}P',
               },
               value: preferences.quality,
-              onChanged: (quality) =>
-                  save(preferences.copyWith(quality: quality)),
+              onChanged: (quality) => save((p) => p.copyWith(quality: quality)),
             ),
           ],
         ),
@@ -893,24 +906,39 @@ class SettingsSection extends StatelessWidget {
 
   Widget _enhanceCard(
     PlaybackPreferences preferences,
-    void Function(PlaybackPreferences) save,
-  ) => SettingsCard(
-    children: [
-      SwitchTile(
-        title: tr('60帧补帧'),
-        subtitle: tr('把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加'),
-        value: preferences.frameInterpolation60,
-        onChanged: (value) =>
-            save(preferences.copyWith(frameInterpolation60: value)),
-      ),
-      SwitchTile(
-        title: tr('画质增强'),
-        subtitle: tr('高质量缩放、锐化与去色带，低清源更清晰；mpv内核生效'),
-        value: preferences.qualityEnhance,
-        onChanged: (value) => save(preferences.copyWith(qualityEnhance: value)),
-      ),
-    ],
-  );
+    void Function(PlaybackPreferences Function(PlaybackPreferences)) save,
+  ) {
+    // 补帧/画质增强只在 mpv 内核生效：Android 当前选 ExoPlayer
+    // 时禁用并注明需切内核，显示有效值（关），存值不丢，
+    // 切到 mpv 后恢复。非 Android 本就是 mpv，不禁用。
+    final exo =
+        Platform.isAndroid &&
+        preferences.androidEngine == AndroidPlayerEngine.exoplayer;
+    return SettingsCard(
+      children: [
+        SwitchTile(
+          title: tr('60帧补帧'),
+          subtitle: exo
+              ? tr('当前为 ExoPlayer 内核，需先在上方切到 mpv 内核才能开启')
+              : tr('把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加'),
+          value: !exo && preferences.frameInterpolation60,
+          onChanged: exo
+              ? null
+              : (value) => save((p) => p.copyWith(frameInterpolation60: value)),
+        ),
+        SwitchTile(
+          title: tr('画质增强'),
+          subtitle: exo
+              ? tr('当前为 ExoPlayer 内核，需先在上方切到 mpv 内核才能开启')
+              : tr('高质量缩放、锐化与去色带，低清源更清晰；mpv内核生效'),
+          value: !exo && preferences.qualityEnhance,
+          onChanged: exo
+              ? null
+              : (value) => save((p) => p.copyWith(qualityEnhance: value)),
+        ),
+      ],
+    );
+  }
 
   List<Widget> _download(BuildContext context) {
     final canDownload = store.canDownload;
@@ -918,8 +946,9 @@ class SettingsSection extends StatelessWidget {
     final preferences = store.downloadPreferences;
     final settings = editor.settings;
     final editable = settings != null && !editor.saving;
-    void savePreferences(DownloadPreferences next) =>
-        saveSetting(context, () => store.setDownloadPreferences(next));
+    void savePreferences(
+      DownloadPreferences Function(DownloadPreferences current) update,
+    ) => saveSetting(context, () => store.updateDownloadPreferences(update));
     return [
       SettingsCard(
         children: [
@@ -933,7 +962,7 @@ class SettingsSection extends StatelessWidget {
             value: preferences.quality,
             onChanged: canDownload
                 ? (quality) =>
-                      savePreferences(preferences.copyWith(quality: quality))
+                      savePreferences((p) => p.copyWith(quality: quality))
                 : null,
           ),
           SwitchTile(
@@ -944,7 +973,7 @@ class SettingsSection extends StatelessWidget {
             value: preferences.includeVip,
             onChanged: canDownload
                 ? (value) =>
-                      savePreferences(preferences.copyWith(includeVip: value))
+                      savePreferences((p) => p.copyWith(includeVip: value))
                 : null,
           ),
           SwitchTile(
@@ -954,9 +983,8 @@ class SettingsSection extends StatelessWidget {
                 : _noDownload,
             value: preferences.downloadDanmaku,
             onChanged: canDownload
-                ? (value) => savePreferences(
-                    preferences.copyWith(downloadDanmaku: value),
-                  )
+                ? (value) =>
+                      savePreferences((p) => p.copyWith(downloadDanmaku: value))
                 : null,
           ),
         ],

@@ -1925,10 +1925,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () => unawaited(
-                  widget.store.setPlaybackPreferences(
-                    widget.store.playbackPreferences.copyWith(
-                      preload: !preload,
-                    ),
+                  widget.store.updatePlaybackPreferences(
+                    (p) => p.copyWith(preload: !p.preload),
                   ),
                 ),
                 child: SizedBox.square(

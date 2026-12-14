@@ -617,13 +617,13 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 			if len(list) > moduleRedirectLimit {
 				instance.fail(fmt.Errorf("重定向解析数量超过上限 %d", moduleRedirectLimit), false)
 			}
-			dynamicFlags := make([]bool, len(list))
+			publicOnlyFlags := make([]bool, len(list))
 			for index, raw := range list {
-				dynamic, err := p.allowedAddress(raw)
+				publicOnly, err := p.allowedAddress(raw)
 				if err != nil {
 					instance.fail(err, false)
 				}
-				dynamicFlags[index] = dynamic
+				publicOnlyFlags[index] = publicOnly
 			}
 			resolved := make([]string, len(list))
 			copy(resolved, list)
@@ -644,7 +644,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 					defer wait.Done()
 					defer func() { <-limit }()
 					reqCtx := instance.ctx
-					if dynamicFlags[index] {
+					if publicOnlyFlags[index] {
 						reqCtx = withPublicNetworkOnly(reqCtx)
 					}
 					if final, err := p.host.ResolveRedirect(reqCtx, list[index]); err == nil && final != "" {
@@ -773,6 +773,8 @@ func parseModuleURL(raw string) (jsURL, error) {
 		Path: address.Path, Query: address.RawQuery, Fragment: address.Fragment, UserInfo: address.User != nil, Href: address.String()}, nil
 }
 
+// allowedAddress 校验模块请求地址；返回的 bool 表示该请求
+// 须走 PublicNetworkOnly 公网守卫（静态/动态/catvod 一律 true）。
 func (p *jsProvider) allowedAddress(raw string) (bool, error) {
 	if p.module.isCatvod() {
 		declared := ""
@@ -785,8 +787,10 @@ func (p *jsProvider) allowedAddress(raw string) (bool, error) {
 	if err != nil || address.Scheme != "https" && address.Scheme != "http" || address.Hostname() == "" {
 		return false, errors.New("请求地址无效")
 	}
-	if allowed, dynamic := p.module.allowsURL(address); allowed {
-		return dynamic, nil
+	if allowed, _ := p.module.allowsURL(address); allowed {
+		// 静态声明 host 与动态 host 同样走公网守卫：声明域名
+		// 解析到内网（DNS 重绑定/局域网劫持）时拨号层拒绝。
+		return true, nil
 	}
 	if p.module.allowsDynamicHost(address.Hostname()) {
 		if address.User != nil {
@@ -872,11 +876,9 @@ func (p *jsProvider) redirectValidator() func(*http.Request, []*http.Request) er
 				return errors.New("导航源重定向次数过多")
 			}
 			cfg := p.module.manifest.DynamicHosts
-			if allowed, dynamic := p.module.allowsURL(next.URL); allowed {
+			if allowed, _ := p.module.allowsURL(next.URL); allowed {
 				p.recordDiscoveredURL("", next.URL.String())
-				if dynamic {
-					*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
-				}
+				*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
 				return nil
 			}
 			host := extractDiscoveredHostFromURL("", next.URL.String(), cfg.httpsOnly())
@@ -887,11 +889,11 @@ func (p *jsProvider) redirectValidator() func(*http.Request, []*http.Request) er
 			*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
 			return nil
 		}
-		dynamic, err := p.allowedAddress(next.URL.String())
+		publicOnly, err := p.allowedAddress(next.URL.String())
 		if err != nil {
 			return err
 		}
-		if dynamic {
+		if publicOnly {
 			*next = *next.WithContext(withPublicNetworkOnly(next.Context()))
 		}
 		return nil
@@ -918,12 +920,12 @@ func (p *jsProvider) fetchPlaylist(ctx context.Context, request jsPlaylistReques
 }
 
 func (p *jsProvider) fetchText(ctx context.Context, request jsTextRequest) (jsTextResponse, error) {
-	dynamic, err := p.allowedAddress(request.URL)
+	publicOnly, err := p.allowedAddress(request.URL)
 	if err != nil {
 		return jsTextResponse{}, err
 	}
 	discoverySource := p.isDiscoverySource(request.URL)
-	usePublicOnly := dynamic
+	usePublicOnly := publicOnly
 	var mirrors []string
 	for _, mirror := range request.Mirrors {
 		mirrorDynamic, mirrorErr := p.allowedAddress(mirror)
@@ -954,7 +956,7 @@ func (p *jsProvider) fetchText(ctx context.Context, request jsTextRequest) (jsTe
 }
 
 func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []byte) (HTTPResponse, error) {
-	dynamic, err := p.allowedAddress(request.URL)
+	publicOnly, err := p.allowedAddress(request.URL)
 	if err != nil {
 		if releaser, ok := p.host.(interface{ ReleaseReservation(uint64) }); ok && request.Ticket != 0 {
 			releaser.ReleaseReservation(request.Ticket)
@@ -969,12 +971,18 @@ func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []b
 	// 不跟随重定向本身不放宽任何地址校验，Location 交爬虫自行处理。
 	noRedirect := request.NoRedirect
 	discoverySource := p.isDiscoverySource(request.URL)
+	// host.fetch 的 limit 钳制到 20MB，模块不能声明无限大
+	// 把响应全量读进内存（宿主 Fetch 层还会再钳制一遍）。
+	limit := request.Limit
+	if limit > ProviderMaxBodyBytes {
+		limit = ProviderMaxBodyBytes
+	}
 	response, err := p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: request.Method, URL: request.URL, Header: request.Headers,
-		Body: body, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: request.Limit,
+		Body: body, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: limit,
 		FollowRedirects: request.FollowRedirects, NoRedirect: noRedirect, AnyStatus: request.AnyStatus,
 		AcceptJSONStatus: request.AcceptStatus, Ticket: request.Ticket, Direct: request.Direct,
-		PublicNetworkOnly: dynamic, ValidateRedirect: p.redirectValidator(),
+		PublicNetworkOnly: publicOnly, ValidateRedirect: p.redirectValidator(),
 	})
 	if discoverySource {
 		p.recordDiscoveredResponse(request.URL, response, request.Binary)

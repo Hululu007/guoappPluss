@@ -39,8 +39,8 @@ class PlayerBindingsSettings extends StatelessWidget {
     next = next.setSlot(action, 1, choice[1]);
     await saveSetting(
       context,
-      () => store.setPlaybackPreferences(
-        preferences.copyWith(desktopBindings: next),
+      () => store.updatePlaybackPreferences(
+        (p) => p.copyWith(desktopBindings: next),
       ),
     );
   }
@@ -111,8 +111,8 @@ class PlayerBindingsSettings extends StatelessWidget {
                     ? null
                     : () => saveSetting(
                         context,
-                        () => store.setPlaybackPreferences(
-                          store.playbackPreferences.copyWith(
+                        () => store.updatePlaybackPreferences(
+                          (p) => p.copyWith(
                             desktopBindings: const DesktopPlayerBindings(),
                           ),
                         ),

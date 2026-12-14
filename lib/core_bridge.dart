@@ -435,7 +435,9 @@ class NativeRepository extends AppRepository {
   static final _coverPaths = <String, String>{};
   static final _memoryCovers = <String, Uint8List>{};
   static final _coverInflight = <String, Future<CoverAsset>>{};
-  NativeRepository({this.background = false, this.nativeRequest});
+  NativeRepository({this.background = false, this.nativeRequest}) {
+    _androidSpiders.proxyUrlResolver = _sniffProxyUrl;
+  }
   final bool background;
   @visibleForTesting
   final Future<Map<String, dynamic>> Function(String body)? nativeRequest;
@@ -1872,14 +1874,72 @@ class NativeRepository extends AppRepository {
     return bytes;
   }
 
+  /// 站源有效代理（与 Go proxyRouter 同口径：站源组设置优先，
+  /// 爬虫站归 catvod-android 组，历史 key 兜底；无设置跟随全局）。
+  /// 直接读核心设置不走 resourceSettings() 的管理员门——播放/
+  /// 嗅探对普通用户也要按代理设置走。读不到按 auto 处理。
+  Future<({String mode, String url})> _effectiveProxy(String source) async {
+    try {
+      final settings = ResourceSettings.fromJson(
+        await _call({'action': 'resourceSettings'}),
+      );
+      var mode = settings.proxyMode;
+      var url = settings.proxyUrl;
+      final keys = [
+        if (source.startsWith('catvod-')) 'catvod-android',
+        SourceSite.byId(source).groupId,
+        source,
+        if (source.startsWith('catvod-')) ...['catvod', 'catvod-android'],
+      ];
+      for (final key in keys) {
+        final route = settings.sourceProxies[key];
+        if (route != null && route.mode != 'follow') {
+          mode = route.mode;
+          url = route.url;
+          break;
+        }
+      }
+      return (mode: mode, url: url);
+    } catch (_) {
+      return (mode: 'auto', url: '');
+    }
+  }
+
+  /// 嗅探代理地址：显式手动/mihomo 才强制走代理（auto/direct
+  /// 返回 null 按系统/直连）；mihomo 未运行或手动地址不可用时
+  /// 抛错提示，不让嗅探静默直连绕过用户代理设置。
+  Future<String?> _sniffProxyUrl(String source) async {
+    final proxy = await _effectiveProxy(source);
+    switch (proxy.mode) {
+      case 'manual':
+        if (proxy.url.isEmpty) {
+          throw AppFailure(tr('已设置手动代理但代理地址为空，请检查代理设置'));
+        }
+        return proxy.url;
+      case 'mihomo':
+        final status = MihomoStatus.fromJson(
+          await _call({'action': 'mihomoStatus'}),
+        );
+        if (!status.running || status.mixedPort <= 0) {
+          throw AppFailure(tr('已设置 mihomo 代理但内核未运行，请先开启代理内核'));
+        }
+        return 'http://127.0.0.1:${status.mixedPort}';
+      default:
+        return null;
+    }
+  }
+
   /// Python 爬虫播放地址经 Go 流代理：模块代理/mihomo、
-  /// 播放头与提前预取统一生效；网关失败回退直链不挡播放。
+  /// 播放头与提前预取统一生效。注册失败时：用户显式设了
+  /// 手动/mihomo 代理的必须抛错，绝不静默直连绕过代理；
+  /// auto/direct 才回退直链不挡播放（direct 本就是直连）。
   Future<PlaybackPlan> _proxySpiderPlan(Drama drama, PlaybackPlan plan) async {
     if (plan.local || plan.url.isEmpty || plan.session.isNotEmpty) return plan;
     final uri = Uri.tryParse(plan.url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       return plan;
     }
+    Object? failure;
     try {
       final proxied = PlaybackPlan.fromJson(
         await _call({
@@ -1890,10 +1950,21 @@ class NativeRepository extends AppRepository {
           'key': plan.decryptionKey,
         }),
       );
-      return proxied.url.isEmpty ? plan : proxied;
-    } catch (_) {
-      return plan;
+      if (proxied.url.isNotEmpty) return proxied;
+      failure = AppFailure(tr('代理通道未返回播放地址'));
+    } catch (error) {
+      failure = error;
     }
+    final proxy = await _effectiveProxy(drama.source);
+    if (proxy.mode == 'manual' || proxy.mode == 'mihomo') {
+      throw AppFailure(
+        tr('已设置{0}代理，但代理播放通道建立失败，已停止直连播放，请检查代理设置后重试：{1}', [
+          proxy.mode == 'mihomo' ? ' mihomo ' : tr('手动'),
+          failure is AppFailure ? failure.message : '$failure',
+        ]),
+      );
+    }
+    return plan;
   }
 
   @override

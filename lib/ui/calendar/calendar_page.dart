@@ -10,6 +10,8 @@ import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/focus_ring.dart';
+import '../widgets/status_view.dart';
 
 /// 新剧日历：按站源目录/推荐的真实上线日期（onlineDate）分组。
 /// 只展示有完整日期的数据；只有年份的归入「日期待定」，不编造日期。
@@ -52,24 +54,44 @@ class _CalendarPageState extends State<CalendarPage> {
         }
       }
 
+      String? failure;
       if (source.isNotEmpty) {
         final site = SourceSite.byId(source);
+        Future<CatalogPage?> guard(Future<CatalogPage> request) =>
+            request.then<CatalogPage?>(
+              (p) => p,
+              onError: (Object error) {
+                failure ??= '$error';
+                return null;
+              },
+            );
         final futures = <Future<CatalogPage?>>[
           for (var page = 1; page <= 5; page++)
-            repository
-                .catalog(source, page: page, force: force)
-                .then<CatalogPage?>((p) => p, onError: (_) => null),
+            guard(repository.catalog(source, page: page, force: force)),
           if (site.recommends)
-            repository
-                .recommendations(source, 'find_drama', force: force)
-                .then<CatalogPage?>((p) => p, onError: (_) => null),
+            guard(
+              repository.recommendations(source, 'find_drama', force: force),
+            ),
         ];
+        var succeeded = 0;
         for (final page in await Future.wait(futures)) {
-          if (page != null) addAll(page.items);
+          if (page == null) continue;
+          succeeded++;
+          addAll(page.items);
+        }
+        // 全部请求失败是失败、不是「暂无新剧」：不拿追剧兜底
+        // 伪装成完整日历，直接进失败态给重试。部分成功照常展示。
+        if (succeeded == 0 && failure != null) {
+          if (!mounted) return;
+          setState(() {
+            _loading = false;
+            _error = failure;
+          });
+          return;
         }
       }
       // 追剧/预约里有上线日期的也并进来，日历不只看当前站源目录。
-      addAll(widget.store.favorites);
+      addAll(widget.store.favoritesAll);
       items.sort((a, b) {
         final da = DateTime.tryParse(a.onlineDate);
         final db = DateTime.tryParse(b.onlineDate);
@@ -130,10 +152,13 @@ class _CalendarPageState extends State<CalendarPage> {
       appBar: AppBar(
         title: Text(tr('新剧日历')),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh_rounded),
-            tooltip: tr('刷新'),
-            onPressed: () => unawaited(_load(force: true)),
+          FocusRing(
+            radius: 999,
+            child: IconButton(
+              icon: const Icon(Icons.refresh_rounded),
+              tooltip: tr('刷新'),
+              onPressed: () => unawaited(_load(force: true)),
+            ),
           ),
         ],
       ),
@@ -145,16 +170,21 @@ class _CalendarPageState extends State<CalendarPage> {
             child: Wrap(
               spacing: 8,
               children: [
-                for (final (days, label) in [
+                for (final (index, (days, label)) in [
                   (1, tr('今日上新')),
                   (14, tr('近14天')),
                   (-1, tr('即将上线')),
                   (0, tr('全部')),
-                ])
-                  ChoiceChip(
-                    label: Text(label),
-                    selected: _rangeDays == days,
-                    onSelected: (_) => setState(() => _rangeDays = days),
+                ].indexed)
+                  FocusRing(
+                    radius: 999,
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: _rangeDays == days,
+                      // TV 进页要有初始焦点落点（同排行榜做法）。
+                      autofocus: television && index == 1,
+                      onSelected: (_) => setState(() => _rangeDays = days),
+                    ),
                   ),
               ],
             ),
@@ -163,13 +193,19 @@ class _CalendarPageState extends State<CalendarPage> {
             child: _loading
                 ? const Center(child: CircularProgressIndicator())
                 : _error != null
-                ? Center(child: Text(_error!))
+                ? StatusView(
+                    title: tr('新剧日历加载失败'),
+                    message: _error,
+                    icon: Icons.calendar_month_outlined,
+                    action: tr('重试'),
+                    autofocus: television,
+                    onAction: () => unawaited(_load(force: true)),
+                  )
                 : groups.isEmpty
-                ? Center(
-                    child: Text(
-                      tr('当前站源暂无带上线日期的新剧，换个站源或看全部'),
-                      style: const TextStyle(color: V3.textSecondary),
-                    ),
+                ? StatusView(
+                    title: tr('当前站源暂无带上线日期的新剧'),
+                    message: tr('换个站源，或切到「全部」看看'),
+                    icon: Icons.calendar_month_outlined,
                   )
                 : ListView(
                     padding: EdgeInsets.fromLTRB(inset, 0, inset, 24),
@@ -222,40 +258,44 @@ class _CalendarCard extends StatelessWidget {
     final width = television ? 168.0 : 128.0;
     return SizedBox(
       width: width,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(14),
-        onTap: () =>
-            openPage(context, (_) => DetailPage(store: store, drama: drama)),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(14),
-              child: AspectRatio(
-                aspectRatio: 3 / 4,
-                child: CoverImage(
-                  drama: drama,
-                  repository: AppScope.of(context).repository,
-                  placeholder: const ColoredBox(color: V3.glassCard),
+      child: FocusRing(
+        radius: 14,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(14),
+          focusColor: Colors.transparent,
+          onTap: () =>
+              openPage(context, (_) => DetailPage(store: store, drama: drama)),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(14),
+                child: AspectRatio(
+                  aspectRatio: 3 / 4,
+                  child: CoverImage(
+                    drama: drama,
+                    repository: AppScope.of(context).repository,
+                    placeholder: const ColoredBox(color: V3.glassCard),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              drama.title,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: television ? 16 : 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            if (drama.onlineDate.isNotEmpty)
+              const SizedBox(height: 8),
               Text(
-                drama.onlineDate,
-                style: const TextStyle(fontSize: 12, color: V3.textSecondary),
+                drama.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: television ? 16 : 14,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
-          ],
+              if (drama.onlineDate.isNotEmpty)
+                Text(
+                  drama.onlineDate,
+                  style: const TextStyle(fontSize: 12, color: V3.textSecondary),
+                ),
+            ],
+          ),
         ),
       ),
     );

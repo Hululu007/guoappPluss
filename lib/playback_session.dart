@@ -395,6 +395,7 @@ class PlaybackSession extends ChangeNotifier {
   Timer? _sleepTimer;
   Timer? _standbyIdleTimer;
   Timer? _queueExpiryTimer;
+  Timer? _standbyExpiryTimer;
   Timer? _resumeTimer;
   Timer? _seekWatchdog;
   DateTime? _pausedSince;
@@ -1144,8 +1145,7 @@ class PlaybackSession extends ChangeNotifier {
         ? effectiveEnd ~/ 10
         : 8000;
     if (_standby != null) {
-      if (_standbyOpen &&
-          DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
+      if (_standbyPlan != null && _planExpired(_standbyPlan!, _standbyAt)) {
         _dropStandby();
       }
       // 参考 FongMi：播满 15 秒就准备下一集（只预一集），不挤在片尾
@@ -1173,8 +1173,7 @@ class PlaybackSession extends ChangeNotifier {
         _dropQueuedNext();
         return;
       }
-      if (_queuedIndex >= 0 &&
-          DateTime.now().difference(_queuedAt) > const Duration(minutes: 8)) {
+      if (_queuedPlan != null && _planExpired(_queuedPlan!, _queuedAt)) {
         _dropQueuedNext();
       }
       final canPrepare = player.platform is IOSMpvQueuePlayer
@@ -2054,6 +2053,14 @@ class PlaybackSession extends ChangeNotifier {
         _triedSources.clear();
       }
     }
+    // 切集时先查 standby/队列凭证过期：定时器之外再兜一层，
+    // 过期计划绝不 swap/advance 过去播坏地址，丢弃走正常解析。
+    if (_standbyPlan != null && _planExpired(_standbyPlan!, _standbyAt)) {
+      _dropStandby();
+    }
+    if (_queuedPlan != null && _planExpired(_queuedPlan!, _queuedAt)) {
+      _dropQueuedNext();
+    }
     final skipIntro =
         applyIntro &&
         recovery == null &&
@@ -2098,7 +2105,10 @@ class PlaybackSession extends ChangeNotifier {
     }
     _dropStandby();
     _dropQueuedNext();
-    final entryGeneration = _generation;
+    // 先占 generation 再等预载：此前等完才 ++，连点两集时
+    // 两边都在等、generation 都没变，先等完的先占位，
+    // 后点的反而被判过期丢弃（最后一次点击丢失）。
+    final ticket = ++_generation;
     final warmed = recovery == null
         ? await _preloader.takeOrWait(
             detail.drama,
@@ -2107,15 +2117,25 @@ class PlaybackSession extends ChangeNotifier {
             online: _online,
           )
         : null;
-    if (_generation != entryGeneration && _index != index) {
+    if (!_current(ticket)) {
       // 等预载期间用户又切了别的集，本次作废不覆盖。
       if (warmed != null) {
         unawaited(repository.release(warmed.session).catchError((Object _) {}));
       }
       return;
     }
-    _preloader.pause();
-    final ticket = ++_generation;
+    // takeOrWait 超时且目标集仍在预载时不 pause 取消：Go 预取
+    // 预算 15 秒，取消了等于白等、还要从头解析；让它跑完入槽，
+    // 本次先正常解析，后续 prepareMany 会清掉用不上的槽位。
+    if (warmed != null ||
+        !_preloader.isActiveFor(
+          detail.drama,
+          detail.episodes[index],
+          quality: _quality,
+          online: _online,
+        )) {
+      _preloader.pause();
+    }
     _seekSequence++;
     _seekWatchdog?.cancel();
     danmaku.setPlan(null);
@@ -2293,6 +2313,8 @@ class PlaybackSession extends ChangeNotifier {
     _localFailure = false;
     _loginRequired = false;
     _loading = false;
+    _standbyExpiryTimer?.cancel();
+    _standbyExpiryTimer = null;
     _standbyPlan = null;
     _standbyIndex = -1;
     _standbySeasonId = '';
@@ -2414,6 +2436,7 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = plan;
     _standbySeasonId = detail.drama.id;
     _standbyIntroSeconds = _skipRange.introSeconds;
+    _armStandbyExpiry(plan);
     unawaited(
       _open(
         standby,
@@ -2537,6 +2560,7 @@ class PlaybackSession extends ChangeNotifier {
     _standbyPlan = plan;
     _standbySeasonId = season.drama.id;
     _standbyIntroSeconds = store.dramaSkip(season.drama.id).introSeconds;
+    _armStandbyExpiry(plan);
     unawaited(
       _open(
         standby,
@@ -2639,17 +2663,59 @@ class PlaybackSession extends ChangeNotifier {
     _dropStandby();
   }
 
-  /// 队列项 8 分钟过期清理不能只靠 _syncPreload：暂停时
+  /// 计划有效期：min(8 分钟, 凭证 expiresAt-5 秒)。
+  /// expiresAt 为 0（无凭证期限）时只按 8 分钟。
+  Duration _planTtl(PlaybackPlan plan) {
+    var ttl = const Duration(minutes: 8);
+    if (plan.expiresAt > 0) {
+      final auth = DateTime.fromMillisecondsSinceEpoch(
+        plan.expiresAt,
+      ).subtract(const Duration(seconds: 5)).difference(DateTime.now());
+      if (auth < ttl) ttl = auth;
+    }
+    return ttl;
+  }
+
+  bool _planExpired(PlaybackPlan plan, DateTime armedAt) =>
+      DateTime.now().difference(armedAt) > const Duration(minutes: 8) ||
+      (plan.expiresAt > 0 &&
+          DateTime.now().isAfter(
+            DateTime.fromMillisecondsSinceEpoch(
+              plan.expiresAt,
+            ).subtract(const Duration(seconds: 5)),
+          ));
+
+  /// 队列项过期清理不能只靠 _syncPreload tick：暂停时
   /// position/buffer 流停了没人调用，签名过期的队列项会
-  /// 一直占着。排队时挂定时器，到期主动清（恢复播放后
-  /// _syncPreload 会重新排新鲜的）。
+  /// 一直占着。排队时按 min(8 分钟, 凭证到期-5 秒) 挂
+  /// 定时器，到期丢弃并 _syncPreload 重新排新鲜的。
   void _armQueueExpiry() {
     _queueExpiryTimer?.cancel();
-    _queueExpiryTimer = Timer(const Duration(minutes: 8), () {
+    final plan = _queuedPlan;
+    if (plan == null) return;
+    final ttl = _planTtl(plan);
+    _queueExpiryTimer = Timer(ttl.isNegative ? Duration.zero : ttl, () {
       _queueExpiryTimer = null;
-      if (_closed || _queuedIndex < 0) return;
-      _diary('[Play] 队列下一集已过期，清理');
+      if (_closed || !identical(_queuedPlan, plan)) return;
+      _diary('[Play] 队列下一集已过期，清理并重排');
       _dropQueuedNext();
+      _syncPreload();
+    });
+  }
+
+  /// standby 同口径：预开时按凭证到期挂定时器，不只靠
+  /// _syncPreload tick 查 8 分钟（暂停时 tick 停，过期
+  /// standby 会被 swap 过去播坏地址）。到期丢弃并重排。
+  void _armStandbyExpiry(PlaybackPlan plan) {
+    _standbyExpiryTimer?.cancel();
+    _standbyAt = DateTime.now();
+    final ttl = _planTtl(plan);
+    _standbyExpiryTimer = Timer(ttl.isNegative ? Duration.zero : ttl, () {
+      _standbyExpiryTimer = null;
+      if (_closed || !identical(_standbyPlan, plan)) return;
+      _diary('[Play] standby 下一集已过期，清理并重排');
+      _dropStandby();
+      _syncPreload();
     });
   }
 
@@ -2677,10 +2743,28 @@ class PlaybackSession extends ChangeNotifier {
     Episode? episode,
     Duration start = Duration.zero,
   }) async {
+    // 预开竞态：每个 await 后查 plan 仍是当前 standby，
+    // 期间被丢弃/换集/过期就立即停掉，不让旧预开继续占
+    // 解码器与带宽、更不能在 swap 后误停正在播的播放器。
+    bool stale() => _closed || !identical(_standbyPlan, plan);
+    Future<bool> abortIfStale() async {
+      if (!stale()) return false;
+      if (_standbyPlan == null &&
+          identical(_standby, standby) &&
+          !identical(_player, standby)) {
+        await standby.stop().catchError((Object _) {});
+      }
+      return true;
+    }
+
     try {
+      if (await abortIfStale()) return;
       await _configure(standby, plan);
+      if (await abortIfStale()) return;
       await _limitCache(standby, true);
+      if (await abortIfStale()) return;
       await _selectAudio(standby, false);
+      if (await abortIfStale()) return;
       await standby.open(
         Media(
           plan.url,
@@ -2699,8 +2783,14 @@ class PlaybackSession extends ChangeNotifier {
         ),
         play: false,
       );
+      if (await abortIfStale()) return;
       await _applySubtitles(standby, plan);
+      if (await abortIfStale()) return;
     } catch (_) {
+      if (stale()) {
+        await abortIfStale();
+        return;
+      }
       if (identical(_standbyPlan, plan)) {
         // 预开失败加冷却：不加的话 _syncPreload 立刻重排，
         // 解析+预开失败循环烧流量与站源凭证。
@@ -2716,6 +2806,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _dropStandby() {
+    _standbyExpiryTimer?.cancel();
+    _standbyExpiryTimer = null;
     _cancelStandbyIdle();
     _standbySeasonId = '';
     final plan = _standbyPlan;
@@ -3672,6 +3764,7 @@ class PlaybackSession extends ChangeNotifier {
     _sleepTimer?.cancel();
     _standbyIdleTimer?.cancel();
     _queueExpiryTimer?.cancel();
+    _standbyExpiryTimer?.cancel();
     _resumeTimer?.cancel();
     if (_volumeTimer != null) _saveVolume();
     for (final subscription in _subscriptions) {
