@@ -6,7 +6,11 @@ import 'package:path_provider/path_provider.dart';
 
 import 'module_export.dart';
 
-/// 热加载模块：扫描模块包固定目录，把用户自己放进去的 zip 列出来直接安装。
+/// 热加载模块：递归扫描整个 Candy 目录，把用户自己放进去的
+/// .zip 模块包列出来直接安装。老用户把包放在 Candy 根目录、
+/// modules、py/js 或任意子目录哪一层都能找到；新下载/导出/
+/// 整包落盘仍统一进 Candy/modules。只认 .zip 扩展名，无关
+/// 文件不扫；是不是真模块包在安装/恢复时按包内容校验。
 ///
 /// 安卓优先按文件路径读取（低版本系统或用户已开启「所有文件访问」）；
 /// 没开权限时退回 MediaStore，只能看到本应用自己写进去的那部分包。
@@ -24,16 +28,21 @@ class ModuleArchiveFile {
   final String name;
   final String location;
 
-  /// 相对扫描目录（安卓 `Download/Candy/modules`）的路径，
-  /// 正斜杠分隔。同一文件被路径扫描与 MediaStore 各看到一次时
-  /// 靠它去重；同名包放在不同子目录靠它区分，不能只按
-  /// 文件名+大小去重误杀。
+  /// 相对 Candy 根目录（安卓 `Download/Candy`）的路径，正斜杠
+  /// 分隔，如 `modules/包.zip`、`包.zip`（根层老包）、
+  /// `py/包.zip`。同一文件被路径扫描与 MediaStore 各看到一次
+  /// 时靠它去重；同名包放在不同层级靠它区分，不能只按
+  /// 文件名+大小去重误杀。路径与 MediaStore 两路口径一致。
   final String relativePath;
   final int size;
   final DateTime? modified;
 
-  /// 所在子目录（相对扫描目录），根目录的包为空。列表里同名
-  /// 包靠它区分层级。
+  /// 是否直接放在 Candy 根目录（老包常见放法）。
+  bool get inCandyRoot =>
+      relativePath.isNotEmpty && !relativePath.contains('/');
+
+  /// 所在子目录（相对 Candy 根目录，如 `modules`、`py`），
+  /// Candy 根层的包为空（列表里单独标注）。同名包靠它区分层级。
   String get directoryLabel {
     final slash = relativePath.lastIndexOf('/');
     return slash < 0 ? '' : relativePath.substring(0, slash);
@@ -55,25 +64,29 @@ class ModuleArchiveFile {
   }
 }
 
-/// 热加载只有一个扫描目录：安卓固定
-/// `/storage/emulated/0/Download/Candy/modules`，其它平台为应用文档目录下
-/// 的 Candy/modules。自定义路径、应用外部兜底目录都不再扫描，界面也
-/// 只显示这一个地址。[installedPath] 是已安装模块的应用内部目录，
-/// 只供对比对话框说明，不是扫描目录、不在热加载页签显示。
+/// 热加载扫描整个 Candy 目录递归找 .zip（安卓
+/// `/storage/emulated/0/Download/Candy`，其它平台为应用文档目录
+/// 下的 Candy），老包放哪层都能找到。新下载/导出/整包落盘仍
+/// 统一进 Candy/modules，界面显示的也是这个主目录地址。
+/// 自定义路径、应用外部兜底目录都不扫描。[installedPath] 是
+/// 已安装模块的应用内部目录，只供对比对话框说明，不是扫描
+/// 目录、不在热加载页签显示。
 class ModuleDirectories {
   const ModuleDirectories({
     required this.archivePath,
     required this.installedPath,
   });
 
-  /// 唯一的 .zip 模块包扫描目录（在线下载也落这里）。
+  /// 模块包统一落盘目录 Candy/modules（界面显示的主目录；
+  /// 扫描范围是整个 Candy 目录，不止这里）。
   final String archivePath;
 
   /// 已安装模块的应用内部目录（不是 zip，热加载不扫描这里）。
   final String installedPath;
 }
 
-/// 安卓唯一的模块包目录，与原生 saveArchive/listModuleArchives 一致。
+/// 安卓唯一的模块包落盘目录，与原生 saveArchive 一致；
+/// listModuleArchives 扫描其上一层起的整个 Candy 目录。
 const androidModuleArchivePath = '/storage/emulated/0/Download/Candy/modules';
 
 Future<ModuleDirectories> moduleDirectories() async {
@@ -87,8 +100,9 @@ Future<ModuleDirectories> moduleDirectories() async {
 }
 
 /// 合并扫到的模块包：同一文件被两个入口看到（公共目录路径 +
-/// MediaStore）只留一份，靠相对扫描目录的路径去重；
-/// 同名同大小但在不同子目录是两个包，都保留。按修改时间倒序。
+/// MediaStore）只留一份，靠相对 Candy 根目录的路径去重；
+/// 同名同大小但在不同层级（根层/modules/py/js/子目录）是
+/// 不同文件，都保留。按修改时间倒序。
 List<ModuleArchiveFile> mergeModuleArchives(Iterable<ModuleArchiveFile> files) {
   final seen = <String>{};
   final merged = <ModuleArchiveFile>[];
@@ -112,23 +126,28 @@ List<ModuleArchiveFile> mergeModuleArchives(Iterable<ModuleArchiveFile> files) {
   return merged;
 }
 
-/// 热加载扫描的子目录层级上限：扫描目录下最多再深 4 层子目录
-/// （连文件夹拷入的 `整包/modules/包.zip` 是 2 层，足够），
-/// 与安卓原生 walkTopDown 的深度口径一致。限深同时防符号
-/// 链接环把扫描拖进无限递归。
-const moduleArchiveMaxSubdirectoryDepth = 4;
+/// 热加载扫描的子目录层级上限：Candy 根目录下最多 5 层子目录
+/// 里的包（`modules/a/b/c/d/包.zip` 是 5 层，与旧口径 modules
+/// 下 4 层等深，不回归；连文件夹拷入的整包更浅）。与安卓原生
+/// walkTopDown maxDepth(6)（根算第 0 层、包文件第 6 层）及
+/// MediaStore 相对路径层数口径一致。限深同时防符号链接环把
+/// 扫描拖进无限递归。
+const moduleArchiveMaxSubdirectoryDepth = 5;
 
 /// 扫描文件数上限：扫描目录被塞进海量 zip 时不把列表撑爆。
 const _moduleArchiveMaxFiles = 5000;
 
-/// 递归扫描一个目录（含子目录）里的 .zip 模块包。
-/// 不跟随目录符号链接（防环），单个子目录不可读只跳过它，
-/// 不让整个扫描失败；指向 zip 文件的符号链接照常列出。
-List<ModuleArchiveFile> scanModuleArchiveDirectory(Directory directory) {
-  if (!directory.existsSync()) return const [];
+/// 递归扫描整个 Candy 目录（含 modules/py/js 等全部子目录）
+/// 里的 .zip 模块包，相对路径以 Candy 根目录为基准。只认
+/// .zip 扩展名，无关文件不扫；py/js 里的 zip 若是模块包也算，
+/// 内容真伪在安装/恢复时校验。隐藏目录跳过，不跟随目录符号
+/// 链接（防环），单个子目录不可读只跳过它，不让整个扫描
+/// 失败；指向 zip 文件的符号链接照常列出。
+List<ModuleArchiveFile> scanCandyArchives(Directory candyDirectory) {
+  if (!candyDirectory.existsSync()) return const [];
   final found = <ModuleArchiveFile>[];
-  // 栈里是（目录，相对扫描目录的路径，子目录深度）。
-  final stack = <(Directory, String, int)>[(directory, '', 0)];
+  // 栈里是（目录，相对 Candy 根目录的路径，子目录深度）。
+  final stack = <(Directory, String, int)>[(candyDirectory, '', 0)];
   while (stack.isNotEmpty && found.length < _moduleArchiveMaxFiles) {
     final (current, prefix, depth) = stack.removeLast();
     final List<FileSystemEntity> entities;
@@ -157,24 +176,39 @@ List<ModuleArchiveFile> scanModuleArchiveDirectory(Directory directory) {
               FileSystemEntity.typeSync(entity.path) ==
                   FileSystemEntityType.file);
       if (!isFile) continue;
-      try {
-        final file = File(entity.path);
-        found.add(
-          ModuleArchiveFile(
-            name: name,
-            location: entity.path,
-            relativePath: relative,
-            size: file.lengthSync(),
-            modified: file.lastModifiedSync(),
-          ),
-        );
-      } catch (_) {
-        // 扫描途中被删/不可读的包跳过，不拖垮整个列表。
-      }
+      final archive = _archiveFile(entity, name, relative);
+      if (archive != null) found.add(archive);
       if (found.length >= _moduleArchiveMaxFiles) break;
     }
   }
   return found;
+}
+
+ModuleArchiveFile? _archiveFile(
+  FileSystemEntity entity,
+  String name,
+  String relative,
+) {
+  try {
+    final file = File(entity.path);
+    return ModuleArchiveFile(
+      name: name,
+      location: entity.path,
+      relativePath: relative,
+      size: file.lengthSync(),
+      modified: file.lastModifiedSync(),
+    );
+  } catch (_) {
+    // 扫描途中被删/不可读的包跳过，不拖垮整个列表。
+    return null;
+  }
+}
+
+/// 桌面端完整扫描：以 modules 的上一层 Candy 根目录为基准
+/// 递归全扫，合并去重（相对 Candy 路径）。落盘目录仍是
+/// modules，这里只是扫描口径放宽到整个 Candy。
+List<ModuleArchiveFile> scanModuleArchives(Directory modulesDirectory) {
+  return mergeModuleArchives(scanCandyArchives(modulesDirectory.parent));
 }
 
 /// path：可按文件路径读写；media：只能读到本应用写入的条目；
@@ -196,7 +230,8 @@ Future<void> openModuleArchiveAccess() async {
 
 Future<List<ModuleArchiveFile>> listModuleArchives() async {
   if (Platform.isAndroid) {
-    // 只扫 /storage/emulated/0/Download/Candy/modules（原生通道口径）。
+    // 递归扫整个 /storage/emulated/0/Download/Candy（原生通道
+    // 口径，相对路径以 Candy 为基准）；落盘仍统一 modules。
     final rows = await _channel.invokeListMethod<dynamic>('listModuleArchives');
     return mergeModuleArchives([
       for (final row in rows ?? const <dynamic>[])
@@ -214,9 +249,7 @@ Future<List<ModuleArchiveFile>> listModuleArchives() async {
           ),
     ]);
   }
-  return mergeModuleArchives(
-    scanModuleArchiveDirectory(await moduleArchiveDirectory()),
-  );
+  return scanModuleArchives(await moduleArchiveDirectory());
 }
 
 /// 读取模块包内容：安卓的 MediaStore 条目走通道，其余直接读文件。

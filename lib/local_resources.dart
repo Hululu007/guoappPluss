@@ -24,8 +24,13 @@ import 'ui/modules/module_install.dart';
 /// `http://127.0.0.1:9979/local/config.json` 提供，影视配置页
 /// 点「本地资源」即重新扫描生成并载入这个地址（启动时同样），
 /// 新放进去的爬虫热加载进来、删掉的随之消失。脚本 api 写
-/// 本机 file:// 绝对路径，安装走与接口导入相同的 prepareCatvod
-/// 链，同目录依赖文件也在原地可达。
+/// 相对路径（`./py/甲.py`，以 config.json 所在目录即 Candy
+/// 根目录为基准，口径见 local_config_paths.dart）：落盘的
+/// Candy/config.json 与回环服务下发的 config 同一份相对
+/// 口径，前者可直接当本地文件导入、整夹搬走仍可用，后者
+/// 相对 api 另带回环令牌（解析后不继承 config 的查询串）。
+/// 安装走与接口导入相同的 prepareCatvod 链，同目录依赖
+/// 文件也在原地可达。
 /// 无令牌的基地址（仅作识别/展示口径，实际请求必须带令牌）。
 const localConfigUrl = 'http://127.0.0.1:9979/local/config.json';
 const _localPort = 9979;
@@ -59,11 +64,16 @@ class LocalResourceScan {
   const LocalResourceScan({
     required this.rootPath,
     required this.sites,
+    this.configs = const [],
     this._configUrl,
   });
 
   final String rootPath;
   final List<SmartLoadSite> sites;
+
+  /// 热加载扫描到的用户 config（带 sites 的 JSON），
+  /// 相对引用以各自所在目录为基准。
+  final List<CandyConfigFile> configs;
   final String? _configUrl;
 
   /// 回环服务实际地址（带令牌）：默认 9979，被占顺延后是实际端口。
@@ -146,10 +156,89 @@ List<SmartLoadSite> scanLocalResourceSites(Directory root) => [
       site,
 ];
 
-String localResourceConfigJson(List<SmartLoadSite> sites) =>
-    const JsonEncoder.withIndent('  ').convert({
-      'sites': [for (final site in sites) site.toConfigSite()],
-    });
+/// 生成 config 内容：api 相对路径（`./py/甲.py`/`./js/乙.js`，
+/// 以 config.json 所在目录为基准）。落盘文件不带令牌；
+/// 回环服务下发时传 [token] 给相对 api 带上令牌查询串，
+/// 否则相对解析出的脚本地址无令牌、被服务 403 拒绝。
+String localResourceConfigJson(
+  List<SmartLoadSite> sites, {
+  String token = '',
+}) => const JsonEncoder.withIndent('  ').convert({
+  'sites': [for (final site in sites) site.toConfigSite(token: token)],
+});
+
+/// 热加载扫描到的用户 config：Candy 目录里带 sites 的 JSON
+/// 配置（如根目录 config.json、子目录 py/config.json、
+/// 智能接口.json），相对引用以各自所在目录为基准解析，
+/// 点选即按本地文件导入。生成的那份根 config.json 也在内
+/// （与「本地资源」同一份相对口径）。
+class CandyConfigFile {
+  const CandyConfigFile({
+    required this.path,
+    required this.relativePath,
+    required this.siteCount,
+  });
+
+  final String path;
+
+  /// 相对 Candy 根目录的路径（正斜杠）。
+  final String relativePath;
+  final int siteCount;
+}
+
+/// 递归扫描 Candy 目录里的 config JSON（限深 5 层、最多 50
+/// 份、单份 4MB，隐藏目录与依赖目录跳过）；只认能解析出
+/// 非空 sites 的 JSON，模块 manifest 等无关 JSON 不列。
+/// 目录不可读返回空，不抛错。
+List<CandyConfigFile> scanCandyConfigFiles(Directory root) {
+  if (!root.existsSync()) return const [];
+  const skipDirectories = {'node_modules', '__pycache__', '.git'};
+  final found = <CandyConfigFile>[];
+  final stack = <(Directory, String, int)>[(root, '', 0)];
+  while (stack.isNotEmpty && found.length < 50) {
+    final (current, prefix, depth) = stack.removeLast();
+    final List<FileSystemEntity> entities;
+    try {
+      entities = current.listSync(followLinks: false);
+    } catch (_) {
+      continue;
+    }
+    entities.sort((a, b) => a.path.compareTo(b.path));
+    for (final entity in entities) {
+      final name = entity.path
+          .split(Platform.pathSeparator)
+          .where((part) => part.isNotEmpty)
+          .last;
+      final relative = prefix.isEmpty ? name : '$prefix/$name';
+      if (entity is Directory) {
+        if (name.startsWith('.') || skipDirectories.contains(name)) continue;
+        if (depth < 5) stack.add((entity, relative, depth + 1));
+        continue;
+      }
+      if (entity is! File || !name.toLowerCase().endsWith('.json')) continue;
+      try {
+        final length = entity.lengthSync();
+        if (length == 0 || length > 4 << 20) continue;
+        final decoded = jsonDecode(entity.readAsStringSync());
+        if (decoded is! Map) continue;
+        final sites = decoded['sites'];
+        if (sites is! List || sites.isEmpty) continue;
+        found.add(
+          CandyConfigFile(
+            path: entity.absolute.path,
+            relativePath: relative,
+            siteCount: sites.length,
+          ),
+        );
+        if (found.length >= 50) break;
+      } catch (_) {
+        continue;
+      }
+    }
+  }
+  found.sort((a, b) => a.relativePath.compareTo(b.relativePath));
+  return found;
+}
 
 /// APP 内添加爬虫：把选中的文件写进 Candy/py 或 Candy/js，
 /// 文件名只取 basename、扩展名必须与目录对应（.py/.js，大小写
@@ -183,6 +272,7 @@ Future<LocalResourceScan> scanLocalResources() async {
     configUrl: localConfigUrlForPort(LocalResourceServer.port),
     rootPath: rootPath,
     sites: scanLocalResourceSites(Directory(rootPath)),
+    configs: scanCandyConfigFiles(Directory(rootPath)),
   );
 }
 
@@ -231,6 +321,7 @@ Future<LocalResourceScan> refreshLocalResources() async {
   return LocalResourceScan(
     rootPath: rootPath,
     sites: sites,
+    configs: scanCandyConfigFiles(Directory(rootPath)),
     configUrl: localConfigUrlForPort(port),
   );
 }
@@ -333,7 +424,12 @@ class LocalResourceServer {
           segments[0] == 'local' &&
           segments[1] == 'config.json') {
         final sites = scanLocalResourceSites(Directory(_rootPath));
-        final body = utf8.encode(localResourceConfigJson(sites));
+        // 相对 api 带令牌：按 config 地址解析出的
+        // /local/py/甲.py 不继承 config 的 ?token=，
+        // 不带令牌脚本下载会被下面的令牌校验 403。
+        final body = utf8.encode(
+          localResourceConfigJson(sites, token: _localToken),
+        );
         response.headers.contentType = ContentType.json;
         response.headers.contentLength = body.length;
         if (request.method == 'GET') response.add(body);

@@ -5,12 +5,14 @@ import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:lpinyin/lpinyin.dart';
 import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
 
 import '../../app_language.dart';
 import '../../app_permissions.dart';
 import '../../app_updater.dart';
+import '../../catalog_sort.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -76,6 +78,20 @@ Map<String, String> _missingSources(
 List<String> _tabLabelsFor(bool transformed) =>
     transformed ? [tr('运行时'), tr('已安装'), tr('仓库与接口'), tr('热加载')] : [tr('已安装')];
 
+/// 已安装列表排序。默认顺序 = 现有列表顺序（站源顺序 sourceOrder，
+/// 配置导入/手动排序），不打乱老用户习惯；其余为用户主动切换，
+/// 只改本页展示顺序，不动站源列表顺序/启用状态。
+enum _InstalledSort { defaultOrder, enabledFirst, name, recent }
+
+extension on _InstalledSort {
+  String get label => switch (this) {
+    _InstalledSort.defaultOrder => tr('默认顺序'),
+    _InstalledSort.enabledFirst => tr('启用优先'),
+    _InstalledSort.name => tr('按名称'),
+    _InstalledSort.recent => tr('最近安装/更新'),
+  };
+}
+
 class _ModulesPageState extends State<ModulesPage>
     with SingleTickerProviderStateMixin {
   List<String> get _tabLabels => _tabLabelsFor(_store.transformed);
@@ -117,6 +133,138 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _setShowLoginModules(bool value) async {
     await _store.preferences.setBool('showLoginModules', value);
     if (mounted) setState(() {});
+  }
+
+  /// 已安装排序选择，持久化在本机偏好；没选过/值无效都回默认顺序。
+  _InstalledSort get _installedSort => _InstalledSort.values.firstWhere(
+    (sort) => sort.name == _store.preferences.getString('installedModuleSort'),
+    orElse: () => _InstalledSort.defaultOrder,
+  );
+
+  Future<void> _setInstalledSort(_InstalledSort sort) async {
+    await _store.preferences.setString('installedModuleSort', sort.name);
+    if (mounted) setState(() {});
+  }
+
+  /// 模块模型没有安装/更新时间：首次见到或版本变化时在本机记一笔
+  /// （id → 时刻+版本），「最近安装/更新」按它排。老模块首次记录
+  /// 同一时刻、保持原相对顺序，之后新装/升级的自然靠前；
+  /// 同版本覆盖安装测不出来，仍按上次记录。
+  Map<String, ({int at, String version})> get _moduleSeen {
+    try {
+      final raw = _store.preferences.getString('installedModuleSeenAt');
+      final decoded = raw == null ? null : jsonDecode(raw);
+      if (decoded is! Map) return const {};
+      final seen = <String, ({int at, String version})>{};
+      for (final entry in decoded.entries) {
+        final record = entry.value;
+        if (record is Map) {
+          seen['${entry.key}'] = (
+            at: record['at'] as int? ?? 0,
+            version: record['version'] as String? ?? '',
+          );
+        }
+      }
+      return seen;
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  Future<void> _recordModuleSeen(List<SourceModule> modules) async {
+    final seen = {..._moduleSeen};
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final present = <String>{};
+    var changed = false;
+    for (final module in modules) {
+      if (module.isCatvod || module.id.isEmpty) continue;
+      present.add(module.id);
+      if (seen[module.id]?.version != module.version) {
+        seen[module.id] = (at: now, version: module.version);
+        changed = true;
+      }
+    }
+    // 列表为空多半是异常/未就绪，不清记录免得历史全丢。
+    if (present.isEmpty) return;
+    // 已卸载的不留记录，重装同版本也算最近安装。
+    final before = seen.length;
+    seen.removeWhere((id, _) => !present.contains(id));
+    if (!changed && seen.length == before) return;
+    try {
+      await _store.preferences.setString(
+        'installedModuleSeenAt',
+        jsonEncode({
+          for (final entry in seen.entries)
+            entry.key: {'at': entry.value.at, 'version': entry.value.version},
+        }),
+      );
+    } catch (_) {
+      // 记不上只影响「最近安装/更新」排序，不挡列表加载。
+    }
+  }
+
+  /// 只排已安装页的展示副本：稳定排序，同档保持现有列表相对顺序。
+  List<SourceModule> _sortedInstalled(List<SourceModule> installed) {
+    final sort = _installedSort;
+    if (sort == _InstalledSort.defaultOrder) return installed;
+    final seen = _moduleSeen;
+    String nameKey(SourceModule module) {
+      try {
+        return PinyinHelper.getPinyin(module.name, separator: '').toLowerCase();
+      } catch (_) {
+        return module.name.toLowerCase();
+      }
+    }
+
+    final keys = {for (final module in installed) module.id: nameKey(module)};
+    int byName(SourceModule a, SourceModule b) {
+      final byKey = (keys[a.id] ?? '').compareTo(keys[b.id] ?? '');
+      return byKey != 0 ? byKey : naturalTitleCompare(a.name, b.name);
+    }
+
+    int compare(SourceModule a, SourceModule b) => switch (sort) {
+      _InstalledSort.defaultOrder => 0,
+      _InstalledSort.enabledFirst =>
+        _store.sourceEnabled(a.id) == _store.sourceEnabled(b.id)
+            ? byName(a, b)
+            : _store.sourceEnabled(a.id)
+            ? -1
+            : 1,
+      _InstalledSort.name => byName(a, b),
+      _InstalledSort.recent => (seen[b.id]?.at ?? 0).compareTo(
+        seen[a.id]?.at ?? 0,
+      ),
+    };
+    final indexed =
+        [for (var i = 0; i < installed.length; i++) (i, installed[i])]
+          ..sort((a, b) {
+            final comparison = compare(a.$2, b.$2);
+            return comparison != 0 ? comparison : a.$1.compareTo(b.$1);
+          });
+    return [for (final entry in indexed) entry.$2];
+  }
+
+  Widget _installedSortRow() {
+    final sort = _installedSort;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(tr('排序'), style: Theme.of(context).textTheme.titleSmall),
+        for (final option in _InstalledSort.values)
+          FocusRing(
+            radius: 999,
+            child: ChoiceChip(
+              key: ValueKey('installed-sort-${option.name}'),
+              label: Text(option.label),
+              showCheckmark: false,
+              selected: sort == option,
+              onSelected: (_) => _setInstalledSort(option),
+            ),
+          ),
+      ],
+    );
   }
 
   final _groupsScope = FocusScopeNode(
@@ -203,6 +351,7 @@ class _ModulesPageState extends State<ModulesPage>
   Future<void> _refresh() async {
     try {
       final modules = await _repository.modules();
+      await _recordModuleSeen(modules);
       if (mounted) {
         setState(() {
           _modules = modules;
@@ -516,6 +665,7 @@ class _ModulesPageState extends State<ModulesPage>
     try {
       final index = await _repository.moduleIndex(url: _indexUrl ?? '');
       final modules = await _repository.modules();
+      await _recordModuleSeen(modules);
       if (!mounted) return;
       setState(() {
         _index = index;
@@ -894,6 +1044,7 @@ class _ModulesPageState extends State<ModulesPage>
           module,
     ];
     final canManage = _store.profile.admin && !_store.locked && !_busy;
+    final sorted = _sortedInstalled(installed);
     return _list([
       _Note(
         _store.transformed
@@ -926,9 +1077,11 @@ class _ModulesPageState extends State<ModulesPage>
               ? tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。')
               : tr('还没有已安装的站源模块。'),
         )
-      else
-        for (final module in installed)
+      else ...[
+        if (installed.length > 1) _installedSortRow(),
+        for (final module in sorted)
           _installedCard(module, canManage: canManage),
+      ],
     ]);
   }
 
@@ -936,6 +1089,8 @@ class _ModulesPageState extends State<ModulesPage>
     final (icon, iconColor) = _moduleIcon(module.runtime, module.name);
     final enabled = _store.sourceEnabled(module.id);
     return _ModuleCard(
+      // 排序/启禁后列表重排，key 让焦点与控件跟着模块走，不串行。
+      key: ValueKey('installed-${module.id}'),
       name: module.name,
       adult: module.adult,
       icon: icon,
@@ -1197,7 +1352,7 @@ class _ModulesPageState extends State<ModulesPage>
     return _list([
       _Note(
         tr(
-          '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 仓库与接口」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
+          '这里扫描整个 Candy 目录里的 .zip 模块包，进这个页签会自动扫描；老包放在 Candy 根目录、py/js 或其它子目录哪一层都能找到，新包请统一放下面这个 modules 目录。Python/JS 爬虫放进 Candy 根目录的 py、js 文件夹，在「模块 › 仓库与接口」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。',
         ),
       ),
       GroupCard(
@@ -1280,7 +1435,10 @@ class _ModulesPageState extends State<ModulesPage>
               SettingsTile(
                 title: file.name,
                 subtitle: [
-                  if (file.directoryLabel.isNotEmpty) file.directoryLabel,
+                  if (file.inCandyRoot)
+                    tr('Candy 根目录（兼容老包）')
+                  else if (file.directoryLabel.isNotEmpty)
+                    file.directoryLabel,
                   file.sizeLabel,
                   if (file.modifiedLabel.isNotEmpty) file.modifiedLabel,
                   if (installed.contains(_archiveId(file))) tr('已安装，会覆盖更新'),
@@ -1812,6 +1970,7 @@ class _RuntimeInfo {
 /// 右侧状态/操作。版本、标识、完整描述在点开的详情里，不占行高。
 class _ModuleCard extends StatelessWidget {
   const _ModuleCard({
+    super.key,
     required this.name,
     required this.adult,
     required this.icon,

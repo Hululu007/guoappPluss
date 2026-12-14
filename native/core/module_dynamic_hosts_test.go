@@ -51,24 +51,9 @@ func TestDynamicHostsManifestValidationAndAPIGating(t *testing.T) {
 			want:     "接口版本 2",
 		},
 		{
-			name:     "api3_rejected",
-			manifest: `{"id":"dyn3","name":"测试","runtime":"js","api":3,"adult":false}`,
-			want:     "1~2",
-		},
-		{
 			name:     "unknown_mode",
 			manifest: `{"id":"dynmode","name":"测试","runtime":"js","api":2,"adult":false,"hosts":["nav.example.com"],"dynamicHosts":{"mode":"auto"}}`,
 			want:     "dynamicHosts.mode",
-		},
-		{
-			name:     "max_over_limit",
-			manifest: `{"id":"dynmax","name":"测试","runtime":"js","api":2,"adult":false,"hosts":["nav.example.com"],"dynamicHosts":{"mode":"script","max":9}}`,
-			want:     "dynamicHosts.max",
-		},
-		{
-			name:     "script_forbids_sources",
-			manifest: `{"id":"dynscript","name":"测试","runtime":"js","api":2,"adult":false,"hosts":["nav.example.com"],"dynamicHosts":{"mode":"script","sources":["nav.example.com"]}}`,
-			want:     "script 模式不能声明 sources",
 		},
 		{
 			name:     "discovered_requires_sources",
@@ -645,7 +630,7 @@ func TestModuleIndexPrefersHigherAPIAndSupportsV1V2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 2 || entries[0].ID != "alpha" || entries[0].API != 2 || entries[0].Version != "2.0.0" || entries[1].ID != "legacy" || entries[1].API != 1 {
+	if len(entries) != 3 || entries[0].ID != "alpha" || entries[0].API != 2 || entries[0].Version != "2.0.0" || entries[1].ID != "legacy" || entries[1].API != 1 || entries[2].ID != "future" || entries[2].API != moduleAPIVersion+1 {
 		t.Fatalf("entries = %+v", entries)
 	}
 }
@@ -690,8 +675,11 @@ func TestCloudUpdateSelectsHighestSupportedAPISlotAndChecksMismatch(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, found, err := parseManagedModuleRelease(rawFutureOnly); err != nil || found {
-		t.Fatalf("future slot unexpectedly matched: found=%v, err=%v", found, err)
+	// 上游新版 api 槽位也选（清单解析做能力降级），
+	// sha256/签名校验不变。
+	release, selectedAPI, found, err = parseManagedModuleRelease(rawFutureOnly)
+	if err != nil || !found || selectedAPI != 3 || release.Version != "3.0.0" {
+		t.Fatalf("future slot = %+v, api=%d, found=%v, err=%v", release, selectedAPI, found, err)
 	}
 }
 
@@ -718,26 +706,34 @@ func TestStaticHostsManifestValidation(t *testing.T) {
 	manifest := func(hosts string) string {
 		return `{"id":"statichost","name":"静态","runtime":"js","api":1,"adult":false,"hosts":[` + hosts + `]}`
 	}
+	// 无效/危险 hosts 条目只丢弃不授予（SSRF 口径不变），
+	// 模块本身不整包拒绝。
 	for _, hosts := range []string{
 		`"127.0.0.1"`, `"10.0.0.5"`, `"::1"`, `"[::1]"`, `"2130706433"`,
 		`"0177.0.0.1"`, `"localhost"`, `"*.localhost"`, `"api.localhost"`,
 		`"router"`, `"nas.local"`, `"*.com"`, `"*.co.uk"`, `"*.github.io"`,
-		`"*"`, `"co.uk"`, `"https://api.example.com"`, `"api.example.com:8443"`,
-		`"api..example.com"`, `""`,
+		`"*"`, `"co.uk"`, `"api..example.com"`, `""`,
 	} {
-		if _, _, err := parseModuleManifest([]byte(manifest(hosts))); err == nil {
-			t.Fatalf("hosts %s should be rejected", hosts)
+		parsed, _, err := parseModuleManifest([]byte(manifest(hosts)))
+		if err != nil {
+			t.Fatalf("hosts %s should parse with entry dropped: %v", hosts, err)
+		}
+		if len(parsed.Hosts) != 0 {
+			t.Fatalf("hosts %s should not be granted, got %v", hosts, parsed.Hosts)
 		}
 	}
 	for hosts, want := range map[string]string{
-		`"api.example.com"`:     "api.example.com",
-		`"*.example.com"`:       "*.example.com",
-		`"*.cdn.example.com"`:   "*.cdn.example.com",
-		`"API.Example.COM."`:    "api.example.com",
-		`"nav.demo-site.org"`:   "nav.demo-site.org",
-		`"api.example.invalid"`: "api.example.invalid",
-		`"foo.github.io"`:       "foo.github.io",
-		`"*.foo.github.io"`:     "*.foo.github.io",
+		`"api.example.com"`:                      "api.example.com",
+		`"*.example.com"`:                        "*.example.com",
+		`"*.cdn.example.com"`:                    "*.cdn.example.com",
+		`"API.Example.COM."`:                     "api.example.com",
+		`"nav.demo-site.org"`:                    "nav.demo-site.org",
+		`"api.example.invalid"`:                  "api.example.invalid",
+		`"foo.github.io"`:                        "foo.github.io",
+		`"https://api.example.com"`:              "api.example.com",
+		`"api.example.com:8443"`:                 "api.example.com",
+		`"https://api.example.com:443/path?x=1"`: "api.example.com",
+		`"*.foo.github.io"`:                      "*.foo.github.io",
 	} {
 		parsed, _, err := parseModuleManifest([]byte(manifest(hosts)))
 		if err != nil {

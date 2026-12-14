@@ -317,4 +317,20 @@ void main() {
     expect(leaves.map((e) => e.name), ['a.zip']);
     expect(expandModulePackages(pkg('a'), 'a.zip').single.name, 'a.zip');
   });
+
+  test('旧整包缺 format 带 modules 清单、format 大小写变体可拆', () {
+    final legacy = _craftZip([
+      _Entry('bundle.json', utf8.encode('{"version":1,"modules":["a.zip"]}')),
+      _Entry('modules/a.zip', pkg('a')),
+    ]);
+    expect(parseModuleBundle(legacy)!.map((e) => e.name), ['a.zip']);
+    final upper = _craftZip([
+      _Entry(
+        'bundle.json',
+        utf8.encode('{"format":"Candy-Module-Bundle","modules":["a.zip"]}'),
+      ),
+      _Entry('modules/a.zip', pkg('a')),
+    ]);
+    expect(parseModuleBundle(upper)!.map((e) => e.name), ['a.zip']);
+  });
 }

@@ -42,7 +42,9 @@ var (
 		"https://ghfast.top/https://raw.githubusercontent.com/%s/%s/%s",
 	}
 	moduleIndexRepo = regexp.MustCompile(`^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
-	moduleIndexTag  = regexp.MustCompile(`^v\d+\.\d+\.\d+$`)
+	// tag 写法宽松：v 可有可无、段数不限、允许 -beta 等后缀，
+	// 但只允许路径安全字符（tag 直接拼进下载 URL 路径）。
+	moduleIndexTag  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._+-]*$`)
 	moduleIndexHash = regexp.MustCompile(`^[0-9a-f]{64}$`)
 )
 
@@ -62,7 +64,10 @@ type moduleIndexEntry struct {
 }
 
 func (entry moduleIndexEntry) usable() bool {
-	return entry.API >= moduleMinAPIVersion && entry.API <= moduleAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
+	// api 高于当前版本的上游新模块也列出（清单解析已做
+	// 能力降级）；repo/tag/哈希的完整性校验不变，缺哈希
+	// 的条目仍不可用（下载无从校验）。
+	return entry.API >= moduleMinAPIVersion && moduleIDPattern.MatchString(entry.ID) && strings.TrimSpace(entry.Name) != "" &&
 		moduleIndexRepo.MatchString(entry.Repo) && moduleIndexTag.MatchString(entry.Tag) &&
 		moduleIndexHash.MatchString(entry.SHA256[moduleManifest]) && moduleIndexHash.MatchString(entry.SHA256[moduleEntry])
 }
@@ -93,20 +98,56 @@ func parseModuleIndexSigned(raw []byte, requireSignature bool) ([]moduleIndexEnt
 	return entries, status, nil
 }
 
+// parseModuleIndexEntries 宽松解析索引条目：顶层对象
+// {format, modules}、顶层数组、modules 为 id->条目映射、
+// items/list 别名都认；format 缺省/字符串/更高版本都接受
+// （条目逐个校验，签名验签在 parseModuleIndexSigned 先行，
+// 不因 format 放宽而跳过）。单条形态不对只跳该条，
+// 不让整份索引失效。
 func parseModuleIndexEntries(raw []byte) ([]moduleIndexEntry, error) {
-	var index struct {
-		Format  int                `json:"format"`
-		Modules []moduleIndexEntry `json:"modules"`
+	raw = trimJSONBOM(raw)
+	var items []json.RawMessage
+	var keyed map[string]json.RawMessage
+	if trimmed := strings.TrimSpace(string(raw)); strings.HasPrefix(trimmed, "[") {
+		if json.Unmarshal(raw, &items) != nil {
+			return nil, errors.New("索引格式无效")
+		}
+	} else {
+		fields, err := decodeFlexFields(raw)
+		if err != nil {
+			return nil, errors.New("索引格式无效")
+		}
+		modulesRaw, ok := fields.get("modules", "items", "list")
+		if !ok {
+			return nil, errors.New("索引格式无效")
+		}
+		if json.Unmarshal(modulesRaw, &items) != nil &&
+			json.Unmarshal(modulesRaw, &keyed) != nil {
+			return nil, errors.New("索引格式无效")
+		}
 	}
-	if err := json.Unmarshal(raw, &index); err != nil {
-		return nil, errors.New("索引格式无效")
+	decoded := []moduleIndexEntry{}
+	for _, item := range items {
+		var entry moduleIndexEntry
+		if json.Unmarshal(item, &entry) == nil {
+			decoded = append(decoded, entry)
+		}
 	}
-	if index.Format != moduleIndexFormat {
-		return nil, fmt.Errorf("索引格式为第 %d 版，请更新应用", index.Format)
+	for id, item := range keyed {
+		var entry moduleIndexEntry
+		if json.Unmarshal(item, &entry) == nil {
+			if entry.ID == "" {
+				entry.ID = strings.ToLower(strings.TrimSpace(id))
+			}
+			if entry.Name == "" {
+				entry.Name = entry.ID
+			}
+			decoded = append(decoded, entry)
+		}
 	}
 	entries := []moduleIndexEntry{}
 	positions := map[string]int{}
-	for _, entry := range index.Modules {
+	for _, entry := range decoded {
 		if !entry.usable() {
 			continue
 		}

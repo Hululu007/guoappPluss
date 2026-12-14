@@ -16,7 +16,6 @@ import (
 type nativePreloadKey struct{}
 
 const (
-	nativePreloadLimit      = 16 << 20
 	nativePreloadMediaLimit = 4 << 20
 	// nativePrefetchRateLimit 首分片之后预取的平均速率上限。
 	// 短剧码率通常 0.1-0.4MB/s，2MB/s 已是数倍提前量；
@@ -33,28 +32,90 @@ func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput
 	if err != nil || plan.Local {
 		return plan, err
 	}
+	if err := ctx.Err(); err != nil {
+		engine.nativeReleasePlayback(plan.Session)
+		return nativePlan{}, err
+	}
 	engine.mu.Lock()
 	choice, exists := engine.playbacks[plan.Session]
 	stream := engine.stream
 	engine.mu.Unlock()
 	if exists && stream != nil && choice.streamSession != "" {
-		// 全局只允许一路预取：主播放/预开/预览多会话同时预取
-		// 会叠加抢带宽。排队等待不占预取预算，取消可中断等待。
-		if release, ok := stream.acquirePrefetch(ctx); ok {
-			warming, cancel := context.WithTimeout(ctx, 15*time.Second)
-			plan.PrefetchedBytes = stream.nativePrefetch(warming, choice.streamSession, plan.URL, input.Quality)
-			cancel()
-			release()
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		engine.nativeReleasePlayback(plan.Session)
-		return nativePlan{}, err
+		// 解析完成即返回 plan 入槽：此前同步等整段预取（最高
+		// 16MB/15 秒预算）才返回，用户拖动切到目标集时
+		// takeOrWait 要陪等预取收尾，明明地址与首分片已就绪
+		// 还转圈。预取改后台跑，槽位先命中、切集直接播；
+		// 后台预取仍全局单路、限速、给当前取流让路（分片
+		// 之间与分片之内都让），会话释放即停。
+		stream.startNativePrefetch(choice.streamSession, plan.URL, input.Quality, input.Distance)
 	}
 	return plan, nil
 }
 
-func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, entry string, quality int) int64 {
+// prefetchBudget 单集预取预算：总量上限 + 最多取的媒体分片数
+// + 最多覆盖的播放秒数（0=只受分片数限）。
+type prefetchBudget struct {
+	limit    int64
+	segments int
+	seconds  float64
+}
+
+// prefetchBudgetForDistance 滚动窗口按距当前集的距离分预算：
+// 下一集深预取保无缝衔接（既有口径 16MB/10 片/45 秒），
+// 下下集只取开头几片，第 3-5 集与下一季首集只取起播所需
+// 首段（播放列表/密钥/初始化段 + 首个媒体分片，单片上限
+// 4MB），不整集拉满。满窗最坏驻留约 16+8+5+5+5=39MB，
+// 加下一季首集 5MB 仍在 64MB 全局驻留预算内，当前集的
+// 已播分片又最先被预算淘汰，不会把当前播放挤出内存。
+// 窗口前移后远集变近集不补深预取：standby/队列预开或
+// 切集后播放器自己往后缓冲，首段已够起播。
+func prefetchBudgetForDistance(distance int) prefetchBudget {
+	switch {
+	case distance <= 1:
+		return prefetchBudget{limit: 16 << 20, segments: 10, seconds: 45}
+	case distance == 2:
+		return prefetchBudget{limit: 8 << 20, segments: 3, seconds: 15}
+	default:
+		// 5MB = 首个媒体分片上限 4MB + 播放列表/密钥/初始化段余量。
+		return prefetchBudget{limit: 5 << 20, segments: 1}
+	}
+}
+
+// startNativePrefetch 后台预取：不阻塞 plan 返回。全局只允许
+// 一路预取（主播放/预开/预览多会话同时预取会叠加抢带宽），
+// 滚动窗口 5 集的预取在此串行排队，近集先排（Dart 侧逐集
+// 解析入槽后才启动下一集的预取）；排队等待不占预取预算，
+// 预算 15 秒。会话已释放（槽位过期/切走/窗口外回收）的
+// 排队项直接跳过，不占串行槽位拖慢新窗口的近集；预取中
+// 会话释放（session.ctx 取消）即停，不留后台流量。
+func (stream *nativeStreamServer) startNativePrefetch(token, entry string, quality, distance int) {
+	go func() {
+		if !stream.hasSession(token) {
+			return
+		}
+		ctx := context.Background()
+		release, ok := stream.acquirePrefetch(ctx)
+		if !ok {
+			return
+		}
+		defer release()
+		if !stream.hasSession(token) {
+			return
+		}
+		warming, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		stream.nativePrefetch(warming, token, entry, quality, prefetchBudgetForDistance(distance))
+	}()
+}
+
+func (stream *nativeStreamServer) hasSession(token string) bool {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	_, exists := stream.sessions[token]
+	return exists
+}
+
+func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, entry string, quality int, budget prefetchBudget) int64 {
 	stream.mu.Lock()
 	session := stream.sessions[token]
 	stream.mu.Unlock()
@@ -65,7 +126,7 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 	defer cancel()
 	stop := context.AfterFunc(session.ctx, cancel)
 	defer stop()
-	remaining, requests := int64(nativePreloadLimit), 0
+	remaining, requests := budget.limit, 0
 	visited := map[string]bool{}
 	// 首个媒体分片无条件全速取（切集起播靠它，不能让路到
 	// 转圈）；之后的分片给当前播放让路并限速，提前量让位
@@ -75,6 +136,15 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 	var throttledBytes int64
 	var throttleStart time.Time
 	throttle := func(read int64) bool {
+		// 分片之内也让路：此前只在分片之间等 turn，一片最高
+		// 4MB、限速 2MB/s，当前集 seek 后重新缓冲时这片仍
+		// 持续抢带宽约 2 秒。现在每 256KB 块之间先等当前
+		// 会话取流结束（250ms 宽限同口径），seek 恢复优先；
+		// 等待时间不计入限速（throttleStart 顺延由 delay
+		// 计算自然吸收：等得越久 delay 越小）。
+		if !stream.waitPrefetchTurn(ctx, token) {
+			return false
+		}
 		if throttleStart.IsZero() {
 			throttleStart = time.Now()
 		}
@@ -207,14 +277,15 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 				break
 			}
 			segments++
-			if master || segments >= 10 || seconds >= 45 {
+			if master || segments >= budget.segments ||
+				(budget.seconds > 0 && seconds >= budget.seconds) {
 				break
 			}
 		}
 		return true
 	}
 	warm(entry, 0)
-	return nativePreloadLimit - remaining
+	return budget.limit - remaining
 }
 
 // prefetchRateDelay 已限速读取 bytes 字节、耗时 elapsed 时，

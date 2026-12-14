@@ -10,8 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 	"sort"
-	"strconv"
-	"strings"
 )
 
 const bundledRemovedFile = ".bundled-removed.json"
@@ -130,45 +128,27 @@ func (d *Downloader) markBundledRemoved(id string, removed bool) error {
 	return os.WriteFile(filepath.Join(d.moduleRoot(), bundledRemovedFile), raw, 0o600)
 }
 
-// validModuleVersion 版本须 x.y.z 纯数字三段：格式坏的内置
-// 清单在读入时就拒绝，不让 newerModuleVersion 永远比不出
-// 新旧、云更新与装回逻辑静默失效。
+// validModuleVersion 版本须可解析为数字段（v 前缀、少段、
+// 后缀都认，见 parseModuleVersionParts）：完全不可解析的
+// 内置清单在读入时拒绝，不让 newerModuleVersion 永远比不
+// 出新旧、云更新与装回逻辑静默失效。
 func validModuleVersion(version string) bool {
-	parts := strings.Split(version, ".")
-	if len(parts) != 3 {
-		return false
-	}
-	for _, part := range parts {
-		if part == "" || len(part) > 9 {
-			return false
-		}
-		for _, digit := range part {
-			if digit < '0' || digit > '9' {
-				return false
-			}
-		}
-	}
-	return true
+	return parseModuleVersionParts(version) != nil
 }
 
 func newerModuleVersion(candidate, current string) bool {
-	parse := func(version string) []int {
-		parts := strings.Split(version, ".")
-		if len(parts) != 3 {
-			return nil
-		}
-		numbers := make([]int, 3)
-		for index, part := range parts {
-			number, err := strconv.Atoi(part)
-			if err != nil || number < 0 {
-				return nil
-			}
-			numbers[index] = number
-		}
-		return numbers
+	next := parseModuleVersionParts(candidate)
+	installed := parseModuleVersionParts(current)
+	if next == nil || installed == nil {
+		return false
 	}
-	next, installed := parse(candidate), parse(current)
-	return next != nil && installed != nil && slices.Compare(next, installed) > 0
+	for len(next) < len(installed) {
+		next = append(next, 0)
+	}
+	for len(installed) < len(next) {
+		installed = append(installed, 0)
+	}
+	return slices.Compare(next, installed) > 0
 }
 
 func bundledIndexEntries() []moduleIndexEntry {

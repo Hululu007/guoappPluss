@@ -159,8 +159,9 @@ void main() {
       SharedPreferences.setMockInitialValues({'skipSegments.v1': 'not json'});
       final preferences = await SharedPreferences.getInstance();
       expect(
-        SkipMemory(preferences)
-            .ruleOf(const Drama(id: '1', source: 'hongguo', title: '剧')),
+        SkipMemory(
+          preferences,
+        ).ruleOf(const Drama(id: '1', source: 'hongguo', title: '剧')),
         isNull,
       );
     });

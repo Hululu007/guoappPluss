@@ -108,7 +108,8 @@ void main() {
 
     test('corrupt or invalid rows are dropped', () async {
       SharedPreferences.setMockInitialValues({
-        'directUrlHistory.v1': '[{"url":"file:///tmp/x.mp4"},{"url":"https://a.test/v.mp4","title":"好"},42]',
+        'directUrlHistory.v1':
+            '[{"url":"file:///tmp/x.mp4"},{"url":"https://a.test/v.mp4","title":"好"},42]',
       });
       final preferences = await SharedPreferences.getInstance();
       final entries = UrlPlayHistory(preferences).entries;

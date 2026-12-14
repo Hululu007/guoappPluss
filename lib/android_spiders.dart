@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 
 import 'app_language.dart';
 import 'diary_service.dart';
+import 'local_config_paths.dart';
 import 'models.dart';
 import 'python_spider_host.dart';
 import 'source_modules.dart';
@@ -353,7 +354,8 @@ List<int>? _aes128CbcDecrypt(List<int> data, List<int> key, List<int> iv) {
 String androidSpiderKindOf(Map<String, dynamic> raw) {
   final api = '${raw['api'] ?? ''}'.trim();
   if (api.startsWith('csp_')) return 'java';
-  final path = api.split('?').first.toLowerCase();
+  // 反斜杠相对路径（py\甲.py）与正斜杠同口径判定种类。
+  final path = api.split('?').first.toLowerCase().replaceAll('\\', '/');
   if (path.endsWith('.py') ||
       ((path.contains('/py/') || path.startsWith('py/')) &&
           (path.endsWith('.txt') || path.endsWith('py'))))
@@ -414,16 +416,17 @@ String spiderExtText(Object? ext) {
 /// JSON 文本，必须原样透传给爬虫 init；只有相对路径才按配置
 /// 地址补全，与 Go resolveCatvodExt 对齐。
 bool isRelativeSpiderExtPath(String ext) {
-  final text = ext.trim();
+  // 反斜杠相对路径（py\ext.json、..\modules\包.zip）与正斜杠同口径。
+  final text = ext.trim().replaceAll('\\', '/');
   if (text.isEmpty || text.contains('://')) return false;
   if (text.startsWith('./') || text.startsWith('../') || text.startsWith('/')) {
     return true;
   }
-  if (RegExp(r'''[\s+=&;:@#" '<>\\{}\[\](),|^`]''').hasMatch(text)) {
+  if (RegExp(r'''[\s+=&;:@#" '<>{}\[\](),|^`]''').hasMatch(text)) {
     return false;
   }
   final path = text.split('?').first.toLowerCase();
-  for (final suffix in const ['.json', '.txt', '.xml', '.php']) {
+  for (final suffix in const ['.json', '.txt', '.xml', '.php', '.zip']) {
     if (path.endsWith(suffix) && path.length > suffix.length) return true;
   }
   return false;
@@ -456,7 +459,7 @@ String? androidSpiderLocalPath(String address) {
 /// 基准解析，与 Go resolveCatvodExt 对齐；其余字符串不动。
 Object? resolveSpiderExtRelative(Object? ext, Uri base) {
   if (ext is String) {
-    final text = ext.trim();
+    final text = ext.trim().replaceAll('\\', '/');
     if (text.startsWith('./') ||
         text.startsWith('../') ||
         (text.startsWith('/') && !text.startsWith('//'))) {
@@ -626,9 +629,8 @@ DramaDetail spiderDetail(
       episodes: drama.episodes,
     );
   }
-  String linesText(Object? value) => value is List
-      ? value.map(_text).join(r'$$$')
-      : _text(value);
+  String linesText(Object? value) =>
+      value is List ? value.map(_text).join(r'$$$') : _text(value);
   final flags = linesText(vod['vod_play_from']).split(r'$$$');
   final rawLines = linesText(vod['vod_play_url']).split(r'$$$');
   final lines = <PlayLine>[];
@@ -747,7 +749,12 @@ String spiderClearkeyHex(Object? drm) {
 /// parse=1 且非直链时 address 是播放网页，需嗅探出直链（见 web_sniff）；
 /// url 可能是 {values,position} 形态；header 透传
 /// （Referer/Cookie/User-Agent/Origin 及其余键）。
-({String address, Map<String, String> headers, bool needsSniff, String decryptionKey})
+({
+  String address,
+  Map<String, String> headers,
+  bool needsSniff,
+  String decryptionKey,
+})
 spiderPlaybackTarget(Map<String, dynamic> result) {
   var url = result['url'] ?? result['playUrl'] ?? result['data'];
   // 数组形态：[地址] 或 [名称, 地址, 名称, 地址...]（FongMi 多线路
@@ -1254,7 +1261,7 @@ class AndroidSpiderService {
     var url = _text(raw['api']).trim();
     // 接口 api 偶有缺点号（./py/乐色图[图]py，实测 py.json）：
     // /py/ 下以 py 结尾但非 .py 时补点号再下载，文件本体带点。
-    final urlPath = url.split('?').first.toLowerCase();
+    final urlPath = url.split('?').first.toLowerCase().replaceAll('\\', '/');
     if ((urlPath.contains('/py/') || urlPath.startsWith('py/')) &&
         urlPath.endsWith('py') &&
         !urlPath.endsWith('.py')) {
@@ -1264,11 +1271,22 @@ class AndroidSpiderService {
           : '${url.substring(0, queryIndex - 2)}.py${url.substring(queryIndex)}';
     }
     final uri = Uri.tryParse(url);
-    final localPath = androidSpiderLocalPath(url);
+    var localPath = androidSpiderLocalPath(url);
     // file:// 只许来自本地文件配置，远程配置塞 file:// 读本机
     // 文件一律拒绝（与 Go classify 对齐）。
-    final fromLocalConfig =
-        androidSpiderLocalPath(_text(raw['configUrl'])) != null;
+    final configPath = androidSpiderLocalPath(_text(raw['configUrl']));
+    final fromLocalConfig = configPath != null;
+    // 本地 config 的相对 api（./py/甲.py、py/甲.py、..\py\甲.py）
+    // 未经 Go 分类解析时（刷新链）在这里按 config 所在目录补齐，
+    // 与本地文件导入同口径；已解析的 file:// 同样过允许范围与
+    // 存在性校验，逃出 Candy/允许范围、文件不存在给中文提示。
+    if (fromLocalConfig && isLocalConfigReference(url)) {
+      final ref = resolveLocalConfigReference(configPath, url);
+      if (ref != null) {
+        if (!ref.ok) throw AndroidSpiderFailure(ref.problem);
+        localPath = ref.resolvedPath;
+      }
+    }
     if (localPath == null &&
         (uri == null ||
             (uri.scheme != 'http' && uri.scheme != 'https') ||
@@ -1351,7 +1369,11 @@ class AndroidSpiderService {
         final relative = Uri.decodeComponent(match.group(1)!);
         for (final root in [configDir, File(configDir).parent.path]) {
           final candidate = File('$root/$relative');
-          if (candidate.existsSync()) return candidate.path;
+          if (!candidate.existsSync()) continue;
+          // 9978/file/../../ 形态不许借重写逃出允许范围
+          // （Candy 内不逃出 Candy，非 Candy 不逃出上一级）。
+          final ref = resolveLocalConfigReference(configPath, candidate.path);
+          if (ref != null && ref.withinAllowedRoot) return ref.resolvedPath;
         }
         return value;
       }
@@ -1370,6 +1392,11 @@ class AndroidSpiderService {
   Future<List<int>> _readLocal(String path, int maxBytes) async {
     final file = File(path);
     try {
+      if (!await file.exists()) {
+        throw AndroidSpiderFailure(
+          tr('本地文件不存在：{0}，请检查文件是否已放进对应目录、文件名是否写对', [path]),
+        );
+      }
       final length = await file.length();
       if (length > maxBytes) {
         throw AndroidSpiderFailure(tr('下载文件超过大小上限，已拒绝安装'));
@@ -1412,8 +1439,14 @@ class AndroidSpiderService {
         final response = await request.close().timeout(attempt);
         if (response.statusCode < 200 || response.statusCode >= 300) {
           await response.drain<void>().catchError((_) {});
+          // 回环本地资源 403/404：文件被删或令牌已随进程重启
+          // 失效，给可操作的中文提示，不只报 HTTP 码。
+          final loopback = Uri.tryParse(url)?.host == '127.0.0.1';
           lastFailure = AndroidSpiderFailure(
-            tr('下载失败（HTTP {0}）', [response.statusCode]),
+            loopback &&
+                    (response.statusCode == 403 || response.statusCode == 404)
+                ? tr('本地资源文件不存在或已失效，请在「模块 › 仓库与接口」重新点「本地资源」刷新载入')
+                : tr('下载失败（HTTP {0}）', [response.statusCode]),
           );
           continue;
         }
@@ -1910,7 +1943,11 @@ class AndroidSpiderService {
   };
 
   /// 订阅配置里的相对地址（api/ext）按配置地址补全，
-  /// 与 Go classifyCatvodSite 行为对齐（Dart 刷新不经 Go 分类）。
+  /// 与 Go classifyCatvodSite 行为对齐（Dart 刷新不经 Go 分类）：
+  /// 本地 config 以所在目录为基准（./py/甲.py、py/甲.py、
+  /// ../modules/包.zip、反斜杠形态同口径），逃出允许范围
+  /// （Candy 内不逃出 Candy）直接中文报错保留旧版；
+  /// 远程/回环 config 按 URL 相对解析（回环相对 api 自带令牌）。
   void _resolveRelative(Map<String, dynamic> raw, String configUrl) {
     final localPath = androidSpiderLocalPath(configUrl);
     final base = localPath != null
@@ -1918,18 +1955,57 @@ class AndroidSpiderService {
         : Uri.tryParse(configUrl);
     if (base == null) return;
     String resolve(String value) {
-      if (value.isEmpty || value.contains('://')) return value;
-      return base.resolve(value).toString();
+      final text = value.trim();
+      if (text.isEmpty || text.contains('://')) return value;
+      if (localPath != null) {
+        final ref = resolveLocalConfigReference(localPath, text);
+        if (ref == null) return value;
+        if (!ref.withinAllowedRoot) {
+          throw AndroidSpiderFailure(ref.problem);
+        }
+        return Uri.file(ref.resolvedPath).toString();
+      }
+      return base.resolve(text.replaceAll('\\', '/')).toString();
     }
 
-    raw['api'] = resolve(_text(raw['api']).trim());
+    raw['api'] = resolve(_text(raw['api']));
     final ext = raw['ext'];
     if (ext is String && isRelativeSpiderExtPath(ext)) {
-      final resolved = base.resolve(ext.trim());
-      raw['ext'] = resolved.scheme == 'file'
-          ? resolved.toFilePath()
-          : resolved.toString();
+      if (localPath != null) {
+        final ref = resolveLocalConfigReference(localPath, ext);
+        if (ref != null && !ref.withinAllowedRoot) {
+          throw AndroidSpiderFailure(ref.problem);
+        }
+        if (ref != null) raw['ext'] = ref.resolvedPath;
+      } else {
+        final resolved = base.resolve(ext.trim().replaceAll('\\', '/'));
+        raw['ext'] = resolved.scheme == 'file'
+            ? resolved.toFilePath()
+            : resolved.toString();
+      }
     } else if (ext is Map || ext is List) {
+      if (localPath != null) {
+        // ext 对象/数组里的相对路径同样不许逃出允许范围。
+        void check(Object? value) {
+          if (value is String) {
+            final text = value.trim().replaceAll('\\', '/');
+            if (text.startsWith('./') ||
+                text.startsWith('../') ||
+                (text.startsWith('/') && !text.startsWith('//'))) {
+              final ref = resolveLocalConfigReference(localPath, text);
+              if (ref != null && !ref.withinAllowedRoot) {
+                throw AndroidSpiderFailure(ref.problem);
+              }
+            }
+          } else if (value is Map) {
+            value.values.forEach(check);
+          } else if (value is List) {
+            value.forEach(check);
+          }
+        }
+
+        check(ext);
+      }
       raw['ext'] = resolveSpiderExtRelative(ext, base);
     }
   }

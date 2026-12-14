@@ -25,7 +25,7 @@ void main() {
       file(
         'a-1.0.0.zip',
         100,
-        relativePath: 'sub/a-1.0.0.zip',
+        relativePath: 'modules/sub/a-1.0.0.zip',
         location: '/storage/emulated/0/Download/Candy/modules/sub/a-1.0.0.zip',
         modified: 3000,
       ),
@@ -34,7 +34,7 @@ void main() {
       file(
         'a-1.0.0.zip',
         100,
-        relativePath: 'sub/a-1.0.0.zip',
+        relativePath: 'modules/sub/a-1.0.0.zip',
         location: 'content://media/external/downloads/42',
         modified: 3000,
       ),
@@ -42,7 +42,7 @@ void main() {
     ]);
     expect(merged.map((e) => e.relativePath), [
       'b-1.0.0.zip',
-      'sub/a-1.0.0.zip',
+      'modules/sub/a-1.0.0.zip',
     ]);
   });
 
@@ -74,18 +74,102 @@ void main() {
     await put('nested/inner.ZIP');
     // 连文件夹拷入：整包目录里还有 modules 子目录。
     await put('整包/modules/packed.zip');
-    await put('a/b/c/d/deep.zip');
+    // Candy 下 5 层子目录里的包扫得到（modules/a/b/c/d 等深）。
+    await put('a/b/c/d/e/deep.zip');
     // 超过层级上限的不扫（防符号链接环与误扫深层目录）。
-    await put('a/b/c/d/e/too-deep.zip');
+    await put('a/b/c/d/e/f/too-deep.zip');
     await put('.hidden/secret.zip');
+    await put('modules/.hidden/secret.zip');
     await File('${root.path}/note.txt').writeAsString('x');
-    final found = scanModuleArchiveDirectory(root);
+    final found = scanCandyArchives(root);
     expect(found.map((e) => e.relativePath).toSet(), {
       'top.zip',
       'nested/inner.ZIP',
       '整包/modules/packed.zip',
-      'a/b/c/d/deep.zip',
+      'a/b/c/d/e/deep.zip',
     });
+  });
+
+  test('merge dedups by candy-relative path across levels', () {
+    final merged = mergeModuleArchives([
+      // 老包在 Candy 根目录：路径扫描与 MediaStore 相对 Candy
+      // 路径同为 a.zip，只留一份。
+      file(
+        'a.zip',
+        100,
+        relativePath: 'a.zip',
+        location: '/storage/emulated/0/Download/Candy/a.zip',
+        modified: 3000,
+      ),
+      file(
+        'a.zip',
+        100,
+        relativePath: 'a.zip',
+        location: 'content://media/external/downloads/43',
+        modified: 3000,
+      ),
+      // modules/py 里的同名包是不同文件，不能误杀。
+      file(
+        'a.zip',
+        100,
+        relativePath: 'modules/a.zip',
+        location: '/storage/emulated/0/Download/Candy/modules/a.zip',
+        modified: 2000,
+      ),
+      file('a.zip', 100, relativePath: 'py/a.zip', modified: 1000),
+    ]);
+    expect(merged.map((e) => e.relativePath), [
+      'a.zip',
+      'modules/a.zip',
+      'py/a.zip',
+    ]);
+    expect(merged.first.inCandyRoot, isTrue);
+    expect(merged.first.directoryLabel, isEmpty);
+    expect(merged[1].inCandyRoot, isFalse);
+    expect(merged[1].directoryLabel, 'modules');
+    expect(merged[2].directoryLabel, 'py');
+  });
+
+  test('scan recurses whole candy tree incl root/modules/py/js', () async {
+    final candy = await Directory.systemTemp.createTemp('hotload-candy');
+    addTearDown(() => candy.delete(recursive: true));
+    Future<void> put(String relative) async {
+      final target = File('${candy.path}/$relative');
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes([1, 2, 3]);
+    }
+
+    // 老用户放哪层都找到：根层（含与 modules 同名）、modules
+    // 子目录、py/js 里的 zip、任意其它子目录。
+    await put('old.zip');
+    await put('same.zip');
+    await put('LEGACY.ZIP');
+    await put('modules/same.zip');
+    await put('modules/sub/inner.zip');
+    await put('py/spider.zip');
+    await put('py/nested/deep.zip');
+    await put('js/tool.zip');
+    await put('other/stray.zip');
+    // 无关文件与隐藏目录不扫。
+    await put('note.txt');
+    await put('py/spider.py');
+    await put('config.json');
+    await put('.hidden/secret.zip');
+    await put('js/.cache/tool.zip');
+    final found = scanModuleArchives(Directory('${candy.path}/modules'));
+    expect(found.map((e) => e.relativePath).toSet(), {
+      'old.zip',
+      'same.zip',
+      'LEGACY.ZIP',
+      'modules/same.zip',
+      'modules/sub/inner.zip',
+      'py/spider.zip',
+      'py/nested/deep.zip',
+      'js/tool.zip',
+      'other/stray.zip',
+    });
+    // 每份只出现一次，不因整树扫描双份。
+    expect(found.length, 9);
   });
 
   test('scan survives symlink cycle and lists linked zip file', () async {
@@ -95,7 +179,7 @@ void main() {
     // 目录符号链接指回根目录：不能无限递归。
     await Link('${root.path}/loop').create(root.path);
     await Link('${root.path}/alias.zip').create('${root.path}/real.zip');
-    final found = scanModuleArchiveDirectory(root);
+    final found = scanCandyArchives(root);
     expect(found.map((e) => e.relativePath).toSet(), {'real.zip', 'alias.zip'});
   });
 }

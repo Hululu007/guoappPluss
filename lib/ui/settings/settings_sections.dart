@@ -84,7 +84,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('播放失败时'), keywords: '换线 换站 失败 自动', group: SettingsGroup.playback),
   (title: tr('自动播放下一集'), keywords: '连播 下一集', group: SettingsGroup.playback),
   (title: tr('看完自动推荐'), keywords: '推荐 无限流 看完', group: SettingsGroup.playback),
-  (title: tr('预加载下一集'), keywords: '预载 缓冲 卡顿', group: SettingsGroup.playback),
+  (
+    title: tr('预加载接下来 5 集'),
+    keywords: '预载 缓冲 卡顿 滚动 窗口',
+    group: SettingsGroup.playback,
+  ),
   (title: tr('片头跳过'), keywords: '片头 片尾 跳过', group: SettingsGroup.playback),
   (
     title: tr('播放内核'),
@@ -613,8 +617,8 @@ class SettingsSection extends StatelessWidget {
                 : null,
           ),
           SwitchTile(
-            title: tr('预加载下一集'),
-            subtitle: tr('播放中提前解析并缓冲下一集'),
+            title: tr('预加载接下来 5 集'),
+            subtitle: tr('开播后滚动准备接下来 5 集，弱网自动只保近端'),
             value: preferences.preload,
             onChanged: (value) =>
                 savePreferences((p) => p.copyWith(preload: value)),
@@ -628,7 +632,7 @@ class SettingsSection extends StatelessWidget {
               title: tr('预开下一集'),
               subtitle: preferences.preload
                   ? tr('提前就绪下一集，切集更快')
-                  : tr('需先开启预加载下一集'),
+                  : tr('需先开启预加载接下来 5 集'),
               value:
                   preferences.preload &&
                   preferences.preopens(television: television),

@@ -53,13 +53,10 @@ void main() {
   });
 
   test('disabling explore banner hides resume and featured cards', () async {
-    final explore = await _open(
-      FakeRepository(),
-      (store) async {
-        await store.setExploreBanner(false);
-        await store.saveWatch(watching(drama('w'), episode: 4));
-      },
-    );
+    final explore = await _open(FakeRepository(), (store) async {
+      await store.setExploreBanner(false);
+      await store.saveWatch(watching(drama('w'), episode: 4));
+    });
     expect(explore.resume, isNull);
     expect(explore.featured, isNull);
     expect(_titles(explore), ['推荐剧一', '推荐剧二', '推荐剧三']);
@@ -195,20 +192,25 @@ void main() {
     expect(_titles(explore), ['新名', '推荐剧三']);
   });
 
-  test('switching sources does not reuse cached resume from another source', () async {
-    if (!allSourcesEnabled) return;
-    late LocalStore store;
-    final explore = await _open(FakeRepository(), (value) async {
-      store = value;
-      await store.setSource('hanxiaoquan');
-      await store.saveWatch(watching(drama('h1', source: 'hanxiaoquan'), episode: 3));
-    });
-    expect(explore.source?.id, 'hanxiaoquan');
-    expect(explore.resume?.drama.source, 'hanxiaoquan');
+  test(
+    'switching sources does not reuse cached resume from another source',
+    () async {
+      if (!allSourcesEnabled) return;
+      late LocalStore store;
+      final explore = await _open(FakeRepository(), (value) async {
+        store = value;
+        await store.setSource('hanxiaoquan');
+        await store.saveWatch(
+          watching(drama('h1', source: 'hanxiaoquan'), episode: 3),
+        );
+      });
+      expect(explore.source?.id, 'hanxiaoquan');
+      expect(explore.resume?.drama.source, 'hanxiaoquan');
 
-    await store.setSource('guipian');
-    await pumpEventQueue();
-    expect(explore.source?.id, 'guipian');
-    expect(explore.resume, isNull);
-  });
+      await store.setSource('guipian');
+      await pumpEventQueue();
+      expect(explore.source?.id, 'guipian');
+      expect(explore.resume, isNull);
+    },
+  );
 }

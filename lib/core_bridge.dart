@@ -241,6 +241,7 @@ abstract class AppRepository {
     Episode episode, {
     int quality = 0,
     bool online = false,
+    int distance = 1,
   }) async => null;
   Future<List<CastDevice>> castDevices() async =>
       throw AppFailure(tr('当前环境不支持投屏'));
@@ -558,6 +559,7 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
     bool online = false,
+    int distance = 1,
   }) async {
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
@@ -573,6 +575,8 @@ class NativeRepository extends AppRepository {
         'chapter': episode.raw,
         'index': episode.number,
         'quality': quality,
+        // 距当前集距离：Go 预取按距离分预算（近深远浅）。
+        'distance': distance,
         'force': online || access?.canDownload == false,
       }),
     );

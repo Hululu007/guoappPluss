@@ -81,7 +81,9 @@ class _MiniWindowViewState extends State<MiniWindowView> {
     scope: PlayerInputScope.mini,
   );
   bool _hover = false;
-  double? _seekValue;
+  // 拖动只动指示器：局部刷新；显隐仍靠起止两次 setState。
+  final _seekValue = ValueNotifier<double?>(null);
+  bool _seeking = false;
   bool _passthrough = PictureInPicture.instance.windowPassthrough;
 
   PlaybackSession get _session => widget.handle.session;
@@ -95,6 +97,7 @@ class _MiniWindowViewState extends State<MiniWindowView> {
 
   @override
   void dispose() {
+    _seekValue.dispose();
     PictureInPicture.instance.removeListener(_pipChanged);
     HardwareKeyboard.instance.removeHandler(_key);
     super.dispose();
@@ -106,7 +109,8 @@ class _MiniWindowViewState extends State<MiniWindowView> {
     setState(() {
       _passthrough = passthrough;
       _hover = false;
-      _seekValue = null;
+      _seeking = false;
+      _seekValue.value = null;
     });
   }
 
@@ -167,8 +171,7 @@ class _MiniWindowViewState extends State<MiniWindowView> {
 
   Widget _bodyContent(BuildContext context, {required bool playing}) {
     final session = _session;
-    final visible =
-        !_passthrough && (_hover || session.paused || _seekValue != null);
+    final visible = !_passthrough && (_hover || session.paused || _seeking);
     return Material(
       color: Colors.black,
       child: Stack(
@@ -258,7 +261,10 @@ class _MiniWindowViewState extends State<MiniWindowView> {
           height: 20,
           child: PlaybackProgressBuilder(
             player: session.player,
-            builder: (context) => _progress(context),
+            builder: (context) => ValueListenableBuilder<double?>(
+              valueListenable: _seekValue,
+              builder: (context, _, _) => _progress(context),
+            ),
           ),
         ),
       ],
@@ -283,18 +289,21 @@ class _MiniWindowViewState extends State<MiniWindowView> {
       ),
       child: ContainedSlider(
         slider: Slider(
-          value: (_seekValue ?? state.position.inMilliseconds.toDouble()).clamp(
-            0.0,
-            max,
-          ),
+          value: (_seekValue.value ?? state.position.inMilliseconds.toDouble())
+              .clamp(0.0, max),
           max: max,
           semanticFormatterCallback: (value) =>
               formatClock(Duration(milliseconds: value.round())),
-          onChanged: enabled
-              ? (value) => setState(() => _seekValue = value)
+          onChangeStart: enabled
+              ? (value) {
+                  _seekValue.value = value;
+                  setState(() => _seeking = true);
+                }
               : null,
+          onChanged: enabled ? (value) => _seekValue.value = value : null,
           onChangeEnd: (value) {
-            setState(() => _seekValue = null);
+            _seekValue.value = null;
+            setState(() => _seeking = false);
             if (enabled) {
               unawaited(session.seekTo(Duration(milliseconds: value.round())));
             }

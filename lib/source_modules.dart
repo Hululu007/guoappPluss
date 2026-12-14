@@ -11,6 +11,55 @@ bool isLoginModuleId(String id) => knownLoginModuleIds.contains(id);
 
 String get loginModuleOfflineHint => tr('该站源需登录，已下线，请切换其他站源');
 
+/// 宽松字段解析：上游/旧版数据里同一字段写法不统一
+/// （数字写成字符串、布尔写成 0/1、单值不套数组），
+/// 严格 `as` 强转会让整个模块/索引条目解析抛错。
+/// 与 Go 核心 module_compat.go 同口径。
+String flexModuleString(Object? value) => switch (value) {
+  final String text => text.trim(),
+  final num number => number.toString(),
+  final bool flag => flag.toString(),
+  _ => '',
+};
+
+int flexModuleInt(Object? value, int fallback) => switch (value) {
+  final int number => number,
+  final num number => number.toInt(),
+  final bool flag => flag ? 1 : 0,
+  final String text =>
+    int.tryParse(text.trim()) ??
+        double.tryParse(text.trim())?.toInt() ??
+        switch (text.trim().toLowerCase()) {
+          'true' || 'yes' || 'on' => 1,
+          'false' || 'no' || 'off' => 0,
+          _ => fallback,
+        },
+  _ => fallback,
+};
+
+bool flexModuleBool(Object? value, {bool fallback = false}) => switch (value) {
+  final bool flag => flag,
+  final num number => number != 0,
+  final String text => switch (text.trim().toLowerCase()) {
+    'true' || 'yes' || 'on' || '1' => true,
+    'false' || 'no' || 'off' || '0' || '' => false,
+    _ => fallback,
+  },
+  _ => fallback,
+};
+
+List<String> flexModuleStringList(Object? value) => switch (value) {
+  final List items => [
+    for (final item in items)
+      if (flexModuleString(item).isNotEmpty) flexModuleString(item),
+  ],
+  final String text => [
+    for (final part in text.split(RegExp(r'[,;，\n]')))
+      if (part.trim().isNotEmpty) part.trim(),
+  ],
+  _ => const [],
+};
+
 class DynamicHostPolicy {
   const DynamicHostPolicy({
     required this.mode,
@@ -22,16 +71,17 @@ class DynamicHostPolicy {
   });
   factory DynamicHostPolicy.fromJson(Map<String, dynamic> json) =>
       DynamicHostPolicy(
-        mode: json['mode'] as String? ?? '',
-        sources: (json['sources'] as List? ?? const [])
-            .whereType<String>()
-            .toList(),
-        max: json['max'] as int? ?? 4,
-        httpsOnly: json['httpsOnly'] != false,
-        includeSubdomains: json['includeSubdomains'] == true,
-        active: (json['active'] as List? ?? const [])
-            .whereType<String>()
-            .toList(),
+        mode: flexModuleString(json['mode'] ?? json['type']).toLowerCase(),
+        sources: flexModuleStringList(json['sources'] ?? json['source']),
+        max: flexModuleInt(json['max'] ?? json['limit'], 4),
+        httpsOnly: flexModuleBool(
+          json['httpsOnly'] ?? json['https_only'],
+          fallback: true,
+        ),
+        includeSubdomains: flexModuleBool(
+          json['includeSubdomains'] ?? json['include_subdomains'],
+        ),
+        active: flexModuleStringList(json['active']),
       );
   final String mode;
   final List<String> sources;
@@ -66,30 +116,34 @@ class SourceModule {
     this.configUrl = '',
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
-    id: json['id'] as String? ?? '',
-    name: json['name'] as String? ?? '',
-    version: json['version'] as String? ?? '',
-    description: json['description'] as String? ?? '',
-    api: json['api'] as int? ?? 1,
-    hosts: (json['hosts'] as List? ?? const []).whereType<String>().toList(),
-    dynamicHosts: json['dynamicHosts'] is Map<String, dynamic>
+    id: flexModuleString(json['id'] ?? json['moduleId'] ?? json['key']),
+    name: flexModuleString(json['name'] ?? json['title']),
+    version: flexModuleString(json['version'] ?? json['ver']),
+    description: flexModuleString(json['description'] ?? json['desc']),
+    api: flexModuleInt(json['api'] ?? json['apiVersion'], 1),
+    hosts: flexModuleStringList(json['hosts'] ?? json['host']),
+    dynamicHosts: json['dynamicHosts'] is Map
         ? DynamicHostPolicy.fromJson(
-            json['dynamicHosts'] as Map<String, dynamic>,
+            Map<String, dynamic>.from(json['dynamicHosts'] as Map),
           )
         : null,
-    capabilities: (json['capabilities'] as List? ?? const [])
-        .whereType<String>()
-        .toList(),
-    adult: json['adult'] == true,
-    requiresLogin: json['requiresLogin'] == true,
-    installed: json['installed'] == true,
-    bundled: json['bundled'] == true,
-    bundledOriginal: json['bundledOriginal'] != false,
-    previous: json['previous'] as String? ?? '',
-    token: json['token'] as String? ?? '',
-    error: json['error'] as String? ?? '',
-    runtime: json['runtime'] as String? ?? '',
-    configUrl: json['configUrl'] as String? ?? '',
+    capabilities: flexModuleStringList(
+      json['capabilities'] ?? json['capability'],
+    ),
+    adult: flexModuleBool(json['adult'] ?? json['isAdult'] ?? json['nsfw']),
+    requiresLogin: flexModuleBool(
+      json['requiresLogin'] ?? json['requires_login'] ?? json['loginRequired'],
+    ),
+    installed: flexModuleBool(json['installed']),
+    bundled: flexModuleBool(json['bundled']),
+    bundledOriginal: flexModuleBool(json['bundledOriginal'], fallback: true),
+    previous: flexModuleString(json['previous']),
+    token: flexModuleString(json['token']),
+    error: flexModuleString(json['error']),
+    runtime: flexModuleString(json['runtime']),
+    configUrl: flexModuleString(
+      json['configUrl'] ?? json['configURL'] ?? json['config_url'],
+    ),
   );
   final String id;
   final String name;
@@ -234,20 +288,34 @@ class ModuleIndexEntry {
     this.manifestHash = '',
     this.codeHash = '',
   });
-  factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) =>
-      ModuleIndexEntry(
-        id: json['id'] as String? ?? '',
-        name: json['name'] as String? ?? '',
-        version: json['version'] as String? ?? '',
-        description: json['description'] as String? ?? '',
-        repo: json['repo'] as String? ?? '',
-        adult: json['adult'] == true,
-        requiresLogin: json['requiresLogin'] == true,
-        bundled: json['bundled'] == true,
-        manifestHash:
-            (json['sha256'] as Map?)?['manifest.json'] as String? ?? '',
-        codeHash: (json['sha256'] as Map?)?['main.js'] as String? ?? '',
-      );
+  factory ModuleIndexEntry.fromJson(Map<String, dynamic> json) {
+    final hashes = json['sha256'] ?? json['hashes'] ?? json['checksums'];
+    String hashOf(List<String> keys) {
+      if (hashes is! Map) return '';
+      for (final key in keys) {
+        final value = flexModuleString(hashes[key]);
+        if (value.isNotEmpty) return value.toLowerCase();
+      }
+      return '';
+    }
+
+    return ModuleIndexEntry(
+      id: flexModuleString(json['id'] ?? json['moduleId'] ?? json['key']),
+      name: flexModuleString(json['name'] ?? json['title']),
+      version: flexModuleString(json['version'] ?? json['ver']),
+      description: flexModuleString(json['description'] ?? json['desc']),
+      repo: flexModuleString(json['repo'] ?? json['repository']),
+      adult: flexModuleBool(json['adult'] ?? json['isAdult'] ?? json['nsfw']),
+      requiresLogin: flexModuleBool(
+        json['requiresLogin'] ??
+            json['requires_login'] ??
+            json['loginRequired'],
+      ),
+      bundled: flexModuleBool(json['bundled']),
+      manifestHash: hashOf(const ['manifest.json', 'manifest']),
+      codeHash: hashOf(const ['main.js', 'main', 'code', 'entry']),
+    );
+  }
   final String id;
   final String name;
   final String version;
@@ -273,11 +341,11 @@ class ModuleCode {
     required this.code,
   });
   factory ModuleCode.fromJson(Map<String, dynamic> json) => ModuleCode(
-    id: json['id'] as String? ?? '',
-    name: json['name'] as String? ?? '',
-    version: json['version'] as String? ?? '',
-    manifest: json['manifest'] as String? ?? '',
-    code: json['code'] as String? ?? '',
+    id: flexModuleString(json['id']),
+    name: flexModuleString(json['name'] ?? json['title']),
+    version: flexModuleString(json['version'] ?? json['ver']),
+    manifest: json['manifest'] is String ? json['manifest'] as String : '',
+    code: json['code'] is String ? json['code'] as String : '',
   );
   final String id;
   final String name;
@@ -301,19 +369,30 @@ class ModuleStore {
 }
 
 bool isNewerModuleVersion(String latest, String installed) {
+  // 版本写法宽松：v 前缀、少段（1.2）、-beta/+build 后缀
+  // 都可比，与 Go 核心 parseModuleVersionParts 同口径。
   List<int>? parse(String version) {
-    final parts = version.split('.').map(int.tryParse).toList();
-    return parts.length == 3 && !parts.contains(null)
-        ? parts.cast<int>()
-        : null;
+    var text = version.trim();
+    if (text.startsWith('v') || text.startsWith('V')) {
+      text = text.substring(1);
+    }
+    final suffix = text.indexOf(RegExp(r'[-+]'));
+    if (suffix >= 0) text = text.substring(0, suffix);
+    if (text.isEmpty) return null;
+    final parts = text.split('.').map(int.tryParse).toList();
+    if (parts.length > 4 || parts.contains(null)) return null;
+    return parts.cast<int>();
   }
 
   final next = parse(latest);
   final current = parse(installed);
   if (next == null) return false;
   if (current == null) return latest != installed;
-  for (var index = 0; index < 3; index++) {
-    if (next[index] != current[index]) return next[index] > current[index];
+  final length = next.length > current.length ? next.length : current.length;
+  for (var index = 0; index < length; index++) {
+    final a = index < next.length ? next[index] : 0;
+    final b = index < current.length ? current[index] : 0;
+    if (a != b) return a > b;
   }
   return false;
 }
@@ -346,12 +425,12 @@ class CatvodSite {
 
   factory CatvodSite.fromJson(Map<String, dynamic> json) => CatvodSite(
     raw: json,
-    key: json['key'] as String? ?? '',
-    name: json['name'] as String? ?? '',
-    api: json['api'] as String? ?? '',
-    type: (json['type'] as num?)?.toInt() ?? 0,
-    supported: json['supported'] == true,
-    reason: json['reason'] as String? ?? '',
+    key: flexModuleString(json['key'] ?? json['siteKey'] ?? json['id']),
+    name: flexModuleString(json['name'] ?? json['title']),
+    api: flexModuleString(json['api'] ?? json['url']),
+    type: flexModuleInt(json['type'], 0),
+    supported: flexModuleBool(json['supported']),
+    reason: flexModuleString(json['reason']),
   );
 
   /// 原始站点 JSON，安装时原样回传核心。

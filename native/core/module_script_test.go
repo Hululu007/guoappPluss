@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -438,14 +439,20 @@ module.exports = {
 	if _, value, err := authorizer.MediaAuthorization(ctx, key, ""); err != nil || value != "renewed" {
 		t.Fatalf("renewed authorization = %q %v", value, err)
 	}
-	if _, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1,"adult":false,"capabilities":["mediaAuth"]}`), []byte("")); err == nil {
-		t.Fatal("media authorization without paths was accepted")
+	// mediaAuth 只声明能力无路径：丢能力不整包拒绝，
+	// 且不授予任何媒体鉴权。
+	noPaths, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1,"adult":false,"capabilities":["mediaAuth"]}`), []byte("module.exports={};"))
+	if err != nil || noPaths.capabilities[reflect.TypeFor[MediaAuthorizer]()] {
+		t.Fatalf("mediaAuth without paths = %+v, %v", noPaths, err)
 	}
-	if _, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1}`), []byte("")); err == nil {
-		t.Fatal("manifest without adult was accepted")
+	// adult 缺省按 false、字符串布尔宽松解析。
+	noAdult, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1}`), []byte("module.exports={};"))
+	if err != nil || noAdult.manifest.Adult == nil || *noAdult.manifest.Adult {
+		t.Fatalf("manifest without adult = %+v, %v", noAdult, err)
 	}
-	if _, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1,"adult":"yes"}`), []byte("")); err == nil {
-		t.Fatal("manifest with non-boolean adult was accepted")
+	yesAdult, err := parseModule([]byte(`{"id":"x","name":"x","runtime":"js","api":1,"adult":"yes"}`), []byte("module.exports={};"))
+	if err != nil || yesAdult.manifest.Adult == nil || !*yesAdult.manifest.Adult {
+		t.Fatalf("manifest with string adult = %+v, %v", yesAdult, err)
 	}
 }
 

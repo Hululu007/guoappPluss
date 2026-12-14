@@ -86,7 +86,8 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   bool _visible = true;
   bool _holding = false;
   bool _dragging = false;
-  double? _seekValue;
+  // 拖动只动指示器：局部刷新，不整页 setState（见竖屏同口径）。
+  final _seekValue = ValueNotifier<double?>(null);
   double? _seekTarget;
   int _streak = 0;
   int _streakTaps = 0;
@@ -160,6 +161,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _tapTimer?.cancel();
     _streakTimer?.cancel();
     _seekTimer?.cancel();
+    _seekValue.dispose();
     _hintTimer?.cancel();
     if (_holding) _session.endBoost();
     if (widget.onFullscreen == null) {
@@ -219,7 +221,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void _endSeek() {
     _seekTimer?.cancel();
     _seekTarget = null;
-    _seekValue = null;
+    _seekValue.value = null;
   }
 
   bool get _pinned =>
@@ -1183,21 +1185,24 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         player: _session.player,
         active: active,
         listenBuffer: false,
-        builder: (context) {
-          final state = _session.player.state;
-          final position = _seekValue != null
-              ? Duration(milliseconds: _seekValue!.round())
-              : state.position;
-          return Text(
-            '${formatClock(position)} / ${formatClock(state.duration)}',
-            maxLines: 1,
-            style: TextStyle(
-              fontSize: fontSize,
-              color: Colors.white.withValues(alpha: .86),
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          );
-        },
+        builder: (context) => ValueListenableBuilder<double?>(
+          valueListenable: _seekValue,
+          builder: (context, seekValue, _) {
+            final state = _session.player.state;
+            final position = seekValue != null
+                ? Duration(milliseconds: seekValue.round())
+                : state.position;
+            return Text(
+              '${formatClock(position)} / ${formatClock(state.duration)}',
+              maxLines: 1,
+              style: TextStyle(
+                fontSize: fontSize,
+                color: Colors.white.withValues(alpha: .86),
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            );
+          },
+        ),
       );
 
   Widget _danmakuButton() => PlayerDanmakuButton(
@@ -1247,7 +1252,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     child: PlaybackProgressBuilder(
       player: _session.player,
       active: active,
-      builder: (context) => _progressBar(context, thumb: thumb),
+      builder: (context) => ValueListenableBuilder<double?>(
+        valueListenable: _seekValue,
+        builder: (context, _, _) => _progressBar(context, thumb: thumb),
+      ),
     ),
   );
 
@@ -1259,8 +1267,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final max = duration.inMilliseconds > 0
         ? duration.inMilliseconds.toDouble()
         : 1.0;
-    final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
+    final position =
+        (_seekValue.value ?? state.position.inMilliseconds.toDouble()).clamp(
+          0.0,
+          max,
+        );
     final colors = Theme.of(context).colorScheme;
     final skip = skipTrackFractions(session.skipRange, duration);
     return SliderTheme(
@@ -1294,27 +1305,24 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   _seekTimer?.cancel();
                   _seekTarget = null;
                   _hideTimer?.cancel();
-                  setState(() {
-                    _dragging = true;
-                    _seekValue = value;
-                  });
+                  _seekValue.value = value;
+                  setState(() => _dragging = true);
                 }
               : null,
-          onChanged: seekable
-              ? (value) => setState(() => _seekValue = value)
-              : null,
+          onChanged: seekable ? (value) => _seekValue.value = value : null,
           onChangeEnd: (value) {
             _dragging = false;
             if (seekable) {
               _seekTarget = value;
               _seekTimer?.cancel();
               _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
+                if (mounted) _endSeek();
               });
               unawaited(session.seekTo(Duration(milliseconds: value.round())));
               setState(() {});
             } else {
-              setState(_endSeek);
+              _endSeek();
+              setState(() {});
             }
             _scheduleHide();
           },
@@ -1439,14 +1447,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           children: [
             SheetHeader(
               children: [
-                Text(
-                  switch (panel) {
-                    _Panel.episodes => tr('选集'),
-                    _Panel.skip => tr('跳过片头片尾'),
-                    _ => tr('播放设置'),
-                  },
-                  style: sheetTitle,
-                ),
+                Text(switch (panel) {
+                  _Panel.episodes => tr('选集'),
+                  _Panel.skip => tr('跳过片头片尾'),
+                  _ => tr('播放设置'),
+                }, style: sheetTitle),
                 Expanded(
                   child: Text(
                     episodes

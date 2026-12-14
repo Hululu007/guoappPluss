@@ -56,7 +56,7 @@ func TestPrefetchYieldsToActiveServe(t *testing.T) {
 	// 模拟当前集正在被播放器取流。
 	stream.beginServe("current-episode")
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	prefetched := stream.nativePrefetch(ctx, token, plan.URL, 0)
+	prefetched := stream.nativePrefetch(ctx, token, plan.URL, 0, prefetchBudgetForDistance(1))
 	cancel()
 	if segHits[1].Load() != 1 {
 		t.Fatalf("首分片应无条件预取，hits=%d", segHits[1].Load())
@@ -72,7 +72,7 @@ func TestPrefetchYieldsToActiveServe(t *testing.T) {
 	stream.endServe("current-episode")
 	time.Sleep(300 * time.Millisecond)
 	ctx, cancel = context.WithTimeout(context.Background(), 5*time.Second)
-	stream.nativePrefetch(ctx, token, plan.URL, 0)
+	stream.nativePrefetch(ctx, token, plan.URL, 0, prefetchBudgetForDistance(1))
 	cancel()
 	if segHits[2].Load() != 1 || segHits[3].Load() != 1 {
 		t.Fatalf("让路结束后应补齐分片，hits=%d/%d", segHits[2].Load(), segHits[3].Load())
@@ -211,4 +211,125 @@ func TestAcquirePrefetchSerializes(t *testing.T) {
 		t.Fatal("释放后应能再次取得槽位")
 	}
 	release()
+}
+
+// plan 先返回、预取后台跑：上游分片慢时 startNativePrefetch
+// 不能阻塞调用方（切集陪等预取收尾就是拖动切集转圈），
+// 且后台最终应把分片取进会话资产。
+func TestStartNativePrefetchDoesNotBlock(t *testing.T) {
+	segment := bytes.Repeat([]byte("s"), 64<<10)
+	var segHits atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".m3u8") {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg1.ts\n#EXT-X-ENDLIST\n")
+			return
+		}
+		segHits.Add(1)
+		time.Sleep(400 * time.Millisecond)
+		w.Header().Set("Content-Type", "video/mp2t")
+		http.ServeContent(w, r, "seg.ts", time.Unix(1700000000, 0), bytes.NewReader(segment))
+	}))
+	defer upstream.Close()
+
+	engine := &nativeEngine{downloader: &Downloader{client: upstream.Client()}}
+	stream, err := engine.streamServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.server.Close() })
+	choice := nativePlaybackChoices(ProviderMedia{URL: upstream.URL + "/list.m3u8"}, 0)
+	plan, err := engine.nativeOpenPlayback(context.Background(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { engine.nativeReleasePlayback(plan.Session) })
+	engine.mu.Lock()
+	token := engine.playbacks[plan.Session].streamSession
+	engine.mu.Unlock()
+
+	start := time.Now()
+	stream.startNativePrefetch(token, plan.URL, 0, 1)
+	if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+		t.Fatalf("后台预取不应阻塞 plan 返回，耗时 %v", elapsed)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for segHits.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if segHits.Load() == 0 {
+		t.Fatal("后台预取最终应取到首分片")
+	}
+}
+
+// 滚动窗口距离预算：下一集深预取、下下集中等、第 3-5 集
+// 只取首段；满窗 + 下一季首集最坏驻留在 64MB 全局预算内。
+func TestPrefetchBudgetForDistance(t *testing.T) {
+	if got := prefetchBudgetForDistance(1); got.limit != 16<<20 || got.segments != 10 {
+		t.Fatalf("下一集应深预取：%+v", got)
+	}
+	if got := prefetchBudgetForDistance(2); got.limit != 8<<20 || got.segments != 3 {
+		t.Fatalf("下下集应中等预取：%+v", got)
+	}
+	for _, distance := range []int{3, 4, 5, 6} {
+		if got := prefetchBudgetForDistance(distance); got.segments != 1 || got.limit != 5<<20 {
+			t.Fatalf("距离 %d 只应取首段：%+v", distance, got)
+		}
+	}
+	var window int64
+	for distance := 1; distance <= 6; distance++ {
+		window += prefetchBudgetForDistance(distance).limit
+	}
+	if window > nativeStreamDataBudget {
+		t.Fatalf("满窗+季首集预算 %d 超过全局驻留预算 %d", window, nativeStreamDataBudget)
+	}
+}
+
+// 远集（距离>=3）预取只取播放列表+首个媒体分片，
+// 后续分片不取，不整集拉满与当前播放抢带宽/驻留。
+func TestPrefetchFarEpisodeOnlyFirstSegment(t *testing.T) {
+	segment := bytes.Repeat([]byte("s"), 64<<10)
+	var segHits [4]atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".m3u8") {
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			fmt.Fprint(w, "#EXTM3U\n#EXT-X-TARGETDURATION:4\n"+
+				"#EXTINF:4,\nseg1.ts\n#EXTINF:4,\nseg2.ts\n#EXTINF:4,\nseg3.ts\n#EXT-X-ENDLIST\n")
+			return
+		}
+		for i := 1; i <= 3; i++ {
+			if strings.HasSuffix(r.URL.Path, fmt.Sprintf("seg%d.ts", i)) {
+				segHits[i].Add(1)
+			}
+		}
+		w.Header().Set("Content-Type", "video/mp2t")
+		http.ServeContent(w, r, "seg.ts", time.Unix(1700000000, 0), bytes.NewReader(segment))
+	}))
+	defer upstream.Close()
+
+	engine := &nativeEngine{downloader: &Downloader{client: upstream.Client()}}
+	stream, err := engine.streamServer()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = stream.server.Close() })
+	choice := nativePlaybackChoices(ProviderMedia{URL: upstream.URL + "/list.m3u8"}, 0)
+	plan, err := engine.nativeOpenPlayback(context.Background(), choice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { engine.nativeReleasePlayback(plan.Session) })
+	engine.mu.Lock()
+	token := engine.playbacks[plan.Session].streamSession
+	engine.mu.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	stream.nativePrefetch(ctx, token, plan.URL, 0, prefetchBudgetForDistance(4))
+	cancel()
+	if segHits[1].Load() != 1 {
+		t.Fatalf("远集首分片应预取，hits=%d", segHits[1].Load())
+	}
+	if segHits[2].Load() != 0 || segHits[3].Load() != 0 {
+		t.Fatalf("远集不应取后续分片，hits=%d/%d", segHits[2].Load(), segHits[3].Load())
+	}
 }

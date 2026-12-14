@@ -59,7 +59,8 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
   );
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Player? _bound;
-  double? _seekValue;
+  // 拖动只动指示器：局部刷新，不整页 setState（见竖屏同口径）。
+  final _seekValue = ValueNotifier<double?>(null);
   bool _showPlaylist = true;
 
   PlaybackSession get _session => widget.handle.session;
@@ -100,10 +101,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     final messenger = ScaffoldMessenger.of(context);
     messenger.hideCurrentSnackBar();
     messenger.showSnackBar(
-      SnackBar(
-        content: Text(message),
-        duration: const Duration(seconds: 2),
-      ),
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
 
@@ -115,6 +113,7 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }
+    _seekValue.dispose();
     super.dispose();
   }
 
@@ -819,7 +818,10 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
       const SizedBox(height: 18),
       PlaybackProgressBuilder(
         player: _session.player,
-        builder: (context) => _progress(),
+        builder: (context) => ValueListenableBuilder<double?>(
+          valueListenable: _seekValue,
+          builder: (context, _, _) => _progress(),
+        ),
       ),
       const SizedBox(height: 14),
       _transport(wide: wide, hasSidebar: hasSidebar, sidebarOpen: sidebarOpen),
@@ -888,9 +890,12 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
     final max = duration.inMilliseconds > 0
         ? duration.inMilliseconds.toDouble()
         : 1.0;
-    final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
-    final dragging = _seekValue != null;
+    final position =
+        (_seekValue.value ?? state.position.inMilliseconds.toDouble()).clamp(
+          0.0,
+          max,
+        );
+    final dragging = _seekValue.value != null;
     final skip = skipTrackFractions(session.skipRange, duration);
     final colors = Theme.of(context).colorScheme;
     final faint = Colors.white.withValues(alpha: .6);
@@ -933,16 +938,16 @@ class _AudioPlayerPageState extends State<AudioPlayerPage>
                 semanticFormatterCallback: (value) =>
                     formatClock(Duration(milliseconds: value.round())),
                 onChangeStart: seekable
-                    ? (value) => setState(() => _seekValue = value)
+                    ? (value) => _seekValue.value = value
                     : null,
                 onChanged: seekable
-                    ? (value) => setState(() => _seekValue = value)
+                    ? (value) => _seekValue.value = value
                     : null,
                 onChangeEnd: (value) async {
                   if (seekable) {
                     await session.seekTo(Duration(milliseconds: value.round()));
                   }
-                  if (mounted) setState(() => _seekValue = null);
+                  if (mounted) _seekValue.value = null;
                 },
               ),
             ),

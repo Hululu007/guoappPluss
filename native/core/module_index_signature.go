@@ -96,6 +96,15 @@ func moduleIndexRequiresSignature(selected string) bool {
 // 返回状态：verified / unsigned；带签名但验不过时返回错误。
 // requireSignature 为真时无签名也返回错误。
 func verifyModuleIndexSignature(raw []byte, requireSignature bool) (moduleIndexSignatureStatus, error) {
+	raw = trimJSONBOM(raw)
+	if strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+		// 顶层数组形态无处放签名，按未签名处理（强制签名
+		// 的官方源仍拒绝），不降级已签名来源的校验。
+		if requireSignature {
+			return "", errors.New("官方模块索引未签名，已拒绝；请等待发布者签名或更新应用")
+		}
+		return moduleIndexUnsigned, nil
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
 	var document map[string]any
@@ -113,10 +122,28 @@ func verifyModuleIndexSignature(raw []byte, requireSignature bool) (moduleIndexS
 	if !ok {
 		return "", errors.New("索引签名格式无效，已拒绝该来源")
 	}
+	// 字段别名/大小写宽松，验签本身不变：算法缺省按唯一
+	// 支持的 ed25519 处理，写了别的算法仍拒绝。
 	algorithm, _ := signature["algorithm"].(string)
+	if algorithm == "" {
+		algorithm, _ = signature["alg"].(string)
+	}
 	keyID, _ := signature["keyId"].(string)
+	if keyID == "" {
+		keyID, _ = signature["keyID"].(string)
+	}
+	if keyID == "" {
+		keyID, _ = signature["kid"].(string)
+	}
 	value, _ := signature["value"].(string)
-	if algorithm != "ed25519" || strings.TrimSpace(keyID) == "" || strings.TrimSpace(value) == "" {
+	if value == "" {
+		value, _ = signature["sig"].(string)
+	}
+	if value == "" {
+		value, _ = signature["signature"].(string)
+	}
+	if (algorithm != "" && !strings.EqualFold(algorithm, "ed25519")) ||
+		strings.TrimSpace(keyID) == "" || strings.TrimSpace(value) == "" {
 		return "", errors.New("索引签名格式无效，已拒绝该来源")
 	}
 	trustedKeys := trustedModuleIndexKeys()
@@ -145,7 +172,7 @@ func verifyModuleIndexSignature(raw []byte, requireSignature bool) (moduleIndexS
 // 字段后的规范化 JSON 加域分隔前缀），供 native/cmd/signindex 签名时
 // 与验签共用同一实现，避免两边规范化规则漂移。
 func ModuleIndexSigningPayload(raw []byte) ([]byte, error) {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder := json.NewDecoder(bytes.NewReader(trimJSONBOM(raw)))
 	decoder.UseNumber()
 	var document map[string]any
 	if err := decoder.Decode(&document); err != nil || document == nil {
@@ -170,10 +197,17 @@ func moduleIndexSigningPayload(document map[string]any) ([]byte, error) {
 
 func decodeModuleIndexSignature(value string) ([]byte, error) {
 	value = strings.TrimSpace(value)
-	if raw, err := base64.StdEncoding.DecodeString(value); err == nil {
-		return raw, nil
+	// 标准/无填充/URL-safe base64 都认，解出字节后仍须
+	// 通过 Ed25519 验签，编码写法不构成信任差异。
+	for _, encoding := range []*base64.Encoding{
+		base64.StdEncoding, base64.RawStdEncoding,
+		base64.URLEncoding, base64.RawURLEncoding,
+	} {
+		if raw, err := encoding.DecodeString(value); err == nil {
+			return raw, nil
+		}
 	}
-	return base64.RawStdEncoding.DecodeString(value)
+	return nil, errors.New("签名不是有效的 base64")
 }
 
 // canonicalModuleIndexJSON 规范化 JSON：键字典序、无空白、数字保留原文。

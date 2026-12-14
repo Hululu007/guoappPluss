@@ -75,14 +75,16 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Timer? _hintTimer;
   Timer? _tapTimer;
   String _hint = '';
-  bool _scrolling = false;
+  // 拖动切集/拖进度只动指示器：值走 ValueNotifier 局部刷新，
+  // 不再每帧 setState 整页重建（PageView+控制层+选集条全重跑）。
+  final _scrolling = ValueNotifier<bool>(false);
   bool _edgeHinted = false;
   bool _holding = false;
   int _sheets = 0;
   bool _lockArmed = false;
   int _heldIndex = -1;
   bool _dragging = false;
-  double? _seekValue;
+  final _seekValue = ValueNotifier<double?>(null);
   double? _seekTarget;
   Timer? _seekTimer;
   Timer? _idleTimer;
@@ -141,6 +143,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _hintTimer?.cancel();
     _tapTimer?.cancel();
     _seekTimer?.cancel();
+    _seekValue.dispose();
+    _scrolling.dispose();
     _idleTimer?.cancel();
     if (_immersive) {
       unawaited(
@@ -182,7 +186,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   void _changed() {
     _bind();
     if (_holding && _session.index != _heldIndex) _pressEnd();
-    if (!_scrolling &&
+    if (!_scrolling.value &&
         _pages.hasClients &&
         _pages.page?.round() != _session.index) {
       _pages.jumpToPage(_session.index);
@@ -290,7 +294,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   void _endSeek() {
     _seekTimer?.cancel();
     _seekTarget = null;
-    _seekValue = null;
+    _seekValue.value = null;
   }
 
   void _say(String text) {
@@ -307,8 +311,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _edgeHinted = false;
-      setState(() => _scrolling = true);
-    } else if (notification is ScrollUpdateNotification && _scrolling) {
+      _scrolling.value = true;
+    } else if (notification is ScrollUpdateNotification && _scrolling.value) {
       if (!_edgeHinted && metrics.pixels < metrics.minScrollExtent - 40) {
         _edgeHinted = true;
         _say(tr('已经是第一集'));
@@ -319,7 +323,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       }
     } else if (notification is ScrollEndNotification) {
       final page = (metrics.pixels / metrics.viewportDimension).round();
-      if (_scrolling) setState(() => _scrolling = false);
+      _scrolling.value = false;
       if (page != _session.index &&
           page >= 0 &&
           page < _session.detail.episodes.length) {
@@ -548,11 +552,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       ),
                     ),
                   ),
-                  RepaintBoundary(
-                    child: IgnorePointer(
-                      ignoring: _scrolling,
-                      child: _controls(context),
-                    ),
+                  ValueListenableBuilder<bool>(
+                    valueListenable: _scrolling,
+                    builder: (context, scrolling, child) =>
+                        IgnorePointer(ignoring: scrolling, child: child),
+                    child: RepaintBoundary(child: _controls(context)),
                   ),
                   PlayerLockOverlay(
                     locked: _session.locked,
@@ -856,7 +860,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             scaleFrom: .9,
             child: _dragging
                 ? IgnorePointer(
-                    child: Center(child: _seekBubble(_seekValue ?? 0)),
+                    child: Center(
+                      child: ValueListenableBuilder<double?>(
+                        valueListenable: _seekValue,
+                        builder: (context, value, _) => _seekBubble(value ?? 0),
+                      ),
+                    ),
                   )
                 : null,
           ),
@@ -1014,20 +1023,23 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 player: session.player,
                 active: _chromeShown,
                 listenBuffer: false,
-                builder: (context) {
-                  final state = session.player.state;
-                  final position = _seekValue != null
-                      ? Duration(milliseconds: _seekValue!.round())
-                      : state.position;
-                  return Text(
-                    '${formatClock(position)} / ${formatClock(state.duration)}',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.white.withValues(alpha: .86),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  );
-                },
+                builder: (context) => ValueListenableBuilder<double?>(
+                  valueListenable: _seekValue,
+                  builder: (context, seekValue, _) {
+                    final state = session.player.state;
+                    final position = seekValue != null
+                        ? Duration(milliseconds: seekValue.round())
+                        : state.position;
+                    return Text(
+                      '${formatClock(position)} / ${formatClock(state.duration)}',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Colors.white.withValues(alpha: .86),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    );
+                  },
+                ),
               ),
             ],
           ),
@@ -1344,7 +1356,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     child: PlaybackProgressBuilder(
       player: _session.player,
       active: _chromeShown,
-      builder: _progressBar,
+      builder: (context) => ValueListenableBuilder<double?>(
+        valueListenable: _seekValue,
+        builder: (context, _, _) => _progressBar(context),
+      ),
     ),
   );
 
@@ -1356,8 +1371,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     final max = duration.inMilliseconds > 0
         ? duration.inMilliseconds.toDouble()
         : 1.0;
-    final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
+    final position =
+        (_seekValue.value ?? state.position.inMilliseconds.toDouble()).clamp(
+          0.0,
+          max,
+        );
     final dragging = _dragging;
     final colors = Theme.of(context).colorScheme;
     final skip = skipTrackFractions(session.skipRange, duration);
@@ -1393,15 +1411,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ? (value) {
                   _seekTimer?.cancel();
                   _seekTarget = null;
-                  setState(() {
-                    _dragging = true;
-                    _seekValue = value;
-                  });
+                  _seekValue.value = value;
+                  setState(() => _dragging = true);
                 }
               : null,
-          onChanged: seekable
-              ? (value) => setState(() => _seekValue = value)
-              : null,
+          onChanged: seekable ? (value) => _seekValue.value = value : null,
           onChangeEnd: (value) {
             _dragging = false;
             _wake();
@@ -1409,12 +1423,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               _seekTarget = value;
               _seekTimer?.cancel();
               _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
+                if (mounted) _endSeek();
               });
               unawaited(session.seekTo(Duration(milliseconds: value.round())));
               setState(() {});
             } else {
-              setState(_endSeek);
+              _endSeek();
+              setState(() {});
             }
           },
         ),

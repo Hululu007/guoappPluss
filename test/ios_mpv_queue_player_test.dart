@@ -27,6 +27,7 @@ class _QueueRepository extends FakeRepository {
     Episode episode, {
     int quality = 0,
     bool online = false,
+    int distance = 1,
   }) async {
     preloadCalls++;
     return second;

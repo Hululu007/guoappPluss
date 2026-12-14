@@ -35,6 +35,7 @@ import (
 	"path/filepath"
 	"regexp"
 	goruntime "runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -643,35 +644,115 @@ type catvodSite struct {
 	Supported   bool            `json:"supported"`
 	Reason      string          `json:"reason,omitempty"`
 	ConfigURL   string          `json:"configUrl,omitempty"`
+
+	// malformed 标记字段形态完全不对的站点（占位条目）：
+	// 分类时保留跳过原因，不被 type0 等推断覆盖。
+	malformed bool
 }
 
 type catvodConfig struct {
-	// 顶层 spider（jar 地址）/wallpaper/danmaku 等字段不读取，
-	// 未知字段忽略；只认 sites。
+	// 顶层 spider（jar 地址）/wallpaper/danmaku/lives/parses
+	// 等字段不读取，未知字段忽略；只认 sites。
 	Sites []catvodSite `json:"sites"`
 }
 
-// UnmarshalJSON 容忍社区配置把数字写成字符串（如 "type": "3"）：
-// 严格 int 解码会让整份配置（266 站）因一个站点字段类型不规范
-// 全部导入失败。type/searchable/quickSearch/filterable 接受
-// 数字、数字字符串与布尔，其余字段照常。
-func (site *catvodSite) UnmarshalJSON(raw []byte) error {
-	type plain catvodSite
-	var decoded struct {
-		plain
-		Type        json.RawMessage `json:"type"`
-		Searchable  json.RawMessage `json:"searchable"`
-		QuickSearch json.RawMessage `json:"quickSearch"`
-		Filterable  json.RawMessage `json:"filterable"`
+// UnmarshalJSON 宽松解析整份配置：顶层数组即站点列表、
+// sites 为 key->站点映射、data 数组别名都认。单站形态
+// 不对只生成占位跳过条目，不让整份配置（数百站）因一站
+// 字段不规范全部导入失败。
+func (config *catvodConfig) UnmarshalJSON(raw []byte) error {
+	raw = trimJSONBOM(raw)
+	var items []json.RawMessage
+	var keyed map[string]json.RawMessage
+	if strings.HasPrefix(strings.TrimSpace(string(raw)), "[") {
+		if err := json.Unmarshal(raw, &items); err != nil {
+			return err
+		}
+	} else {
+		fields, err := decodeFlexFields(raw)
+		if err != nil {
+			return err
+		}
+		sitesRaw, ok := fields.get("sites", "site", "data")
+		if !ok {
+			// 无 sites 的配置（只有 lives/parses 等）按空
+			// 配置处理，调用方给出明确提示。
+			config.Sites = nil
+			return nil
+		}
+		if json.Unmarshal(sitesRaw, &items) != nil &&
+			json.Unmarshal(sitesRaw, &keyed) != nil {
+			return errors.New("sites 形态无效")
+		}
 	}
-	if err := json.Unmarshal(raw, &decoded); err != nil {
+	config.Sites = []catvodSite{}
+	for _, item := range items {
+		config.Sites = append(config.Sites, decodeCatvodSite(item, ""))
+	}
+	// 映射形态按 key 排序输出，列表顺序稳定。
+	keys := make([]string, 0, len(keyed))
+	for key := range keyed {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	for _, key := range keys {
+		config.Sites = append(config.Sites, decodeCatvodSite(keyed[key], key))
+	}
+	return nil
+}
+
+// decodeCatvodSite 解码单站，失败时生成带原因的占位条目。
+func decodeCatvodSite(raw json.RawMessage, fallbackKey string) catvodSite {
+	var site catvodSite
+	if err := json.Unmarshal(raw, &site); err != nil {
+		return catvodSite{
+			Key:       fallbackKey,
+			Name:      fallbackKey,
+			Reason:    "站点字段格式无效，已跳过该站点",
+			malformed: true,
+		}
+	}
+	if site.Key == "" {
+		site.Key = fallbackKey
+	}
+	if site.Key == "" {
+		// 缺 key 用 name 兜底，避免多站撞成同一模块标识。
+		site.Key = site.Name
+	}
+	return site
+}
+
+// UnmarshalJSON 容忍社区配置的字段写法变体：数字写成字符串
+// （"type": "3"）、key/name/api 写成数字、categories 写成
+// 单字符串或逗号分隔、playUrl 别名、ext 任意形态原样透传；
+// jar/spider 等不认识字段忽略。严格解码会让整份配置因一个
+// 站点字段类型不规范全部导入失败。
+func (site *catvodSite) UnmarshalJSON(raw []byte) error {
+	fields, err := decodeFlexFields(raw)
+	if err != nil {
 		return err
 	}
-	*site = catvodSite(decoded.plain)
-	site.Type = catvodFlexibleInt(decoded.Type, 0)
-	site.Searchable = catvodFlexibleIntPointer(decoded.Searchable)
-	site.QuickSearch = catvodFlexibleIntPointer(decoded.QuickSearch)
-	site.Filterable = catvodFlexibleIntPointer(decoded.Filterable)
+	site.Key = fields.string("key", "siteKey", "id")
+	site.Name = fields.string("name", "title")
+	site.Type, _ = fields.integer("type")
+	site.API = fields.string("api", "url")
+	if extRaw, ok := fields.get("ext"); ok {
+		site.Ext = append(json.RawMessage{}, extRaw...)
+	}
+	if value, ok := fields.integer("searchable"); ok {
+		site.Searchable = intPointer(value)
+	}
+	if value, ok := fields.integer("quickSearch", "quick_search"); ok {
+		site.QuickSearch = intPointer(value)
+	}
+	if value, ok := fields.integer("filterable"); ok {
+		site.Filterable = intPointer(value)
+	}
+	site.PlayURL = fields.string("playUrl", "playURL", "play_url", "playerUrl")
+	site.Categories = fields.stringList("categories", "category", "classes")
+	site.Supported, _ = fields.boolean("supported")
+	site.Reason = fields.string("reason")
+	site.ConfigURL = fields.string("configUrl", "configURL", "config_url")
 	return nil
 }
 
@@ -699,8 +780,17 @@ func catvodFlexibleIntPointer(raw json.RawMessage) *int {
 	}
 	var quoted string
 	if json.Unmarshal(raw, &quoted) == nil {
+		switch strings.ToLower(strings.TrimSpace(quoted)) {
+		case "true", "yes", "on":
+			return intPointer(1)
+		case "false", "no", "off":
+			return intPointer(0)
+		}
 		if parsed, err := strconv.Atoi(strings.TrimSpace(quoted)); err == nil {
 			return intPointer(parsed)
+		}
+		if parsed, err := strconv.ParseFloat(strings.TrimSpace(quoted), 64); err == nil {
+			return intPointer(int(parsed))
 		}
 	}
 	return nil
@@ -742,23 +832,26 @@ func intPointer(value int) *int { return &value }
 // 已不支持，仅分类标注）、python（.py）、js（type3 + .js）、
 // type4，其余为空串。
 func catvodSiteKind(site catvodSite) string {
-	api := strings.TrimSpace(site.API)
+	// 反斜杠相对路径（py\甲.py）与正斜杠同口径判定种类。
+	api := strings.ReplaceAll(strings.TrimSpace(site.API), "\\", "/")
+	lowerPath := strings.ToLower(strings.Split(api, "?")[0])
 	switch {
-	case strings.HasPrefix(api, "csp_"):
+	case strings.HasPrefix(strings.ToLower(api), "csp_"):
 		return "java"
-	case strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".py"),
+	case strings.HasSuffix(lowerPath, ".py"),
 		(strings.Contains(strings.ToLower(api), "/py/") ||
 			strings.HasPrefix(strings.ToLower(api), "py/")) &&
-			(strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".txt") ||
-				strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), "py")):
+			(strings.HasSuffix(lowerPath, ".txt") ||
+				strings.HasSuffix(lowerPath, "py")):
 		// 在线仓库 py/*.txt 多为 Python 爬虫（加密形态安装时报错）；
 		// /py/ 下缺点号的 ...py（实测 py.json）同样认，下载侧补点。
 		return "python"
+	case strings.HasSuffix(lowerPath, ".js"), strings.HasSuffix(lowerPath, ".mjs"):
+		// api 明确是 JS 脚本即 JS 爬虫：type 缺省（0）或写错
+		// （4）都不该把脚本当 XML/CMS 接口拒绝。
+		return "js"
 	case site.Type == 4:
 		return "type4"
-	case site.Type == 3 &&
-		strings.HasSuffix(strings.ToLower(strings.Split(api, "?")[0]), ".js"):
-		return "js"
 	default:
 		return ""
 	}
@@ -779,6 +872,12 @@ func resolveCatvodRelative(base *url.URL, ref string) string {
 	text := strings.TrimSpace(ref)
 	if base == nil || text == "" {
 		return text
+	}
+	// 反斜杠相对路径（py\甲.py、..\modules\包.zip，Windows
+	// 手写 config 常见）归一为正斜杠，与 Dart 侧同口径；
+	// 绝对 URL 不动。
+	if !strings.Contains(text, "://") {
+		text = strings.ReplaceAll(text, "\\", "/")
 	}
 	if resolved, err := base.Parse(text); err == nil {
 		return resolved.String()
@@ -814,66 +913,240 @@ func resolveCatvodExtValue(base *url.URL, text string) string {
 	return resolved
 }
 
-func resolveCatvodExt(site *catvodSite, base *url.URL) {
+// 本地 config 相对路径口径（与 Dart lib/local_config_paths.dart
+// 同规则，改一处须同步另一处）：基准是 config.json 所在目录，
+// ./py/甲.py、py/甲.py、甲.py、py\甲.py 都按基准解析，config
+// 在子目录时 ../modules/包.zip、../js/乙.js 同样按基准解析。
+// 允许范围防路径穿越：config 位于 Candy 目录内时解析结果必须
+// 仍在 Candy 根目录内（Candy/config.json 写 ../ 逃出拒绝）；
+// config 不在 Candy（显式导入的本地包）时允许范围是 config
+// 所在目录的上一级，../../ 逃出拒绝。绝对路径/file:// 同样
+// 须落在允许范围内，符号链接按真实路径再校验。
+func catvodLocalAllowedRoot(configPath string) string {
+	directory := filepath.Dir(configPath)
+	for current := directory; ; {
+		if filepath.Base(current) == "Candy" {
+			return current
+		}
+		parent := filepath.Dir(current)
+		if parent == current {
+			break
+		}
+		current = parent
+	}
+	return filepath.Dir(directory)
+}
+
+func catvodPathWithin(root, target string) bool {
+	relative, err := filepath.Rel(root, target)
+	if err != nil {
+		return false
+	}
+	return relative == "." ||
+		relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator))
+}
+
+type catvodLocalRef struct {
+	resolved string
+	allowed  string
+	within   bool
+	exists   bool
+}
+
+// problem 中文明确提示：逃出允许范围 / 文件不存在；正常为空。
+func (ref catvodLocalRef) problem(reference string) string {
+	if !ref.within {
+		return fmt.Sprintf(
+			"相对路径「%s」解析到 %s，超出了允许范围 %s，已拒绝；请把文件放进该目录内并改用相对路径引用",
+			reference, ref.resolved, ref.allowed)
+	}
+	if !ref.exists {
+		return fmt.Sprintf(
+			"相对路径文件不存在：「%s」（已按配置文件所在目录解析为 %s），请检查文件是否已放进对应目录、文件名是否写对",
+			reference, ref.resolved)
+	}
+	return ""
+}
+
+// resolveCatvodLocalRef 把本地 config 的引用解析成本机路径并
+// 校验允许范围与存在性；基准不是本地文件或引用是远程地址
+// 时返回 false。
+func resolveCatvodLocalRef(base *url.URL, reference string) (catvodLocalRef, bool) {
+	if base == nil || base.Scheme != "file" {
+		return catvodLocalRef{}, false
+	}
+	text := strings.TrimSpace(reference)
+	if text == "" || strings.Contains(text, "://") &&
+		!strings.HasPrefix(text, "file://") {
+		return catvodLocalRef{}, false
+	}
+	configPath := base.Path
+	if len(configPath) > 2 && configPath[2] == ':' {
+		configPath = configPath[1:]
+	}
+	configPath = filepath.Clean(filepath.FromSlash(configPath))
+	// 查询串/锚点不属于文件路径（./py/甲.py?v=1 仍是那个文件）。
+	refPath, _, _ := strings.Cut(text, "?")
+	refPath, _, _ = strings.Cut(refPath, "#")
+	var resolved string
+	if strings.HasPrefix(refPath, "file://") {
+		parsed, err := url.Parse(refPath)
+		if err != nil || parsed.Path == "" {
+			return catvodLocalRef{}, false
+		}
+		resolved = parsed.Path
+		if len(resolved) > 2 && resolved[2] == ':' {
+			resolved = resolved[1:]
+		}
+		resolved = filepath.Clean(filepath.FromSlash(resolved))
+	} else {
+		refPath = strings.ReplaceAll(refPath, "\\", "/")
+		if decoded, err := url.PathUnescape(refPath); err == nil {
+			refPath = decoded
+		}
+		if filepath.IsAbs(filepath.FromSlash(refPath)) ||
+			len(refPath) > 2 && refPath[1] == ':' && refPath[2] == '/' {
+			resolved = filepath.Clean(filepath.FromSlash(refPath))
+		} else {
+			resolved = filepath.Join(filepath.Dir(configPath),
+				filepath.FromSlash(refPath))
+		}
+	}
+	if absolute, err := filepath.Abs(resolved); err == nil {
+		resolved = absolute
+	}
+	allowed := catvodLocalAllowedRoot(configPath)
+	ref := catvodLocalRef{
+		resolved: resolved,
+		allowed:  allowed,
+		within:   catvodPathWithin(allowed, resolved),
+	}
+	if info, err := os.Stat(resolved); err == nil && !info.IsDir() {
+		ref.exists = true
+	}
+	if ref.within && ref.exists {
+		// 符号链接真实路径再校验，链接指向范围外同样拒绝。
+		if realRoot, err := filepath.EvalSymlinks(allowed); err == nil {
+			if realTarget, err := filepath.EvalSymlinks(resolved); err == nil {
+				ref.within = catvodPathWithin(realRoot, realTarget)
+			} else {
+				ref.exists = false
+			}
+		}
+	}
+	return ref, true
+}
+
+// validateCatvodLocalRef 校验本地引用：返回硬问题（逃出范围，
+// 或 requireExists 时文件不存在）与软提示（ext 文件不存在，
+// 不拦安装——个别爬虫 ext 是运行时生成的文件）。
+func validateCatvodLocalRef(
+	base *url.URL, reference string, requireExists bool,
+) (string, string) {
+	ref, ok := resolveCatvodLocalRef(base, reference)
+	if !ok {
+		return "", ""
+	}
+	if !ref.within {
+		return ref.problem(reference), ""
+	}
+	if !ref.exists {
+		if requireExists {
+			return ref.problem(reference), ""
+		}
+		return "", ref.problem(reference)
+	}
+	return "", ""
+}
+
+// resolveCatvodExt 解析 ext 相对路径并校验本地引用：返回
+// 硬问题（逃出允许范围）与软提示（本地 ext 文件不存在）。
+func resolveCatvodExt(site *catvodSite, base *url.URL) (string, string) {
 	if base == nil || len(site.Ext) == 0 {
-		return
+		return "", ""
 	}
 	var extText string
 	if json.Unmarshal(site.Ext, &extText) == nil {
 		if isRelativeCatvodExtPath(extText) {
+			hard, soft := validateCatvodLocalRef(
+				base, strings.TrimSpace(extText), false)
 			site.Ext, _ = json.Marshal(
 				resolveCatvodExtValue(base, strings.TrimSpace(extText)))
+			return hard, soft
 		}
-		return
+		return "", ""
 	}
 	// ext 是对象/数组时递归解析其中明确的相对路径字符串
-	// （./ ../ / 开头）；其余字符串（token、域名、加密串）不动，
-	// 防把业务参数改坏。
+	// （./ ../ / 开头，含反斜杠形态）；其余字符串（token、
+	// 域名、加密串）不动，防把业务参数改坏。
 	var value any
 	if json.Unmarshal(site.Ext, &value) != nil {
-		return
+		return "", ""
 	}
-	resolved, changed := resolveCatvodExtNode(value, base)
+	resolved, changed, hard, soft := resolveCatvodExtNode(value, base)
 	if changed {
 		if raw, err := json.Marshal(resolved); err == nil {
 			site.Ext = raw
 		}
 	}
+	return hard, soft
 }
 
-func resolveCatvodExtNode(value any, base *url.URL) (any, bool) {
+func resolveCatvodExtNode(
+	value any, base *url.URL,
+) (any, bool, string, string) {
 	switch node := value.(type) {
 	case string:
-		text := strings.TrimSpace(node)
+		text := strings.TrimSpace(strings.ReplaceAll(node, "\\", "/"))
 		if strings.HasPrefix(text, "./") || strings.HasPrefix(text, "../") ||
 			strings.HasPrefix(text, "/") && !strings.HasPrefix(text, "//") {
-			return resolveCatvodExtValue(base, text), true
+			hard, soft := validateCatvodLocalRef(base, text, false)
+			return resolveCatvodExtValue(base, text), true, hard, soft
 		}
-		return value, false
+		return value, false, "", ""
 	case map[string]any:
 		changed := false
+		hard, soft := "", ""
 		for key, item := range node {
-			if next, itemChanged := resolveCatvodExtNode(item, base); itemChanged {
+			next, itemChanged, itemHard, itemSoft :=
+				resolveCatvodExtNode(item, base)
+			if itemChanged {
 				node[key] = next
 				changed = true
 			}
+			if hard == "" {
+				hard = itemHard
+			}
+			if soft == "" {
+				soft = itemSoft
+			}
 		}
-		return node, changed
+		return node, changed, hard, soft
 	case []any:
 		changed := false
+		hard, soft := "", ""
 		for index, item := range node {
-			if next, itemChanged := resolveCatvodExtNode(item, base); itemChanged {
+			next, itemChanged, itemHard, itemSoft :=
+				resolveCatvodExtNode(item, base)
+			if itemChanged {
 				node[index] = next
 				changed = true
 			}
+			if hard == "" {
+				hard = itemHard
+			}
+			if soft == "" {
+				soft = itemSoft
+			}
 		}
-		return node, changed
+		return node, changed, hard, soft
 	}
-	return value, false
+	return value, false, "", ""
 }
 
 func isRelativeCatvodExtPath(ext string) bool {
-	text := strings.TrimSpace(ext)
+	// 反斜杠相对路径（py\ext.json、..\modules\包.zip）同口径。
+	text := strings.ReplaceAll(strings.TrimSpace(ext), "\\", "/")
 	if text == "" || strings.Contains(text, "://") {
 		return false
 	}
@@ -881,9 +1154,9 @@ func isRelativeCatvodExtPath(ext string) bool {
 		strings.HasPrefix(text, "/") {
 		return true
 	}
-	// 裸文件路径（如 json/ext.json）：不含加密串/参数串的特殊字符，
-	// 且以配置文件后缀结尾（可带查询串）。
-	if strings.ContainsAny(text, " \t\r\n+=&;:@#\" '<>\\{}[](),|^`") {
+	// 裸文件路径（如 json/ext.json、modules/包.zip）：不含加密串/
+	// 参数串的特殊字符，且以配置文件后缀结尾（可带查询串）。
+	if strings.ContainsAny(text, " \t\r\n+=&;:@#\" '<>{}[](),|^`") {
 		return false
 	}
 	path := text
@@ -891,7 +1164,7 @@ func isRelativeCatvodExtPath(ext string) bool {
 		path = path[:index]
 	}
 	lower := strings.ToLower(path)
-	for _, suffix := range []string{".json", ".txt", ".xml", ".php"} {
+	for _, suffix := range []string{".json", ".txt", ".xml", ".php", ".zip"} {
 		if strings.HasSuffix(lower, suffix) && len(path) > len(suffix) {
 			return true
 		}
@@ -919,12 +1192,43 @@ func classifyCatvodSite(site *catvodSite, base *url.URL) {
 // （windows/linux/darwin）内置引擎可装，iOS 明确标注跳过；
 // Java（csp_）全平台不支持，明确标注。
 func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
+	if site.malformed {
+		site.Supported = false
+		if site.Name == "" {
+			site.Name = site.Key
+		}
+		return
+	}
 	site.API = strings.TrimSpace(site.API)
 	site.PlayURL = strings.TrimSpace(site.PlayURL)
 	site.Supported = false
 	site.Reason = ""
 	if site.Name == "" {
 		site.Name = site.Key
+	}
+	originalAPI := site.API
+	// 模块包 .zip 写在 sites 里不是爬虫站点：相对路径照样按
+	// config 所在目录解析并校验存在/范围，给明确去向，不再
+	// 笼统报「不是 JS 爬虫」。
+	apiPath := strings.ToLower(strings.ReplaceAll(
+		strings.Split(originalAPI, "?")[0], "\\", "/"))
+	if strings.HasSuffix(apiPath, ".zip") {
+		if base != nil {
+			site.API = resolveCatvodRelative(base, site.API)
+		}
+		resolveCatvodExt(site, base)
+		if hard, _ := validateCatvodLocalRef(base, originalAPI, true); hard != "" {
+			site.Reason = hard
+			return
+		}
+		resolved := site.API
+		if ref, ok := resolveCatvodLocalRef(base, originalAPI); ok {
+			resolved = ref.resolved
+		}
+		site.Reason = fmt.Sprintf(
+			"模块包（.zip）不能写在影视配置 sites 里：%s。请把包放进 Candy/modules，在「模块 › 热加载」里安装",
+			resolved)
+		return
 	}
 	switch catvodSiteKind(*site) {
 	case "java":
@@ -937,7 +1241,7 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 		if base != nil {
 			site.API = resolveCatvodRelative(base, site.API)
 		}
-		resolveCatvodExt(site, base)
+		extHard, extSoft := resolveCatvodExt(site, base)
 		switch goos {
 		case "android", "windows", "linux", "darwin":
 			// 安卓 Chaquopy / PC 内置离线包，引擎随包内置。
@@ -952,15 +1256,30 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 			site.Reason = "Python 爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
 			return
 		}
+		// 本地 config 相对 api：文件不存在/逃出允许范围在分类
+		// 阶段就中文标注，不等安装时报英文文件错误。
+		if hard, _ := validateCatvodLocalRef(base, originalAPI, true); hard != "" {
+			site.Reason = hard
+			return
+		}
+		if extHard != "" {
+			site.Reason = extHard
+			return
+		}
 		site.Supported = true
+		site.Reason = extSoft
 		return
+	case "js":
+		// api 是 .js/.mjs 脚本：type 缺省或写错时归一为 3。
+		site.Type = 3
 	}
 	// JS 爬虫（type 3 + .js）与 type4 JSON 接口站全端可装，其余跳过并说明。
 	switch {
 	case site.Type == 4:
 		// type4：api 为 CMS JSON 接口地址，相对地址按配置地址补全。
 	case site.Type == 3:
-		if !strings.HasSuffix(strings.ToLower(strings.Split(site.API, "?")[0]), ".js") {
+		apiLower := strings.ToLower(strings.Split(site.API, "?")[0])
+		if !strings.HasSuffix(apiLower, ".js") && !strings.HasSuffix(apiLower, ".mjs") {
 			site.Reason = "不是 JS 爬虫，暂不支持"
 			return
 		}
@@ -980,19 +1299,34 @@ func classifyCatvodSiteFor(site *catvodSite, base *url.URL, goos string) {
 			site.PlayURL = resolveCatvodRelative(base, site.PlayURL)
 		}
 	}
-	resolveCatvodExt(site, base)
+	extHard, extSoft := resolveCatvodExt(site, base)
 	if site.Type == 4 {
 		// type4 是远程 JSON 接口，本地文件地址无意义。
 		if !strings.HasPrefix(site.API, "https://") &&
 			!strings.HasPrefix(site.API, "http://") {
-			site.Reason = "type4 接口地址不是 http(s) 链接"
+			if base != nil && base.Scheme == "file" {
+				site.Reason = "type4 接口不能用本地相对路径，请填写 http(s) 接口地址"
+			} else {
+				site.Reason = "type4 接口地址不是 http(s) 链接"
+			}
 			return
 		}
 	} else if !catvodAPIAddressSupported(site.API, base) {
 		site.Reason = "爬虫地址不是 http(s) 链接（相对路径需从接口地址或本地文件导入）"
 		return
 	}
+	if site.Type != 4 {
+		if hard, _ := validateCatvodLocalRef(base, originalAPI, true); hard != "" {
+			site.Reason = hard
+			return
+		}
+	}
+	if extHard != "" {
+		site.Reason = extHard
+		return
+	}
 	site.Supported = true
+	site.Reason = extSoft
 }
 
 // catvodUserAgents 接口导入 UA 轮换表。饭太硬/摸鱼/爸爸等接口只对影视类
@@ -1017,10 +1351,12 @@ func decodeCatvodConfig(raw []byte) []byte {
 	if config := parseCatvodConfigJSON(trimmed); config != nil {
 		return config
 	}
-	// 明文 JSON 前可能有垃圾字节/注释行，截取首个 { 起再试。
-	if index := bytes.IndexByte(trimmed, '{'); index > 0 {
-		if config := parseCatvodConfigJSON(trimmed[index:]); config != nil {
-			return config
+	// 明文 JSON 前可能有垃圾字节/注释行，截取首个 { 或 [ 起再试。
+	for _, marker := range []byte{'{', '['} {
+		if index := bytes.IndexByte(trimmed, marker); index > 0 {
+			if config := parseCatvodConfigJSON(trimmed[index:]); config != nil {
+				return config
+			}
 		}
 	}
 	// AES 型 TVBox 配置（2423/2324 前缀）：先还原再按明文解析。
@@ -1065,11 +1401,24 @@ func parseCatvodConfigJSON(raw []byte) []byte {
 		kept = append(kept, line)
 	}
 	cleaned := []byte(strings.Join(kept, "\n"))
-	if json.Unmarshal(cleaned, &config) != nil || len(config.Sites) == 0 {
+	if json.Unmarshal(cleaned, &config) == nil && len(config.Sites) > 0 {
+		return cleaned
+	}
+	// 再兜底：去掉 /* */ 块注释与尾逗号（手写/社区配置
+	// 常见）。仅严格解析失败后才用，且结果须能解出 sites，
+	// 不会把字符串内容里的同类字节当结构改坏后误认。
+	relaxed := catvodTrailingComma.ReplaceAll(
+		catvodBlockComment.ReplaceAll(cleaned, nil), []byte("$1"))
+	if json.Unmarshal(relaxed, &config) != nil || len(config.Sites) == 0 {
 		return nil
 	}
-	return cleaned
+	return relaxed
 }
+
+var (
+	catvodBlockComment  = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	catvodTrailingComma = regexp.MustCompile(`,(\s*[}\]])`)
+)
 
 var catvodBsPrefix = regexp.MustCompile(`[A-Za-z0-9]{8}\*\*(.*)`)
 
@@ -1230,6 +1579,16 @@ func (engine *nativeEngine) fetchCatvodCode(ctx context.Context, address string)
 	for _, userAgent := range catvodUserAgents {
 		raw, err := engine.fetchLimitedUA(ctx, normalizeCatvodURL(address), moduleEntryBytes, userAgent)
 		if err != nil {
+			// 回环本地资源 403/404：文件被删或令牌随进程重启
+			// 失效，给可操作的中文提示，不只报 HTTP 码。
+			if parsed, parseErr := url.Parse(address); parseErr == nil &&
+				parsed.Hostname() == "127.0.0.1" &&
+				(strings.Contains(err.Error(), "HTTP 403") ||
+					strings.Contains(err.Error(), "HTTP 404")) {
+				lastErr = errors.New(
+					"本地资源文件不存在或已失效，请在「模块 › 仓库与接口」重新点「本地资源」刷新载入")
+				break
+			}
 			lastErr = err
 			if ctx.Err() != nil {
 				break
@@ -1246,8 +1605,11 @@ func (engine *nativeEngine) fetchCatvodCode(ctx context.Context, address string)
 }
 
 // catvodLocalConfigPath 判断地址是否为本地配置文件：file:// URL
-// 或本机路径（/ 开头、./ ../、Windows 盘符）。返回文件路径与
-// 以配置文件为基准的 file:// URL（相对 api/ext 按所在目录解析）。
+// 或本机路径（/ 开头、./ ../、Windows 盘符、裸相对路径
+// config.json / py/config.json 且文件确实存在）。返回文件路径
+// 与以配置文件为基准的 file:// URL（相对 api/ext 按所在目录
+// 解析）。影视配置输入框的相对路径由 Dart 先以 Candy 目录为
+// 基准解析成绝对路径再进来，这里裸相对按进程工作目录兜底。
 func catvodLocalConfigPath(address string) (string, *url.URL, bool) {
 	text := strings.TrimSpace(address)
 	if text == "" {
@@ -1266,8 +1628,20 @@ func catvodLocalConfigPath(address string) (string, *url.URL, bool) {
 		}
 	} else if strings.HasPrefix(text, "/") || strings.HasPrefix(text, "./") ||
 		strings.HasPrefix(text, "../") ||
+		strings.HasPrefix(text, ".\\") || strings.HasPrefix(text, "..\\") ||
 		len(text) > 2 && text[1] == ':' && (text[2] == '\\' || text[2] == '/') {
 		path = text
+	} else if !strings.Contains(text, "://") &&
+		!strings.ContainsAny(text, " \t\r\n{}\"[]") &&
+		(strings.HasSuffix(strings.ToLower(text), ".json") ||
+			strings.HasSuffix(strings.ToLower(text), ".txt")) {
+		// 裸相对路径只在文件确实存在时认本地，避免把没写
+		// https:// 的远程地址误判成本地文件。
+		candidate := filepath.FromSlash(strings.ReplaceAll(text, "\\", "/"))
+		if info, err := os.Stat(candidate); err != nil || info.IsDir() {
+			return "", nil, false
+		}
+		path = candidate
 	} else {
 		return "", nil, false
 	}
@@ -1280,18 +1654,35 @@ func catvodLocalConfigPath(address string) (string, *url.URL, bool) {
 }
 
 // readCatvodLocalFile 读取本地配置/脚本文件（限大小，防超大文件）。
+// 错误给中文明确提示（不存在/是目录/无权限），不透传英文系统错误。
 func readCatvodLocalFile(path string, limit int64) ([]byte, error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, err
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf(
+				"本地文件不存在：%s，请检查文件是否已放进对应目录、文件名是否写对", path)
+		}
+		if os.IsPermission(err) {
+			return nil, fmt.Errorf(
+				"没有权限读取本地文件：%s，请给糖果开「全部文件访问」后重试", path)
+		}
+		return nil, fmt.Errorf("读取本地文件失败：%s", path)
 	}
 	if info.IsDir() {
-		return nil, errors.New("是目录，不是文件")
+		return nil, fmt.Errorf("%s 是目录，不是文件", path)
 	}
 	if info.Size() > limit {
 		return nil, fmt.Errorf("文件超过 %d MB", limit>>20)
 	}
-	return os.ReadFile(path)
+	content, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsPermission(err) {
+			return nil, fmt.Errorf(
+				"没有权限读取本地文件：%s，请给糖果开「全部文件访问」后重试", path)
+		}
+		return nil, fmt.Errorf("读取本地文件失败：%s", path)
+	}
+	return content, nil
 }
 
 // isCatvodJSConfigPath 判断地址是否为 CatVod index.js /

@@ -190,9 +190,9 @@ class UrlPlayHistory {
     try {
       final decoded = jsonDecode(preferences.getString(_key) ?? '[]');
       if (decoded is! List) return const [];
-      return [for (final row in decoded) ?UrlPlayEntry.fromJson(row)]
-          .take(capacity)
-          .toList();
+      return [
+        for (final row in decoded) ?UrlPlayEntry.fromJson(row),
+      ].take(capacity).toList();
     } catch (_) {
       return const [];
     }

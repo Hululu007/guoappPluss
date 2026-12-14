@@ -226,20 +226,23 @@ void main() {
     expect(executor.runs, isEmpty);
   });
 
-  test('caches danmaku after conversion when enabled and ignores failures', () async {
-    final repository = _ConvertingRepository()
-      ..jobs = [downloadJob(show, 1, state: 'converting')]
-      ..failDanmakuCache = true;
-    final executor = _Executor();
-    await start(repository, executor);
+  test(
+    'caches danmaku after conversion when enabled and ignores failures',
+    () async {
+      final repository = _ConvertingRepository()
+        ..jobs = [downloadJob(show, 1, state: 'converting')]
+        ..failDanmakuCache = true;
+      final executor = _Executor();
+      await start(repository, executor);
 
-    executor.finish();
-    await pumpEventQueue();
-    expect(repository.finished, ['hongguo:a:1|done']);
-    expect(repository.finishedDurations['hongguo:a:1'], 12000);
-    expect(repository.cachedDanmaku, [('hongguo:a:1', 12000)]);
-    expect(DiaryService.entries.last, contains('剧甲 第 1 集弹幕缓存失败'));
-  });
+      executor.finish();
+      await pumpEventQueue();
+      expect(repository.finished, ['hongguo:a:1|done']);
+      expect(repository.finishedDurations['hongguo:a:1'], 12000);
+      expect(repository.cachedDanmaku, [('hongguo:a:1', 12000)]);
+      expect(DiaryService.entries.last, contains('剧甲 第 1 集弹幕缓存失败'));
+    },
+  );
 
   test('skips danmaku cache when preference is disabled', () async {
     final repository = _ConvertingRepository()

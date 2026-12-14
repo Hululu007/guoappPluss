@@ -170,8 +170,9 @@ void main() {
       AndroidPlayerEngine.exoplayer,
     );
     expect(
-      PlaybackPreferences.fromJson(const {'androidEngine': 'unknown'})
-          .androidEngine,
+      PlaybackPreferences.fromJson(const {
+        'androidEngine': 'unknown',
+      }).androidEngine,
       AndroidPlayerEngine.exoplayer,
     );
     const mpv = PlaybackPreferences(androidEngine: AndroidPlayerEngine.mpv);

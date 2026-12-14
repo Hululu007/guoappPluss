@@ -210,7 +210,9 @@ class SkipTimelineBar extends StatelessWidget {
                       color: introColor.withValues(alpha: .88),
                       borderRadius: BorderRadius.horizontal(
                         left: Radius.circular(height / 2),
-                        right: Radius.circular(fractions.intro >= 1 ? height / 2 : 2),
+                        right: Radius.circular(
+                          fractions.intro >= 1 ? height / 2 : 2,
+                        ),
                       ),
                     ),
                   ),
@@ -224,7 +226,9 @@ class SkipTimelineBar extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: outroColor.withValues(alpha: .88),
                       borderRadius: BorderRadius.horizontal(
-                        left: Radius.circular(fractions.outro >= 1 ? height / 2 : 2),
+                        left: Radius.circular(
+                          fractions.outro >= 1 ? height / 2 : 2,
+                        ),
                         right: Radius.circular(height / 2),
                       ),
                     ),
@@ -232,7 +236,10 @@ class SkipTimelineBar extends StatelessWidget {
                 ),
               if (totalMs > 0)
                 Positioned(
-                  left: (markerX - 1.5).clamp(0.0, (width - 3).clamp(0.0, width)),
+                  left: (markerX - 1.5).clamp(
+                    0.0,
+                    (width - 3).clamp(0.0, width),
+                  ),
                   child: Container(
                     width: 3,
                     height: height + 6,
@@ -503,9 +510,7 @@ class _TimelinePreview extends StatelessWidget {
           Row(
             children: [
               Text(
-                introEffective > 0
-                    ? formatSkipClock(introEffective)
-                    : '00:00',
+                introEffective > 0 ? formatSkipClock(introEffective) : '00:00',
                 style: caption.copyWith(
                   color: introEffective > 0
                       ? colors.primary
@@ -637,7 +642,9 @@ class _SkipCard extends StatelessWidget {
                         active ? formatSkipClock(seconds) : tr('关闭'),
                         style: TextStyle(
                           fontSize: 12,
-                          fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                          fontWeight: active
+                              ? FontWeight.w700
+                              : FontWeight.w500,
                           color: active ? accent : colors.onSurfaceVariant,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),

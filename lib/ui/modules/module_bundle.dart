@@ -100,7 +100,15 @@ List<ModuleBundleItem>? _parseModuleBundle(Uint8List bytes) {
     } catch (_) {
       continue;
     }
-    if (decoded is! Map || decoded['format'] != 'candy-module-bundle') {
+    // format 认齐大小写；旧导出缺 format 但带 modules 清单
+    // 也认。异格式（format 写了别的值）仍不误判为整包。
+    final format = decoded is Map ? decoded['format'] : null;
+    final isBundleFormat =
+        format is String &&
+        format.trim().toLowerCase() == 'candy-module-bundle';
+    final legacyBundle =
+        decoded is Map && format == null && decoded['modules'] is List;
+    if (!isBundleFormat && !legacyBundle) {
       continue;
     }
     // 已确认整包：清单所在目录即整包根，只收根下的内层 zip，

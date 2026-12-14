@@ -109,4 +109,69 @@ void main() {
       'Module can register any public HTTP / HTTPS domain (up to 3). Only install from trusted sources',
     );
   });
+
+  test('parses module/index/site payloads with loose field types', () {
+    final module = SourceModule.fromJson({
+      'id': 'demo',
+      'title': '演示',
+      'version': 1.2,
+      'api': '2',
+      'hosts': 'a.example.com,b.example.com',
+      'capabilities': 'search',
+      'adult': 1,
+      'requires_login': 'yes',
+      'installed': 'true',
+      'dynamicHosts': {
+        'mode': 'SCRIPT',
+        'sources': 'nav.example.com',
+        'max': '6',
+        'https_only': 'false',
+        'include_subdomains': 1,
+      },
+      'configURL': 'https://example.com/config.json',
+    });
+    expect(module.name, '演示');
+    expect(module.version, '1.2');
+    expect(module.api, 2);
+    expect(module.hosts, ['a.example.com', 'b.example.com']);
+    expect(module.capabilities, ['search']);
+    expect(module.adult, isTrue);
+    expect(module.requiresLogin, isTrue);
+    expect(module.installed, isTrue);
+    expect(module.dynamicHosts!.isScript, isTrue);
+    expect(module.dynamicHosts!.max, 6);
+    expect(module.dynamicHosts!.httpsOnly, isFalse);
+    expect(module.dynamicHosts!.includeSubdomains, isTrue);
+    expect(module.configUrl, 'https://example.com/config.json');
+
+    final entry = ModuleIndexEntry.fromJson({
+      'id': 'alpha',
+      'version': 2,
+      'adult': 'yes',
+      'sha256': {'manifest': 'A' * 64, 'main': 'B' * 64},
+    });
+    expect(entry.version, '2');
+    expect(entry.adult, isTrue);
+    expect(entry.manifestHash, 'a' * 64);
+    expect(entry.codeHash, 'b' * 64);
+
+    final site = CatvodSite.fromJson({
+      'key': 123,
+      'name': '站',
+      'api': 'https://example.com/a.js',
+      'type': '3',
+      'supported': 1,
+    });
+    expect(site.key, '123');
+    expect(site.type, 3);
+    expect(site.supported, isTrue);
+  });
+
+  test('compares loose module versions', () {
+    expect(isNewerModuleVersion('v1.2.1', '1.2.0'), isTrue);
+    expect(isNewerModuleVersion('1.3', '1.2.9'), isTrue);
+    expect(isNewerModuleVersion('2', '1.9.9'), isTrue);
+    expect(isNewerModuleVersion('1.2', '1.2.0'), isFalse);
+    expect(isNewerModuleVersion('1.2.0-beta', '1.2.0'), isFalse);
+  });
 }

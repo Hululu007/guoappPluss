@@ -94,6 +94,18 @@ class _SwipeControlsState extends State<SwipeControls> {
   VerticalSwipeAction _verticalAction = VerticalSwipeAction.none;
   DateTime? _episodeSwitchedAt;
 
+  /// 拖动中每帧只刷新指示徽标：移动事件 bump 此计数，
+  /// 不再 setState 重跑整个 Stack/GestureDetector 子树构建。
+  /// 起止/取消仍 setState（离散事件，且 didUpdateWidget 里
+  /// 通知监听者会在 build 期触发子级 setState）。
+  final _badgeRevision = ValueNotifier<int>(0);
+
+  @override
+  void dispose() {
+    _badgeRevision.dispose();
+    super.dispose();
+  }
+
   PlaybackSession get _session => widget.session;
 
   @override
@@ -127,9 +139,8 @@ class _SwipeControlsState extends State<SwipeControls> {
     if (from == null) return;
     final span = math.min(_duration, _seekSpan);
     final offset = _seekOffset + details.delta.dx / context.size!.width * span;
-    setState(
-      () => _seekOffset = offset.clamp(-from, _duration - from).toDouble(),
-    );
+    _seekOffset = offset.clamp(-from, _duration - from).toDouble();
+    _badgeRevision.value++;
   }
 
   void _seekEnd(DragEndDetails _) {
@@ -179,7 +190,8 @@ class _SwipeControlsState extends State<SwipeControls> {
   void _apply(double value) {
     final boost = _level == _Level.volume && _session.volumeBoost;
     final next = value.clamp(0.0, boost ? 2.0 : 1.0);
-    setState(() => _value = next);
+    _value = next;
+    _badgeRevision.value++;
     if (_level == _Level.brightness) {
       unawaited(AppDevice.setBrightness(next));
     } else if (next <= 1) {
@@ -234,7 +246,8 @@ class _SwipeControlsState extends State<SwipeControls> {
       case VerticalSwipeAction.episode:
         final offset = _episodeOffset;
         if (offset != null) {
-          setState(() => _episodeOffset = offset + details.delta.dy);
+          _episodeOffset = offset + details.delta.dy;
+          _badgeRevision.value++;
         }
       case VerticalSwipeAction.brightness:
       case VerticalSwipeAction.volume:
@@ -354,9 +367,6 @@ class _SwipeControlsState extends State<SwipeControls> {
         (defaultTargetPlatform == TargetPlatform.android ||
             defaultTargetPlatform == TargetPlatform.iOS);
     final vertical = seek && (widget.levels || widget.episodes);
-    final episodeBadge = _episodeBadge();
-    final level = _level;
-    final value = _value;
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -371,14 +381,22 @@ class _SwipeControlsState extends State<SwipeControls> {
           onVerticalDragCancel: vertical ? _verticalCancel : null,
           child: widget.child,
         ),
-        FadePresence(
-          child: _seekFrom != null
-              ? _badge(_seekLabel())
-              : level != null && value != null
-              ? _badge(_levelBar(level, value))
-              : episodeBadge != null
-              ? _badge(episodeBadge)
-              : null,
+        ValueListenableBuilder<int>(
+          valueListenable: _badgeRevision,
+          builder: (context, _, _) {
+            final episodeBadge = _episodeBadge();
+            final level = _level;
+            final value = _value;
+            return FadePresence(
+              child: _seekFrom != null
+                  ? _badge(_seekLabel())
+                  : level != null && value != null
+                  ? _badge(_levelBar(level, value))
+                  : episodeBadge != null
+                  ? _badge(episodeBadge)
+                  : null,
+            );
+          },
         ),
       ],
     );

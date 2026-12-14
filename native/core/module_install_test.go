@@ -55,8 +55,9 @@ func TestModuleInstallUpdateAndUninstall(t *testing.T) {
 	if _, err := engine.prepareModule(ctx, testModulePackage(t, "", map[string]string{moduleManifest: string(manifest)}), "", "", false); err == nil || !strings.Contains(err.Error(), moduleEntry) {
 		t.Fatalf("package without entry error = %v", err)
 	}
-	if _, err := engine.prepareModule(ctx, testModulePackage(t, "a/b/", map[string]string{moduleManifest: string(manifest), moduleEntry: string(code)}), "", "", false); err == nil {
-		t.Fatal("deeply nested package was accepted")
+	// 外部工具多套文件夹的深层包同样可导入。
+	if nested, err := engine.prepareModule(ctx, testModulePackage(t, "a/b/", map[string]string{moduleManifest: string(manifest), moduleEntry: string(code)}), "", "", false); err != nil || nested.ID != "jsexample" {
+		t.Fatalf("deeply nested package = %+v, %v", nested, err)
 	}
 
 	first, err := engine.prepareModule(ctx, testModulePackage(t, "jsexample/", map[string]string{moduleManifest: string(manifest), moduleEntry: string(code), "README.md": "x"}), "", "", false)

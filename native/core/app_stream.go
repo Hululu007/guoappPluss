@@ -124,9 +124,10 @@ type nativeStreamServer struct {
 }
 
 // nativeStreamDataBudget 全部流会话驻留的预取数据总量上限。
-// 单集预取上限 16MB、槽位下两集+当前集正常驻留约 48MB；
-// 64MB 给凭证/季首集留余量，同时保证会话泄漏或槽位累积时
-// Go 堆不会随连播集数无界增长（旧版 16 会话×16MB=256MB）。
+// 滚动窗口 5 集按距离分预算满窗约 39MB（见
+// prefetchBudgetForDistance），加下一季首集与当前集驻留
+// 仍在 64MB 内；同时保证会话泄漏或槽位累积时 Go 堆不会
+// 随连播集数无界增长（旧版 16 会话×16MB=256MB）。
 const nativeStreamDataBudget = 64 << 20
 
 func (stream *nativeStreamServer) beginServe(token string) {

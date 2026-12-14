@@ -11,9 +11,28 @@ const officialModuleIndexUrl =
 const personalModuleIndexUrl =
     'https://raw.githubusercontent.com/1021419217/xg-modules/main/index.json';
 
-final _sourceIdPattern = RegExp(r'^[a-z0-9_-]{1,64}$');
+// 与 Go 核心 moduleIDPattern 同口径：允许点（反域名式标识）。
+final _sourceIdPattern = RegExp(r'^[a-z0-9][a-z0-9._-]{0,63}$');
 
 bool validSourceId(String id) => _sourceIdPattern.hasMatch(id);
+
+/// 宽松文本/布尔：上游模块数据字段写法不统一时不抛强转错。
+String _flexText(Object? value) => switch (value) {
+  final String text => text.trim(),
+  final num number => number.toString(),
+  final bool flag => flag.toString(),
+  _ => '',
+};
+
+bool _flexFlag(Object? value) => switch (value) {
+  final bool flag => flag,
+  final num number => number != 0,
+  final String text => switch (text.trim().toLowerCase()) {
+    'true' || 'yes' || 'on' || '1' => true,
+    _ => false,
+  },
+  _ => false,
+};
 
 class SourceSite {
   const SourceSite(
@@ -37,24 +56,28 @@ class SourceSite {
     this.vipPrompt = true,
   });
   factory SourceSite.fromJson(Map<String, dynamic> json) => SourceSite(
-    json['id'] as String? ?? '',
-    json['name'] as String? ?? '',
-    json['description'] as String? ?? '',
-    group: json['group'] as String? ?? '',
-    groupLabel: json['groupName'] as String? ?? '',
-    entryLabel: json['entryName'] as String? ?? '',
-    available: json['available'] == true,
-    pagedSearch: json['search'] == true,
-    quickSearch: json['quickSearch'] == true,
-    searchSuggestions: json['suggestions'] == true,
-    recommends: json['recommendations'] == true,
-    danmaku: json['danmaku'] == true,
-    devices: json['devices'] == true,
-    account: json['account'] == true,
-    metadata: json['metadata'] == true,
-    seasons: json['seasons'] == true,
-    adult: json['adult'] == true,
-    vipPrompt: json['vipPrompt'] != false,
+    _flexText(json['id']),
+    _flexText(json['name'] ?? json['title']),
+    _flexText(json['description'] ?? json['desc']),
+    group: _flexText(json['group']),
+    groupLabel: _flexText(json['groupName'] ?? json['groupLabel']),
+    entryLabel: _flexText(json['entryName'] ?? json['entryLabel']),
+    available: _flexFlag(json['available']),
+    pagedSearch: _flexFlag(json['search']),
+    quickSearch: _flexFlag(json['quickSearch']),
+    searchSuggestions: _flexFlag(json['suggestions']),
+    recommends: _flexFlag(json['recommendations']),
+    danmaku: _flexFlag(json['danmaku']),
+    devices: _flexFlag(json['devices']),
+    account: _flexFlag(json['account']),
+    metadata: _flexFlag(json['metadata']),
+    seasons: _flexFlag(json['seasons']),
+    adult: _flexFlag(json['adult']),
+    vipPrompt:
+        !_flexFlag(json['skipVipPrompt'] ?? json['skipVIPPrompt']) &&
+        json['vipPrompt'] != false &&
+        json['vipPrompt'] != 0 &&
+        json['vipPrompt'] != 'false',
   );
   final String id;
   final String name;
@@ -175,8 +198,10 @@ class CatalogCategory {
   factory CatalogCategory.fromJson(
     Map<String, dynamic> json,
   ) => CatalogCategory(
-    json['id'] as String? ?? '',
-    json['name'] as String? ?? '全部',
+    _flexText(json['id'] ?? json['key']),
+    _flexText(json['name'] ?? json['title']).isEmpty
+        ? '全部'
+        : _flexText(json['name'] ?? json['title']),
     filters:
         [
               for (final group in json['filters'] as List? ?? const [])

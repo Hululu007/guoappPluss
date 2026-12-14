@@ -17,6 +17,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -388,32 +389,120 @@ func unpackModule(raw []byte) (*jsModule, error) {
 	return parseModule(manifest, code)
 }
 
+// modulePackageFiles 从模块包 zip 取清单与入口脚本。
+// 兼容形态：清单在根目录或任意层文件夹（外部工具多套一层）、
+// __MACOSX/点文件等打包垃圾忽略、多份清单取最浅且同目录有
+// 脚本的一份、入口可由清单 entry/main 声明或用 index.js、
+// 清单文件名大小写不敏感。路径穿越条目一律不认。
 func modulePackageFiles(raw []byte) (manifest, code []byte, err error) {
 	archive, err := zip.NewReader(bytes.NewReader(raw), int64(len(raw)))
 	if err != nil {
 		return nil, nil, errors.New("安装包不是有效的 zip 文件")
 	}
 	files := map[string]*zip.File{}
-	var prefixes []string
+	var manifests []string
 	for _, file := range archive.File {
 		name := strings.TrimPrefix(strings.ReplaceAll(file.Name, `\`, "/"), "./")
+		if name == "" || strings.HasSuffix(name, "/") ||
+			strings.HasPrefix(name, "__MACOSX/") ||
+			strings.Contains(name, "/__MACOSX/") {
+			continue
+		}
+		traversal := false
+		for _, segment := range strings.Split(name, "/") {
+			if segment == ".." {
+				traversal = true
+			}
+		}
+		if traversal {
+			continue
+		}
 		files[name] = file
-		if name == moduleManifest {
-			prefixes = append(prefixes, "")
-		} else if folder, base := path.Split(name); base == moduleManifest && strings.Count(folder, "/") == 1 {
-			prefixes = append(prefixes, folder)
+		if strings.EqualFold(path.Base(name), moduleManifest) &&
+			!strings.HasPrefix(path.Base(name), ".") {
+			manifests = append(manifests, name)
 		}
 	}
-	if len(prefixes) != 1 {
-		return nil, nil, fmt.Errorf("安装包根目录或唯一的文件夹里应有 %s 和 %s", moduleManifest, moduleEntry)
+	if len(manifests) == 0 {
+		return nil, nil, fmt.Errorf("安装包里应有 %s 和 %s", moduleManifest, moduleEntry)
 	}
-	if manifest, err = readPackageFile(files[prefixes[0]+moduleManifest], moduleManifestBytes); err != nil {
-		return nil, nil, err
+	// 最浅的清单优先，同层按路径排序保证确定性。
+	slices.SortFunc(manifests, func(a, b string) int {
+		if depth := strings.Count(a, "/") - strings.Count(b, "/"); depth != 0 {
+			return depth
+		}
+		return strings.Compare(a, b)
+	})
+	var lastErr error
+	for _, manifestName := range manifests {
+		manifestData, readErr := readPackageFile(files[manifestName], moduleManifestBytes)
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		folder, _ := path.Split(manifestName)
+		codeFile := packageEntryFile(files, folder, manifestData)
+		if codeFile == nil {
+			lastErr = fmt.Errorf("安装包里缺少 %s", moduleEntry)
+			continue
+		}
+		codeData, readErr := readPackageFile(codeFile, moduleEntryBytes)
+		if readErr != nil {
+			lastErr = readErr
+			continue
+		}
+		return manifestData, codeData, nil
 	}
-	if code, err = readPackageFile(files[prefixes[0]+moduleEntry], moduleEntryBytes); err != nil {
-		return nil, nil, err
+	return nil, nil, lastErr
+}
+
+// packageEntryFile 在清单同目录找入口脚本：清单 entry/main
+// 声明（只认同目录文件名，不认路径穿越）> main.js >
+// index.js > 同目录唯一 .js/.mjs；同目录没有时退到包内
+// 最浅的 main.js/index.js（清单与脚本分目录打包形态）。
+func packageEntryFile(files map[string]*zip.File, folder string, manifestRaw []byte) *zip.File {
+	var declared ModuleManifest
+	if json.Unmarshal(trimJSONBOM(manifestRaw), &declared) == nil && declared.Entry != "" {
+		entry := path.Base(strings.ReplaceAll(declared.Entry, `\`, "/"))
+		if entry != "." && entry != "/" {
+			if file := files[folder+entry]; file != nil {
+				return file
+			}
+		}
 	}
-	return manifest, code, nil
+	for _, name := range []string{moduleEntry, "index.js", "main.mjs", "index.mjs"} {
+		if file := files[folder+name]; file != nil {
+			return file
+		}
+	}
+	var scripts []string
+	for name := range files {
+		if dir, base := path.Split(name); dir == folder &&
+			(strings.HasSuffix(strings.ToLower(base), ".js") ||
+				strings.HasSuffix(strings.ToLower(base), ".mjs")) {
+			scripts = append(scripts, name)
+		}
+	}
+	if len(scripts) == 1 {
+		return files[scripts[0]]
+	}
+	// 包内任意位置最浅的 main.js/index.js 兜底。
+	var fallback []string
+	for name := range files {
+		if base := path.Base(name); base == moduleEntry || base == "index.js" {
+			fallback = append(fallback, name)
+		}
+	}
+	if len(fallback) > 0 {
+		slices.SortFunc(fallback, func(a, b string) int {
+			if depth := strings.Count(a, "/") - strings.Count(b, "/"); depth != 0 {
+				return depth
+			}
+			return strings.Compare(a, b)
+		})
+		return files[fallback[0]]
+	}
+	return nil
 }
 
 func readPackageFile(file *zip.File, limit int) ([]byte, error) {

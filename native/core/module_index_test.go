@@ -66,7 +66,8 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	engine := &nativeEngine{downloader: &Downloader{cfg: Config{dataDir: t.TempDir()}, client: server.Client()}, cacheDirectory: t.TempDir()}
 	ctx := context.Background()
 	entries, mirror, err := engine.moduleIndex(ctx)
-	if err != nil || mirror != 1 || len(entries) != 3 || entries[0].ID != "jsexample" || entries[1].ID != "renamed" || entries[2].ID != "tampered" {
+	// api 高于当前版本的 future 条目也列出（能力降级解析）。
+	if err != nil || mirror != 1 || len(entries) != 4 || entries[0].ID != "jsexample" || entries[1].ID != "future" || entries[2].ID != "renamed" || entries[3].ID != "tampered" {
 		t.Fatalf("index = %+v, %v", entries, err)
 	}
 	info, err := engine.prepareModule(ctx, "", "", "jsexample", false)
@@ -83,7 +84,8 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if _, err := engine.prepareModule(ctx, "", "", "tampered", false); err == nil || !strings.Contains(err.Error(), "校验不符") {
 		t.Fatalf("tampered error = %v", err)
 	}
-	if _, err := engine.prepareModule(ctx, "", "", "future", false); err == nil || !strings.Contains(err.Error(), "没有 future") {
+	// future 条目可下载校验，包内实际 id 不符仍明确拒绝。
+	if _, err := engine.prepareModule(ctx, "", "", "future", false); err == nil || !strings.Contains(err.Error(), "实际是模块 jsexample") {
 		t.Fatalf("future error = %v", err)
 	}
 
@@ -97,7 +99,7 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	items, _ := store["items"].([]moduleIndexEntry)
 	// 内置与索引同 id 去重：只留一条，版本新的（索引 1.0.0）胜出；
 	// 内置原版仍可按 bundled 标志单独 prepare（见下）。
-	if err != nil || len(items) != 3 || items[0].Bundled || items[0].ID != "jsexample" || items[0].Version != "1.0.0" {
+	if err != nil || len(items) != 4 || items[0].Bundled || items[0].ID != "jsexample" || items[0].Version != "1.0.0" {
 		t.Fatalf("store with bundled and indexed copies = %+v, %v", items, err)
 	}
 	if info, err := engine.prepareModule(ctx, "", "", "jsexample", true); err != nil || info.Version != "0.9.0" {
@@ -109,8 +111,15 @@ func TestModuleIndexInstallFallsBackAndVerifies(t *testing.T) {
 	if _, err := engine.prepareModule(ctx, "", "", "renamed", true); err == nil || !strings.Contains(err.Error(), "没有内置 renamed") {
 		t.Fatalf("missing bundled error = %v", err)
 	}
-	if _, err := parseModuleIndex([]byte(`{"format": 2, "modules": []}`)); err == nil || !strings.Contains(err.Error(), "更新应用") {
-		t.Fatalf("format error = %v", err)
+	// format 更高版本/缺省/字符串都接受，条目逐个校验。
+	for _, raw := range []string{
+		`{"format": 2, "modules": []}`,
+		`{"modules": []}`,
+		`{"format": "1", "modules": []}`,
+	} {
+		if entries, err := parseModuleIndex([]byte(raw)); err != nil || len(entries) != 0 {
+			t.Fatalf("format variant %s = %+v, %v", raw, entries, err)
+		}
 	}
 }
 

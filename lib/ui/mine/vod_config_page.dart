@@ -9,6 +9,7 @@ import '../../android_spiders.dart';
 import '../../app_language.dart';
 import '../../catvod_configs.dart';
 import '../../core_bridge.dart';
+import '../../local_config_paths.dart';
 import '../../local_resources.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -200,18 +201,34 @@ class _VodConfigPageState extends State<VodConfigPage> {
     });
     try {
       final isUrl = input.startsWith('http://') || input.startsWith('https://');
-      // 本地文件路径（选文件填入或手输）：相对 api/ext 以配置文件
-      // 所在目录为基准，由核心解析；粘贴 JSON 无基准，相对路径
-      // 站点会标注不支持。
-      final isLocalFile =
-          !isUrl &&
-          (input.startsWith('/') ||
-              input.startsWith('file://') ||
-              input.startsWith('./') ||
-              input.startsWith('../') ||
-              RegExp(r'^[A-Za-z]:[\\/]').hasMatch(input));
+      // 本地文件路径（选文件填入或手输）：绝对路径/file:// 直接
+      // 用；相对路径（config.json、py/config.json、./config.json）
+      // 以 Candy 目录为基准解析，不要求写完整路径。config 里的
+      // 相对 api/ext（./py/甲.py、py/甲.py、../modules/包.zip）
+      // 以 config.json 所在目录为基准，由核心解析并校验允许
+      // 范围与存在性；粘贴 JSON 无基准，相对路径站点标注不支持。
+      final isLocalFile = !isUrl && isLocalConfigInput(input);
+      var address = input;
+      if (isLocalFile) {
+        final resolved = resolveLocalConfigInput(
+          input,
+          await localResourceRootPath(),
+        );
+        if (resolved == null) {
+          if (mounted) {
+            setState(
+              () => _error = tr(
+                '相对路径「{0}」超出了 Candy 目录，已拒绝；请把配置文件放进 Candy 目录内再用相对路径载入',
+                [input],
+              ),
+            );
+          }
+          return;
+        }
+        address = resolved;
+      }
       final sites = await _repository.catvodSites(
-        url: isUrl || isLocalFile ? input : '',
+        url: isUrl || isLocalFile ? address : '',
         text: isUrl || isLocalFile ? '' : input,
       );
       if (!mounted) return;
@@ -820,7 +837,9 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           ? tr('点播接口')
                           : tr('接口 / 仓库地址'),
                       hintText: widget.onIndexAddress == null
-                          ? tr('https://…/config.json、本地文件路径或粘贴 JSON')
+                          ? tr(
+                              'https://…/config.json、Candy 相对路径（如 config.json、py/config.json）或粘贴 JSON',
+                            )
                           : tr('影视接口 config.json 或在线仓库 index.json'),
                     ),
                   ),
@@ -964,6 +983,36 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           _localSiteRow(site),
                       ],
                     ),
+                  // 热加载扫描到的用户 config：点选填入相对路径，
+                  // 确认后点「载入接口」按本地文件载入，config 里
+                  // 的相对 api/ext 以它所在目录为基准解析。
+                  if (_localScan != null && _localScan!.configs.isNotEmpty) ...[
+                    const SizedBox(height: 20),
+                    Text(tr('Candy 里的配置文件'), style: theme.textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                    GroupCard(
+                      children: [
+                        for (final config in _localScan!.configs)
+                          SettingsTile(
+                            icon: Icons.description_outlined,
+                            title: config.relativePath,
+                            subtitle: tr('{0} 个站点 · 相对路径以配置文件所在目录为基准', [
+                              config.siteCount,
+                            ]),
+                            onTap: _busy
+                                ? null
+                                : () {
+                                    _controller.value = TextEditingValue(
+                                      text: config.relativePath,
+                                      selection: TextSelection.collapsed(
+                                        offset: config.relativePath.length,
+                                      ),
+                                    );
+                                  },
+                          ),
+                      ],
+                    ),
+                  ],
                   if (_history.isNotEmpty) ...[
                     const SizedBox(height: 20),
                     Text(tr('历史接口'), style: theme.textTheme.titleSmall),

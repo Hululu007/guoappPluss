@@ -43,8 +43,9 @@ void main() {
         contains('12345'),
       );
       expect(
-        spiderPlaybackTarget({'url': 'http://127.0.0.1:9978/proxy?do=ck&url=x'})
-            .address,
+        spiderPlaybackTarget({
+          'url': 'http://127.0.0.1:9978/proxy?do=ck&url=x',
+        }).address,
         contains('9978'),
       );
       expect(
@@ -87,6 +88,10 @@ void main() {
       expect(isRelativeSpiderExtPath('../ext.json'), isTrue);
       expect(isRelativeSpiderExtPath('/ext.json'), isTrue);
       expect(isRelativeSpiderExtPath('json/ext.json'), isTrue);
+      // 反斜杠相对路径与模块包 zip 引用同口径。
+      expect(isRelativeSpiderExtPath(r'py\ext.json'), isTrue);
+      expect(isRelativeSpiderExtPath(r'..\modules\包.zip'), isTrue);
+      expect(isRelativeSpiderExtPath('modules/包.zip'), isTrue);
       expect(
         isRelativeSpiderExtPath('Acf4n+FgSJlps29/o2jh4T6D4bOxYn8j=='),
         isFalse,

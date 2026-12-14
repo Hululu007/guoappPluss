@@ -996,8 +996,10 @@ class _PlaybackPageState extends State<PlaybackPage> {
                   if (!_pip.window) {
                     _pageBeforeMini = _page(context, videoVisible: !shown);
                   }
-                  return _pageBeforeMini ??=
-                      _page(context, videoVisible: !shown);
+                  return _pageBeforeMini ??= _page(
+                    context,
+                    videoVisible: !shown,
+                  );
                 },
               ),
             ),

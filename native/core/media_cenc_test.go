@@ -169,7 +169,7 @@ func TestStreamCENCQueryAndPrefetch(t *testing.T) {
 	engine.mu.Lock()
 	streamToken := engine.playbacks[plan.Session].streamSession
 	engine.mu.Unlock()
-	stream.nativePrefetch(context.Background(), streamToken, plan.URL, 0)
+	stream.nativePrefetch(context.Background(), streamToken, plan.URL, 0, prefetchBudgetForDistance(1))
 
 	rawResp, err := http.Get(plan.URL)
 	if err != nil {

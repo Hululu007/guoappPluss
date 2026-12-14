@@ -101,7 +101,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   bool _overBar = false;
   bool _pointer = false;
   _Popup? _popup;
-  double? _seekValue;
+  // 拖动只动指示器：局部刷新，不整面 setState（见竖屏同口径）。
+  final _seekValue = ValueNotifier<double?>(null);
   double? _seekTarget;
   Timer? _seekTimer;
   Player? _bound;
@@ -112,7 +113,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   void _endSeek() {
     _seekTimer?.cancel();
     _seekTarget = null;
-    _seekValue = null;
+    _seekValue.value = null;
   }
 
   @override
@@ -180,6 +181,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     _pointerTimer?.cancel();
     _closeTimer?.cancel();
     _seekTimer?.cancel();
+    _seekValue.dispose();
     _tapTimer?.cancel();
     _streakTimer?.cancel();
     if (_holding) _session.endBoost();
@@ -229,7 +231,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           _overBar ||
           _episodesOpen ||
           _popup != null ||
-          _seekValue != null ||
+          _seekValue.value != null ||
           !state.playing ||
           state.buffering ||
           _session.boosting) {
@@ -770,7 +772,10 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             child: PlaybackProgressBuilder(
               player: _session.player,
               active: visible,
-              builder: (context) => _slider(context, colors),
+              builder: (context) => ValueListenableBuilder<double?>(
+                valueListenable: _seekValue,
+                builder: (context, _, _) => _slider(context, colors),
+              ),
             ),
           ),
         ),
@@ -873,8 +878,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     final max = duration.inMilliseconds > 0
         ? duration.inMilliseconds.toDouble()
         : 1.0;
-    final position = (_seekValue ?? state.position.inMilliseconds.toDouble())
-        .clamp(0.0, max);
+    final position =
+        (_seekValue.value ?? state.position.inMilliseconds.toDouble()).clamp(
+          0.0,
+          max,
+        );
     final skip = skipTrackFractions(_session.skipRange, duration);
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
@@ -909,18 +917,18 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 }
               : null,
           onChanged: _session.ready && duration > Duration.zero
-              ? (value) => setState(() => _seekValue = value)
+              ? (value) => _seekValue.value = value
               : null,
           onChangeEnd: (value) {
             if (_session.ready && duration > Duration.zero) {
               _seekTarget = value;
               _seekTimer?.cancel();
               _seekTimer = Timer(const Duration(seconds: 2), () {
-                if (mounted) setState(_endSeek);
+                if (mounted) _endSeek();
               });
               unawaited(_session.seekTo(Duration(milliseconds: value.round())));
             } else {
-              setState(_endSeek);
+              _endSeek();
             }
             widget.onSurface();
             _scheduleHide();
@@ -1046,17 +1054,20 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           player: _session.player,
           active: visible,
           listenBuffer: false,
-          builder: (context) {
-            final current = _session.player.state;
-            final position = _seekValue != null
-                ? Duration(milliseconds: _seekValue!.round())
-                : current.position;
-            return Text(
-              '${formatClock(position)} / ${formatClock(current.duration)}',
-              maxLines: 1,
-              style: clockStyle,
-            );
-          },
+          builder: (context) => ValueListenableBuilder<double?>(
+            valueListenable: _seekValue,
+            builder: (context, seekValue, _) {
+              final current = _session.player.state;
+              final position = seekValue != null
+                  ? Duration(milliseconds: seekValue.round())
+                  : current.position;
+              return Text(
+                '${formatClock(position)} / ${formatClock(current.duration)}',
+                maxLines: 1,
+                style: clockStyle,
+              );
+            },
+          ),
         ),
         if (showDanmaku) ...[
           const SizedBox(width: 4),

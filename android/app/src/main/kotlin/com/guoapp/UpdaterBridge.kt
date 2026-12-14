@@ -290,10 +290,13 @@ class UpdaterBridge(
         }
     }
 
-    // 热加载模块目录：和下载模块包写入的位置完全一致。
-    private fun moduleDirectory(): File = File(
+    // Candy 根目录：热加载递归扫描整个 Candy 目录找 .zip
+    // 模块包，老用户把包放根层/modules/py/js/任意子目录哪层
+    // 都能找到；新下载/导出落盘仍统一进 Candy/modules
+    //（saveArchive 的口径不变）。
+    private fun candyDirectory(): File = File(
         Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
-        "Candy/modules",
+        "Candy",
     )
 
     /**
@@ -313,20 +316,21 @@ class UpdaterBridge(
         try {
             val rows = mutableListOf<Map<String, Any>>()
             // 同一文件会被路径扫描和 MediaStore 各看到一次，按相对
-            // 扫描目录（Download/Candy/modules）的路径去重；
-            // 同名同大小但在不同子目录是两个包，不能误杀。
-            // 大小写不敏感：MediaStore 相对路径与实际目录大小写
-            // 可能不一致。
+            // Candy 根目录（Download/Candy）的路径去重，如
+            // modules/包.zip、包.zip（根层）、py/包.zip；同名同
+            // 大小但在不同层级是不同文件，不能误杀。大小写不
+            // 敏感：MediaStore 相对路径与实际目录大小写可能不一致。
+            // 只认 .zip 扩展名，无关文件不扫；是不是真模块包在
+            // 安装/恢复时按包内容校验，py/js 里的模块包 zip 也算。
             val seen = mutableSetOf<String>()
             if (moduleArchiveAccess() == "path") {
-                val root = moduleDirectory()
-                // 含子目录：用户拷包时常连文件夹一起拷（整包目录里
-                // 还有 modules 子目录），只扫一层会漏。walkTopDown
-                // 的 maxDepth 把根目录算第 0 层（旧值 3 只扫到 2 层
-                // 子目录，连文件夹拷入的整包就漏了），5 = 根下最多
-                // 4 层子目录里的包，与桌面端扫描口径一致；限深同时
-                // 防符号链接环无限递归。隐藏目录不扫。
-                val walk = root.walkTopDown().maxDepth(5)
+                val root = candyDirectory()
+                // 递归整个 Candy：老包放哪层都能找到。walkTopDown
+                // 的 maxDepth 把 Candy 根算第 0 层，6 = 根下最多
+                // 5 层子目录里的包（modules/a/b/c/d/包.zip），与
+                // 桌面端扫描口径一致且不比旧 modules 口径浅；
+                // 限深同时防符号链接环无限递归。隐藏目录不扫。
+                val walk = root.walkTopDown().maxDepth(6)
                     .onEnter { dir -> dir == root || !dir.name.startsWith(".") }
                 for (file in walk) {
                     if (rows.size >= 5000) break
@@ -354,7 +358,10 @@ class UpdaterBridge(
                     MediaStore.Downloads.RELATIVE_PATH,
                 )
                 // LIKE 对 ASCII 大小写不敏感，目录大小写不一致也
-                // 能命中；% 跨层级，子目录里的包一并列出。
+                // 能命中；Download/Candy/% 跨层级，整个 Candy
+                // 树（根层/modules/py/js/任意子目录）一并列出。
+                // 没给全部文件访问时只能看到本应用写入的条目，
+                // 旧版写在 Candy 任意层级的包同样可读。
                 activity.contentResolver.query(
                     MediaStore.Downloads.EXTERNAL_CONTENT_URI,
                     projection,
@@ -362,9 +369,9 @@ class UpdaterBridge(
                         "${MediaStore.Downloads.RELATIVE_PATH} LIKE ? OR " +
                         "${MediaStore.Downloads.RELATIVE_PATH} LIKE ?)",
                     arrayOf(
-                        "Download/Candy/modules",
-                        "Download/Candy/modules/",
-                        "Download/Candy/modules/%",
+                        "Download/Candy",
+                        "Download/Candy/",
+                        "Download/Candy/%",
                     ),
                     "${MediaStore.Downloads.DATE_MODIFIED} DESC",
                 )?.use { cursor ->
@@ -372,11 +379,11 @@ class UpdaterBridge(
                         if (rows.size >= 5000) break
                         val name = cursor.getString(1) ?: continue
                         if (!name.endsWith(".zip", true)) continue
-                        // 相对路径去掉 Download/Candy/modules 前缀，
-                        // 与路径扫描的相对口径对齐后去重。
+                        // 相对路径去掉 Download/Candy 前缀，与路径
+                        // 扫描的相对口径对齐后去重。
                         val relativePath = (cursor.getString(4) ?: "")
                             .trim('/')
-                        val prefix = "Download/Candy/modules"
+                        val prefix = "Download/Candy"
                         val sub = when {
                             relativePath.equals(prefix, true) -> ""
                             relativePath.startsWith("$prefix/", true) ->
@@ -384,10 +391,10 @@ class UpdaterBridge(
                             else -> continue
                         }
                         // 与路径扫描同一口径：隐藏目录不列，
-                        // 子目录最多 4 层（LIKE 的 % 本身不限深）。
+                        // 子目录最多 5 层（LIKE 的 % 本身不限深）。
                         val subParts =
                             if (sub.isEmpty()) emptyList() else sub.split('/')
-                        if (subParts.size > 4 ||
+                        if (subParts.size > 5 ||
                             subParts.any { it.startsWith(".") }
                         ) {
                             continue

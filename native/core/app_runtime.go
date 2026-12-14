@@ -99,23 +99,25 @@ type nativeInput struct {
 	Chapter         Chapter                 `json:"chapter"`
 	Index           int                     `json:"index"`
 	Quality         int                     `json:"quality"`
-	Session         string                  `json:"session"`
-	Sequence        int64                   `json:"sequence"`
-	Force           bool                    `json:"force"`
-	Bundled         bool                    `json:"bundled"`
-	Version         string                  `json:"version"`
-	Since           string                  `json:"since"`
-	Account         json.RawMessage         `json:"account"`
-	Music           json.RawMessage         `json:"music"`
-	Device          string                  `json:"device"`
-	File            string                  `json:"file"`
-	URL             string                  `json:"url"`
-	Token           string                  `json:"token"`
-	Incognito       string                  `json:"incognito"`
-	Clear           bool                    `json:"clear"`
-	Mihomo          mihomoSettingsInput     `json:"mihomo"`
-	Headers         map[string]string       `json:"headers"`
-	Key             string                  `json:"key"`
+	// Distance 预载目标距当前集的集数距离（滚动窗口分预算）。
+	Distance  int                 `json:"distance"`
+	Session   string              `json:"session"`
+	Sequence  int64               `json:"sequence"`
+	Force     bool                `json:"force"`
+	Bundled   bool                `json:"bundled"`
+	Version   string              `json:"version"`
+	Since     string              `json:"since"`
+	Account   json.RawMessage     `json:"account"`
+	Music     json.RawMessage     `json:"music"`
+	Device    string              `json:"device"`
+	File      string              `json:"file"`
+	URL       string              `json:"url"`
+	Token     string              `json:"token"`
+	Incognito string              `json:"incognito"`
+	Clear     bool                `json:"clear"`
+	Mihomo    mihomoSettingsInput `json:"mihomo"`
+	Headers   map[string]string   `json:"headers"`
+	Key       string              `json:"key"`
 }
 
 type nativeCatalogResult struct {
@@ -739,15 +741,15 @@ func nativeDispatch(input nativeInput) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 提前预取首段，切集即播（无缝衔接）。
+		// 提前预取首段，切集即播（无缝衔接）。与 nativePreload
+		// 同口径：plan 先返回入槽，预取后台跑并给当前取流
+		// 让路，不让切集陪等整段预取收尾。
 		engine.mu.Lock()
 		opened, exists := engine.playbacks[plan.Session]
 		stream := engine.stream
 		engine.mu.Unlock()
 		if exists && stream != nil && opened.streamSession != "" {
-			warming, cancel := context.WithTimeout(ctx, 15*time.Second)
-			plan.PrefetchedBytes = stream.nativePrefetch(warming, opened.streamSession, plan.URL, 0)
-			cancel()
+			stream.startNativePrefetch(opened.streamSession, plan.URL, 0, 1)
 		}
 		return plan, nil
 	case "release":

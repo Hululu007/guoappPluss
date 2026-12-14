@@ -22,7 +22,10 @@ void main() {
     write('py/丁站.js', 'export default class Spider { async homeContent() {} }');
     write('戊站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
     // modules/ 是压缩模块目录，里面的脚本不算本地资源。
-    write('modules/己站.py', 'class Spider:\n    def homeContent(self, f): pass\n');
+    write(
+      'modules/己站.py',
+      'class Spider:\n    def homeContent(self, f): pass\n',
+    );
 
     final sites = scanLocalResourceSites(root);
     expect(sites.map((site) => site.name), ['甲站', '乙站']);
@@ -39,40 +42,34 @@ void main() {
     expect(localConfigUrl, 'http://127.0.0.1:9979/local/config.json');
   });
 
-  test(
-    'writeLocalResourceFile imports into Candy/py and Candy/js',
-    () async {
-      final root = await Directory.systemTemp.createTemp('local-import');
-      addTearDown(() => root.delete(recursive: true));
-      final py = await writeLocalResourceFile(
+  test('writeLocalResourceFile imports into Candy/py and Candy/js', () async {
+    final root = await Directory.systemTemp.createTemp('local-import');
+    addTearDown(() => root.delete(recursive: true));
+    final py = await writeLocalResourceFile(
+      rootPath: root.path,
+      isPython: true,
+      fileName: '下载/甲站.py',
+      bytes: 'class Spider: pass'.codeUnits,
+    );
+    expect(py.path, '${root.path}/py/甲站.py');
+    final js = await writeLocalResourceFile(
+      rootPath: root.path,
+      isPython: false,
+      fileName: '乙站.JS',
+      bytes: 'export default {}'.codeUnits,
+    );
+    expect(js.path, '${root.path}/js/乙站.JS');
+    expect(scanLocalResourceSites(root).map((site) => site.name), ['甲站', '乙站']);
+    await expectLater(
+      writeLocalResourceFile(
         rootPath: root.path,
         isPython: true,
-        fileName: '下载/甲站.py',
-        bytes: 'class Spider: pass'.codeUnits,
-      );
-      expect(py.path, '${root.path}/py/甲站.py');
-      final js = await writeLocalResourceFile(
-        rootPath: root.path,
-        isPython: false,
-        fileName: '乙站.JS',
-        bytes: 'export default {}'.codeUnits,
-      );
-      expect(js.path, '${root.path}/js/乙站.JS');
-      expect(scanLocalResourceSites(root).map((site) => site.name), [
-        '甲站',
-        '乙站',
-      ]);
-      await expectLater(
-        writeLocalResourceFile(
-          rootPath: root.path,
-          isPython: true,
-          fileName: '丙站.js',
-          bytes: const [],
-        ),
-        throwsFormatException,
-      );
-    },
-  );
+        fileName: '丙站.js',
+        bytes: const [],
+      ),
+      throwsFormatException,
+    );
+  });
 
   test('legacy modules/py|js migrate to Candy/py|js', () async {
     final root = await Directory.systemTemp.createTemp('local-migrate');
@@ -119,14 +116,55 @@ void main() {
 
   test('isLocalConfigUrl recognizes fallback ports only', () {
     expect(isLocalConfigUrl(localConfigUrl), isTrue);
-    expect(
-      isLocalConfigUrl('http://127.0.0.1:9983/local/config.json'),
-      isTrue,
-    );
+    expect(isLocalConfigUrl('http://127.0.0.1:9983/local/config.json'), isTrue);
     expect(isLocalConfigUrl('http://127.0.0.1:9979/other.json'), isFalse);
     expect(isLocalConfigUrl('https://example.com/local/config.json'), isFalse);
     expect(isLocalConfigUrl(''), isFalse);
     expect(isLocalConfigUrl(null), isFalse);
+  });
+
+  test(
+    'loopback config relative api carries token, file config clean',
+    () async {
+      final root = await Directory.systemTemp.createTemp('local-token');
+      addTearDown(() => root.delete(recursive: true));
+      final file = File('${root.path}/py/甲站.py');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('class Spider: pass');
+      final sites = scanLocalResourceSites(root);
+      final served =
+          jsonDecode(localResourceConfigJson(sites, token: 'abc123'))
+              as Map<String, dynamic>;
+      expect(
+        ((served['sites'] as List).first as Map)['api'],
+        './py/甲站.py?token=abc123',
+      );
+      final onDisk =
+          jsonDecode(localResourceConfigJson(sites)) as Map<String, dynamic>;
+      expect(((onDisk['sites'] as List).first as Map)['api'], './py/甲站.py');
+    },
+  );
+
+  test('scanCandyConfigFiles finds user configs with sites only', () async {
+    final root = await Directory.systemTemp.createTemp('local-configs');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative, String content) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(content);
+    }
+
+    write('config.json', '{"sites":[{"key":"a","api":"./py/甲.py"}]}');
+    write('py/config.json', '{"sites":[{"key":"b","api":"../js/乙.js"}]}');
+    write('modules/manifest.json', '{"id":"x"}');
+    write('js/坏.json', 'not json');
+    write('js/空.json', '{"sites":[]}');
+    final configs = scanCandyConfigFiles(root);
+    expect(configs.map((config) => config.relativePath), [
+      'config.json',
+      'py/config.json',
+    ]);
+    expect(configs.map((config) => config.siteCount), [1, 1]);
   });
 
   test(
@@ -156,6 +194,51 @@ void main() {
       expect(response.statusCode, HttpStatus.ok);
       final body = await response.transform(utf8.decoder).join();
       expect((jsonDecode(body) as Map)['sites'], isList);
+    },
+  );
+
+  test(
+    'served config relative api resolves and downloads with token',
+    () async {
+      final root = await Directory.systemTemp.createTemp('local-served');
+      addTearDown(() => root.delete(recursive: true));
+      final file = File('${root.path}/py/甲站.py');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync('class Spider: pass # 甲站');
+      final port = await LocalResourceServer.ensureStarted(root.path);
+      final configUrl = Uri.parse(localConfigUrlForPort(port));
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      Future<(int, String)> get(Uri url) async {
+        final response = await (await client.getUrl(url)).close();
+        return (
+          response.statusCode,
+          await response.transform(utf8.decoder).join(),
+        );
+      }
+
+      final (configStatus, configBody) = await get(configUrl);
+      expect(configStatus, HttpStatus.ok);
+      final sites = (jsonDecode(configBody) as Map)['sites'] as List;
+      final api = (sites.first as Map)['api'] as String;
+      // 相对 api 以 config 地址为基准解析，带令牌可直接下载脚本；
+      // 这是回环 config 与落盘 config.json 相对口径一致的关键。
+      expect(api, startsWith('./py/甲站.py?token='));
+      final (scriptStatus, scriptBody) = await get(configUrl.resolve(api));
+      expect(scriptStatus, HttpStatus.ok);
+      expect(scriptBody, contains('甲站'));
+      // 无令牌仍拒绝，路径穿越仍拒绝。
+      final (noTokenStatus, _) = await get(
+        Uri.parse('http://127.0.0.1:$port/local/py/甲站.py'),
+      );
+      expect(noTokenStatus, HttpStatus.forbidden);
+      final token = configUrl.queryParameters['token'];
+      final (escapeStatus, _) = await get(
+        Uri.parse(
+          'http://127.0.0.1:$port/local/py/%2e%2e%2fconfig.json?token=$token',
+        ),
+      );
+      expect(escapeStatus, isNot(HttpStatus.ok));
     },
   );
 }

@@ -10,7 +10,8 @@ import 'source_modules.dart';
 /// 散放在根目录/子目录）放进热加载目录，或把本地包打成 zip
 /// 导入，这里递归扫描其中的 .py/.js 爬虫文件，逐个生成
 /// FongMi 站点条目（type 3，api 指向本机文件），并在包根目录
-/// 落一份 `智能接口.json`（相对路径 api），之后可直接把这份
+/// 落一份 `智能接口.json`（相对路径 api，以该文件所在目录为
+/// 基准，口径见 local_config_paths.dart），之后可直接把这份
 /// 接口文件当影视配置载入、刷新。安装走与接口导入相同的
 /// prepareCatvod 链：Python 走内置引擎，JS 走 Go 核心，
 /// 不新增执行面。jar/html/ui 等非爬虫文件不扫描（jar 已不支持）。
@@ -79,12 +80,17 @@ class SmartLoadSite {
     );
   }
 
-  /// 智能接口.json 里的条目：相对 api，包整体搬走仍可载入。
-  Map<String, dynamic> toConfigSite() => {
+  /// 智能接口.json / Candy/config.json 里的条目：相对 api
+  /// （`./py/甲.py`，以 config.json 所在目录为基准），包整体
+  /// 搬走仍可载入。回环服务下发的同一份 config 须带令牌
+  /// （[token]）：相对 api 按 config 地址解析后查询串不继承，
+  /// 不带令牌脚本请求会被回环服务 403 拒绝；落盘的
+  /// config.json 不带令牌，保持可移植的干净相对路径。
+  Map<String, dynamic> toConfigSite({String token = ''}) => {
     'key': key,
     'name': name,
     'type': 3,
-    'api': './$relativePath',
+    'api': token.isEmpty ? './$relativePath' : './$relativePath?token=$token',
     'ext': '',
     'searchable': 1,
     'quickSearch': 0,
@@ -147,8 +153,7 @@ String _relative(String rootPath, String path) {
 bool _skippedRelative(String relative) {
   final parts = relative.split('/');
   for (final part in parts.take(parts.length - 1)) {
-    if (part.startsWith('.') ||
-        _skipDirectories.contains(part.toLowerCase())) {
+    if (part.startsWith('.') || _skipDirectories.contains(part.toLowerCase())) {
       return true;
     }
   }
@@ -267,12 +272,15 @@ Future<List<SmartLoadSite>> extractSmartLoadZip(
     (name) => name.split('/').last == 'manifest.json',
   );
   if (hasManifest) return const [];
+  // zip 条目反斜杠分隔（Windows 打包常见 py\甲.py）先归一为
+  // 正斜杠，否则解出名为 `py\甲.py` 的怪文件、相对 api 对不上。
+  String normalizedKey(String key) => key.replaceAll('\\', '/');
   final spiderEntries = [
     for (final entry in files.entries)
-      if (_isSpiderFileName(entry.key.split('/').last) &&
-          !_skippedRelative(entry.key) &&
+      if (_isSpiderFileName(normalizedKey(entry.key).split('/').last) &&
+          !_skippedRelative(normalizedKey(entry.key)) &&
           looksLikeSpiderScript(
-            entry.key.split('/').last,
+            normalizedKey(entry.key).split('/').last,
             utf8.decode(
               entry.value.take(262144).toList(),
               allowMalformed: true,
@@ -300,6 +308,7 @@ Future<List<SmartLoadSite>> extractSmartLoadZip(
       final relative = entry.key.replaceAll('\\', '/');
       if (relative.isEmpty ||
           relative.startsWith('/') ||
+          RegExp(r'^[A-Za-z]:/').hasMatch(relative) ||
           relative.split('/').contains('..')) {
         continue;
       }

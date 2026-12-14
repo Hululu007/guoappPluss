@@ -141,19 +141,18 @@ func managedModulePublicKey() (ed25519.PublicKey, error) {
 
 func parseManagedModuleRelease(raw []byte) (managedModuleRelease, int, bool, error) {
 	var manifest managedModuleManifest
-	if err := json.Unmarshal(raw, &manifest); err != nil {
+	if err := json.Unmarshal(trimJSONBOM(raw), &manifest); err != nil {
 		return managedModuleRelease{}, 0, false, errors.New("云更新清单格式无效")
 	}
-	if manifest.Format != managedModuleFormat {
-		return managedModuleRelease{}, 0, false, fmt.Errorf("云更新清单为第 %d 版，当前应用不支持", manifest.Format)
-	}
+	// format 缺省/字符串/更高版本都接受：条目仍逐项校验
+	// sha256 与签名，format 写法不构成信任差异。
 	var release managedModuleRelease
 	selectedAPI := 0
-	for api := moduleAPIVersion; api >= moduleMinAPIVersion; api-- {
-		if candidate, ok := manifest.APIs[strconv.Itoa(api)]; ok {
+	for key, candidate := range manifest.APIs {
+		if api, err := strconv.Atoi(strings.TrimSpace(key)); err == nil &&
+			api >= moduleMinAPIVersion && api > selectedAPI {
 			release = candidate
 			selectedAPI = api
-			break
 		}
 	}
 	if selectedAPI == 0 {

@@ -201,6 +201,9 @@ class PlaybackSession extends ChangeNotifier {
       stream.buffering.listen((buffering) {
         _buffering(buffering);
         _sync();
+        // 缓冲恢复后补 prime：seek 重新缓冲期间 _prime 让路
+        // 没预开 standby，槽位还在，这里接上不丢无缝衔接。
+        if (!buffering) _prime();
       }),
       stream.buffer.listen((_) => _syncPreload()),
       stream.duration.listen((duration) {
@@ -412,11 +415,17 @@ class PlaybackSession extends ChangeNotifier {
   int? _openingVideoGeneration;
   String _preloadDecision = '';
 
-  /// 本集已按深度 2 排过预载的标记（剧 id + 集下标）：
+  /// 本集滚动窗口已扩到的深度（剧 id + 集下标 + 深度）：
   /// 缓冲健康度在阈值上下抖动时不能反复降深度，否则
-  /// prepareMany 会把已备好/在途的下下集取消丢弃再重排，
-  /// 形成预取-取消循环反而更耗带宽。
-  String _depth2Key = '';
+  /// prepareMany 会把已备好/在途的远集取消丢弃再重排，
+  /// 形成预取-取消循环反而更耗带宽。只升不降，唯有持续
+  /// 弱网（见 _weakSince）才把窗口收回近端 2 集。
+  String _windowKey = '';
+  int _windowDepth = 1;
+
+  /// 当前集持续缓冲不良的起点：弱网判定要持续数秒，
+  /// 瞬时抖动/seek 重新缓冲不收窗口。
+  DateTime? _weakSince;
   DramaDetail? _nextSeasonDetail;
   bool _nextSeasonLoading = false;
   DateTime _queueRetryAt = DateTime(2000);
@@ -1142,104 +1151,139 @@ class PlaybackSession extends ChangeNotifier {
     }
     final ahead = state.buffer.inMilliseconds - position;
     final localReady = !state.buffering && !state.completed;
-    // 参考 FongMi 播满 15 秒准备下一集；但短剧一集常只有 30-90 秒，
-    // 等满 15 秒再解析+预取，慢站源赶不上片尾，切集就要加载。
-    // 短集按片长五分之一提前（5% 闸门仍在），长集仍是 15 秒。
-    // 提前缓存：开播稳定几秒就准备下一集，不等片尾。
-    // 长集 8 秒、短集按片长十分之一，慢站源也赶得上。
-    final prepareAt = effectiveEnd > 0 && effectiveEnd ~/ 10 < 8000
+    // 窗口启动点：开播 5 秒内就排队（短集按片长十分之一更早），
+    // 拖动切集常发生在开播几秒内，排太晚目标集还没入槽只能
+    // 现解析转圈。带宽由 5% 闸门+健康深度+Go 预取让路/限速
+    // 兜底，提前排队不等于抢带宽：解析逐集串行、预取全局
+    // 单路且给当前取流让路。
+    final prepareAt = effectiveEnd > 0 && effectiveEnd ~/ 10 < 5000
         ? effectiveEnd ~/ 10
-        : 8000;
-    if (_standby != null) {
-      if (_standbyPlan != null && _planExpired(_standbyPlan!, _standbyAt)) {
-        _dropStandby();
-      }
-      // 参考 FongMi：播满 15 秒就准备下一集（只预一集），不挤在片尾
-      // 45 秒内突发解析+预取与当前播放抢带宽/解码。
-      if (_standbyIndex >= 0) return;
-      if (DateTime.now().isBefore(_standbyRetryAt)) {
-        _pausePreloadUnlessLoading();
-        return;
-      }
-      if (duration <= 0 ||
-          position < prepareAt ||
-          (local ? !localReady : ahead < 3000)) {
-        // 缓冲领先掉到 3 秒内/拖回触发点前：不再新排预载。
-        // 但已在解析/预取的不能取消——缓冲领先在 3 秒线上下抖动时
-        // 反复取消重排，下一集永远备不好，看几集就加载一次。
-        _pausePreloadUnlessLoading();
-        return;
-      }
-    } else if (_queuePlayer != null) {
-      if (DateTime.now().isBefore(_queueRetryAt)) {
-        _tracePreload('queue_retry_wait');
-        return;
-      }
-      if (_sleepAtEpisodeEnd || !_autoAdvance) {
-        _dropQueuedNext();
-        return;
-      }
-      if (_queuedPlan != null && _planExpired(_queuedPlan!, _queuedAt)) {
-        _dropQueuedNext();
-      }
-      final canPrepare = player.platform is IOSMpvQueuePlayer
-          ? state.playing && !state.buffering && _playIntent && position >= 2000
-          : local
-          ? localReady
-          : ahead >= 8000;
-      if (_queuedIndex >= 0) {
-        _tracePreload('queued');
-        return;
-      }
-      if (duration <= 0 || position < prepareAt || !canPrepare) {
-        _tracePreload('wait');
-        // 同 standby 分支：闸门掉下来只挡新排队，不取消在途预载。
-        _pausePreloadUnlessLoading();
+        : 5000;
+    // standby/队列里的下一集过期先丢弃，下面窗口重排新鲜的；
+    // 已预开/已入队不挡窗口继续往后排（旧逻辑在此 return，
+    // 下一集被取走后后面的集永远排不上，窗口只有 1 集深）。
+    if (_standbyPlan != null && _planExpired(_standbyPlan!, _standbyAt)) {
+      _dropStandby();
+    }
+    if (_queuedPlan != null && _planExpired(_queuedPlan!, _queuedAt)) {
+      _dropQueuedNext();
+    }
+    if (_queuePlayer != null && (_sleepAtEpisodeEnd || !_autoAdvance)) {
+      _dropQueuedNext();
+      return;
+    }
+    // 弱网持续判定：播放中缓冲领先不足 3 秒/正在缓冲持续
+    // 4 秒以上，窗口收回近端 2 集并释放远集槽位与在途解析，
+    // 不拖垮当前播放；瞬时抖动只挡新排队、不收窗口。
+    // iOS mpv 队列播放器的缓冲领先上报不可信（既有口径），
+    // 弱网只看 buffering，深度另有保底，见下。
+    final iosQueue = player.platform is IOSMpvQueuePlayer;
+    final weak =
+        !local &&
+        state.playing &&
+        (state.buffering || (!iosQueue && ahead < 3000));
+    if (weak) {
+      _weakSince ??= DateTime.now();
+      if (_windowDepth > 2 &&
+          DateTime.now().difference(_weakSince!) >=
+              const Duration(seconds: 4)) {
+        _windowDepth = 2;
+        _tracePreload('weak_trim');
+        _schedulePreload(depth: 2, retainOnly: true);
         return;
       }
     } else {
-      if (!state.playing || state.buffering || !_playIntent) {
-        _pausePreloadUnlessLoading();
-        return;
-      }
-      // 无 standby/queue 时计划只躺槽位（2 分钟过期），太早解析会
-      // 过期后反复重解析；留到片尾 90 秒内再排。闸门抖动时
-      // 同样不取消在途预载，与 standby/queue 分支同口径。
-      if (duration <= 0 ||
-          position < 2000 ||
-          effectiveEnd - position > 180000 ||
-          (!local && ahead < 5000)) {
-        _pausePreloadUnlessLoading();
-        return;
-      }
+      _weakSince = null;
+    }
+    // 启动闸门：到启动点且（本地就绪 / 缓冲领先 3 秒 / 已播
+    // 满 5 秒、缓冲不落后于播放头且不在缓冲）即排队。播满
+    // 5 秒仍不排只会让开播
+    // 几秒内的切集现解析；此时深度由健康度压到近端，
+    // Go 预取又给当前取流让路，不会拖垮当前集。正在缓冲
+    // 时等缓冲结束（buffering 监听与 position tick 会再来）。
+    final canStart =
+        duration > 0 &&
+        position >= prepareAt &&
+        (local
+            ? localReady
+            : iosQueue
+            ? state.playing && !state.buffering && _playIntent
+            : !state.buffering &&
+                  (ahead >= 3000 || (position >= 5000 && ahead >= 0)));
+    if (!canStart) {
+      _tracePreload('wait');
+      // 闸门掉下来只挡新排队，不取消在途预载：缓冲领先在
+      // 阈值上下抖动时反复取消重排，窗口永远备不好。
+      _pausePreloadUnlessLoading();
+      return;
     }
     _tracePreload('schedule');
-    // 下下集是奢侈提前量，只在当前集缓冲健康时才排：缓冲
-    // 领先不足 12 秒且还没播过半时只备下一集，避免开播几秒
-    // 就串行预取两集（每集最高 16MB）把当前集缓冲拖垮，
-    // 连播几集后表现为周期性卡顿。下一集本身不受此门控，
-    // 无缝切集不打折；下下集等切到下一集后自然成为下一集
-    // 被备好。本地集不占带宽，不受门控。
-    final secondHealthy =
-        local ||
-        (!state.buffering &&
-            (ahead >= 12000 ||
-                (effectiveEnd > 0 &&
-                    position * 2 >= effectiveEnd &&
-                    ahead >= 5000)));
+    // 健康深度：远集是奢侈提前量，只在当前集缓冲健康时才排。
+    // 缓冲领先越足窗口越深（播过半时门槛减半，片尾前补满）；
+    // 下一集本身不受门控，无缝切集不打折。本地集不占带宽，
+    // 直接满窗。深度只升不降（弱网持续才收，见上），避免
+    // 健康度抖动把已备好的远集反复取消重排。
     final depthKey = '${detail.drama.id}\u0000$_index';
-    if (secondHealthy) _depth2Key = depthKey;
-    _schedulePreload(depth: _depth2Key == depthKey ? 2 : 1);
+    if (_windowKey != depthKey) {
+      _windowKey = depthKey;
+      _windowDepth = 1;
+      _weakSince = null;
+    }
+    var healthyDepth = _healthyWindowDepth(
+      ahead: ahead,
+      position: position,
+      effectiveEnd: effectiveEnd,
+      buffering: state.buffering,
+    );
+    // iOS ahead 不可信会把深度压到 1：播放且不缓冲时保底 3 集，
+    // 带宽仍由 Go 让路/限速/距离预算兜底，持续缓冲会收窗。
+    if (iosQueue && healthyDepth < 3) healthyDepth = 3;
+    if (healthyDepth > _windowDepth) _windowDepth = healthyDepth;
+    _schedulePreload(depth: _windowDepth);
+    // 槽位早已备好、只是 prime 被缓冲/冷却挡住时，靠这里
+    // 在闸门恢复的 tick 补 prime，不等下一次预载完成通知。
+    _prime();
   }
 
-  void _schedulePreload({int depth = 2}) {
-    // 深度上限 2（下两集+下一季首集）。旧深度 5 与槽位 TTL
-    // 矛盾，深层计划过期前用不上，却串行解析+预取多集抢
-    // 带宽并把 Go 流会话推向上限触发淘汰，看几集卡一下。
-    // depth=1 时只备下一集（缓冲不健康时的降级，见上）。
-    final targets =
-        <({Drama drama, Episode episode, int quality, bool online})>[];
+  /// 缓冲健康度决定的窗口深度（1-5）：领先不足只保下一集，
+  /// 领先越足越往后排；播过半后门槛降低，赶在片尾前补满。
+  int _healthyWindowDepth({
+    required int ahead,
+    required int position,
+    required int effectiveEnd,
+    required bool buffering,
+  }) {
+    if (local) return PlaybackPreloader.windowDepth;
+    if (buffering) return 1;
+    final pastHalf = effectiveEnd > 0 && position * 2 >= effectiveEnd;
+    if (ahead >= 20000 || (pastHalf && ahead >= 12000)) return 5;
+    if (ahead >= 15000 || (pastHalf && ahead >= 8000)) return 4;
+    if (ahead >= 12000 || (pastHalf && ahead >= 5000)) return 3;
+    if (ahead >= 8000) return 2;
+    return 1;
+  }
+
+  void _schedulePreload({required int depth, bool retainOnly = false}) {
+    // 滚动窗口：当前集之后 depth 集（满窗 5）逐集串行解析
+    // 入槽+首段预取（Go 按距离分预算，远集只取起播首段）。
+    // prepareMany 会释放窗口外槽位、取消窗口外在途解析：
+    // 播一集窗口前移补一集，跳集到窗口外按新位置重建。
+    final primedNext =
+        (_standbyPlan != null &&
+            _standbySeasonId == detail.drama.id &&
+            _standbyIndex == _index + 1) ||
+        (_queuedPlan != null &&
+            _queuedSeasonDetail == null &&
+            _queuedIndex == _index + 1);
+    // 队列入队失败冷却期内不重解析下一集（退避口径不变），
+    // 窗口后面的集照常排；冷却过后 tick 补排下一集。
+    final queueBackoff =
+        _queuePlayer != null && DateTime.now().isBefore(_queueRetryAt);
+    final targets = <PreloadTarget>[];
     for (var step = 1; step <= depth; step++) {
+      // 下一集已被 standby 预开/队列取走：它就是窗口第 1 集，
+      // 不重复解析，槽位留给后面的集。
+      if (step == 1 && (primedNext || queueBackoff)) continue;
       final index = _index + step;
       if (index < detail.episodes.length) {
         targets.add((
@@ -1247,17 +1291,27 @@ class PlaybackSession extends ChangeNotifier {
           episode: detail.episodes[index],
           quality: _quality,
           online: _online,
+          distance: step,
         ));
       }
     }
     final season = detail.nextSeason;
     final remaining = detail.episodes.length - _index - 1;
-    // 下一季首集与下下集同属奢侈提前量：depth=1（缓冲不
-    // 健康）且本季还剩 2 集时不排，只剩 1 集时它就是下一集。
-    if (season != null && remaining <= 2 && (depth >= 2 || remaining <= 1)) {
+    // 下一季首集按它距当前集的距离进窗口：距离在窗内才排
+    // 解析，刚好在窗外先把分集表拉回来，窗口前移一步即入槽。
+    if (season != null && remaining <= depth) {
       unawaited(_warmNextSeason(season));
       final cached = _nextSeasonDetail;
-      if (cached != null &&
+      final primedSeason =
+          (_queuedPlan != null &&
+              _queuedSeasonDetail != null &&
+              _queuedIndex == 0) ||
+          (_standbyPlan != null &&
+              _standbySeasonId == season.drama.id &&
+              _standbyIndex == 0);
+      if (remaining < depth &&
+          !primedSeason &&
+          cached != null &&
           cached.drama.id == season.drama.id &&
           cached.episodes.isNotEmpty) {
         targets.add((
@@ -1265,11 +1319,17 @@ class PlaybackSession extends ChangeNotifier {
           episode: cached.episodes.first,
           quality: _quality,
           online: _online,
+          distance: remaining + 1,
         ));
       }
     }
+    if (retainOnly) {
+      _preloader.retainOnly(targets);
+      return;
+    }
     if (targets.isEmpty) {
-      _preloader.pause();
+      // 窗口只剩已预开的下一集：释放窗外残留槽位/在途解析。
+      _preloader.retainOnly(const []);
       return;
     }
     _preloader.prepareMany(targets);
@@ -2147,9 +2207,11 @@ class PlaybackSession extends ChangeNotifier {
       }
       return;
     }
-    // takeOrWait 超时且目标集仍在预载时不 pause 取消：Go 预取
-    // 预算 15 秒，取消了等于白等、还要从头解析；让它跑完入槽，
-    // 本次先正常解析，后续 prepareMany 会清掉用不上的槽位。
+    // takeOrWait 等的只是解析阶段：Go plan 解析完即返回入槽、
+    // 预取后台跑，命中槽位直接播，不陪等预取收尾。超时且
+    // 目标集仍在解析时不 pause 取消：取消了等于白等、还要
+    // 从头解析；让它跑完入槽，本次先正常解析，后续
+    // prepareMany 会清掉用不上的槽位。
     if (warmed != null ||
         !_preloader.isActiveFor(
           detail.drama,
@@ -2384,7 +2446,10 @@ class PlaybackSession extends ChangeNotifier {
           _sleepAtEpisodeEnd ||
           !_autoAdvance ||
           !ready ||
-          _openedIndex != _index) {
+          _openedIndex != _index ||
+          // 入队失败冷却期内槽位已重备好也不能立刻再入队，
+          // 否则解析-入队失败循环；冷却过后 _syncPreload 补 prime。
+          DateTime.now().isBefore(_queueRetryAt)) {
         return;
       }
       final plan = _preloader.take(
@@ -2445,6 +2510,9 @@ class PlaybackSession extends ChangeNotifier {
         store.playbackPreferences.preopen == false) {
       return;
     }
+    // 当前集正在重新缓冲（多为拖动 seek 后）时不预开下一集
+    // 抢带宽/解码；槽位保留，缓冲结束由 buffering 监听补 prime。
+    if (player.state.buffering) return;
     _standbyIndex = next;
     final plan = _preloader.take(
       detail.drama,
@@ -2506,6 +2574,7 @@ class PlaybackSession extends ChangeNotifier {
       if (_queuedIndex >= 0 ||
           _sleepAtEpisodeEnd ||
           !_autoAdvance ||
+          DateTime.now().isBefore(_queueRetryAt) ||
           store.playbackPreferences.preopen == false) {
         return;
       }
@@ -3264,6 +3333,16 @@ class PlaybackSession extends ChangeNotifier {
         _outroArmed = true;
         _outroSkipped = false;
       }
+    }
+    // seek 到缓冲外要重新拉流：暂停在途下一集解析给当前集
+    // 让带宽（已入槽的保留，pause 不清槽）；缓冲领先恢复后
+    // _syncPreload 会重新排队。缓冲内 seek 不打扰预载。
+    // Go 后台预取另有分片级让路，不靠这里取消。
+    final seekState = player.state;
+    if (_preloader.busy &&
+        (target > seekState.buffer + const Duration(seconds: 1) ||
+            target < seekState.position - const Duration(seconds: 15))) {
+      _preloader.pause();
     }
     _cancelResumeWatchdog();
     final ticket = ++_seekSequence;

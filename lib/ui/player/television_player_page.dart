@@ -85,7 +85,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   int _panelIndex = 0;
   int _panelTop = 0;
   int _panelRows = 5;
-  Duration? _seekTarget;
+  // 拖动/连按只动进度指示：目标走 ValueNotifier 局部刷新，
+  // _seekShown 显隐翻转才 setState，不再每帧整页重建。
+  final _seekTarget = ValueNotifier<Duration?>(null);
   Duration _seekFrom = Duration.zero;
   int _seekOffset = 0;
   bool _seekShown = false;
@@ -143,6 +145,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _hideTimer?.cancel();
     _seekCommit?.cancel();
     _seekDisplay?.cancel();
+    _seekTarget.dispose();
     _noticeTimer?.cancel();
     for (final node in [
       _surface,
@@ -276,25 +279,21 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _seekDisplay?.cancel();
     _seekCommit?.cancel();
     _scheduleHide();
-    setState(() {
-      _seekTarget = target;
-      _seekShown = true;
-    });
+    _seekTarget.value = target;
+    if (!_seekShown) setState(() => _seekShown = true);
   }
 
   void _commitPointerSeek([Duration? target]) {
-    final resolved = target ?? _seekTarget;
+    final resolved = target ?? _seekTarget.value;
     if (resolved == null) return;
     _seekDisplay?.cancel();
     _seekCommit?.cancel();
     _scheduleHide();
-    setState(() {
-      _seekTarget = resolved;
-      _seekShown = false;
-    });
+    _seekTarget.value = resolved;
+    if (_seekShown) setState(() => _seekShown = false);
     unawaited(_session.seekTo(resolved));
     _seekDisplay = Timer(const Duration(milliseconds: 250), () {
-      if (mounted) setState(() => _seekTarget = null);
+      if (mounted) _seekTarget.value = null;
     });
   }
 
@@ -303,7 +302,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final duration = state.duration;
     if (!_session.ready || duration <= Duration.zero) return;
     if (!(_seekCommit?.isActive ?? false)) {
-      _seekFrom = _seekTarget ?? state.position;
+      _seekFrom = _seekTarget.value ?? state.position;
       _seekOffset = 0;
     }
     _seekOffset += seconds;
@@ -311,25 +310,21 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _seekDisplay?.cancel();
     _seekCommit?.cancel();
     _seekCommit = Timer(const Duration(milliseconds: 500), _commitSeek);
-    setState(() {
-      _seekTarget = Duration(
-        milliseconds: target.clamp(0, duration.inMilliseconds),
-      );
-      _seekShown = true;
-    });
+    _seekTarget.value = Duration(
+      milliseconds: target.clamp(0, duration.inMilliseconds),
+    );
+    if (!_seekShown) setState(() => _seekShown = true);
     if (_visible) _scheduleHide();
   }
 
   void _commitSeek() {
-    final target = _seekTarget;
+    final target = _seekTarget.value;
     if (target == null) return;
     unawaited(_session.seekTo(target));
     _seekDisplay = Timer(const Duration(milliseconds: 1500), () {
       if (!mounted) return;
-      setState(() {
-        _seekShown = false;
-        _seekTarget = null;
-      });
+      _seekTarget.value = null;
+      if (_seekShown) setState(() => _seekShown = false);
     });
   }
 
@@ -876,7 +871,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           : null,
                     ),
                     FadePresence(
-                      child: !_visible && _seekShown ? _bubble() : null,
+                      child: !_visible && _seekShown
+                          ? ValueListenableBuilder<Duration?>(
+                              valueListenable: _seekTarget,
+                              builder: (context, _, _) => _bubble(),
+                            )
+                          : null,
                     ),
                     FadePresence(
                       child: _notice.isNotEmpty ? _noticeBubble() : null,
@@ -1158,9 +1158,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           active: !focusable || _visible,
           builder: (context) => ListenableBuilder(
             listenable: _bar,
-            builder: (context, _) => _progressRow(
-              focused: focusable && _bar.hasPrimaryFocus,
-              focusable: focusable,
+            builder: (context, _) => ValueListenableBuilder<Duration?>(
+              valueListenable: _seekTarget,
+              builder: (context, _, _) => _progressRow(
+                focused: focusable && _bar.hasPrimaryFocus,
+                focusable: focusable,
+              ),
             ),
           ),
         ),
@@ -1170,7 +1173,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final state = _session.player.state;
     final duration = state.duration;
     final total = duration.inMilliseconds;
-    final position = _seekTarget ?? state.position;
+    final position = _seekTarget.value ?? state.position;
     double fraction(Duration value) =>
         total > 0 ? (value.inMilliseconds / total).clamp(0.0, 1.0) : 0.0;
     final played = fraction(position);
@@ -1314,10 +1317,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           onHorizontalDragUpdate: (details) =>
               _previewSeekAt(details.localPosition.dx, width),
           onHorizontalDragEnd: (_) => _commitPointerSeek(),
-          onHorizontalDragCancel: () => setState(() {
-            _seekTarget = null;
-            _seekShown = false;
-          }),
+          onHorizontalDragCancel: () {
+            _seekTarget.value = null;
+            if (_seekShown) setState(() => _seekShown = false);
+          },
           child: bar,
         );
       },
@@ -2117,7 +2120,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         ? accent
                         : Colors.white.withValues(alpha: .56);
                     return Semantics(
-                      label: '$title ${active ? formatSkipClock(seconds) : tr('关闭')}',
+                      label:
+                          '$title ${active ? formatSkipClock(seconds) : tr('关闭')}',
                       button: true,
                       excludeSemantics: true,
                       child: InkWell(
