@@ -1,0 +1,116 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../../local_store.dart';
+import '../../models.dart';
+import '../../reserve/reservation_book.dart';
+import '../app_scope.dart';
+
+/// 站源能力探测：排行榜/新剧日历入口只在当前站源真有对应数据时出现，
+/// 没有就隐藏，不留点进去空白的死键。切换站源自动重新探测。
+enum SourceFeature { ranking, calendar }
+
+class _ProbeEntry {
+  _ProbeEntry(this.value, this.at);
+  final Future<bool> value;
+  final DateTime at;
+}
+
+final _probeCache = <String, _ProbeEntry>{};
+
+bool _hasUsableDate(Drama drama) {
+  final date = DateTime.tryParse(drama.onlineDate);
+  if (date == null) return false;
+  final now = DateTime.now();
+  final diff = DateTime(
+    date.year,
+    date.month,
+    date.day,
+  ).difference(DateTime(now.year, now.month, now.day)).inDays;
+  return diff >= -14 && diff <= 60;
+}
+
+Future<bool> probeSourceFeature(
+  BuildContext context,
+  LocalStore store,
+  SourceFeature feature,
+) {
+  final source = store.source;
+  // 追剧/预约是本机数据：有追剧或预约，日历的「我的追剧」段就有内容，
+  // 与当前站源有没有日期数据无关，入口保留。
+  if (feature == SourceFeature.calendar) {
+    final book = ReservationBook(
+      store.preferences,
+      profileId: store.profile.id,
+    );
+    if (store.favoritesAll.isNotEmpty || book.active.isNotEmpty) {
+      return Future.value(true);
+    }
+  }
+  if (source.isEmpty) return Future.value(false);
+  final key = '${feature.name}/$source';
+  final cached = _probeCache[key];
+  if (cached != null &&
+      DateTime.now().difference(cached.at) < const Duration(minutes: 10)) {
+    return cached.value;
+  }
+  final repository = AppScope.of(context).repository;
+  final future = () async {
+    try {
+      switch (feature) {
+        case SourceFeature.ranking:
+          final boards = await repository.rankingBoards();
+          return boards.any((board) => board.source == source);
+        case SourceFeature.calendar:
+          final site = SourceSite.byId(source);
+          final requests = <Future<bool>>[
+            repository
+                .catalog(source)
+                .then((page) => page.items.any(_hasUsableDate)),
+            if (site.recommends)
+              repository
+                  .recommendations(source, 'find_drama')
+                  .then((page) => page.items.any(_hasUsableDate)),
+          ];
+          final results = await Future.wait(
+            requests.map(
+              (request) => request.then((v) => v, onError: (_) => false),
+            ),
+          );
+          return results.any((v) => v);
+      }
+    } catch (_) {
+      return false;
+    }
+  }();
+  _probeCache[key] = _ProbeEntry(future, DateTime.now());
+  return future;
+}
+
+/// 入口显隐门：探测为真才渲染 child，探测中/为假不占位。
+/// 监听 store，切换站源、追剧变化后同步更新。
+class SourceFeatureGate extends StatelessWidget {
+  const SourceFeatureGate({
+    super.key,
+    required this.store,
+    required this.feature,
+    required this.child,
+  });
+
+  final LocalStore store;
+  final SourceFeature feature;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListenableBuilder(
+      listenable: store,
+      builder: (context, _) => FutureBuilder<bool>(
+        future: probeSourceFeature(context, store, feature),
+        builder: (context, snapshot) =>
+            snapshot.data == true ? child : const SizedBox.shrink(),
+      ),
+    );
+  }
+}

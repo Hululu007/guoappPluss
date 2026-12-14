@@ -27,6 +27,7 @@ import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
 import '../calendar/calendar_page.dart';
+import '../calendar/source_features.dart';
 import '../ranking/ranking_page.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../player/docked_playback_bar.dart';
@@ -655,6 +656,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       body: Row(
         children: [
           _SideBar(
+            store: widget.store,
             v3: _v3Ui,
             tabs: _tabs,
             selected: _tab,
@@ -916,33 +918,37 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 ),
                               ),
                             if (source != null)
-                              FocusRing(
-                                radius: 999,
-                                child: Material(
-                                  color: Colors.transparent,
-                                  shape: const StadiumBorder(),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    focusColor: Colors.transparent,
-                                    onTap: () => _topAction(
-                                      () => openPage(
-                                        context,
-                                        (_) => RankingsPage(store: store),
+                              SourceFeatureGate(
+                                store: store,
+                                feature: SourceFeature.ranking,
+                                child: FocusRing(
+                                  radius: 999,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    shape: const StadiumBorder(),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      focusColor: Colors.transparent,
+                                      onTap: () => _topAction(
+                                        () => openPage(
+                                          context,
+                                          (_) => RankingsPage(store: store),
+                                        ),
                                       ),
-                                    ),
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: television ? 32 : 24,
-                                        vertical: television ? 14 : 11,
-                                      ),
-                                      child: Text(
-                                        tr('排行榜'),
-                                        style: TextStyle(
-                                          fontSize: television ? 19 : 16,
-                                          fontWeight: FontWeight.w500,
-                                          color: dark
-                                              ? V3.textSecondary
-                                              : colors.onSurfaceVariant,
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: television ? 32 : 24,
+                                          vertical: television ? 14 : 11,
+                                        ),
+                                        child: Text(
+                                          tr('排行榜'),
+                                          style: TextStyle(
+                                            fontSize: television ? 19 : 16,
+                                            fontWeight: FontWeight.w500,
+                                            color: dark
+                                                ? V3.textSecondary
+                                                : colors.onSurfaceVariant,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -950,33 +956,37 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 ),
                               ),
                             if (source != null)
-                              FocusRing(
-                                radius: 999,
-                                child: Material(
-                                  color: Colors.transparent,
-                                  shape: const StadiumBorder(),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    focusColor: Colors.transparent,
-                                    onTap: () => _topAction(
-                                      () => openPage(
-                                        context,
-                                        (_) => CalendarPage(store: store),
+                              SourceFeatureGate(
+                                store: store,
+                                feature: SourceFeature.calendar,
+                                child: FocusRing(
+                                  radius: 999,
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    shape: const StadiumBorder(),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      focusColor: Colors.transparent,
+                                      onTap: () => _topAction(
+                                        () => openPage(
+                                          context,
+                                          (_) => CalendarPage(store: store),
+                                        ),
                                       ),
-                                    ),
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: television ? 32 : 24,
-                                        vertical: television ? 14 : 11,
-                                      ),
-                                      child: Text(
-                                        tr('新剧日历'),
-                                        style: TextStyle(
-                                          fontSize: television ? 19 : 16,
-                                          fontWeight: FontWeight.w500,
-                                          color: dark
-                                              ? V3.textSecondary
-                                              : colors.onSurfaceVariant,
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: television ? 32 : 24,
+                                          vertical: television ? 14 : 11,
+                                        ),
+                                        child: Text(
+                                          tr('新剧日历'),
+                                          style: TextStyle(
+                                            fontSize: television ? 19 : 16,
+                                            fontWeight: FontWeight.w500,
+                                            color: dark
+                                                ? V3.textSecondary
+                                                : colors.onSurfaceVariant,
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -1228,6 +1238,7 @@ class _TabFade extends StatelessWidget {
 
 class _SideBar extends StatefulWidget {
   const _SideBar({
+    required this.store,
     required this.tabs,
     this.v3 = false,
     required this.selected,
@@ -1237,6 +1248,7 @@ class _SideBar extends StatefulWidget {
     required this.onCalendar,
     this.onToggle,
   });
+  final LocalStore store;
   final List<AppTab> tabs;
   final AppTab selected;
   final bool expanded;
@@ -1324,13 +1336,18 @@ class _SideBarState extends State<_SideBar> {
                     badged: widget.badged,
                     onTap: () => widget.onSelect(tab),
                   ),
-                _SideAction(
-                  v3: widget.v3,
-                  icon: Icons.calendar_month_rounded,
-                  label: tr('新剧日历'),
-                  expanded: expanded,
-                  metrics: metrics,
-                  onTap: widget.onCalendar,
+                // 当前站源没有日期数据且无追剧/预约时隐藏日历入口。
+                SourceFeatureGate(
+                  store: widget.store,
+                  feature: SourceFeature.calendar,
+                  child: _SideAction(
+                    v3: widget.v3,
+                    icon: Icons.calendar_month_rounded,
+                    label: tr('新剧日历'),
+                    expanded: expanded,
+                    metrics: metrics,
+                    onTap: widget.onCalendar,
+                  ),
                 ),
               ],
             ),

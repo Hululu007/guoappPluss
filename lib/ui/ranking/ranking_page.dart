@@ -15,8 +15,8 @@ import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
 
 /// 排行榜：站源榜单（红果总热播/真人/漫剧/AI 剧等）胶囊切换，
-/// 名次大字 + 海报 + 题材 + 热度；无榜单的站源用目录热度排序兜底。
-/// 两个主题共用此页，入口在发现页顶栏与首页热门剧标题。
+/// 名次大字 + 海报 + 题材 + 热度。当前站源没有真实榜单时入口直接
+/// 隐藏（见 source_features.dart），不再拿目录热度冒充排行榜。
 class RankingsPage extends StatefulWidget {
   const RankingsPage({super.key, required this.store});
   final LocalStore store;
@@ -36,7 +36,6 @@ class _RankingsPageState extends State<RankingsPage> {
   final _pages = <String, RankingPage>{};
   final _boardErrors = <String, String>{};
   final _loadingBoards = <String>{};
-  List<Drama> _fallback = const [];
 
   final _scroll = ScrollController();
 
@@ -78,7 +77,6 @@ class _RankingsPageState extends State<RankingsPage> {
       final boards = (await _repository.rankingBoards())
           .where((board) => board.source == source)
           .toList();
-      var fallback = const <Drama>[];
       if (boards.isNotEmpty) {
         // 各榜单首屏并行拉，切换胶囊不用再等。
         String? failure;
@@ -108,19 +106,6 @@ class _RankingsPageState extends State<RankingsPage> {
           throw AppFailure(failure!);
         }
       }
-      if (boards.isEmpty && source.isNotEmpty) {
-        // 无榜单站源：推荐/目录按热度排序兜底。
-        final site = SourceSite.byId(source);
-        final page = site.recommends
-            ? await _repository.recommendations(
-                source,
-                'find_drama',
-                force: force,
-              )
-            : await _repository.catalog(source, force: force);
-        fallback = [...page.items]
-          ..sort((a, b) => heatValue(b).compareTo(heatValue(a)));
-      }
       if (!mounted) return;
       setState(() {
         _boards = boards;
@@ -128,7 +113,6 @@ class _RankingsPageState extends State<RankingsPage> {
           0,
           boards.isEmpty ? 0 : boards.length - 1,
         );
-        _fallback = fallback;
         _loading = false;
       });
     } catch (error) {
@@ -253,43 +237,37 @@ class _RankingsPageState extends State<RankingsPage> {
   }
 
   Widget _rankingBody(double inset) {
-    final items = _boards.isEmpty
-        ? [
-            for (var i = 0; i < _fallback.length; i++)
-              RankingItem(i + 1, _fallback[i]),
-          ]
-        : _pages[_boards[_boardIndex].id]?.items ?? const <RankingItem>[];
+    if (_boards.isEmpty) {
+      return StatusView(
+        title: tr('当前站源没有排行榜'),
+        message: tr('换个有榜单的站源再看'),
+        icon: Icons.leaderboard_outlined,
+      );
+    }
+    final items =
+        _pages[_boards[_boardIndex].id]?.items ?? const <RankingItem>[];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_boards.isNotEmpty)
-          SizedBox(
-            height: V3.chipRowHeight + 16,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: EdgeInsets.fromLTRB(inset, 12, inset, 4),
-              itemCount: _boards.length,
-              separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
-              itemBuilder: (context, i) => _BoardChip(
-                label: _boards[i].name,
-                selected: i == _boardIndex,
-                onTap: () {
-                  setState(() => _boardIndex = i);
-                  if (!_pages.containsKey(_boards[i].id)) {
-                    unawaited(_loadBoard(_boards[i]));
-                  }
-                },
-              ),
-            ),
-          )
-        else
-          Padding(
-            padding: EdgeInsets.fromLTRB(inset, 14, inset, 0),
-            child: Text(
-              tr('当前站源没有榜单，按热度排序'),
-              style: const TextStyle(color: V3.textTertiary, fontSize: 12),
+        SizedBox(
+          height: V3.chipRowHeight + 16,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.fromLTRB(inset, 12, inset, 4),
+            itemCount: _boards.length,
+            separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
+            itemBuilder: (context, i) => _BoardChip(
+              label: _boards[i].name,
+              selected: i == _boardIndex,
+              onTap: () {
+                setState(() => _boardIndex = i);
+                if (!_pages.containsKey(_boards[i].id)) {
+                  unawaited(_loadBoard(_boards[i]));
+                }
+              },
             ),
           ),
+        ),
         Expanded(
           child: items.isEmpty
               ? _boards.isNotEmpty &&
