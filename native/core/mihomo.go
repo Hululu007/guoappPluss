@@ -876,7 +876,11 @@ func (m *mihomoManager) buildConfigLocked(base []byte) []byte {
 		}
 		kept = append(kept, line)
 	}
-	header := fmt.Sprintf("mixed-port: %d\nexternal-controller: 127.0.0.1:%d\nsecret: %s\nallow-lan: false\nmode: rule\nlog-level: info\n",
+	// mode: global：进内核的请求全部走选定节点，不再被订阅
+	// 规则分流（CN 域名判 DIRECT 导致同一模块不同 CDN 出口
+	// 不一致、时灵时不灵）；profile.store-selected 持久化
+	// 节点选择，重启不回默认节点。
+	header := fmt.Sprintf("mixed-port: %d\nexternal-controller: 127.0.0.1:%d\nsecret: %s\nallow-lan: false\nmode: global\nlog-level: info\nprofile:\n  store-selected: true\n",
 		m.settings.MixedPort, m.settings.ControllerPort, m.settings.Secret)
 	return []byte(header + strings.Join(kept, "\n"))
 }
@@ -1063,6 +1067,7 @@ func (m *mihomoManager) reload(ctx context.Context) error {
 		return m.startLocked(ctx)
 	}
 	m.logf("配置已热重载")
+	m.engine.resetNetwork()
 	return nil
 }
 

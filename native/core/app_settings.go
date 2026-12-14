@@ -128,14 +128,23 @@ func (router *proxyRouter) proxy(request *http.Request) (*url.URL, error) {
 	if request.URL.Hostname() == "127.0.0.1" || request.URL.Hostname() == "localhost" || request.URL.Hostname() == "::1" {
 		return nil, nil
 	}
-	group := ""
-	if source, _ := request.Context().Value(proxySourceKey{}).(string); source != "" {
-		group = proxyGroup(source)
-	}
+	source, _ := request.Context().Value(proxySourceKey{}).(string)
 	router.mu.RLock()
 	mode, manual := router.mode, router.manual
-	if route, ok := router.sources[group]; ok {
-		mode, manual = route.mode, route.manual
+	// 依次命中：模块组、站 id、历史组 key（catvod/catvod-android），
+	// 设置存错 key 不再孤儿化。
+	keys := []string{proxyGroup(source), source}
+	if strings.HasPrefix(source, "catvod-") {
+		keys = append(keys, "catvod", "catvod-android")
+	}
+	for _, key := range keys {
+		if key == "" {
+			continue
+		}
+		if route, ok := router.sources[key]; ok {
+			mode, manual = route.mode, route.manual
+			break
+		}
 	}
 	router.mu.RUnlock()
 	switch mode {

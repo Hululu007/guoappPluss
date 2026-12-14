@@ -103,12 +103,12 @@ func (d *Downloader) resolveProviderMedia(ctx context.Context, task Task) (Provi
 	if err != nil {
 		return ProviderMedia{}, err
 	}
-	return d.sniffWebMedia(ctx, media)
+	return d.sniffWebMedia(withProxySource(ctx, chapter.Source), media)
 }
 
 func (d *Downloader) finishProviderMedia(ctx context.Context, media ProviderMedia, source string) (ProviderMedia, error) {
 	if media.Parse {
-		sniffed, err := d.sniffWebMedia(ctx, media)
+		sniffed, err := d.sniffWebMedia(withProxySource(ctx, source), media)
 		if err != nil {
 			return ProviderMedia{}, err
 		}

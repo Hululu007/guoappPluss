@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -319,6 +320,27 @@ func (socket *catvodWSSocket) session() (int, string, error) {
 	dialer := websocket.Dialer{
 		HandshakeTimeout: timeout,
 		Subprotocols:     options.Protocols,
+		// 与模块 HTTP 请求同口径走模块代理/mihomo，不直连。
+		Proxy: func(request *fhttp.Request) (*url.URL, error) {
+			if socket.provider == nil {
+				return nil, nil
+			}
+			downloader, ok := socket.provider.host.(*Downloader)
+			if !ok || downloader.proxyRouter == nil {
+				return nil, nil
+			}
+			source := ""
+			if socket.provider.module != nil {
+				source = socket.provider.module.manifest.ID
+			}
+			probe, err := http.NewRequestWithContext(
+				withProxySource(request.Context(), source),
+				http.MethodGet, socket.url, nil)
+			if err != nil {
+				return nil, err
+			}
+			return downloader.proxyRouter.proxy(probe)
+		},
 		// 拨号层公网校验：解析到内网/环回直接拒绝（防重绑定）。
 		NetDialContext: catvodWSDial(baseDialer.DialContext),
 	}
