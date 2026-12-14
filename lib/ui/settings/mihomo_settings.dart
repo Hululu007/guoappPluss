@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../app_flavor.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
@@ -126,6 +127,7 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             )
           else ...[
             _statusCard(status),
+            if (status.supported) _oneClickCard(status),
             if (status.supported) ...[
               _kernelCard(status),
               _configCard(status),
@@ -141,7 +143,10 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
 
   Widget _statusCard(MihomoStatus status) {
     final lines = <String>[
-      tr('设备 {0} / {1}', [status.platform, status.arch]),
+      tr('设备 {0} / {1}', [
+        isTelevisionFlavor ? tr('电视') : status.platform,
+        status.arch,
+      ]),
       if (!status.supported)
         tr('iOS 沙盒禁止运行下载的内核，请改用手动代理')
       else if (status.kernelInstalled)
@@ -203,11 +208,33 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
     );
   }
 
+  /// 傻瓜式一键开启：填好订阅后点一下，下载内核（按
+  /// 手机/电视架构自动区分）、转换订阅、启动、选最快
+  /// 节点、开自启全自动，不用逐项操作。
+  Widget _oneClickCard(MihomoStatus status) => SettingsCard(
+    children: [
+      SettingsTile(
+        title: tr('一键开启代理'),
+        subtitle: !status.hasSubscription && !status.configReady
+            ? tr('先在下面填订阅地址（各种格式自动转换），再点这里')
+            : tr('自动下载本机内核、更新转换订阅、启动并选最快节点'),
+        icon: Icons.rocket_launch_rounded,
+        value: _busy == 'oneclick' ? tr('开启中…') : null,
+        enabled: _admin && _busy == null,
+        onTap: () => _run(
+          'oneclick',
+          () => _repository.mihomoAction('mihomoOneClick'),
+          done: tr('代理已开启，已自动选最快节点'),
+        ),
+      ),
+    ],
+  );
+
   Widget _kernelCard(MihomoStatus status) => SettingsCard(
     children: [
       SettingsTile(
         title: status.kernelInstalled ? tr('更新内核') : tr('下载内核'),
-        subtitle: tr('从 MetaCubeX/mihomo 官方发布下载本机架构内核'),
+        subtitle: tr('按本机区分下载：手机 arm64、电视盒子 armv7/arm64 各下各的内核'),
         icon: Icons.download_rounded,
         value: _busy == 'download' ? tr('下载中…') : null,
         enabled: _admin && _busy == null,
@@ -234,7 +261,7 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
     children: [
       SettingsTile(
         title: tr('订阅地址'),
-        subtitle: tr('Clash/mihomo 订阅，仅保存在本机，不进入配置备份'),
+        subtitle: tr('支持 Clash YAML、Base64/节点链接、sing-box JSON，自动转换；仅保存在本机'),
         icon: Icons.link_rounded,
         value: status.hasSubscription ? tr('已设置') : tr('未设置'),
         enabled: _admin && _busy == null,
@@ -280,12 +307,13 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
           subtitle: group.now.isEmpty ? null : tr('当前 {0}', [group.now]),
           options: {
             // 按延迟快到慢排，未测/超时沉底，方便手动选。
-            for (final node in [...group.options]..sort((a, b) {
-              if ((a.delay > 0) != (b.delay > 0)) {
-                return a.delay > 0 ? -1 : 1;
-              }
-              return a.delay.compareTo(b.delay);
-            }))
+            for (final node
+                in [...group.options]..sort((a, b) {
+                  if ((a.delay > 0) != (b.delay > 0)) {
+                    return a.delay > 0 ? -1 : 1;
+                  }
+                  return a.delay.compareTo(b.delay);
+                }))
               node.name: node.delay > 0
                   ? '${node.name} · ${node.delay} ms'
                   : node.name,

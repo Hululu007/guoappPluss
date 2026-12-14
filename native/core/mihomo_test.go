@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/url"
@@ -67,7 +68,7 @@ func TestProxyRouterMihomoMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine := &nativeEngine{downloader: &Downloader{proxyRouter: &proxyRouter{}, limiter: newRequestLimiter(3, 0)}}
-	engine.downloader.proxyRouter.mihomo = func() (*url.URL, error) { return url.Parse("http://127.0.0.1:31600") }
+	engine.downloader.proxyRouter.mihomo = func(context.Context) (*url.URL, error) { return url.Parse("http://127.0.0.1:31600") }
 	_ = engine
 	request, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, "https://media.example/a.m3u8", nil)
 	if _, err := engine.downloader.proxyRouter.proxy(request); err == nil {
@@ -195,5 +196,42 @@ func TestMihomoParseDigest(t *testing.T) {
 		if got := mihomoParseDigest(bad); got != "" {
 			t.Fatalf("bad digest %q accepted as %q", bad, got)
 		}
+	}
+}
+
+func TestConvertMihomoSubscriptionFormats(t *testing.T) {
+	vmess := base64.StdEncoding.EncodeToString([]byte(`{"ps":"vm1","add":"vm.example","port":"443","id":"11111111-2222-3333-4444-555555555555","aid":"0","scy":"auto","net":"ws","host":"cdn.example","path":"/ws","tls":"tls"}`))
+	uris := "ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:secret")) + "@ss.example:8388#ss1\n" +
+		"vmess://" + vmess + "\n" +
+		"vless://11111111-2222-3333-4444-555555555555@vl.example:443?security=reality&pbk=KEY&sid=ab&sni=www.example&fp=chrome&type=tcp#vl1\n" +
+		"trojan://pass@tj.example:443?sni=tj.example#tj1\n" +
+		"hysteria2://pass@hy.example:443?sni=hy.example&insecure=1#hy1\n" +
+		"tuic://11111111-2222-3333-4444-555555555555:pass@tu.example:443?sni=tu.example&alpn=h3#tu1\n"
+	for name, input := range map[string]string{
+		"plain":          uris,
+		"base64":         base64.StdEncoding.EncodeToString([]byte(uris)),
+		"singbox":        `{"outbounds":[{"type":"shadowsocks","tag":"sb1","server":"sb.example","server_port":8388,"method":"aes-128-gcm","password":"x"},{"type":"direct","tag":"direct"}]}`,
+		"clash-no-rules": "proxies:\n  - name: n1\n    type: ss\n    server: a.example\n    port: 8388\n    cipher: aes-256-gcm\n    password: x\n",
+	} {
+		out, err := convertMihomoSubscription([]byte(input))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		text := string(out)
+		for _, want := range []string{"proxies:", "proxy-groups:", "rules:", "MATCH,"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("%s missing %q:\n%s", name, want, text)
+			}
+		}
+		if name == "plain" {
+			for _, want := range []string{"ss1", "vm1", "vl1", "tj1", "hy1", "tu1", "reality-opts", "ws-opts"} {
+				if !strings.Contains(text, want) {
+					t.Fatalf("plain missing %q:\n%s", want, text)
+				}
+			}
+		}
+	}
+	if _, err := convertMihomoSubscription([]byte("not a subscription")); err == nil {
+		t.Fatal("garbage should fail")
 	}
 }

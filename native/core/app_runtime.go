@@ -114,6 +114,8 @@ type nativeInput struct {
 	Incognito       string                  `json:"incognito"`
 	Clear           bool                    `json:"clear"`
 	Mihomo          mihomoSettingsInput     `json:"mihomo"`
+	Headers         map[string]string       `json:"headers"`
+	Key             string                  `json:"key"`
 }
 
 type nativeCatalogResult struct {
@@ -469,7 +471,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return true, nil
 	}
 	duration := 60 * time.Second
-	if input.Action == "mihomoDownload" || input.Action == "mihomoAutoSelect" ||
+	if input.Action == "mihomoDownload" || input.Action == "mihomoAutoSelect" || input.Action == "mihomoOneClick" ||
 		input.Action == "mihomoUpdateSubscription" || input.Action == "mihomoSaveLocalConfig" {
 		duration = 5 * time.Minute
 	} else if input.Action == "moveDownloads" || input.Action == "deleteAllData" {
@@ -537,6 +539,11 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]any{"text": engine.mihomo().localConfigText()}, nil
 	case "mihomoSaveLocalConfig":
 		if err := engine.mihomo().saveLocalConfig(ctx, input.Message); err != nil {
+			return nil, err
+		}
+		return engine.mihomo().status(ctx), nil
+	case "mihomoOneClick":
+		if err := engine.mihomo().oneClick(ctx); err != nil {
 			return nil, err
 		}
 		return engine.mihomo().status(ctx), nil
@@ -704,6 +711,45 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "cancelPlayback":
 		engine.nativeCancelPlayback(input.Sequence)
 		return true, nil
+	case "openProxyStream":
+		// Python 爬虫等外部解析的播放地址经 Go 流代理播放：
+		// 模块代理/mihomo、播放头、HLS 重写与预取统一生效，
+		// 不再直链给播放器导致设了代理时灵时不灵。
+		media := ProviderMedia{URL: input.URL, Referer: input.Headers["Referer"]}
+		if len(input.Headers) > 0 {
+			media.Credentials = &MediaCredentials{
+				Headers: sanitizeMediaHeaders(input.Headers),
+				Referer: input.Headers["Referer"],
+			}
+			if ua := input.Headers["User-Agent"]; ua != "" {
+				media.Credentials.UserAgent = ua
+			}
+			if cookie := input.Headers["Cookie"]; cookie != "" {
+				media.Credentials.Cookie = cookie
+			}
+		}
+		if input.Key != "" {
+			if key, err := hex.DecodeString(input.Key); err == nil {
+				media.CENCKey = key
+			}
+		}
+		choice := nativePlaybackChoices(media, 0)
+		choice.source = input.Source
+		plan, err := engine.nativeOpenPlayback(ctx, choice)
+		if err != nil {
+			return nil, err
+		}
+		// 提前预取首段，切集即播（无缝衔接）。
+		engine.mu.Lock()
+		opened, exists := engine.playbacks[plan.Session]
+		stream := engine.stream
+		engine.mu.Unlock()
+		if exists && stream != nil && opened.streamSession != "" {
+			warming, cancel := context.WithTimeout(ctx, 15*time.Second)
+			plan.PrefetchedBytes = stream.nativePrefetch(warming, opened.streamSession, plan.URL, 0)
+			cancel()
+		}
+		return plan, nil
 	case "release":
 		engine.nativeReleasePlayback(input.Session)
 		return true, nil

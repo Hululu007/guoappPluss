@@ -16,8 +16,8 @@ import (
 type nativePreloadKey struct{}
 
 const (
-	nativePreloadLimit      = 8 << 20
-	nativePreloadMediaLimit = 2 << 20
+	nativePreloadLimit      = 16 << 20
+	nativePreloadMediaLimit = 4 << 20
 )
 
 func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput) (nativePlan, error) {
@@ -32,7 +32,7 @@ func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput
 	stream := engine.stream
 	engine.mu.Unlock()
 	if exists && stream != nil && choice.streamSession != "" {
-		warming, cancel := context.WithTimeout(ctx, 10*time.Second)
+		warming, cancel := context.WithTimeout(ctx, 15*time.Second)
 		plan.PrefetchedBytes = stream.nativePrefetch(warming, choice.streamSession, plan.URL, input.Quality)
 		cancel()
 	}
@@ -58,7 +58,7 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 	visited := map[string]bool{}
 	var warm func(string, int) bool
 	warm = func(local string, depth int) bool {
-		if ctx.Err() != nil || remaining <= 0 || requests >= 16 || depth > 2 || visited[local] {
+		if ctx.Err() != nil || remaining <= 0 || requests >= 24 || depth > 2 || visited[local] {
 			return false
 		}
 		visited[local] = true
@@ -160,7 +160,7 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 				break
 			}
 			segments++
-			if master || segments >= 6 || seconds >= 30 {
+			if master || segments >= 10 || seconds >= 45 {
 				break
 			}
 		}

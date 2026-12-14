@@ -398,6 +398,14 @@ class _HistoryPageState extends State<HistoryPage> {
       child: Row(
         spacing: V3.chipGap,
         children: [
+          if (widget.store.historyAutoSwitched && view.history.isNotEmpty)
+            chip(
+              Icons.swap_horiz_rounded,
+              tr('当前模块无记录，已自动换源：{0}', [
+                SourceSite.byId(view.history.first.drama.source).groupName,
+              ]),
+              null,
+            ),
           chip(
             Icons.delete_outline_rounded,
             tr('清空记录'),

@@ -499,11 +499,9 @@ class NativeRepository extends AppRepository {
     final data = await _call({'action': 'mihomoGroups'});
     return [
       for (final item in data['items'] as List? ?? const [])
-        if (item is Map)
-          MihomoGroup.fromJson(Map<String, dynamic>.from(item)),
+        if (item is Map) MihomoGroup.fromJson(Map<String, dynamic>.from(item)),
     ];
   }
-
 
   @override
   Future<String> mihomoLocalConfig() async {
@@ -561,7 +559,10 @@ class NativeRepository extends AppRepository {
   }) async {
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
-      return _androidSpiders.resolve(drama, episode);
+      return _proxySpiderPlan(
+        drama,
+        await _androidSpiders.resolve(drama, episode),
+      );
     }
     return PlaybackPlan.fromJson(
       await _read('preload', {
@@ -1209,19 +1210,20 @@ class NativeRepository extends AppRepository {
         input['incognito'] = access!.locked ? 'off' : access!.incognitoBrowse;
       }
       final body = jsonEncode(input);
-      final response = await (nativeRequest ?? _NativeWorkers.request)(body).timeout(
-        Duration(
-          seconds: action == 'moveDownloads' || action == 'deleteAllData'
-              ? 620
-              : action == 'cacheDownloadDanmaku'
-              ? 130
-              : action == 'danmaku'
-              ? 15
-              : action == 'preload'
-              ? 20
-              : 70,
-        ),
-      );
+      final response = await (nativeRequest ?? _NativeWorkers.request)(body)
+          .timeout(
+            Duration(
+              seconds: action == 'moveDownloads' || action == 'deleteAllData'
+                  ? 620
+                  : action == 'cacheDownloadDanmaku'
+                  ? 130
+                  : action == 'danmaku'
+                  ? 15
+                  : action == 'preload'
+                  ? 20
+                  : 70,
+            ),
+          );
       if (response['ok'] != true) {
         throw AppFailure.fromNative(response);
       }
@@ -1793,6 +1795,26 @@ class NativeRepository extends AppRepository {
     }
     if (_androidSpiders.isAndroidSource(drama.source)) {
       _authorize(drama.source);
+      // 封面先经 Go 核心（模块代理/mihomo 生效），失败再直连兜底。
+      try {
+        final result = await _call({
+          'action': 'cover',
+          'drama': drama.toJson(),
+          'force': force,
+        });
+        if (result['bytes'] case final String encoded when encoded.isNotEmpty) {
+          if (epoch != access?.profileEpoch) {
+            throw AppFailure(tr('用户已切换，请重新操作'));
+          }
+          return CoverAsset.memory(
+            _rememberMemoryCover(key, base64Decode(encoded)),
+          );
+        }
+        final file = result['path'] as String? ?? '';
+        if (file.isNotEmpty && result['heic'] != true) {
+          return CoverAsset.file(_rememberCover(key, file));
+        }
+      } catch (_) {}
       final bytes = await _androidSpiders.coverBytes(drama);
       if (epoch != access?.profileEpoch) {
         throw AppFailure(tr('用户已切换，请重新操作'));
@@ -1848,6 +1870,30 @@ class NativeRepository extends AppRepository {
       _memoryCovers.remove(_memoryCovers.keys.first);
     }
     return bytes;
+  }
+
+  /// Python 爬虫播放地址经 Go 流代理：模块代理/mihomo、
+  /// 播放头与提前预取统一生效；网关失败回退直链不挡播放。
+  Future<PlaybackPlan> _proxySpiderPlan(Drama drama, PlaybackPlan plan) async {
+    if (plan.local || plan.url.isEmpty || plan.session.isNotEmpty) return plan;
+    final uri = Uri.tryParse(plan.url);
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+      return plan;
+    }
+    try {
+      final proxied = PlaybackPlan.fromJson(
+        await _call({
+          'action': 'openProxyStream',
+          'source': drama.source,
+          'url': plan.url,
+          'headers': plan.headers,
+          'key': plan.decryptionKey,
+        }),
+      );
+      return proxied.url.isEmpty ? plan : proxied;
+    } catch (_) {
+      return plan;
+    }
   }
 
   @override

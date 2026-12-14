@@ -31,8 +31,8 @@ class PlaybackPreloader extends ChangeNotifier {
   final DateTime Function() _now;
   final bool Function(String source)? isIncognito;
 
-  /// 同时驻留的预载槽位上限：下一集 + 下一季首集。
-  static const int capacity = 2;
+  /// 同时驻留的预载槽位上限：下两集 + 下一季首集。
+  static const int capacity = 3;
 
   final Map<String, _Slot> _slots = {};
   List<PreloadTarget> _queue = const [];
@@ -47,6 +47,9 @@ class PlaybackPreloader extends ChangeNotifier {
   final Map<String, DateTime> _retryByKey = {};
   int _generation = 0;
   bool _closed = false, loading = false;
+
+  /// 在途（含延迟期）：闸门抖动时不能取消，否则预载永远备不好。
+  bool get busy => loading || _delay != null;
   String error = '';
 
   void _record(String source, String message) {
@@ -180,7 +183,7 @@ class PlaybackPreloader extends ChangeNotifier {
     );
     _activeKey = targetKey;
     final ticket = _generation;
-    _delay = Timer(const Duration(milliseconds: 600), () async {
+    _delay = Timer(const Duration(milliseconds: 120), () async {
       _delay = null;
       loading = true;
       _record(
@@ -200,7 +203,7 @@ class PlaybackPreloader extends ChangeNotifier {
           return;
         }
         if (plan == null || plan.url.isEmpty) throw AppFailure(tr('未取得预加载结果'));
-        var expires = _now().add(const Duration(minutes: 2));
+        var expires = _now().add(const Duration(minutes: 8));
         if (plan.expiresAt > 0) {
           final authorizationExpiry = DateTime.fromMillisecondsSinceEpoch(
             plan.expiresAt,
@@ -252,7 +255,7 @@ class PlaybackPreloader extends ChangeNotifier {
         final now = _now();
         _retryByKey[targetKey] = retryAt != null && retryAt.isAfter(now)
             ? retryAt
-            : now.add(const Duration(seconds: 30));
+            : now.add(const Duration(seconds: 8));
       } finally {
         if (!_closed && ticket == _generation) {
           loading = false;
@@ -282,6 +285,26 @@ class PlaybackPreloader extends ChangeNotifier {
       ];
     }
     return slot?.plan;
+  }
+
+  /// 切集时若目标集正在预载，等它完成直接用，不取消后
+  /// 重新解析一遍（无缝衔接最常见的加载来源）。超时返回
+  /// null，调用方走正常解析。
+  Future<PlaybackPlan?> takeOrWait(
+    Drama drama,
+    Episode episode, {
+    int quality = 0,
+    bool online = false,
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
+    final key = _key(drama, episode, quality, online);
+    final deadline = _now().add(timeout);
+    while (_activeKey == key && busy && _now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final plan = take(drama, episode, quality: quality, online: online);
+      if (plan != null) return plan;
+    }
+    return take(drama, episode, quality: quality, online: online);
   }
 
   void pause() {

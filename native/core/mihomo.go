@@ -66,6 +66,7 @@ type mihomoManager struct {
 	settings      mihomoSettings
 	cmd           *exec.Cmd
 	running       bool
+	ready         bool
 	downloading   bool
 	lastError     string
 	logs          []string
@@ -95,12 +96,54 @@ func (m *mihomoManager) dir() string {
 	return filepath.Join(m.engine.directory, "mihomo")
 }
 
+// kernelPath 内核文件按平台+架构区分（手机 arm64 与电视
+// 盒子 armv7 不共用同一文件）：换包/恢复备份带入的异架构
+// 内核不会被误执行，下载也只下本机架构。
 func (m *mihomoManager) kernelPath() string {
+	name := "mihomo-" + runtime.GOOS + "-" + runtime.GOARCH
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(m.dir(), name)
+}
+
+func (m *mihomoManager) legacyKernelPath() string {
 	name := "mihomo"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	return filepath.Join(m.dir(), name)
+}
+
+// mihomoELFArch 读 ELF e_machine 判架构；非 ELF 返回空。
+func mihomoELFArch(path string) string {
+	file, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer file.Close()
+	header := make([]byte, 20)
+	if _, err := io.ReadFull(file, header); err != nil {
+		return ""
+	}
+	if header[0] != 0x7f || header[1] != 'E' || header[2] != 'L' || header[3] != 'F' {
+		return ""
+	}
+	machine := int(header[18]) | int(header[19])<<8
+	if header[5] == 2 { // big-endian
+		machine = int(header[18])<<8 | int(header[19])
+	}
+	switch machine {
+	case 183:
+		return "arm64"
+	case 40:
+		return "arm"
+	case 62:
+		return "amd64"
+	case 3:
+		return "386"
+	}
+	return ""
 }
 
 func (m *mihomoManager) load() {
@@ -155,39 +198,122 @@ func (m *mihomoManager) logf(format string, args ...any) {
 	m.mu.Unlock()
 }
 
-// proxyURL 供 proxyRouter：内核运行中才返回 mixed 端口地址；
-// 未运行但已装内核且有配置时触发一次懒启动（自启/选了
-// mihomo 的站源首次请求），本次请求仍报错提示稍后重试。
-func (m *mihomoManager) proxyURL() (*url.URL, error) {
+// oneClick 傻瓜式一键开启：没内核自动按本机架构下载，
+// 有订阅自动更新并转换格式，没订阅但有本地配置直接用，
+// 然后启动、自动测速选最快节点、打开自启。用户只需
+// 先填一次订阅地址（或粘贴本地配置），其余全自动。
+func (m *mihomoManager) oneClick(ctx context.Context) error {
+	if !mihomoSupported() {
+		return errors.New("iOS 不支持运行 mihomo 内核，请改用手动代理")
+	}
+	m.mu.Lock()
+	installed := m.kernelInstalledLocked()
+	hasSub := m.settings.SubscriptionURL != ""
+	configReady := m.configReadyLocked()
+	m.mu.Unlock()
+	if !hasSub && !configReady {
+		return errors.New("先填订阅地址，或粘贴本地配置，再点一键开启")
+	}
+	if !installed {
+		m.logf("一键开启：下载本机架构内核")
+		if err := m.downloadKernel(ctx); err != nil {
+			return err
+		}
+	}
+	if hasSub {
+		m.logf("一键开启：更新订阅（自动识别转换格式）")
+		if err := m.updateSubscription(ctx); err != nil {
+			// 订阅更新失败但已有旧配置可用时不挡开启。
+			m.mu.Lock()
+			ready := m.configReadyLocked()
+			m.mu.Unlock()
+			if !ready {
+				return err
+			}
+			m.logf("订阅更新失败，沿用已有配置：%v", err)
+		}
+	}
+	m.mu.Lock()
+	m.stoppedByUser = false
+	m.settings.AutoStart = true
+	_ = m.saveLocked()
+	m.mu.Unlock()
+	if err := m.start(ctx); err != nil {
+		return err
+	}
+	if err := m.autoSelectBest(ctx); err != nil {
+		m.logf("自动选节点失败，可手动选：%v", err)
+	}
+	m.logf("一键开启完成")
+	return nil
+}
+
+// proxyURL 供 proxyRouter：内核就绪才返回 mixed 端口地址。
+// 未启动但已装内核且有配置时同步懒启动并等待就绪（最长
+// 约 12 秒，受请求 ctx 约束），首批图片/剧集请求不再因
+// 内核启动竞态整批失败、时灵时不灵；用户手动停止后不拉起。
+func (m *mihomoManager) proxyURL(ctx context.Context) (*url.URL, error) {
 	if !mihomoSupported() {
 		return nil, errors.New("iOS 不支持运行 mihomo 内核，请改用手动代理")
 	}
 	m.mu.Lock()
-	running, port := m.running, m.settings.MixedPort
-	if running {
+	if m.ready {
+		port := m.settings.MixedPort
 		m.mu.Unlock()
 		return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}, nil
 	}
 	ready := m.kernelInstalledLocked() && m.configReadyLocked()
-	lazy := !running && ready && !m.stoppedByUser &&
-		time.Since(m.lazyTried) > 30*time.Second
-	if lazy {
-		m.lazyTried = time.Now()
-	}
+	stopped := m.stoppedByUser
 	m.mu.Unlock()
-	if lazy {
-		go func() { _ = m.start(context.Background()) }()
-		return nil, errors.New("mihomo 内核正在启动，请稍后重试")
-	}
 	if !ready {
 		return nil, errors.New("mihomo 内核未就绪：请在设置「网络与代理」下载内核并填写订阅或本地配置")
 	}
-	return nil, errors.New("mihomo 内核未开启：请在设置「网络与代理」开启")
+	if stopped {
+		return nil, errors.New("mihomo 内核未开启：请在设置「网络与代理」开启")
+	}
+	done := make(chan error, 1)
+	go func() { done <- m.start(context.Background()) }()
+	timer := time.NewTimer(12 * time.Second)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		if err != nil {
+			return nil, fmt.Errorf("mihomo 内核启动失败：%w", err)
+		}
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+		return nil, errors.New("mihomo 内核启动超时，请稍后重试")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ready {
+		return nil, errors.New("mihomo 内核未就绪，请稍后重试")
+	}
+	return &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(m.settings.MixedPort))}, nil
 }
 
 func (m *mihomoManager) kernelInstalledLocked() bool {
+	// 旧版无架构后缀内核：架构对得上就迁移改名继续用，
+	// 对不上（手机内核带到电视盒子等）视为未安装，重新下载。
+	if _, err := os.Stat(m.kernelPath()); err != nil {
+		legacy := m.legacyKernelPath()
+		if info, err := os.Stat(legacy); err == nil && info.Size() > 1<<20 {
+			if runtime.GOOS == "windows" || mihomoELFArch(legacy) == runtime.GOARCH {
+				_ = os.Rename(legacy, m.kernelPath())
+			}
+		}
+	}
 	info, err := os.Stat(m.kernelPath())
-	return err == nil && info.Mode().IsRegular() && info.Size() > 1<<20
+	if err != nil || !info.Mode().IsRegular() || info.Size() <= 1<<20 {
+		return false
+	}
+	if runtime.GOOS != "windows" {
+		if arch := mihomoELFArch(m.kernelPath()); arch != "" && arch != runtime.GOARCH {
+			return false
+		}
+	}
+	return true
 }
 
 func (m *mihomoManager) configReadyLocked() bool {
@@ -633,6 +759,7 @@ func (m *mihomoManager) deleteKernel() error {
 		return errors.New("请先停止内核再删除")
 	}
 	_ = os.Remove(m.kernelPath())
+	_ = os.Remove(m.legacyKernelPath())
 	_ = os.Remove(filepath.Join(m.dir(), "kernel.version"))
 	m.logLocked("内核已删除")
 	return nil
@@ -763,6 +890,11 @@ func (m *mihomoManager) applyConfigLocked(base []byte, source string) error {
 	if len(base) == 0 || len(base) > mihomoMaxConfigBytes {
 		return errors.New("配置为空或过大")
 	}
+	converted, err := convertMihomoSubscription(base)
+	if err != nil {
+		return err
+	}
+	base = converted
 	if !mihomoValidConfig(base) {
 		return errors.New("配置里没有 proxies 节点，不是有效的 Clash/mihomo 配置")
 	}
@@ -1068,6 +1200,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 	m.mu.Lock()
 	m.cmd = command
 	m.running = true
+	m.ready = false
 	m.lastError = ""
 	m.mu.Unlock()
 	done := make(chan struct{})
@@ -1088,6 +1221,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 			if m.cmd == command {
 				m.cmd = nil
 				m.running = false
+				m.ready = false
 			}
 			m.mu.Unlock()
 			if waitErr != nil {
@@ -1101,6 +1235,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 		cancel()
 		if err == nil {
 			m.mu.Lock()
+			m.ready = true
 			m.logLocked(fmt.Sprintf("内核已开启，代理端口 %d", mixedPort))
 			m.mu.Unlock()
 			go func() {
@@ -1110,6 +1245,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 				if m.cmd == command {
 					m.cmd = nil
 					m.running = false
+					m.ready = false
 					if err != nil {
 						m.lastError = "内核已退出：" + err.Error()
 						m.logLocked(m.lastError)
@@ -1130,6 +1266,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 	if m.cmd == command {
 		m.cmd = nil
 		m.running = false
+		m.ready = false
 	}
 	m.mu.Unlock()
 	return errors.New("内核已启动但控制面未就绪，见运行日志")
@@ -1150,6 +1287,7 @@ func (m *mihomoManager) stopLocked() error {
 	m.cmd = nil
 	m.done = nil
 	m.running = false
+	m.ready = false
 	m.mu.Unlock()
 	if command == nil || command.Process == nil {
 		return nil

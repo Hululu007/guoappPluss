@@ -797,17 +797,48 @@ class LocalStore extends ChangeNotifier {
     _followChecks = kept;
   });
 
+  /// 全部模块观看记录（统计/推荐等全量用途）。
+  List<WatchEntry> get historyAll {
+    _ensureSourceCacheCurrent();
+    final all =
+        _history.values
+            .where(
+              (entry) =>
+                  allowsSource(entry.drama.source) &&
+                  _visibleSource(entry.drama.source),
+            )
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return List.unmodifiable(all);
+  }
+
+  String _moduleOf(String sourceId) => SourceSite.byId(sourceId).groupId;
+
+  /// 记录实际展示的模块：当前模块有记录就显示当前模块；
+  /// 当前模块无记录时自动换到最近看过的可用模块（只换
+  /// 记录展示，不改当前站源，首页目录不跳戏）。
+  String get historyModule {
+    final all = historyAll;
+    if (all.isEmpty) return _moduleOf(source);
+    final current = _moduleOf(source);
+    if (all.any((entry) => _moduleOf(entry.drama.source) == current)) {
+      return current;
+    }
+    return _moduleOf(all.first.drama.source);
+  }
+
+  /// 是否因当前模块无记录自动换了记录源。
+  bool get historyAutoSwitched =>
+      historyAll.isNotEmpty && historyModule != _moduleOf(source);
+
+  /// 观看记录按模块分开：启动哪个模块显示哪个模块的；
+  /// 当前模块无记录自动换源到最近看过的模块。
   List<WatchEntry> get history {
     _ensureSourceCacheCurrent();
-    return _cachedHistory ??= List.unmodifiable(
-      _history.values
-          .where(
-            (entry) =>
-                allowsSource(entry.drama.source) &&
-                _visibleSource(entry.drama.source),
-          )
-          .toList()
-        ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt)),
+    if (_cachedHistory case final cached?) return cached;
+    final module = historyModule;
+    return _cachedHistory = List.unmodifiable(
+      historyAll.where((entry) => _moduleOf(entry.drama.source) == module),
     );
   }
 
@@ -1636,7 +1667,7 @@ class LocalStore extends ChangeNotifier {
       final latest = _history.values.firstOrNull;
       final previousEntry = _history[id];
       final previous = previousEntry?.drama;
-      final current = previous == null
+      final current = previous == null || previous.source != entry.drama.source
           ? entry
           : WatchEntry(
               drama: previous.merge(entry.drama),
@@ -1699,7 +1730,11 @@ class LocalStore extends ChangeNotifier {
     final epoch = _epoch;
     return _queue(() async {
       if (locked || epoch != _epoch) return;
-      await _saveHistory(const []);
+      // 只清当前展示模块的记录，不误删其他模块。
+      final listed = history.map((entry) => entry.drama.id).toSet();
+      await _saveHistory(
+        _history.values.where((entry) => !listed.contains(entry.drama.id)),
+      );
       _notify();
     });
   }

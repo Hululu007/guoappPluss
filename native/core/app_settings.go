@@ -99,6 +99,11 @@ func withProxySource(ctx context.Context, source string) context.Context {
 }
 
 func proxyGroup(source string) string {
+	// 安卓/PC Python 爬虫站统一归「爬虫站源」组，与设置页
+	// 胶囊 groupId 一致；否则逐站 id 查不到组设置，代理不生效。
+	if strings.HasPrefix(source, "catvod-") {
+		return "catvod-android"
+	}
 	source = canonicalProviderSource(source)
 	if descriptor, ok := registeredDescriptor(source); ok && descriptor.Group != "" {
 		return descriptor.Group
@@ -107,7 +112,7 @@ func proxyGroup(source string) string {
 }
 
 type proxyRouter struct {
-	mihomo         func() (*url.URL, error)
+	mihomo         func(context.Context) (*url.URL, error)
 	mu             sync.RWMutex
 	mode           string
 	manual         *url.URL
@@ -145,7 +150,7 @@ func (router *proxyRouter) proxy(request *http.Request) (*url.URL, error) {
 		if resolve == nil {
 			return nil, errors.New("mihomo 内核未就绪")
 		}
-		return resolve()
+		return resolve(request.Context())
 	}
 	return router.resolveSystem(request)
 }

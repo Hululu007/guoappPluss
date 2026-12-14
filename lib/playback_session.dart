@@ -904,7 +904,7 @@ class PlaybackSession extends ChangeNotifier {
   /// 闸门暂时不满足时停排队，但不取消已在解析/预取的下一集：
   /// 取消会浪费已花的解析与流量，缓冲抖动时还会形成取消-重排循环。
   void _pausePreloadUnlessLoading() {
-    if (!_preloader.loading) _preloader.pause();
+    if (!_preloader.busy) _preloader.pause();
   }
 
   int _effectiveEndMs(int durationMs) {
@@ -1126,7 +1126,7 @@ class PlaybackSession extends ChangeNotifier {
     // 流量与播放凭证；拖进度条到中后段自然满足，不再等累计播放时长。
     // 设了片尾跳过时 5% 闸门按有效结尾（触发点）算，否则大片尾
     // 会把闸门推到触发点之后，下一集来不及备好。
-    if (duration > 0 && position * 20 < effectiveEnd) {
+    if (duration > 0 && position < 2000 && position * 50 < effectiveEnd) {
       _tracePreload('warmup');
       // 拖回 5% 以内也要停掉已排的预载，不能只挡新排队、
       // 让旧的继续解析预取。已备好的槽位保留（pause 不清槽）。
@@ -1138,9 +1138,11 @@ class PlaybackSession extends ChangeNotifier {
     // 参考 FongMi 播满 15 秒准备下一集；但短剧一集常只有 30-90 秒，
     // 等满 15 秒再解析+预取，慢站源赶不上片尾，切集就要加载。
     // 短集按片长五分之一提前（5% 闸门仍在），长集仍是 15 秒。
-    final prepareAt = effectiveEnd > 0 && effectiveEnd ~/ 5 < 15000
-        ? effectiveEnd ~/ 5
-        : 15000;
+    // 提前缓存：开播稳定几秒就准备下一集，不等片尾。
+    // 长集 8 秒、短集按片长十分之一，慢站源也赶得上。
+    final prepareAt = effectiveEnd > 0 && effectiveEnd ~/ 10 < 8000
+        ? effectiveEnd ~/ 10
+        : 8000;
     if (_standby != null) {
       if (_standbyOpen &&
           DateTime.now().difference(_standbyAt) > const Duration(minutes: 8)) {
@@ -1200,7 +1202,7 @@ class PlaybackSession extends ChangeNotifier {
       // 同样不取消在途预载，与 standby/queue 分支同口径。
       if (duration <= 0 ||
           position < 2000 ||
-          effectiveEnd - position > 90000 ||
+          effectiveEnd - position > 180000 ||
           (!local && ahead < 5000)) {
         _pausePreloadUnlessLoading();
         return;
@@ -1214,7 +1216,7 @@ class PlaybackSession extends ChangeNotifier {
     // 参考 FongMi：只预载下一集。旧深度 5 与槽位 2 分钟 TTL 矛盾，
     // 深层计划过期前用不上，却在片尾串行解析+预取 5 集（每集最高
     // 4MB）抢带宽，并把 Go 流会话推向 8 个上限触发淘汰，看几集卡一下。
-    const depth = 1;
+    const depth = 2;
     final targets =
         <({Drama drama, Episode episode, int quality, bool online})>[];
     for (var step = 1; step <= depth; step++) {
@@ -2096,14 +2098,22 @@ class PlaybackSession extends ChangeNotifier {
     }
     _dropStandby();
     _dropQueuedNext();
+    final entryGeneration = _generation;
     final warmed = recovery == null
-        ? _preloader.take(
+        ? await _preloader.takeOrWait(
             detail.drama,
             detail.episodes[index],
             quality: _quality,
             online: _online,
           )
         : null;
+    if (_generation != entryGeneration && _index != index) {
+      // 等预载期间用户又切了别的集，本次作废不覆盖。
+      if (warmed != null) {
+        unawaited(repository.release(warmed.session).catchError((Object _) {}));
+      }
+      return;
+    }
     _preloader.pause();
     final ticket = ++_generation;
     _seekSequence++;
@@ -2376,7 +2386,7 @@ class PlaybackSession extends ChangeNotifier {
                 ).catchError((Object _) {}),
               );
               if (_queuedTag == tag) {
-                _queueRetryAt = DateTime.now().add(const Duration(seconds: 30));
+                _queueRetryAt = DateTime.now().add(const Duration(seconds: 8));
                 _dropQueuedNext();
               }
             }),
@@ -2488,7 +2498,7 @@ class PlaybackSession extends ChangeNotifier {
                   ))
             .catchError((Object error) {
               if (_queuedTag == tag) {
-                _queueRetryAt = DateTime.now().add(const Duration(seconds: 30));
+                _queueRetryAt = DateTime.now().add(const Duration(seconds: 8));
                 _dropQueuedNext();
               }
             }),
