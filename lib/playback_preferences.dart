@@ -175,6 +175,8 @@ class PlaybackPreferences {
     this.skipIntroSeconds = 0,
     this.skipOutroSeconds = 0,
     this.volumeBoost = false,
+    this.frameInterpolation60 = false,
+    this.qualityEnhance = false,
     this.videoFit = VideoFit.auto,
     this.desktopBindings = const DesktopPlayerBindings(),
   });
@@ -225,6 +227,12 @@ class PlaybackPreferences {
   final int skipIntroSeconds;
   final int skipOutroSeconds;
   final bool volumeBoost;
+
+  /// 60 帧补帧（mpv interpolation+display-resample）。
+  final bool frameInterpolation60;
+
+  /// 画质增强（mpv 高质量缩放+去色带）。
+  final bool qualityEnhance;
   final VideoFit videoFit;
   final DesktopPlayerBindings desktopBindings;
 
@@ -268,6 +276,8 @@ class PlaybackPreferences {
     int? skipIntroSeconds,
     int? skipOutroSeconds,
     bool? volumeBoost,
+    bool? frameInterpolation60,
+    bool? qualityEnhance,
     VideoFit? videoFit,
     DesktopPlayerBindings? desktopBindings,
   }) => PlaybackPreferences(
@@ -308,6 +318,8 @@ class PlaybackPreferences {
     skipIntroSeconds: skipIntroSeconds ?? this.skipIntroSeconds,
     skipOutroSeconds: skipOutroSeconds ?? this.skipOutroSeconds,
     volumeBoost: volumeBoost ?? this.volumeBoost,
+    frameInterpolation60: frameInterpolation60 ?? this.frameInterpolation60,
+    qualityEnhance: qualityEnhance ?? this.qualityEnhance,
     videoFit: videoFit ?? this.videoFit,
     desktopBindings: desktopBindings ?? this.desktopBindings,
   );
@@ -352,6 +364,8 @@ class PlaybackPreferences {
     if (skipIntroSeconds > 0) 'skipIntroSeconds': skipIntroSeconds,
     if (skipOutroSeconds > 0) 'skipOutroSeconds': skipOutroSeconds,
     if (volumeBoost) 'volumeBoost': volumeBoost,
+    if (frameInterpolation60) 'frameInterpolation60': frameInterpolation60,
+    if (qualityEnhance) 'qualityEnhance': qualityEnhance,
     'videoFit': videoFit.name,
     if (!desktopBindings.isDefault) 'desktopBindings': desktopBindings.toJson(),
   };
@@ -452,6 +466,8 @@ class PlaybackPreferences {
             : null,
       ),
       volumeBoost: boolOr('volumeBoost', false),
+      frameInterpolation60: boolOr('frameInterpolation60', false),
+      qualityEnhance: boolOr('qualityEnhance', false),
       videoFit: VideoFit.values.asNameMap()[value['videoFit']] ?? VideoFit.auto,
       desktopBindings: DesktopPlayerBindings.fromJson(value['desktopBindings']),
     );

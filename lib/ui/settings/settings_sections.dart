@@ -473,6 +473,7 @@ class SettingsSection extends StatelessWidget {
     return [
       _speedCard(preferences, savePreferences),
       _qualityCard(preferences, savePreferences),
+      _enhanceCard(preferences, savePreferences),
       SettingsCard(
         children: [
           ValueTile<PlaybackFailureMode>(
@@ -889,6 +890,27 @@ class SettingsSection extends StatelessWidget {
       ],
     );
   }
+
+  Widget _enhanceCard(
+    PlaybackPreferences preferences,
+    void Function(PlaybackPreferences) save,
+  ) => SettingsCard(
+    children: [
+      SwitchTile(
+        title: tr('60帧补帧'),
+        subtitle: tr('把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加'),
+        value: preferences.frameInterpolation60,
+        onChanged: (value) =>
+            save(preferences.copyWith(frameInterpolation60: value)),
+      ),
+      SwitchTile(
+        title: tr('画质增强'),
+        subtitle: tr('高质量缩放、锐化与去色带，低清源更清晰；mpv内核生效'),
+        value: preferences.qualityEnhance,
+        onChanged: (value) => save(preferences.copyWith(qualityEnhance: value)),
+      ),
+    ],
+  );
 
   List<Widget> _download(BuildContext context) {
     final canDownload = store.canDownload;

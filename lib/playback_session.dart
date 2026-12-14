@@ -950,9 +950,7 @@ class PlaybackSession extends ChangeNotifier {
     _appliedIntroSeconds = introSeconds;
     if (!deferGuard) _guardAppliedIntro();
     if (_appliedIntroSeconds > 0 && _engaged) {
-      _emitSkipNotice(
-        fromOutro ? tr('已跳过片尾并跳过片头') : tr('已跳过片头'),
-      );
+      _emitSkipNotice(fromOutro ? tr('已跳过片尾并跳过片头') : tr('已跳过片头'));
     }
   }
 
@@ -1040,11 +1038,9 @@ class PlaybackSession extends ChangeNotifier {
     }
   }
 
-  int captureIntroSeconds() =>
-      _effectivePosition(player.state.position).inSeconds.clamp(
-        0,
-        dramaSkipMaxSeconds,
-      );
+  int captureIntroSeconds() => _effectivePosition(
+    player.state.position,
+  ).inSeconds.clamp(0, dramaSkipMaxSeconds);
 
   int? captureOutroSeconds() {
     final duration = player.state.duration;
@@ -1993,6 +1989,36 @@ class PlaybackSession extends ChangeNotifier {
           'decryption_key=${plan.decryptionKey}',
       ].join(','),
     );
+    // 60 帧补帧与画质增强（mpv 内核；ExoPlayer 不走这里）。
+    // 补帧：display-resample 把帧率对齐显示刷新并插值平滑，
+    // 目标 60 帧；关掉恢复 audio 同步。增强：高质量缩放+
+    // 去色带+sigmoid 上采样，低清源更锐利、渐变不结块。
+    final prefs = store.playbackPreferences;
+    if (prefs.frameInterpolation60) {
+      await platform.setProperty('video-sync', 'display-resample');
+      await platform.setProperty('interpolation', 'yes');
+      await platform.setProperty('tscale', 'mitchell');
+      await platform.setProperty('display-fps-override', '60');
+    } else {
+      await platform.setProperty('interpolation', 'no');
+      if (!Platform.isAndroid) {
+        await platform.setProperty('video-sync', 'audio');
+      }
+    }
+    if (prefs.qualityEnhance) {
+      await platform.setProperty('scale', 'lanczos');
+      await platform.setProperty('cscale', 'lanczos');
+      await platform.setProperty('dscale', 'mitchell');
+      await platform.setProperty('sigmoid-upscaling', 'yes');
+      await platform.setProperty('correct-downscaling', 'yes');
+      await platform.setProperty('deband', 'yes');
+      await platform.setProperty('deband-iterations', '2');
+      await platform.setProperty('deband-threshold', '48');
+      await platform.setProperty('sharpen', '0.4');
+    } else {
+      await platform.setProperty('deband', 'no');
+      await platform.setProperty('sharpen', '0');
+    }
     await platform.setProperty('network-timeout', '20');
     if (Platform.isLinux) {
       await platform.setProperty('audio-stream-silence', 'yes');
@@ -2475,7 +2501,9 @@ class PlaybackSession extends ChangeNotifier {
         state.buffering ||
         state.duration <= Duration.zero ||
         state.position <
-            Duration(milliseconds: _effectiveEndMs(state.duration.inMilliseconds)) -
+            Duration(
+                  milliseconds: _effectiveEndMs(state.duration.inMilliseconds),
+                ) -
                 const Duration(seconds: 90)) {
       return;
     }
