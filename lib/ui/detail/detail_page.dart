@@ -203,6 +203,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   int? _groupTarget;
   bool _groupDragging = false;
   final _groupScroll = ScrollController();
+  int? _revealedGroup;
   final _televisionDetail = GlobalKey<TelevisionDetailState>();
   bool _entered = false;
   bool _preopenScheduled = false;
@@ -2330,6 +2331,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Future<void> _openRelatedSheet(DramaDetails details) async {
     final drama = details.drama;
     final repository = AppScope.of(context).repository;
+    // future 提前建好：sheet 重建不再重复发目录请求闪 loading。
+    final catalog = repository.catalog(drama.source, category: drama.category);
     await _sheet<void>(
       (sheet) => SafeArea(
         top: false,
@@ -2349,10 +2352,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 ),
               ),
               FutureBuilder<CatalogPage>(
-                future: repository.catalog(
-                  drama.source,
-                  category: drama.category,
-                ),
+                future: catalog,
                 builder: (context, snapshot) {
                   if (snapshot.connectionState != ConnectionState.done) {
                     return const Padding(
@@ -2960,14 +2960,24 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Widget _wideGroupBar(DramaDetails details, _Metrics m) {
     // 快速选集恒为单行横排横滑（Jordan 定版），不再平铺换行占
     // 纵向空间；当前段由胶囊高亮标明并自动滚入可见区。
+    // 全构建而非懒加载：段数通常不多，屏外胶囊也有 context，
+    // _revealGroupChip 才能把当前段滚入可见区（续播到远段时）。
+    if (_revealedGroup != details.group) {
+      _revealedGroup = details.group;
+      _revealGroupChip(details.group);
+    }
     return SizedBox(
       height: m.chip + 6,
-      child: ListView.separated(
+      child: SingleChildScrollView(
         controller: _groupScroll,
         scrollDirection: Axis.horizontal,
-        itemCount: details.groupCount,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, group) => _groupChip(details, m, group),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (var group = 0; group < details.groupCount; group++)
+              _groupChip(details, m, group),
+          ],
+        ),
       ),
     );
   }

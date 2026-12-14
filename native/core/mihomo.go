@@ -281,6 +281,9 @@ type mihomoSettingsInput struct {
 func (m *mihomoManager) saveSettings(input mihomoSettingsInput) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// 先校验后一次性提交：校验失败不能污染内存设置，
+	// 否则下次任意保存会把未确认的值落盘。
+	next := m.settings
 	if input.SubscriptionURL != nil {
 		subscription := strings.TrimSpace(*input.SubscriptionURL)
 		if subscription != "" {
@@ -289,29 +292,36 @@ func (m *mihomoManager) saveSettings(input mihomoSettingsInput) error {
 				return errors.New("订阅地址无效，请输入 http/https 地址")
 			}
 		}
-		if m.settings.SubscriptionURL != subscription {
-			m.configGen++
-		}
-		m.settings.SubscriptionURL = subscription
+		next.SubscriptionURL = subscription
 	}
 	if input.AutoStart != nil {
-		m.settings.AutoStart = *input.AutoStart
+		next.AutoStart = *input.AutoStart
 	}
 	if input.MixedPort != 0 {
 		if input.MixedPort < 1024 || input.MixedPort > 65535 {
 			return errors.New("代理端口应在 1024 至 65535")
 		}
-		m.settings.MixedPort = input.MixedPort
+		next.MixedPort = input.MixedPort
 	}
 	if input.ControllerPort != 0 {
 		if input.ControllerPort < 1024 || input.ControllerPort > 65535 {
 			return errors.New("控制端口无效")
 		}
-		m.settings.ControllerPort = input.ControllerPort
+		next.ControllerPort = input.ControllerPort
 	}
-	if m.settings.MixedPort == m.settings.ControllerPort {
+	if next.MixedPort == next.ControllerPort {
 		return errors.New("代理端口与控制端口不能相同")
 	}
+	// 运行中改端口会让 proxyURL/controller 立即指向新端口，
+	// 旧内核还在旧端口监听，代理与控制面全断。要求先停止。
+	if m.running && (next.MixedPort != m.settings.MixedPort ||
+		next.ControllerPort != m.settings.ControllerPort) {
+		return errors.New("内核运行中不能改端口，请先停止内核")
+	}
+	if next.SubscriptionURL != m.settings.SubscriptionURL {
+		m.configGen++
+	}
+	m.settings = next
 	return m.saveLocked()
 }
 
@@ -496,15 +506,10 @@ func (m *mihomoManager) downloadKernel(ctx context.Context) error {
 	}
 
 	// GitHub API 取最新版资产清单：清单决定下载地址与 digest，
-	// 必须直连优先（镜像只作直连不通时兜底），不能让镜像
-	// 先到先得改清单。资产包本身有 digest 校验，镜像只传输。
-	apiMirrors := []string{""}
-	for _, mirror := range mihomoDownloadMirrors {
-		if mirror != "" {
-			apiMirrors = append(apiMirrors, mirror)
-		}
-	}
-	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest", apiMirrors)
+	// 只许直连 api.github.com。镜像兜底会让镜像伪造清单+
+	// 匹配的 digest，校验同源失效等于任意代码执行；
+	// 镜像只传输资产包（有直连清单的 digest 校验）。
+	releaseData, err := fetch("https://api.github.com/repos/MetaCubeX/mihomo/releases/latest", []string{""})
 	if err != nil {
 		return fmt.Errorf("获取 mihomo 最新版本失败：%v", err)
 	}

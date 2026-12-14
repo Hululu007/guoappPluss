@@ -899,6 +899,19 @@ func (p *jsProvider) redirectValidator() func(*http.Request, []*http.Request) er
 }
 
 func (p *jsProvider) fetchPlaylist(ctx context.Context, request jsPlaylistRequest) (jsPlaylist, error) {
+	// 播放列表原文回传 JS，与 fetch 同级校验：媒体 CDN 域名
+	// 不在清单白名单内，放宽为公网+标准端口+无认证信息，
+	// 但内网/回环/本地后缀一律拒绝，堵 SSRF。
+	if _, err := catvodAddressFor(request.URL, ""); err != nil {
+		return jsPlaylist{}, err
+	}
+	ctx = withPublicNetworkOnly(withRedirectValidator(ctx, func(next *http.Request, via []*http.Request) error {
+		if next == nil || next.URL == nil {
+			return errors.New("重定向目标地址无效")
+		}
+		_, err := catvodAddressFor(next.URL.String(), "")
+		return err
+	}))
 	media := jsMedia{Credentials: request.Credentials}.providerMedia()
 	playlist, address, err := p.host.FetchPlaylist(ctx, request.URL, request.Referer, media.Credentials)
 	return jsPlaylist{Playlist: playlist, URL: address, DurationMS: M3u8Duration(playlist).Milliseconds()}, err

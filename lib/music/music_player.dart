@@ -34,6 +34,7 @@ class MusicPlayer extends ChangeNotifier {
   String lyricText = '';
   int _generation = 0;
   int _failStreak = 0;
+  int _lastPositionSecond = -1;
 
   MusicSong? get current =>
       index >= 0 && index < queue.length ? queue[index] : null;
@@ -61,7 +62,11 @@ class MusicPlayer extends ChangeNotifier {
         _publishMedia();
         notifyListeners();
       }),
-      player.stream.position.listen((_) {
+      player.stream.position.listen((position) {
+        // position 事件高频，整页 ListenableBuilder 会跟着重建；
+        // 进度显示以秒为单位，秒变才通知，媒体会话同理。
+        if (position.inSeconds == _lastPositionSecond) return;
+        _lastPositionSecond = position.inSeconds;
         _publishMedia();
         notifyListeners();
       }),

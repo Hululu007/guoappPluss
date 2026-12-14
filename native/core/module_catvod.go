@@ -651,7 +651,6 @@ type catvodConfig struct {
 	Sites []catvodSite `json:"sites"`
 }
 
-
 // UnmarshalJSON 容忍社区配置把数字写成字符串（如 "type": "3"）：
 // 严格 int 解码会让整份配置（266 站）因一个站点字段类型不规范
 // 全部导入失败。type/searchable/quickSearch/filterable 接受
@@ -1571,7 +1570,6 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 			return result, nil
 		}
 	}
-	_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 	siteType := manifest.Catvod.Type
 	if siteType == 0 {
 		siteType = 3 // 旧版 manifest 未记录类型，按 JS 爬虫处理。
@@ -1651,6 +1649,8 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		site.API == manifest.Catvod.APIURL && site.Type == siteType &&
 		site.PlayURL == manifest.Catvod.PlayURL &&
 		strings.Join(site.Categories, "\x00") == strings.Join(manifest.Catvod.Categories, "\x00") {
+		// 检查成功（无变化）才写节流戳；失败不写，坏一次不锁一天。
+		_ = os.WriteFile(stamp, []byte(time.Now().UTC().Format(time.RFC3339)), 0o600)
 		return result, nil
 	}
 	manifest.Name = site.Name

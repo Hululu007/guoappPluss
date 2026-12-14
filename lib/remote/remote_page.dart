@@ -68,10 +68,10 @@ class _RemotePageState extends State<RemotePage> {
   }
 
   Future<void> _pair(RemoteDevice device) async {
+    final controller = TextEditingController();
     final pin = await showDialog<String>(
       context: context,
       builder: (context) {
-        final controller = TextEditingController();
         return AlertDialog(
           title: Text(tr('配对「{0}」', [device.name])),
           content: TextField(
@@ -98,6 +98,7 @@ class _RemotePageState extends State<RemotePage> {
         );
       },
     );
+    controller.dispose();
     if (pin == null || pin.trim().isEmpty || !mounted) return;
     final client = RemoteClient(device);
     try {
@@ -113,13 +114,20 @@ class _RemotePageState extends State<RemotePage> {
         _state = state;
         _error = null;
       });
+      var polling = false;
       _poll = Timer.periodic(const Duration(seconds: 1), (_) async {
-        if (_seeking != null) return;
+        // state() 单次可达十余秒，无守卫会堆积并发且乱序覆盖。
+        if (_seeking != null || polling) return;
+        polling = true;
         try {
           final next = await client.state();
-          if (mounted) setState(() => _state = next);
+          if (mounted && identical(_client, client)) {
+            setState(() => _state = next);
+          }
         } catch (_) {
           // 电视关机/断网时保留最后状态，用户可重新发现。
+        } finally {
+          polling = false;
         }
       });
     } catch (error) {

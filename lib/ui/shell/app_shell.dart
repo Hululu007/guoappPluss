@@ -632,20 +632,17 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // PC 改顶部导航（参考图版式合理化）：左站源胶囊、中间导航
     // 胶囊、右功能圆钮，不再有左侧栏；参考图的手机遥控/新剧日历
     // 是已删功能不照抄，换成糖果真实的站源/排行榜/刷一刷/搜索。
-    // 平板保留左侧栏三态（展开/图标栏/隐藏，左缘悬停或 Ctrl+B 找回）。
+    // 平板侧栏两态（展开/图标栏）：触摸设备没有悬停与 Ctrl+B，
+    // 隐藏态会成死路且持久化重启也回不来，故不再进入隐藏；
+    // 旧版已存的隐藏标记直接忽略，图标栏常驻可点。
     final desktopWindow = AppScope.formFactorOf(context) == FormFactor.window;
     final roomy = AppScope.sidebarRoomyOf(context);
     final expanded = roomy && widget.store.sideBarExpanded;
-    final hidden = !desktopWindow && widget.store.sideBarHidden;
     void cycleSidebar() {
-      if (hidden) {
+      if (widget.store.sideBarHidden) {
         widget.store.setSideBarHidden(false);
-        widget.store.setSideBarExpanded(false);
-      } else if (expanded) {
-        widget.store.setSideBarExpanded(false);
-      } else {
-        widget.store.setSideBarHidden(true);
       }
+      widget.store.setSideBarExpanded(!expanded);
     }
 
     final bodyContent = Column(
@@ -666,16 +663,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         : Scaffold(
             body: Row(
               children: [
-                if (!hidden)
-                  _SideBar(
-                    v3: _v3Ui,
-                    tabs: _tabs,
-                    selected: _tab,
-                    expanded: expanded,
-                    badged: _badged,
-                    onSelect: _tap,
-                    onToggle: cycleSidebar,
-                  ),
+                _SideBar(
+                  v3: _v3Ui,
+                  tabs: _tabs,
+                  selected: _tab,
+                  expanded: expanded,
+                  badged: _badged,
+                  onSelect: _tap,
+                  onToggle: cycleSidebar,
+                ),
                 Expanded(
                   child: RepaintBoundary(
                     child: Builder(
@@ -692,7 +688,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ],
             ),
           );
-    // 快捷键：Ctrl+B 平板侧栏三态、Ctrl+K/Ctrl+F 搜索、
+    // 快捷键：Ctrl+B 平板侧栏展开/收起、Ctrl+K/Ctrl+F 搜索、
     // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
     return CallbackShortcuts(
       bindings: {
@@ -715,26 +711,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ): () =>
               _tap(tab),
       },
-      child: Focus(
-        autofocus: true,
-        child: hidden
-            ? Stack(
-                children: [
-                  scaffold,
-                  Positioned(
-                    left: 0,
-                    top: 0,
-                    bottom: 0,
-                    width: 10,
-                    child: MouseRegion(
-                      onEnter: (_) => widget.store.setSideBarHidden(false),
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ],
-              )
-            : scaffold,
-      ),
+      child: Focus(autofocus: true, child: scaffold),
     );
   }
 
@@ -777,8 +754,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             child: Row(
               children: [
                 // 左右等宽，中间胶囊真居中（参考图版式）。
-                SizedBox(
-                  width: television ? 300 : 230,
+                Flexible(
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: source == null
@@ -883,46 +859,52 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           spacing: 2,
                           children: [
                             for (final tab in _tabs)
-                              FocusRing(
-                                radius: 999,
-                                child: Material(
-                                  color: tab == _tab
-                                      ? dark
-                                            ? V3.pillWhite
-                                            : colors.primaryContainer
-                                      : Colors.transparent,
-                                  shape: const StadiumBorder(),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: InkWell(
-                                    key: ValueKey('nav-${tab.name}'),
-                                    focusNode: television
-                                        ? _tabFocus[tab.index]
-                                        : null,
-                                    autofocus: television && tab == _tabs.first,
-                                    focusColor: Colors.transparent,
-                                    onTap: () => _tap(tab),
-                                    child: Padding(
-                                      padding: EdgeInsets.symmetric(
-                                        horizontal: television ? 28 : 20,
-                                        vertical: television ? 12 : 9,
-                                      ),
-                                      child: _badged(
-                                        tab,
-                                        Text(
-                                          label(tab),
-                                          style: TextStyle(
-                                            fontSize: television ? 18 : 15,
-                                            fontWeight: tab == _tab
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                            color: tab == _tab
-                                                ? dark
-                                                      ? V3.onPillWhite
-                                                      : colors
-                                                            .onPrimaryContainer
-                                                : dark
-                                                ? V3.textSecondary
-                                                : colors.onSurfaceVariant,
+                              Semantics(
+                                selected: tab == _tab,
+                                button: true,
+                                label: label(tab),
+                                child: FocusRing(
+                                  radius: 999,
+                                  child: Material(
+                                    color: tab == _tab
+                                        ? dark
+                                              ? V3.pillWhite
+                                              : colors.primaryContainer
+                                        : Colors.transparent,
+                                    shape: const StadiumBorder(),
+                                    clipBehavior: Clip.antiAlias,
+                                    child: InkWell(
+                                      key: ValueKey('nav-${tab.name}'),
+                                      focusNode: television
+                                          ? _tabFocus[tab.index]
+                                          : null,
+                                      autofocus:
+                                          television && tab == _tabs.first,
+                                      focusColor: Colors.transparent,
+                                      onTap: () => _tap(tab),
+                                      child: Padding(
+                                        padding: EdgeInsets.symmetric(
+                                          horizontal: television ? 28 : 20,
+                                          vertical: television ? 12 : 9,
+                                        ),
+                                        child: _badged(
+                                          tab,
+                                          Text(
+                                            label(tab),
+                                            style: TextStyle(
+                                              fontSize: television ? 18 : 15,
+                                              fontWeight: tab == _tab
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: tab == _tab
+                                                  ? dark
+                                                        ? V3.onPillWhite
+                                                        : colors
+                                                              .onPrimaryContainer
+                                                  : dark
+                                                  ? V3.textSecondary
+                                                  : colors.onSurfaceVariant,
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -936,12 +918,20 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     ),
                   ),
                 ),
-                SizedBox(
-                  width: television ? 300 : 230,
+                Flexible(
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     spacing: 8,
                     children: [
+                      if (!television && _tab == AppTab.explore)
+                        BarButton(
+                          size: V3.headerCircleSize,
+                          icon: Icons.refresh_rounded,
+                          tooltip: tr('刷新'),
+                          onPressed: () => _v3Ui
+                              ? _v3Home.currentState?.refresh()
+                              : _explore.currentState?.refresh(),
+                        ),
                       if (source != null) ...[
                         if (!television && store.blurCoversButton)
                           if (CoverBlurScope.of(context) case final blur?)

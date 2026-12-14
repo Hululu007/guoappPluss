@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -134,8 +135,26 @@ var loadedModules = struct {
 	ids map[string]bool
 }{ids: map[string]bool{}}
 
+// readLimitedFile 限量读文件：磁盘上异常大的 manifest/main.js
+// 不能在列表/启动加载时全量进内存 OOM。
+func readLimitedFile(path string, limit int64) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, fmt.Errorf("%s 过大", filepath.Base(path))
+	}
+	return data, nil
+}
+
 func readModuleManifest(directory string) (*jsModule, error) {
-	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	raw, err := readLimitedFile(filepath.Join(directory, moduleManifest), moduleManifestBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +173,7 @@ func readModuleManifest(directory string) (*jsModule, error) {
 }
 
 func readModule(directory string) (*jsModule, error) {
-	raw, err := os.ReadFile(filepath.Join(directory, moduleManifest))
+	raw, err := readLimitedFile(filepath.Join(directory, moduleManifest), moduleManifestBytes)
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +184,7 @@ func readModule(directory string) (*jsModule, error) {
 	if info.Size() > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
-	code, err := os.ReadFile(filepath.Join(directory, moduleEntry))
+	code, err := readLimitedFile(filepath.Join(directory, moduleEntry), moduleEntryBytes)
 	if err != nil {
 		return nil, err
 	}

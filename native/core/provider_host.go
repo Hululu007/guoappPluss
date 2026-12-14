@@ -316,13 +316,23 @@ func (d *Downloader) LoadState(name string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	return io.ReadAll(io.LimitReader(file, 1<<20))
+	data, err := io.ReadAll(io.LimitReader(file, (1<<20)+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > 1<<20 {
+		return nil, errors.New("站源状态过大")
+	}
+	return data, nil
 }
 
 func (d *Downloader) SaveState(name string, data []byte) error {
 	path, err := d.statePath(name)
 	if err != nil {
 		return err
+	}
+	if len(data) > 1<<20 {
+		return errors.New("站源状态过大")
 	}
 	if d.cfg.dataDir == "" {
 		return errors.New("应用数据目录无效")
