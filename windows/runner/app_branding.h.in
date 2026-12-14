@@ -1,7 +1,9 @@
 #pragma once
 
 #define APP_DISPLAY_NAME "@APP_DISPLAY_NAME@"
-#define APP_WINDOW_TITLE L"@APP_DISPLAY_NAME@"
+// PC 标题栏不显示糖果标题标识（Jordan 定版），窗口标题留空；
+// 显示名仍用于安装包/托盘等非标题栏处。
+#define APP_WINDOW_TITLE L""
 #define APP_EXECUTABLE_NAME "@APP_EXECUTABLE_NAME@"
 #define APP_PACKAGE_NAME "@APP_PACKAGE_NAME@"
 #define APP_MUTEX_NAME L"@APP_PACKAGE_NAME@"

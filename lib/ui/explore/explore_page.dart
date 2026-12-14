@@ -300,9 +300,9 @@ class ExplorePageState extends State<ExplorePage> {
           bottom: false,
           child: Column(
             children: [
-              // PC 顶部导航已含站源/搜索/排行榜/刷一刷/模糊封面，
-              // 这里不再重复；刷新走再点一次「发现」。
-              if (!television && !desktop)
+              // PC 左侧导航常驻，站源/搜索等在首页顶栏；
+              // TV 顶部导航已含这些，不再重复。
+              if (!television)
                 HideOnScroll(
                   alignment: Alignment.bottomCenter,
                   child: ListenableBuilder(

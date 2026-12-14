@@ -553,10 +553,9 @@ class V3HomeState extends State<V3Home> {
                               ),
                             ),
                           ),
-                          // PC 顶部导航已含站源/搜索/刷一刷/排行榜/
-                          // 模糊封面，首页不再重复叠一层顶栏。
-                          if (form != FormFactor.television &&
-                              form != FormFactor.window)
+                          // TV 顶部导航已含站源/搜索等，首页不再
+                          // 重复叠顶栏；PC 左侧导航，顶栏保留。
+                          if (form != FormFactor.television)
                             Positioned(
                               top: 0,
                               left: 0,

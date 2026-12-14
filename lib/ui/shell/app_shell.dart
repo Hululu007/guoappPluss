@@ -629,13 +629,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       : icon;
 
   Widget _wide(Widget pages) {
-    // PC 改顶部导航（参考图版式合理化）：左站源胶囊、中间导航
-    // 胶囊、右功能圆钮，不再有左侧栏；参考图的手机遥控/新剧日历
-    // 是已删功能不照抄，换成糖果真实的站源/排行榜/刷一刷/搜索。
-    // 平板侧栏两态（展开/图标栏）：触摸设备没有悬停与 Ctrl+B，
-    // 隐藏态会成死路且持久化重启也回不来，故不再进入隐藏；
-    // 旧版已存的隐藏标记直接忽略，图标栏常驻可点。
-    final desktopWindow = AppScope.formFactorOf(context) == FormFactor.window;
+    // PC/平板左侧导航常驻不隐藏（Jordan 定版）：展开/图标两态，
+    // 永不进入隐藏态，旧版已存的隐藏标记直接忽略。
+    // TV 走顶部导航（参考图版式），见 build 的 television 分支。
     final roomy = AppScope.sidebarRoomyOf(context);
     final expanded = roomy && widget.store.sideBarExpanded;
     void cycleSidebar() {
@@ -651,50 +647,40 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         DockedPlaybackBar(store: widget.store, bottomInset: true),
       ],
     );
-    final scaffold = desktopWindow
-        ? Scaffold(
-            body: Column(
-              children: [
-                _topNav(),
-                Expanded(child: RepaintBoundary(child: bodyContent)),
-              ],
+    final scaffold = Scaffold(
+      body: Row(
+        children: [
+          _SideBar(
+            v3: _v3Ui,
+            tabs: _tabs,
+            selected: _tab,
+            expanded: expanded,
+            badged: _badged,
+            onSelect: _tap,
+            onToggle: cycleSidebar,
+          ),
+          Expanded(
+            child: RepaintBoundary(
+              child: Builder(
+                builder: (body) => MediaQuery.paddingOf(body).left == 0
+                    ? bodyContent
+                    : MediaQuery.removePadding(
+                        context: body,
+                        removeLeft: true,
+                        child: bodyContent,
+                      ),
+              ),
             ),
-          )
-        : Scaffold(
-            body: Row(
-              children: [
-                _SideBar(
-                  v3: _v3Ui,
-                  tabs: _tabs,
-                  selected: _tab,
-                  expanded: expanded,
-                  badged: _badged,
-                  onSelect: _tap,
-                  onToggle: cycleSidebar,
-                ),
-                Expanded(
-                  child: RepaintBoundary(
-                    child: Builder(
-                      builder: (body) => MediaQuery.paddingOf(body).left == 0
-                          ? bodyContent
-                          : MediaQuery.removePadding(
-                              context: body,
-                              removeLeft: true,
-                              child: bodyContent,
-                            ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-    // 快捷键：Ctrl+B 平板侧栏展开/收起、Ctrl+K/Ctrl+F 搜索、
+          ),
+        ],
+      ),
+    );
+    // 快捷键：Ctrl+B 侧栏展开/收起（不隐藏）、Ctrl+K/Ctrl+F 搜索、
     // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
     return CallbackShortcuts(
       bindings: {
-        if (!desktopWindow)
-          const SingleActivator(LogicalKeyboardKey.keyB, control: true):
-              cycleSidebar,
+        const SingleActivator(LogicalKeyboardKey.keyB, control: true):
+            cycleSidebar,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
             _openSearchShortcut,
         const SingleActivator(LogicalKeyboardKey.keyF, control: true):
@@ -719,6 +705,19 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 首页顶栏的站源/搜索/刷一刷/排行榜/模糊封面全部收进这里，
   /// 首页不再重复放一份（见 V3Home/ExplorePage 的 window 判断）。
   /// TV 版放大尺寸并接遥控焦点（栏内移动即切 tab）。
+  /// TV 顶栏动作（排行榜/刷一刷/搜索/站源）：遥控焦点横穿 tab
+  /// 才能到达动作键，途中 _followFocus 已切页；打开前记住来源
+  /// tab，关闭后恢复，避免搜完落在设置页。
+  Future<void> _topAction(Future<void> Function() open) async {
+    final origin = _tab;
+    await open();
+    if (!mounted) return;
+    if (_tab != origin && _tabs.contains(origin)) _select(origin);
+    if (AppScope.of(context).television) {
+      _tabFocus[origin.index].requestFocus();
+    }
+  }
+
   Widget _topNav({bool television = false}) {
     final store = widget.store;
     final source = store.canBrowse && store.source.isNotEmpty
@@ -737,20 +736,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return DecoratedBox(
       decoration: BoxDecoration(
         color: _v3Ui ? V3.bgPrimary : colors.surfaceContainer,
-        border: Border(
-          bottom: BorderSide(
-            color: _v3Ui
-                ? V3.glassCardBorder
-                : colors.outlineVariant.withValues(alpha: 0.6),
-          ),
-        ),
       ),
       child: SafeArea(
         bottom: false,
         child: SizedBox(
-          height: television ? 84 : 68,
+          height: television ? 96 : 78,
           child: Padding(
-            padding: EdgeInsets.symmetric(horizontal: television ? 48 : 20),
+            padding: EdgeInsets.symmetric(horizontal: television ? 56 : 32),
             child: Row(
               children: [
                 // 左右等宽，中间胶囊真居中（参考图版式）。
@@ -782,24 +774,26 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                 ),
                                 clipBehavior: Clip.antiAlias,
                                 child: InkWell(
-                                  onTap: () => pickSource(anchor, store),
+                                  onTap: () => _topAction(
+                                    () => pickSource(anchor, store),
+                                  ),
                                   child: ConstrainedBox(
                                     constraints: const BoxConstraints(
-                                      maxWidth: 210,
+                                      maxWidth: 230,
                                     ),
                                     child: Padding(
-                                      padding: const EdgeInsets.fromLTRB(
-                                        14,
-                                        9,
-                                        8,
-                                        9,
+                                      padding: EdgeInsets.fromLTRB(
+                                        television ? 20 : 16,
+                                        television ? 14 : 11,
+                                        10,
+                                        television ? 14 : 11,
                                       ),
                                       child: Row(
                                         mainAxisSize: MainAxisSize.min,
                                         children: [
                                           Icon(
                                             Icons.public_rounded,
-                                            size: 17,
+                                            size: television ? 20 : 18,
                                             color: dark
                                                 ? Colors.white
                                                 : colors.onSurface,
@@ -858,7 +852,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           mainAxisSize: MainAxisSize.min,
                           spacing: 2,
                           children: [
-                            for (final tab in _tabs)
+                            for (final tab in _tabs.where(
+                              (t) => t != AppTab.mine,
+                            ))
                               Semantics(
                                 selected: tab == _tab,
                                 button: true,
@@ -884,15 +880,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                       onTap: () => _tap(tab),
                                       child: Padding(
                                         padding: EdgeInsets.symmetric(
-                                          horizontal: television ? 28 : 20,
-                                          vertical: television ? 12 : 9,
+                                          horizontal: television ? 32 : 24,
+                                          vertical: television ? 14 : 11,
                                         ),
                                         child: _badged(
                                           tab,
                                           Text(
                                             label(tab),
                                             style: TextStyle(
-                                              fontSize: television ? 18 : 15,
+                                              fontSize: television ? 19 : 16,
                                               fontWeight: tab == _tab
                                                   ? FontWeight.w700
                                                   : FontWeight.w500,
@@ -912,6 +908,40 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                   ),
                                 ),
                               ),
+                            if (source != null)
+                              FocusRing(
+                                radius: 999,
+                                child: Material(
+                                  color: Colors.transparent,
+                                  shape: const StadiumBorder(),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    focusColor: Colors.transparent,
+                                    onTap: () => _topAction(
+                                      () => openPage(
+                                        context,
+                                        (_) => RankingsPage(store: store),
+                                      ),
+                                    ),
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: television ? 32 : 24,
+                                        vertical: television ? 14 : 11,
+                                      ),
+                                      child: Text(
+                                        tr('排行榜'),
+                                        style: TextStyle(
+                                          fontSize: television ? 19 : 16,
+                                          fontWeight: FontWeight.w500,
+                                          color: dark
+                                              ? V3.textSecondary
+                                              : colors.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -925,7 +955,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     children: [
                       if (!television && _tab == AppTab.explore)
                         BarButton(
-                          size: V3.headerCircleSize,
+                          size: 42,
                           icon: Icons.refresh_rounded,
                           tooltip: tr('刷新'),
                           onPressed: () => _v3Ui
@@ -936,7 +966,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         if (!television && store.blurCoversButton)
                           if (CoverBlurScope.of(context) case final blur?)
                             BarButton(
-                              size: television ? 52 : V3.headerCircleSize,
+                              size: television ? 54 : 42,
                               icon: blur.mode != CoverBlur.off
                                   ? Icons.visibility_off_rounded
                                   : Icons.visibility_rounded,
@@ -946,30 +976,46 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               onPressed: blur.onToggle,
                             ),
                         BarButton(
-                          size: television ? 52 : V3.headerCircleSize,
-                          icon: Icons.leaderboard_rounded,
-                          tooltip: tr('排行榜'),
-                          onPressed: () => openPage(
-                            context,
-                            (_) => RankingsPage(store: store),
-                          ),
-                        ),
-                        BarButton(
-                          size: television ? 52 : V3.headerCircleSize,
+                          size: television ? 54 : 42,
                           icon: Icons.shuffle_rounded,
                           tooltip: tr('刷一刷'),
-                          onPressed: () => openPage(
-                            context,
-                            (_) => SwipeFeedPage(store: store),
+                          onPressed: () => _topAction(
+                            () => openPage(
+                              context,
+                              (_) => SwipeFeedPage(store: store),
+                            ),
                           ),
                         ),
                         BarButton(
-                          size: television ? 52 : V3.headerCircleSize,
+                          size: television ? 54 : 42,
                           icon: Icons.search_rounded,
                           tooltip: tr('搜索'),
-                          onPressed: () => openSearch(context, store, source),
+                          onPressed: () => _topAction(
+                            () => openSearch(context, store, source),
+                          ),
                         ),
                       ],
+                      Container(
+                        width: 1,
+                        height: television ? 28 : 22,
+                        color: dark
+                            ? V3.glassCardBorder
+                            : colors.outlineVariant,
+                      ),
+                      Semantics(
+                        selected: _tab == AppTab.mine,
+                        button: true,
+                        label: tr('设置'),
+                        child: _badged(
+                          AppTab.mine,
+                          BarButton(
+                            size: television ? 54 : 42,
+                            icon: Icons.settings_outlined,
+                            tooltip: tr('设置'),
+                            onPressed: () => _tap(AppTab.mine),
+                          ),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1212,7 +1258,7 @@ class _SideBarState extends State<_SideBar> {
                             icon: Icons.menu_rounded,
                             tooltip: expanded
                                 ? tr('收起侧栏（Ctrl+B）')
-                                : tr('隐藏侧栏（Ctrl+B）'),
+                                : tr('展开侧栏（Ctrl+B）'),
                             onPressed: onToggle,
                           ),
                         ),
