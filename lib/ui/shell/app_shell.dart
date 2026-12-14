@@ -15,6 +15,7 @@ import '../../follow_updater.dart';
 import '../../local_store.dart';
 import '../../models.dart';
 import '../app_scope.dart';
+import '../cover_blur.dart';
 import '../detail/detail_page.dart';
 import '../explore/explore_page.dart';
 import '../theme/glass_surface.dart';
@@ -745,25 +746,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _wide(Widget pages) {
-    // 横屏矮屏强制收窄左栏，不占内容宽度。
-    // V3 窗口（PC）参考短剧之家 PC 版：默认左侧窄图标栏，
-    // 只有超宽屏（>=1560）才允许展开带文字的侧栏。
-    // 判定走 WindowBreakpoints 离散断点，缩放时不逐像素重建（上游 09683df）。
-    final v3Window =
-        _v3Ui && AppScope.formFactorOf(context) == FormFactor.window;
-    final roomy =
-        AppScope.sidebarRoomyOf(context) &&
-        (!v3Window || AppScope.ultraWideOf(context));
-    final expanded = roomy && widget.store.sideBarExpanded;
-    // PC 侧栏常驻不隐藏（Jordan 定版）：超宽屏菜单钮/Ctrl+B 只在
-    // 展开文字栏与图标栏之间切换，窄窗固定图标栏不给按钮。
-    // 平板保留原三态（展开/图标栏/隐藏，左缘悬停或 Ctrl+B 找回）。
+    // PC 改顶部导航（参考图版式合理化）：左站源胶囊、中间导航
+    // 胶囊、右功能圆钮，不再有左侧栏；参考图的手机遥控/新剧日历
+    // 是已删功能不照抄，换成糖果真实的站源/排行榜/刷一刷/搜索。
+    // 平板保留左侧栏三态（展开/图标栏/隐藏，左缘悬停或 Ctrl+B 找回）。
     final desktopWindow = AppScope.formFactorOf(context) == FormFactor.window;
+    final roomy = AppScope.sidebarRoomyOf(context);
+    final expanded = roomy && widget.store.sideBarExpanded;
     final hidden = !desktopWindow && widget.store.sideBarHidden;
     void cycleSidebar() {
-      if (desktopWindow) {
-        if (roomy) widget.store.setSideBarExpanded(!expanded);
-      } else if (hidden) {
+      if (hidden) {
         widget.store.setSideBarHidden(false);
         widget.store.setSideBarExpanded(false);
       } else if (expanded) {
@@ -779,41 +771,49 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         DockedPlaybackBar(store: widget.store, bottomInset: true),
       ],
     );
-    final scaffold = Scaffold(
-      body: Row(
-        children: [
-          if (!hidden)
-            _SideBar(
-              v3: _v3Ui,
-              tabs: _tabs,
-              selected: _tab,
-              expanded: expanded,
-              badged: _badged,
-              onSelect: _tap,
-              // PC 窄窗侧栏固定图标栏，菜单钮点了也没变化就不显示。
-              onToggle: desktopWindow && !roomy ? null : cycleSidebar,
+    final scaffold = desktopWindow
+        ? Scaffold(
+            body: Column(
+              children: [
+                _desktopTopNav(),
+                Expanded(child: RepaintBoundary(child: bodyContent)),
+              ],
             ),
-          Expanded(
-            child: RepaintBoundary(
-              child: Builder(
-                builder: (body) => MediaQuery.paddingOf(body).left == 0
-                    ? bodyContent
-                    : MediaQuery.removePadding(
-                        context: body,
-                        removeLeft: true,
-                        child: bodyContent,
-                      ),
-              ),
+          )
+        : Scaffold(
+            body: Row(
+              children: [
+                if (!hidden)
+                  _SideBar(
+                    v3: _v3Ui,
+                    tabs: _tabs,
+                    selected: _tab,
+                    expanded: expanded,
+                    badged: _badged,
+                    onSelect: _tap,
+                    onToggle: cycleSidebar,
+                  ),
+                Expanded(
+                  child: RepaintBoundary(
+                    child: Builder(
+                      builder: (body) => MediaQuery.paddingOf(body).left == 0
+                          ? bodyContent
+                          : MediaQuery.removePadding(
+                              context: body,
+                              removeLeft: true,
+                              child: bodyContent,
+                            ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
-    );
-    // PC 快捷键：Ctrl+B 侧栏展开/收起（超宽屏）、Ctrl+K/Ctrl+F 搜索、
+          );
+    // 快捷键：Ctrl+B 平板侧栏三态、Ctrl+K/Ctrl+F 搜索、
     // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
     return CallbackShortcuts(
       bindings: {
-        if (!desktopWindow || roomy)
+        if (!desktopWindow)
           const SingleActivator(LogicalKeyboardKey.keyB, control: true):
               cycleSidebar,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
@@ -851,6 +851,249 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ],
               )
             : scaffold,
+      ),
+    );
+  }
+
+  /// PC 顶部导航：左站源、中间导航胶囊、右功能圆钮。
+  /// 首页顶栏的站源/搜索/刷一刷/排行榜/模糊封面全部收进这里，
+  /// 首页不再重复放一份（见 V3Home/ExplorePage 的 window 判断）。
+  Widget _desktopTopNav() {
+    final store = widget.store;
+    final source = store.canBrowse && store.source.isNotEmpty
+        ? SourceSite.byId(store.source)
+        : null;
+    final colors = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    String label(AppTab tab) => _v3Ui
+        ? switch (tab) {
+            AppTab.explore => tr('发现'),
+            AppTab.follow => tr('追剧'),
+            AppTab.history => tr('最近观看'),
+            AppTab.mine => tr('设置'),
+          }
+        : tab.label;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: _v3Ui ? V3.bgPrimary : colors.surfaceContainer,
+        border: Border(
+          bottom: BorderSide(
+            color: _v3Ui
+                ? V3.glassCardBorder
+                : colors.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+      ),
+      child: SafeArea(
+        bottom: false,
+        child: SizedBox(
+          height: 68,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Row(
+              children: [
+                // 左右等宽，中间胶囊真居中（参考图版式）。
+                SizedBox(
+                  width: 230,
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: source == null
+                        ? Text(
+                            tr('糖果'),
+                            style: TextStyle(
+                              fontSize: 19,
+                              fontWeight: FontWeight.w800,
+                              color: _v3Ui ? Colors.white : null,
+                            ),
+                          )
+                        : Builder(
+                            builder: (anchor) => FocusRing(
+                              radius: 999,
+                              child: Material(
+                                color: dark
+                                    ? V3.circleButton
+                                    : colors.surfaceContainerLowest,
+                                shape: StadiumBorder(
+                                  side: BorderSide(
+                                    color: dark
+                                        ? V3.glassCardBorder
+                                        : colors.outlineVariant,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: InkWell(
+                                  onTap: () => pickSource(anchor, store),
+                                  child: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 210,
+                                    ),
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        14,
+                                        9,
+                                        8,
+                                        9,
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            Icons.public_rounded,
+                                            size: 17,
+                                            color: dark
+                                                ? Colors.white
+                                                : colors.onSurface,
+                                          ),
+                                          const SizedBox(width: 7),
+                                          Flexible(
+                                            child: Text(
+                                              source.name,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w600,
+                                                color: dark
+                                                    ? Colors.white
+                                                    : colors.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                          Icon(
+                                            Icons.expand_more_rounded,
+                                            size: 18,
+                                            color:
+                                                (dark
+                                                        ? Colors.white
+                                                        : colors.onSurface)
+                                                    .withValues(alpha: 0.6),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
+                Expanded(
+                  child: Center(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: dark
+                            ? V3.glassCard
+                            : colors.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: dark
+                              ? V3.glassCardBorder
+                              : colors.outlineVariant,
+                        ),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(4),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 2,
+                          children: [
+                            for (final tab in _tabs)
+                              FocusRing(
+                                radius: 999,
+                                child: Material(
+                                  color: tab == _tab
+                                      ? dark
+                                            ? V3.pillWhite
+                                            : colors.primaryContainer
+                                      : Colors.transparent,
+                                  shape: const StadiumBorder(),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: InkWell(
+                                    key: ValueKey('nav-${tab.name}'),
+                                    onTap: () => _tap(tab),
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 20,
+                                        vertical: 9,
+                                      ),
+                                      child: _badged(
+                                        tab,
+                                        Text(
+                                          label(tab),
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: tab == _tab
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: tab == _tab
+                                                ? dark
+                                                      ? V3.onPillWhite
+                                                      : colors
+                                                            .onPrimaryContainer
+                                                : dark
+                                                ? V3.textSecondary
+                                                : colors.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: 230,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    spacing: 8,
+                    children: [
+                      if (source != null) ...[
+                        if (store.blurCoversButton)
+                          if (CoverBlurScope.of(context) case final blur?)
+                            BarButton(
+                              icon: blur.mode != CoverBlur.off
+                                  ? Icons.visibility_off_rounded
+                                  : Icons.visibility_rounded,
+                              tooltip: blur.mode != CoverBlur.off
+                                  ? tr('显示封面')
+                                  : tr('模糊封面'),
+                              onPressed: blur.onToggle,
+                            ),
+                        BarButton(
+                          icon: Icons.leaderboard_rounded,
+                          tooltip: tr('排行榜'),
+                          onPressed: () => openPage(
+                            context,
+                            (_) => RankingsPage(store: store),
+                          ),
+                        ),
+                        BarButton(
+                          icon: Icons.shuffle_rounded,
+                          tooltip: tr('刷一刷'),
+                          onPressed: () => openPage(
+                            context,
+                            (_) => SwipeFeedPage(store: store),
+                          ),
+                        ),
+                        BarButton(
+                          icon: Icons.search_rounded,
+                          tooltip: tr('搜索'),
+                          onPressed: () => openSearch(context, store, source),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -1086,8 +1329,6 @@ class _SideBarState extends State<_SideBar> {
                             icon: Icons.menu_rounded,
                             tooltip: expanded
                                 ? tr('收起侧栏（Ctrl+B）')
-                                : desktop
-                                ? tr('展开侧栏（Ctrl+B）')
                                 : tr('隐藏侧栏（Ctrl+B）'),
                             onPressed: onToggle,
                           ),
