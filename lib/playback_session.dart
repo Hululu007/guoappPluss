@@ -411,6 +411,12 @@ class PlaybackSession extends ChangeNotifier {
   int _generation = 0;
   int? _openingVideoGeneration;
   String _preloadDecision = '';
+
+  /// 本集已按深度 2 排过预载的标记（剧 id + 集下标）：
+  /// 缓冲健康度在阈值上下抖动时不能反复降深度，否则
+  /// prepareMany 会把已备好/在途的下下集取消丢弃再重排，
+  /// 形成预取-取消循环反而更耗带宽。
+  String _depth2Key = '';
   DramaDetail? _nextSeasonDetail;
   bool _nextSeasonLoading = false;
   DateTime _queueRetryAt = DateTime(2000);
@@ -1208,14 +1214,29 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     _tracePreload('schedule');
-    _schedulePreload();
+    // 下下集是奢侈提前量，只在当前集缓冲健康时才排：缓冲
+    // 领先不足 12 秒且还没播过半时只备下一集，避免开播几秒
+    // 就串行预取两集（每集最高 16MB）把当前集缓冲拖垮，
+    // 连播几集后表现为周期性卡顿。下一集本身不受此门控，
+    // 无缝切集不打折；下下集等切到下一集后自然成为下一集
+    // 被备好。本地集不占带宽，不受门控。
+    final secondHealthy =
+        local ||
+        (!state.buffering &&
+            (ahead >= 12000 ||
+                (effectiveEnd > 0 &&
+                    position * 2 >= effectiveEnd &&
+                    ahead >= 5000)));
+    final depthKey = '${detail.drama.id}\u0000$_index';
+    if (secondHealthy) _depth2Key = depthKey;
+    _schedulePreload(depth: _depth2Key == depthKey ? 2 : 1);
   }
 
-  void _schedulePreload() {
-    // 参考 FongMi：只预载下一集。旧深度 5 与槽位 2 分钟 TTL 矛盾，
-    // 深层计划过期前用不上，却在片尾串行解析+预取 5 集（每集最高
-    // 4MB）抢带宽，并把 Go 流会话推向 8 个上限触发淘汰，看几集卡一下。
-    const depth = 2;
+  void _schedulePreload({int depth = 2}) {
+    // 深度上限 2（下两集+下一季首集）。旧深度 5 与槽位 TTL
+    // 矛盾，深层计划过期前用不上，却串行解析+预取多集抢
+    // 带宽并把 Go 流会话推向上限触发淘汰，看几集卡一下。
+    // depth=1 时只备下一集（缓冲不健康时的降级，见上）。
     final targets =
         <({Drama drama, Episode episode, int quality, bool online})>[];
     for (var step = 1; step <= depth; step++) {
@@ -1231,7 +1252,9 @@ class PlaybackSession extends ChangeNotifier {
     }
     final season = detail.nextSeason;
     final remaining = detail.episodes.length - _index - 1;
-    if (season != null && remaining <= 2) {
+    // 下一季首集与下下集同属奢侈提前量：depth=1（缓冲不
+    // 健康）且本季还剩 2 集时不排，只剩 1 集时它就是下一集。
+    if (season != null && remaining <= 2 && (depth >= 2 || remaining <= 1)) {
       unawaited(_warmNextSeason(season));
       final cached = _nextSeasonDetail;
       if (cached != null &&
@@ -2826,6 +2849,13 @@ class PlaybackSession extends ChangeNotifier {
     await platform.setProperty(
       'demuxer-max-bytes',
       '${(limited ? 4 : 64) * 1024 * 1024}',
+    );
+    // demuxer-max-back-bytes 默认 50MB：只限前向缓存时，
+    // 已播内容仍在播放器里驻留几十 MB，standby 预开与当前
+    // 播放叠加后内存只涨不落。回退只留够短回跳的量。
+    await platform.setProperty(
+      'demuxer-max-back-bytes',
+      '${(limited ? 2 : 16) * 1024 * 1024}',
     );
   }
 

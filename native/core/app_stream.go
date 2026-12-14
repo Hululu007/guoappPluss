@@ -31,6 +31,28 @@ var streamCopyBufferPool = sync.Pool{
 type streamWriterOnly struct{ io.Writer }
 type streamReaderOnly struct{ io.Reader }
 
+// countingResponseWriter 记录实际写出的状态与字节数，
+// 用于判断预取分片是否已被播放器完整取走。
+type countingResponseWriter struct {
+	http.ResponseWriter
+	status  int
+	written int64
+}
+
+func (writer *countingResponseWriter) WriteHeader(status int) {
+	writer.status = status
+	writer.ResponseWriter.WriteHeader(status)
+}
+
+func (writer *countingResponseWriter) Write(data []byte) (int, error) {
+	if writer.status == 0 {
+		writer.status = http.StatusOK
+	}
+	written, err := writer.ResponseWriter.Write(data)
+	writer.written += int64(written)
+	return written, err
+}
+
 func getStreamCopyBuffer() *[streamCopyBufferSize]byte {
 	return streamCopyBufferPool.Get().(*[streamCopyBufferSize]byte)
 }
@@ -52,6 +74,10 @@ type nativeStreamAsset struct {
 	rewrittenAds  bool
 	rewrittenDone bool
 	fetchedAt     time.Time
+	// served 表示预取数据已被播放器完整取走过：内存预算淘汰时
+	// 最先释放这类数据（回跳时按 address 重新向上游取即可），
+	// 不能让已播完的分片在整个会话生命周期里一直占着内存。
+	served bool
 }
 
 type nativeStreamSession struct {
@@ -84,6 +110,186 @@ type nativeStreamServer struct {
 	lan        *http.Server
 	lanPort    int
 	lanListen  string
+
+	// 播放器取流活动（按会话 token）：预取据此给正在播放的
+	// 会话让路。serveMu 与 mu 分开，避免取流热路径与会话表
+	// 增删互相阻塞；条目在会话释放时删除，不随集数累积。
+	serveMu       sync.Mutex
+	activeServes  map[string]int
+	lastServeEnds map[string]time.Time
+	// prefetchSlot 全局预取并发上限 1：多个会话（主播放/
+	// 预开/预览）同时预取会叠加抢带宽，串行化后与当前播放
+	// 的竞争只剩一路，再由让路+限速兜底。
+	prefetchSlot chan struct{}
+}
+
+// nativeStreamDataBudget 全部流会话驻留的预取数据总量上限。
+// 单集预取上限 16MB、槽位下两集+当前集正常驻留约 48MB；
+// 64MB 给凭证/季首集留余量，同时保证会话泄漏或槽位累积时
+// Go 堆不会随连播集数无界增长（旧版 16 会话×16MB=256MB）。
+const nativeStreamDataBudget = 64 << 20
+
+func (stream *nativeStreamServer) beginServe(token string) {
+	stream.serveMu.Lock()
+	if stream.activeServes == nil {
+		stream.activeServes = map[string]int{}
+	}
+	stream.activeServes[token]++
+	stream.serveMu.Unlock()
+}
+
+func (stream *nativeStreamServer) endServe(token string) {
+	stream.serveMu.Lock()
+	if stream.activeServes[token] > 1 {
+		stream.activeServes[token]--
+	} else {
+		delete(stream.activeServes, token)
+		if stream.lastServeEnds == nil {
+			stream.lastServeEnds = map[string]time.Time{}
+		}
+		stream.lastServeEnds[token] = time.Now()
+	}
+	stream.serveMu.Unlock()
+}
+
+func (stream *nativeStreamServer) sessionServing(token string) bool {
+	stream.serveMu.Lock()
+	defer stream.serveMu.Unlock()
+	return stream.activeServes[token] > 0
+}
+
+// prefetchShouldYield 其他会话正在被播放器取流（或刚取完
+// 一个分片、马上会取下一个）时预取应让路：当前集缓冲健康
+// 优先于下一集提前量。250ms 宽限覆盖分片之间的取流间隙。
+func (stream *nativeStreamServer) prefetchShouldYield(token string) bool {
+	stream.serveMu.Lock()
+	defer stream.serveMu.Unlock()
+	for other, active := range stream.activeServes {
+		if other != token && active > 0 {
+			return true
+		}
+	}
+	cutoff := time.Now().Add(-250 * time.Millisecond)
+	for other, ended := range stream.lastServeEnds {
+		if other != token && ended.After(cutoff) {
+			return true
+		}
+	}
+	return false
+}
+
+// waitPrefetchTurn 等到没有其他会话取流再继续预取；
+// ctx 到期（预取预算耗尽/取消）返回 false，已取到的部分保留。
+func (stream *nativeStreamServer) waitPrefetchTurn(ctx context.Context, token string) bool {
+	for stream.prefetchShouldYield(token) {
+		timer := time.NewTimer(60 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return false
+		case <-timer.C:
+		}
+	}
+	return ctx.Err() == nil
+}
+
+func (stream *nativeStreamServer) acquirePrefetch(ctx context.Context) (func(), bool) {
+	stream.mu.Lock()
+	if stream.prefetchSlot == nil {
+		stream.prefetchSlot = make(chan struct{}, 1)
+	}
+	slot := stream.prefetchSlot
+	stream.mu.Unlock()
+	select {
+	case slot <- struct{}{}:
+		return func() { <-slot }, true
+	case <-ctx.Done():
+		return nil, false
+	}
+}
+
+// enforceDataBudget 把全部会话驻留的预取数据压回预算内。
+// 淘汰顺序：已完整播过的分片最先，其次其他会话最旧的未播
+// 分片，最后才动 keepToken 会话（刚预取的下一集）的分片；
+// 播放列表/密钥/初始化段不淘汰（体积小且切集起播依赖）。
+// 被淘汰分片只清 data，address 保留，回跳时重新向上游取。
+func (stream *nativeStreamServer) enforceDataBudget(budget int64, keepToken, keepID string) {
+	type candidate struct {
+		token     string
+		id        string
+		size      int64
+		served    bool
+		keep      bool
+		fetchedAt time.Time
+	}
+	for {
+		stream.mu.Lock()
+		sessions := make(map[string]*nativeStreamSession, len(stream.sessions))
+		for token, session := range stream.sessions {
+			sessions[token] = session
+		}
+		stream.mu.Unlock()
+
+		var total int64
+		var victim *candidate
+		for token, session := range sessions {
+			session.mu.Lock()
+			for id, asset := range session.assets {
+				size := int64(len(asset.data))
+				if size == 0 {
+					continue
+				}
+				total += size
+				if asset.kind != "segment" && asset.kind != "media" {
+					continue
+				}
+				if token == keepToken && id == keepID {
+					continue
+				}
+				entry := candidate{
+					token: token, id: id, size: size,
+					served: asset.served, keep: token == keepToken,
+					fetchedAt: asset.fetchedAt,
+				}
+				if victim == nil || evictBefore(entry.served, entry.keep, entry.fetchedAt, victim.served, victim.keep, victim.fetchedAt) {
+					copied := entry
+					victim = &copied
+				}
+			}
+			session.mu.Unlock()
+		}
+		if total <= budget || victim == nil {
+			return
+		}
+		session := sessions[victim.token]
+		if session == nil {
+			return
+		}
+		session.mu.Lock()
+		cleared := false
+		if asset, ok := session.assets[victim.id]; ok && int64(len(asset.data)) == victim.size {
+			asset.data = nil
+			asset.served = false
+			session.assets[victim.id] = asset
+			cleared = true
+		}
+		session.mu.Unlock()
+		if !cleared {
+			// 并发取流/预取改动了该资产：本轮放弃，下次
+			// 存入或新会话时再压预算，避免空转死循环。
+			return
+		}
+	}
+}
+
+func evictBefore(aServed, aKeep bool, aAt time.Time, bServed, bKeep bool, bAt time.Time) bool {
+	if aServed != bServed {
+		return aServed
+	}
+	if aKeep != bKeep {
+		return !aKeep
+	}
+	return aAt.Before(bAt)
 }
 
 func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
@@ -231,23 +437,36 @@ func (stream *nativeStreamServer) nativeOpen(source string, media ProviderMedia)
 	session := &nativeStreamSession{origin: origin, assets: map[string]nativeStreamAsset{}, referer: media.Referer, key: media.HLSKey, cencKey: append([]byte(nil), media.CENCKey...), ctx: ctx, cancel: cancel, lastUsed: time.Now(), credentials: media.Credentials, source: source, diagnosticID: nativeStreamID(token)}
 	stream.mu.Lock()
 	for id, old := range stream.sessions {
-		if time.Since(old.lastUsed) > 30*time.Minute {
+		// 正在被播放器取流的会话绝不淘汰：lastUsed 只在取流
+		// 开始时更新，长分片/暂停恢复都可能超过 30 分钟，
+		// 误杀当前集会直接断流报“播放已结束”。
+		if time.Since(old.lastUsed) > 30*time.Minute && !stream.sessionServing(id) {
 			stream.nativeCancel(old, "idle_expired")
 			delete(stream.sessions, id)
+			stream.forgetServeActivity(id)
 		}
 	}
 	if len(stream.sessions) >= 16 {
 		oldest := ""
 		for id, old := range stream.sessions {
+			if stream.sessionServing(id) {
+				continue
+			}
 			if oldest == "" || old.lastUsed.Before(stream.sessions[oldest].lastUsed) {
 				oldest = id
 			}
 		}
-		stream.nativeCancel(stream.sessions[oldest], "capacity_eviction")
-		delete(stream.sessions, oldest)
+		if oldest != "" {
+			stream.nativeCancel(stream.sessions[oldest], "capacity_eviction")
+			delete(stream.sessions, oldest)
+			stream.forgetServeActivity(oldest)
+		}
 	}
 	stream.sessions[token] = session
 	stream.mu.Unlock()
+	// 新会话加入时顺手把驻留预取数据压回预算：旧集已播分片
+	// 在这里被回收，不等 Dart 逐条 release 才释放内存。
+	stream.enforceDataBudget(nativeStreamDataBudget, token, "")
 	entry := nativeStreamAsset{kind: "media", address: media.URL, contentType: "video/mp4"}
 	parsedURL, parseErr := url.Parse(media.URL)
 	isHLS := media.Playlist != "" || (parseErr == nil && strings.HasSuffix(strings.ToLower(parsedURL.Path), ".m3u8"))
@@ -272,6 +491,23 @@ func (stream *nativeStreamServer) nativeCancel(session *nativeStreamSession, rea
 	session.cancel()
 }
 
+func (stream *nativeStreamServer) forgetServeActivity(token string) {
+	stream.serveMu.Lock()
+	delete(stream.activeServes, token)
+	delete(stream.lastServeEnds, token)
+	stream.serveMu.Unlock()
+}
+
+func (stream *nativeStreamServer) sessionLastUsed(token string) (time.Time, bool) {
+	stream.mu.Lock()
+	defer stream.mu.Unlock()
+	session := stream.sessions[token]
+	if session == nil {
+		return time.Time{}, false
+	}
+	return session.lastUsed, true
+}
+
 func (stream *nativeStreamServer) nativeRelease(token string) {
 	stream.mu.Lock()
 	if session := stream.sessions[token]; session != nil {
@@ -279,6 +515,7 @@ func (stream *nativeStreamServer) nativeRelease(token string) {
 		delete(stream.sessions, token)
 	}
 	stream.mu.Unlock()
+	stream.forgetServeActivity(token)
 }
 
 func nativeAssetID(address, parsedPath, contentType string) string {
@@ -442,6 +679,10 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 		http.Error(writer, "播放已结束", http.StatusGone)
 		return
 	}
+	// 记录取流活动：其他会话的预取据此让路，淘汰逻辑据此
+	// 保护正在播放的会话不被误杀。
+	stream.beginServe(parts[0])
+	defer stream.endServe(parts[0])
 	session.mu.Lock()
 	asset, found := session.assets[parts[1]]
 	session.mu.Unlock()
@@ -509,7 +750,32 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 			if asset.etag != "" {
 				writer.Header().Set("ETag", asset.etag)
 			}
-			http.ServeContent(writer, request, parts[1], time.Time{}, bytes.NewReader(asset.data))
+			counting := &countingResponseWriter{ResponseWriter: writer}
+			http.ServeContent(counting, request, parts[1], time.Time{}, bytes.NewReader(asset.data))
+			// 预取分片被完整取走后立即释放驻留数据：旧版一直
+			// 留到会话释放，连播时当前集+下两集各占最高 16MB
+			// 且只增不减。回跳重取时按 address 向上游重新取
+			// （Exo 磁盘缓存通常先命中，根本到不了这里）。
+			// 密钥/初始化段体积小且反复要用，不释放。
+			if request.Method == http.MethodGet && asset.kind == "segment" &&
+				(counting.status == http.StatusOK || counting.status == http.StatusPartialContent) &&
+				counting.written >= int64(len(asset.data)) {
+				session.mu.Lock()
+				if cur, ok := session.assets[parts[1]]; ok && len(cur.data) == len(asset.data) {
+					cur.data = nil
+					cur.served = true
+					session.assets[parts[1]] = cur
+				}
+				session.mu.Unlock()
+			} else if request.Method == http.MethodGet && asset.kind == "media" &&
+				counting.written > 0 {
+				session.mu.Lock()
+				if cur, ok := session.assets[parts[1]]; ok && len(cur.data) == len(asset.data) {
+					cur.served = true
+					session.assets[parts[1]] = cur
+				}
+				session.mu.Unlock()
+			}
 		}
 		return
 	}

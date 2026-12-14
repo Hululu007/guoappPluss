@@ -17,17 +17,106 @@ import '../player/mini_player.dart';
 import '../player/playback_handle.dart';
 import '../player/player_video.dart';
 import '../shell/app_shell.dart';
+import '../v3/v3_chips.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/focus_ring.dart';
 
-/// 刷一刷：抖音式上下滑随机看。当前站源推荐/目录洗牌成池，
+/// 刷一刷分类：推荐 / 真人 / 漫剧，各自独立池（条目、位置、分页互不串）。
+enum _SwipeTab { recommend, live, comic }
+
+extension on _SwipeTab {
+  String get label => switch (this) {
+    _SwipeTab.recommend => '推荐',
+    _SwipeTab.live => '真人',
+    _SwipeTab.comic => '漫剧',
+  };
+}
+
+/// 分类口径（站源分类名与 drama.category 共用同一套关键词）：
+/// - 真人：名称含「真人」且不含「漫」（真人漫剧归漫剧，AI真人归真人）；
+/// - 漫剧：名称含「漫剧」/「动漫」（含 AI漫剧），外加 AI剧/AI短剧——
+///   AI 生成剧不是真人拍摄，画面形态更接近漫剧，归漫剧池，
+///   保证真人池纯度；AI换脸/AI魔改是真人素材加工，不归漫剧。
+bool _categoryMatches(_SwipeTab tab, String rawCategory) {
+  final name = categoryName(rawCategory).replaceAll(' ', '');
+  return switch (tab) {
+    _SwipeTab.recommend => true,
+    _SwipeTab.live => name.contains('真人') && !name.contains('漫'),
+    _SwipeTab.comic =>
+      name.contains('漫剧') ||
+          name.contains('动漫') ||
+          name == 'AI剧' ||
+          name == 'AI短剧',
+  };
+}
+
+/// 站源有多个命中分类时的优先序： canonical 名靠前（如「漫剧」先于「AI漫剧」）。
+int _categoryRank(_SwipeTab tab, String rawCategory) {
+  final name = categoryName(rawCategory).replaceAll(' ', '');
+  return switch (tab) {
+    _SwipeTab.recommend => 0,
+    _SwipeTab.live => name == '真人剧' ? 0 : (name == '真人' ? 1 : 2),
+    _SwipeTab.comic =>
+      name == '漫剧'
+          ? 0
+          : (name.contains('漫剧') && !name.contains('AI')
+                ? 1
+                : (name == '动漫' ? 2 : 3)),
+  };
+}
+
+/// 站源真实分类的一条分页游标；一个分类池最多并行拉 3 个命中分类。
+class _CategoryFeed {
+  _CategoryFeed(this.category);
+  final CatalogCategory category;
+  int page = 0;
+  bool hasMore = true;
+}
+
+/// 一个分类的独立池：条目、刷到第几条、分页游标、失败计数都各自保存，
+/// 切走再切回不重拉、不丢位置。
+class _SwipePool {
+  _SwipePool(this.tab, [List<Drama> seed = const []])
+    : items = [...seed],
+      page = tab == _SwipeTab.recommend ? 1 : 0;
+  final _SwipeTab tab;
+  final List<Drama> items;
+  int index = 0;
+
+  /// 已发起首拉（推荐池有 seed 时直接算已开始）。
+  bool started = false;
+
+  /// 首拉进行中（空态转圈）。
+  bool loading = false;
+  bool refilling = false;
+  int failStreak = 0;
+
+  /// 推荐池目录页 / 兜底池目录页游标与续批状态。
+  int page;
+  bool hasMore = true;
+
+  /// 真人/漫剧池的数据模式：null=尚未解析站源分类；
+  /// 非空=站源真实分类分页；空=站源无此分类，走 drama.category 过滤兜底。
+  List<_CategoryFeed>? feeds;
+
+  bool get exhausted {
+    final feeds = this.feeds;
+    if (feeds != null && feeds.isNotEmpty) {
+      return feeds.every((feed) => !feed.hasMore);
+    }
+    return !hasMore;
+  }
+}
+
+/// 刷一刷：抖音式上下滑随机看。顶栏推荐/真人/漫剧三分类独立池，
 /// 一条一条全屏预览播放（不写历史、不连播下一集），
 /// 不合适上滑换下一条，合适点「看全集」进详情播全集。
 class SwipeFeedPage extends StatefulWidget {
   const SwipeFeedPage({super.key, required this.store, this.seed = const []});
   final LocalStore store;
 
-  /// 首页已加载的推荐/Hero 条目，打开即刷，不用等网络。
+  /// 首页已加载的推荐/Hero 条目，打开即刷，不用等网络。只进推荐池。
   final List<Drama> seed;
 
   @override
@@ -37,27 +126,39 @@ class SwipeFeedPage extends StatefulWidget {
 class _SwipeFeedPageState extends State<SwipeFeedPage>
     with WidgetsBindingObserver {
   final _random = Random();
-  final _pager = PageController();
   final _details = <String, Future<DramaDetail>>{};
-  late final List<Drama> _items = shuffledDramas(widget.seed, _random);
-  int _index = 0;
+  late final Map<_SwipeTab, _SwipePool> _pools = {
+    _SwipeTab.recommend: _SwipePool(
+      _SwipeTab.recommend,
+      shuffledDramas(widget.seed, _random),
+    )..started = widget.seed.isNotEmpty,
+    _SwipeTab.live: _SwipePool(_SwipeTab.live),
+    _SwipeTab.comic: _SwipePool(_SwipeTab.comic),
+  };
+  _SwipeTab _tab = _SwipeTab.recommend;
+  PageController _pager = PageController();
+  final _feedFocus = FocusNode();
+  final _tabFocus = {for (final tab in _SwipeTab.values) tab: FocusNode()};
+  Future<List<CatalogCategory>>? _categoriesFuture;
+  bool _categoriesFailed = false;
   PlaybackHandle? _handle;
+  _SwipeTab? _handleTab;
   int _handleIndex = -1;
   bool _started = false;
   bool _loadingDetail = false;
   String? _error;
-  int _failStreak = 0;
   Timer? _skipTimer;
   Object? _skipFor;
   bool _covered = false;
-  int _poolPage = 1;
-  bool _poolHasMore = true;
-  bool _refilling = false;
-  bool _initialLoading = false;
 
   AppRepository get _repository => AppScope.of(context).repository;
-  Drama? get _current =>
-      _index >= 0 && _index < _items.length ? _items[_index] : null;
+  _SwipePool get _pool => _pools[_tab]!;
+  Drama? get _current {
+    final pool = _pool;
+    return pool.index >= 0 && pool.index < pool.items.length
+        ? pool.items[pool.index]
+        : null;
+  }
 
   @override
   void initState() {
@@ -73,11 +174,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     _started = true;
     // 底部小条停靠的会话先停掉，不能与刷一刷双出声。
     AppScope.of(context).backgroundPlayback?.stop();
-    if (_items.isEmpty) {
-      unawaited(_loadInitial());
+    final pool = _pool;
+    if (pool.items.isEmpty) {
+      unawaited(_loadPool(pool));
     } else {
-      unawaited(_start(0));
-      unawaited(_refill());
+      unawaited(_start(pool.index));
+      unawaited(_refill(pool));
     }
   }
 
@@ -88,6 +190,10 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     _skipTimer?.cancel();
     _handle?.dispose();
     _pager.dispose();
+    _feedFocus.dispose();
+    for (final node in _tabFocus.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -100,51 +206,249 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     _handle?.session.setForeground(playerVisible(state) && !_covered);
   }
 
-  Future<void> _loadInitial() async {
-    setState(() => _initialLoading = true);
-    await _refill(initial: true);
-    if (!mounted) return;
-    setState(() => _initialLoading = false);
-    if (_items.isNotEmpty) unawaited(_start(0));
+  /// 切换分类：换池不串池，各池位置/分页保留；切回已有条目的池直接续播，
+  /// 首次切到的分类池才发起首拉。
+  void _switchTab(_SwipeTab tab) {
+    if (tab == _tab) {
+      _feedFocus.requestFocus();
+      return;
+    }
+    final capsuleFocused = _tabFocus.values.any((node) => node.hasPrimaryFocus);
+    _skipTimer?.cancel();
+    _skipFor = null;
+    _handle?.dispose();
+    _handle = null;
+    _handleTab = null;
+    _handleIndex = -1;
+    final oldPager = _pager;
+    setState(() {
+      _tab = tab;
+      _error = null;
+      _loadingDetail = false;
+      // 新控制器直接落在该池记住的位置，不闪第一条。
+      _pager = PageController(initialPage: _pool.index);
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => oldPager.dispose());
+    final pool = _pool;
+    if (!pool.started) {
+      unawaited(_loadPool(pool));
+    } else if (pool.items.isNotEmpty) {
+      unawaited(_start(pool.index));
+      if (pool.items.length - pool.index <= 4) unawaited(_refill(pool));
+    }
+    // 遥控停在胶囊上切换时焦点留在胶囊，可继续左右选分类；
+    // 点按/左右键切换时焦点回喂流区，上下键继续刷。
+    if (!capsuleFocused) _feedFocus.requestFocus();
   }
 
-  /// 池快刷完时续一批：有推荐的站源拉推荐下一批，
-  /// 否则翻目录下一页；拉不到新内容就整池重洗继续刷。
-  Future<void> _refill({bool initial = false}) async {
-    if (_refilling || !_poolHasMore && !initial) return;
-    _refilling = true;
+  /// 某池首拉：推荐池拉推荐/目录；真人/漫剧先解析站源真实分类，
+  /// 拉到够刷（≥6 条）或确认拉不到为止，拉不到给空态+重试，
+  /// 不拿推荐池冒充分类池。
+  Future<void> _loadPool(_SwipePool pool) async {
+    if (pool.loading) return;
+    pool.started = true;
+    pool.loading = true;
+    if (mounted) setState(() {});
     try {
-      final source = widget.store.source;
-      if (source.isEmpty) return;
-      final site = SourceSite.byId(source);
-      final CatalogPage page;
-      if (site.recommends) {
-        page = await _repository.recommendations(
-          source,
-          SourceCatalog.recommendGenre,
-          more: !initial,
-        );
+      if (pool.tab == _SwipeTab.recommend) {
+        await _refill(pool, initial: true);
       } else {
-        page = await _repository.catalog(
-          source,
-          page: initial ? 1 : ++_poolPage,
-        );
-      }
-      _poolHasMore = page.hasMore;
-      if (!mounted) return;
-      final added = appendShuffled(_items, page.items, _random);
-      if (added == 0 && !_poolHasMore && _index >= _items.length - 1) {
-        reshufflePool(_items, _random);
-      }
-      if (mounted) setState(() {});
-    } catch (_) {
-      _poolHasMore = false;
-      if (mounted && _index >= _items.length - 1) {
-        reshufflePool(_items, _random);
-        setState(() {});
+        await _resolveFeeds(pool);
+        var attempts = 0;
+        while (pool.items.length < 6 && !pool.exhausted && attempts < 4) {
+          attempts++;
+          final before = pool.items.length;
+          await _refill(pool, initial: attempts == 1);
+          // 真实分类一页没新增就别空转；兜底过滤一页没命中还要继续翻页找。
+          if (pool.items.length == before &&
+              (pool.feeds?.isNotEmpty ?? false)) {
+            break;
+          }
+        }
       }
     } finally {
-      _refilling = false;
+      pool.loading = false;
+      if (mounted) setState(() {});
+    }
+    if (mounted &&
+        _tab == pool.tab &&
+        pool.items.isNotEmpty &&
+        _handle == null) {
+      unawaited(_start(pool.index));
+    }
+  }
+
+  /// 空态重试：重置该池游标后重拉；分类解析曾失败的重新解析。
+  void _retryPool(_SwipePool pool) {
+    pool.hasMore = true;
+    final feeds = pool.feeds;
+    if (feeds != null && feeds.isNotEmpty) {
+      for (final feed in feeds) {
+        feed.page = 0;
+        feed.hasMore = true;
+      }
+    } else if (_categoriesFailed) {
+      pool.feeds = null;
+    } else {
+      pool.page = pool.tab == _SwipeTab.recommend ? 1 : 0;
+    }
+    unawaited(_loadPool(pool));
+  }
+
+  /// 解析站源真实分类：名称命中真人/漫剧口径的分类（最多 3 个）作为数据源；
+  /// 一个都没有（或分类接口失败）则 feeds 为空，走过滤兜底。
+  Future<void> _resolveFeeds(_SwipePool pool) async {
+    if (pool.feeds != null) return;
+    final source = widget.store.source;
+    var categories = const <CatalogCategory>[];
+    if (source.isNotEmpty) {
+      try {
+        categories = await (_categoriesFuture ??= _repository.categories(
+          source,
+        ));
+        _categoriesFailed = false;
+      } catch (_) {
+        _categoriesFailed = true;
+        _categoriesFuture = null;
+      }
+    }
+    final seenNames = <String>{};
+    final matched =
+        categories
+            .where(
+              (category) =>
+                  category.id.isNotEmpty &&
+                  _categoryMatches(pool.tab, category.name) &&
+                  seenNames.add(categoryName(category.name)),
+            )
+            .toList()
+          ..sort(
+            (a, b) => _categoryRank(
+              pool.tab,
+              a.name,
+            ).compareTo(_categoryRank(pool.tab, b.name)),
+          );
+    pool.feeds = [
+      for (final category in matched.take(3)) _CategoryFeed(category),
+    ];
+  }
+
+  /// 池快刷完时续一批，按池的数据模式拉取；拉不到新内容就整池重洗继续刷。
+  Future<void> _refill(_SwipePool pool, {bool initial = false}) async {
+    if (pool.refilling) return;
+    if (!initial && pool.exhausted) {
+      _maybeReshuffle(pool);
+      return;
+    }
+    pool.refilling = true;
+    try {
+      final source = widget.store.source;
+      if (source.isEmpty) {
+        pool.hasMore = false;
+        return;
+      }
+      final feeds = pool.feeds;
+      if (pool.tab == _SwipeTab.recommend) {
+        await _refillRecommend(pool, source, initial: initial);
+      } else if (feeds != null && feeds.isNotEmpty) {
+        await _refillCategory(pool, source, feeds);
+      } else {
+        await _refillFallback(pool, source);
+      }
+      _maybeReshuffle(pool);
+    } catch (_) {
+      // 拉取失败标记耗尽，避免反复打站源；池尾靠重洗续刷，空池靠重试。
+      pool.hasMore = false;
+      _maybeReshuffle(pool);
+    } finally {
+      pool.refilling = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+  /// 推荐池：有推荐的站源拉推荐下一批，否则翻目录下一页。
+  Future<void> _refillRecommend(
+    _SwipePool pool,
+    String source, {
+    required bool initial,
+  }) async {
+    final site = SourceSite.byId(source);
+    final CatalogPage page;
+    if (site.recommends) {
+      page = await _repository.recommendations(
+        source,
+        SourceCatalog.recommendGenre,
+        more: !initial,
+      );
+    } else {
+      page = await _repository.catalog(source, page: initial ? 1 : ++pool.page);
+    }
+    pool.hasMore = page.hasMore;
+    appendShuffled(pool.items, page.items, _random);
+  }
+
+  /// 真人/漫剧池（站源真实分类）：命中的分类各翻一页并行拉取，
+  /// 条目分类字段可能是题材名，信任站源分类本身，不再二次过滤。
+  Future<void> _refillCategory(
+    _SwipePool pool,
+    String source,
+    List<_CategoryFeed> feeds,
+  ) async {
+    await Future.wait([
+      for (final feed in feeds.where((feed) => feed.hasMore))
+        () async {
+          try {
+            final page = await _repository.catalog(
+              source,
+              category: feed.category.id,
+              page: feed.page + 1,
+            );
+            feed.page++;
+            feed.hasMore = page.hasMore;
+            appendShuffled(pool.items, page.items, _random);
+          } catch (_) {
+            feed.hasMore = false;
+          }
+        }(),
+    ]);
+  }
+
+  /// 真人/漫剧池兜底（站源无此分类）：先收割推荐池里分类对得上的，
+  /// 再拉推荐/目录下一批按 drama.category 关键词过滤；
+  /// 只收分类命中的条目，绝不整池冒充。
+  Future<void> _refillFallback(_SwipePool pool, String source) async {
+    appendShuffled(
+      pool.items,
+      _pools[_SwipeTab.recommend]!.items.where(
+        (drama) => _categoryMatches(pool.tab, drama.category),
+      ),
+      _random,
+    );
+    final site = SourceSite.byId(source);
+    final CatalogPage page;
+    if (site.recommends) {
+      page = await _repository.recommendations(
+        source,
+        SourceCatalog.recommendGenre,
+        more: true,
+      );
+    } else {
+      page = await _repository.catalog(source, page: ++pool.page);
+    }
+    pool.hasMore = page.hasMore;
+    appendShuffled(
+      pool.items,
+      page.items.where((drama) => _categoryMatches(pool.tab, drama.category)),
+      _random,
+    );
+  }
+
+  /// 已刷到池尾且拉不到新内容时整池重洗接上，刷一刷不断流。
+  void _maybeReshuffle(_SwipePool pool) {
+    if (pool.exhausted &&
+        pool.items.isNotEmpty &&
+        pool.index >= pool.items.length - 1) {
+      reshufflePool(pool.items, _random);
     }
   }
 
@@ -154,38 +458,42 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   );
 
   Future<void> _start(int index) async {
+    final tab = _tab;
+    final pool = _pool;
     _skipTimer?.cancel();
     _skipFor = null;
     final old = _handle;
     _handle = null;
+    _handleTab = null;
     _handleIndex = -1;
     old?.dispose();
-    if (index < 0 || index >= _items.length) return;
-    final drama = _items[index];
+    if (index < 0 || index >= pool.items.length) return;
+    final drama = pool.items[index];
     setState(() {
       _loadingDetail = true;
       _error = null;
     });
+    bool stale() => !mounted || tab != _tab || index != pool.index;
     final DramaDetail detail;
     try {
       detail = await _detailOf(drama);
     } catch (error) {
       _details.remove('${drama.source}:${drama.id}');
-      if (!mounted || index != _index) return;
+      if (stale()) return;
       setState(() {
         _loadingDetail = false;
         _error = '$error';
       });
-      _scheduleSkip();
+      _scheduleSkip(pool);
       return;
     }
-    if (!mounted || index != _index) return;
+    if (stale()) return;
     if (detail.episodes.isEmpty) {
       setState(() {
         _loadingDetail = false;
         _error = tr('这部剧暂时没有可播放的集数');
       });
-      _scheduleSkip();
+      _scheduleSkip(pool);
       return;
     }
     // 有观看进度从进度处预览（不写历史，不覆盖原进度），
@@ -212,72 +520,81 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       preview: true,
     );
     handle.session.onPreviewEnded = () {
-      if (mounted && index == _index && !_covered) unawaited(_advance());
+      if (mounted && tab == _tab && index == pool.index && !_covered) {
+        unawaited(_advance());
+      }
     };
-    handle.session.addListener(_sessionChanged);
+    handle.session.addListener(() => _sessionChanged(pool, handle));
     setState(() {
       _handle = handle;
+      _handleTab = tab;
       _handleIndex = index;
       _loadingDetail = false;
     });
-    // 预取下一条详情，滑过去不用等解析。
-    if (index + 1 < _items.length) {
+    // 预取本池下一条详情，滑过去不用等解析。
+    if (index + 1 < pool.items.length) {
+      final next = pool.items[index + 1];
       unawaited(
-        _detailOf(_items[index + 1]).catchError((Object _) {
-          _details.remove(
-            '${_items[index + 1].source}:${_items[index + 1].id}',
-          );
+        _detailOf(next).catchError((Object _) {
+          _details.remove('${next.source}:${next.id}');
           return detail;
         }),
       );
     }
   }
 
-  void _sessionChanged() {
-    final session = _handle?.session;
-    if (session == null || !mounted) return;
+  void _sessionChanged(_SwipePool pool, PlaybackHandle handle) {
+    if (!mounted || !identical(_handle, handle)) return;
+    final session = handle.session;
     if (session.error != null) {
-      _scheduleSkip();
+      _scheduleSkip(pool);
     } else if (session.ready) {
-      _failStreak = 0;
+      pool.failStreak = 0;
     }
     setState(() {});
   }
 
   /// 播不了的条目自动跳过，别让用户卡在黑屏上手动刷；
   /// 连失败太多就停下报错，避免整池快速空转。
-  void _scheduleSkip() {
+  void _scheduleSkip(_SwipePool pool) {
     final token = _handle ?? _current;
     if (token == null || identical(_skipFor, token)) return;
     _skipFor = token;
-    if (++_failStreak > 5) return;
+    if (++pool.failStreak > 5) return;
+    final tab = _tab;
     _skipTimer?.cancel();
     _skipTimer = Timer(const Duration(milliseconds: 1500), () {
-      if (mounted && !_covered) unawaited(_advance());
+      if (mounted && !_covered && tab == _tab) unawaited(_advance());
     });
   }
 
   Future<void> _advance() async {
-    if (_index + 1 >= _items.length) {
-      await _refill();
-      if (mounted && _index + 1 >= _items.length) {
+    final tab = _tab;
+    final pool = _pool;
+    if (pool.index + 1 >= pool.items.length) {
+      await _refill(pool);
+      if (mounted && tab == _tab && pool.index + 1 >= pool.items.length) {
         // 拉不到新内容：整池重洗接上，刷一刷不断流。
-        reshufflePool(_items, _random);
+        reshufflePool(pool.items, _random);
         setState(() {});
       }
     }
-    if (!mounted || _index + 1 >= _items.length) return;
+    if (!mounted || tab != _tab || pool.index + 1 >= pool.items.length) {
+      return;
+    }
     await _pager.animateToPage(
-      _index + 1,
+      pool.index + 1,
       duration: const Duration(milliseconds: 320),
       curve: Curves.easeOutCubic,
     );
   }
 
-  void _onPageChanged(int index) {
-    setState(() => _index = index);
+  void _onPageChanged(_SwipeTab tab, int index) {
+    if (tab != _tab) return;
+    final pool = _pool;
+    setState(() => pool.index = index);
     unawaited(_start(index));
-    if (_items.length - index <= 4) unawaited(_refill());
+    if (pool.items.length - index <= 4) unawaited(_refill(pool));
   }
 
   Future<void> _openFull() async {
@@ -301,13 +618,11 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     } finally {
       _covered = false;
     }
+    if (!mounted) return;
     // 详情里播了别的并停靠时不续播预览，避免双出声。
     final dockedActive =
         AppScope.of(context).backgroundPlayback?.active ?? false;
-    if (mounted &&
-        wasPlaying &&
-        !dockedActive &&
-        identical(_handle?.session, session)) {
+    if (wasPlaying && !dockedActive && identical(_handle?.session, session)) {
       session.setPlaying(true);
     }
   }
@@ -326,25 +641,70 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    switch (event.logicalKey) {
+    final key = event.logicalKey;
+    // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
+    final focusedTab = _SwipeTab.values
+        .where((tab) => _tabFocus[tab]!.hasPrimaryFocus)
+        .firstOrNull;
+    if (focusedTab != null) {
+      switch (key) {
+        case LogicalKeyboardKey.arrowLeft:
+        case LogicalKeyboardKey.arrowRight:
+          final next =
+              focusedTab.index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+          if (next >= 0 && next < _SwipeTab.values.length) {
+            _tabFocus[_SwipeTab.values[next]]!.requestFocus();
+          }
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowDown:
+          _feedFocus.requestFocus();
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.enter:
+        case LogicalKeyboardKey.select:
+        case LogicalKeyboardKey.space:
+          _switchTab(focusedTab);
+          return KeyEventResult.handled;
+        default:
+          return KeyEventResult.handled;
+      }
+    }
+    switch (key) {
       case LogicalKeyboardKey.arrowDown:
       case LogicalKeyboardKey.pageDown:
         unawaited(_advance());
         return KeyEventResult.handled;
       case LogicalKeyboardKey.arrowUp:
       case LogicalKeyboardKey.pageUp:
-        if (_index > 0) {
+        if (_pool.index > 0) {
           unawaited(
             _pager.animateToPage(
-              _index - 1,
+              _pool.index - 1,
               duration: const Duration(milliseconds: 320),
               curve: Curves.easeOutCubic,
             ),
           );
+        } else {
+          // 已在第一条：上键把焦点送到当前分类胶囊，遥控可达分类切换。
+          _tabFocus[_tab]!.requestFocus();
+        }
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+      case LogicalKeyboardKey.arrowRight:
+        final next =
+            _tab.index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+        if (next >= 0 && next < _SwipeTab.values.length) {
+          _switchTab(_SwipeTab.values[next]);
         }
         return KeyEventResult.handled;
       case LogicalKeyboardKey.space:
-        _handle?.session.togglePlayback();
+      case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.select:
+        final pool = _pool;
+        if (pool.items.isEmpty && !pool.loading) {
+          _retryPool(pool);
+        } else {
+          _handle?.session.togglePlayback();
+        }
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;
@@ -356,30 +716,36 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     return Scaffold(
       backgroundColor: Colors.black,
       body: Focus(
+        focusNode: _feedFocus,
         autofocus: true,
         onKeyEvent: _onKey,
-        child: _items.isEmpty ? _empty() : _feed(),
+        child: _pool.items.isEmpty ? _empty() : _feed(),
       ),
     );
   }
 
   Widget _empty() {
+    final pool = _pool;
     return Stack(
       fit: StackFit.expand,
       children: [
         Center(
-          child: _initialLoading
+          child: pool.loading
               ? const CircularProgressIndicator(color: Colors.white)
               : Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      tr('暂时没有可刷的剧'),
+                      tr(switch (_tab) {
+                        _SwipeTab.recommend => '暂时没有可刷的剧',
+                        _SwipeTab.live => '当前站源暂时没有真人剧可刷',
+                        _SwipeTab.comic => '当前站源暂时没有漫剧可刷',
+                      }),
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                     ),
                     const SizedBox(height: 16),
                     FilledButton(
-                      onPressed: () => unawaited(_loadInitial()),
+                      onPressed: () => _retryPool(pool),
                       child: Text(tr('重试')),
                     ),
                   ],
@@ -391,15 +757,17 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   }
 
   Widget _feed() {
+    final pool = _pool;
     return Stack(
       fit: StackFit.expand,
       children: [
         PageView.builder(
+          key: ValueKey(_tab),
           controller: _pager,
           scrollDirection: Axis.vertical,
-          itemCount: _items.length,
-          onPageChanged: _onPageChanged,
-          itemBuilder: (context, index) => _page(_items[index], index),
+          itemCount: pool.items.length,
+          onPageChanged: (index) => _onPageChanged(_tab, index),
+          itemBuilder: (context, index) => _page(pool.items[index], index),
         ),
         _topBar(),
       ],
@@ -407,6 +775,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   }
 
   Widget _topBar() {
+    final television = AppScope.of(context).television;
     return Positioned(
       top: 0,
       left: 0,
@@ -415,42 +784,75 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
-          child: Row(
-            children: [
-              _circleButton(
-                icon: Icons.arrow_back_rounded,
-                tooltip: tr('返回'),
-                onTap: () => Navigator.pop(context),
-              ),
-              const SizedBox(width: 10),
-              Text(
-                tr('刷一刷'),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
-                ),
-              ),
-              const Spacer(),
-              Text(
-                tr('上下滑换一条'),
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 12,
-                  shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
-                ),
-              ),
-            ],
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final wide = constraints.maxWidth >= 640;
+              return Row(
+                children: [
+                  _circleButton(
+                    icon: Icons.arrow_back_rounded,
+                    tooltip: tr('返回'),
+                    onTap: () => Navigator.pop(context),
+                  ),
+                  if (wide) ...[
+                    const SizedBox(width: 10),
+                    Text(
+                      tr('刷一刷'),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                      ),
+                    ),
+                  ],
+                  const Spacer(),
+                  for (final tab in _SwipeTab.values) ...[
+                    _tabCapsule(tab, television: television),
+                    if (tab != _SwipeTab.values.last) const SizedBox(width: 8),
+                  ],
+                  const Spacer(),
+                  if (wide)
+                    Text(
+                      tr('上下滑换一条'),
+                      style: const TextStyle(
+                        color: Colors.white70,
+                        fontSize: 12,
+                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
         ),
       ),
     );
   }
 
+  /// 分类胶囊：选中白底黑字；遥控焦点停留时白描边+放大（V3Chip 口径）。
+  Widget _tabCapsule(_SwipeTab tab, {required bool television}) {
+    final node = _tabFocus[tab]!;
+    return Focus(
+      focusNode: node,
+      child: ListenableBuilder(
+        listenable: node,
+        builder: (context, _) => V3Chip(
+          label: tr(tab.label),
+          selected: _tab == tab,
+          focused: focusVisible(node.hasPrimaryFocus),
+          television: television,
+          onTap: () => _switchTab(tab),
+        ),
+      ),
+    );
+  }
+
   Widget _page(Drama drama, int index) {
-    final current = index == _index;
-    final handle = current && _handleIndex == index ? _handle : null;
+    final current = index == _pool.index;
+    final handle = current && _handleTab == _tab && _handleIndex == index
+        ? _handle
+        : null;
     final session = handle?.session;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -522,12 +924,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
               children: [
                 OutlinedButton(
                   onPressed: () {
-                    _failStreak = 0;
+                    _pool.failStreak = 0;
                     final drama = _current;
                     if (drama != null) {
                       _details.remove('${drama.source}:${drama.id}');
                     }
-                    unawaited(_start(_index));
+                    unawaited(_start(_pool.index));
                   },
                   child: Text(tr('重试')),
                 ),

@@ -1012,9 +1012,22 @@ private class ExoPlayerInstance(
      * 下载与播放共用稳定 cache key，回看/续播直接命中本地。
      */
     private fun maybeCacheWholeEpisode() {
+        if (disposed) return
+        if (preCacheStarted) {
+            // 已启动的预缓存也要让路：缓冲领先跌破 5 秒说明
+            // 当前播放正在抢带宽，继续整段下载只会把卡顿拖长。
+            // 释放不删已缓存分片，缓冲恢复到 20 秒领先后会
+            // 重新启动并从缓存续上，不重复下载。
+            if (player.isPlaying &&
+                player.bufferedPosition - player.currentPosition < 5_000L
+            ) {
+                releasePreCache()
+            }
+            return
+        }
         // 只在真正播放时启动：暂停拖动 seek 也会走到这里，
         // 暂停状态下后台下载 120 秒纯耗流量。
-        if (disposed || preCacheStarted || !preCacheEnabled || !player.isPlaying) return
+        if (!preCacheEnabled || !player.isPlaying) return
         val url = currentUrl ?: return
         if (url.startsWith("/")) return
         // 在线仓库源走本机 Stream 代理（127.0.0.1 随机端口）：

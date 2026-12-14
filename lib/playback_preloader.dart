@@ -119,6 +119,16 @@ class PlaybackPreloader extends ChangeNotifier {
       );
       if (seen.add(key) && !_slots.containsKey(key)) queue.add(target);
     }
+    // 播放进度/缓冲 tick 会反复以相同目标调用：目标已全部
+    // 入槽且无在途时直接返回，不再每 tick 重建队列并
+    // notifyListeners 触发 _prime 与 UI 监听连锁刷新。
+    if (queue.isEmpty &&
+        !busy &&
+        _queue.isEmpty &&
+        seen.length == _slots.length &&
+        seen.containsAll(_slots.keys)) {
+      return;
+    }
     // 目标集之外的槽位与在途预载都是旧集的：释放/取消，
     // 否则切集、改清晰度后旧计划还占着 2 个槽位，
     // 新的下一集反而被淘汰或排不上。

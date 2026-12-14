@@ -170,31 +170,53 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 
 func (engine *nativeEngine) registerPlayback(session string, choice nativePlaybackChoice, stream *nativeStreamServer) {
 	engine.mu.Lock()
+	activeStream := stream
+	if activeStream == nil {
+		activeStream = engine.stream
+	}
 	if engine.playbacks == nil {
 		engine.playbacks = map[string]nativePlaybackChoice{}
 	}
+	// 淘汰口径按流会话最近取流时间（无取流记录时按创建
+	// 时间），且绝不淘汰正在取流的会话：旧版按创建时间淘汰
+	// 最旧者，连播时当前集恰恰创建最早，会话累积到上限后
+	// 先被误杀的就是正在播的这一集，直接断流卡顿。
+	lastActive := func(old nativePlaybackChoice) time.Time {
+		if activeStream != nil && old.streamSession != "" {
+			if used, ok := activeStream.sessionLastUsed(old.streamSession); ok && used.After(old.created) {
+				return used
+			}
+		}
+		return old.created
+	}
+	serving := func(old nativePlaybackChoice) bool {
+		return activeStream != nil && old.streamSession != "" &&
+			activeStream.sessionServing(old.streamSession)
+	}
 	var expired []string
 	for token, old := range engine.playbacks {
-		if time.Since(old.created) > 12*time.Hour {
+		if time.Since(lastActive(old)) > 12*time.Hour && !serving(old) {
 			expired = append(expired, old.streamSession)
 			delete(engine.playbacks, token)
 		}
 	}
 	if len(engine.playbacks) >= 16 {
 		oldest := ""
+		var oldestAt time.Time
 		for token, old := range engine.playbacks {
-			if oldest == "" || old.created.Before(engine.playbacks[oldest].created) {
-				oldest = token
+			if serving(old) {
+				continue
+			}
+			if at := lastActive(old); oldest == "" || at.Before(oldestAt) {
+				oldest, oldestAt = token, at
 			}
 		}
-		expired = append(expired, engine.playbacks[oldest].streamSession)
-		delete(engine.playbacks, oldest)
+		if oldest != "" {
+			expired = append(expired, engine.playbacks[oldest].streamSession)
+			delete(engine.playbacks, oldest)
+		}
 	}
 	engine.playbacks[session] = choice
-	activeStream := stream
-	if activeStream == nil {
-		activeStream = engine.stream
-	}
 	engine.mu.Unlock()
 	if activeStream != nil {
 		for _, token := range expired {

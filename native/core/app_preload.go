@@ -18,6 +18,12 @@ type nativePreloadKey struct{}
 const (
 	nativePreloadLimit      = 16 << 20
 	nativePreloadMediaLimit = 4 << 20
+	// nativePrefetchRateLimit 首分片之后预取的平均速率上限。
+	// 短剧码率通常 0.1-0.4MB/s，2MB/s 已是数倍提前量；
+	// 不限速时预取会把链路/模块代理带宽吃满，当前集缓冲
+	// 领先被拖垮后只能转圈。让路（waitPrefetchTurn）负责
+	// 当前集取流时整段暂停，限速负责取流间隙不突发抢占。
+	nativePrefetchRateLimit = 2 << 20
 )
 
 func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput) (nativePlan, error) {
@@ -32,9 +38,14 @@ func (engine *nativeEngine) nativePreload(ctx context.Context, input nativeInput
 	stream := engine.stream
 	engine.mu.Unlock()
 	if exists && stream != nil && choice.streamSession != "" {
-		warming, cancel := context.WithTimeout(ctx, 15*time.Second)
-		plan.PrefetchedBytes = stream.nativePrefetch(warming, choice.streamSession, plan.URL, input.Quality)
-		cancel()
+		// 全局只允许一路预取：主播放/预开/预览多会话同时预取
+		// 会叠加抢带宽。排队等待不占预取预算，取消可中断等待。
+		if release, ok := stream.acquirePrefetch(ctx); ok {
+			warming, cancel := context.WithTimeout(ctx, 15*time.Second)
+			plan.PrefetchedBytes = stream.nativePrefetch(warming, choice.streamSession, plan.URL, input.Quality)
+			cancel()
+			release()
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		engine.nativeReleasePlayback(plan.Session)
@@ -56,6 +67,31 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 	defer stop()
 	remaining, requests := int64(nativePreloadLimit), 0
 	visited := map[string]bool{}
+	// 首个媒体分片无条件全速取（切集起播靠它，不能让路到
+	// 转圈）；之后的分片给当前播放让路并限速，提前量让位
+	// 于当前集缓冲健康。播放列表/密钥/初始化段体积小，
+	// 同样无条件取。
+	mediaFetched := 0
+	var throttledBytes int64
+	var throttleStart time.Time
+	throttle := func(read int64) bool {
+		if throttleStart.IsZero() {
+			throttleStart = time.Now()
+		}
+		throttledBytes += read
+		delay := prefetchRateDelay(throttledBytes, time.Since(throttleStart))
+		if delay <= 0 {
+			return ctx.Err() == nil
+		}
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return false
+		case <-timer.C:
+			return true
+		}
+	}
 	var warm func(string, int) bool
 	warm = func(local string, depth int) bool {
 		if ctx.Err() != nil || remaining <= 0 || requests >= 24 || depth > 2 || visited[local] {
@@ -75,6 +111,11 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 		}
 		playlist := strings.Contains(asset.contentType, "mpegurl")
 		if len(asset.data) == 0 {
+			media := asset.kind == "segment" || asset.kind == "media"
+			throttled := media && mediaFetched >= 1
+			if throttled && !stream.waitPrefetchTurn(ctx, token) {
+				return false
+			}
 			requests++
 			request, err := http.NewRequestWithContext(ctx, http.MethodGet, asset.address, nil)
 			if err != nil {
@@ -90,8 +131,11 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 			if err != nil {
 				return false
 			}
-			body, readErr := io.ReadAll(io.LimitReader(response.Body, fetchLimit+1))
+			body, readErr := readPrefetchBody(response.Body, fetchLimit+1, throttled, throttle)
 			response.Body.Close()
+			if readErr == nil && media {
+				mediaFetched++
+			}
 			if readErr != nil || len(body) == 0 || int64(len(body)) > fetchLimit ||
 				(response.StatusCode != http.StatusOK && response.StatusCode != http.StatusPartialContent) {
 				return false
@@ -122,6 +166,9 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 			session.mu.Lock()
 			session.assets[id] = asset
 			session.mu.Unlock()
+			// 每存一片就把全局驻留压回预算：优先回收已播完的
+			// 旧集分片，刚取的这片受保护不被自己挤掉。
+			stream.enforceDataBudget(nativeStreamDataBudget, token, id)
 		}
 		if !playlist {
 			if len(session.cencKey) > 0 && len(asset.data) > 0 {
@@ -168,6 +215,51 @@ func (stream *nativeStreamServer) nativePrefetch(ctx context.Context, token, ent
 	}
 	warm(entry, 0)
 	return nativePreloadLimit - remaining
+}
+
+// prefetchRateDelay 已限速读取 bytes 字节、耗时 elapsed 时，
+// 还应等待多久才不超平均速率上限。纯函数便于单测。
+func prefetchRateDelay(bytes int64, elapsed time.Duration) time.Duration {
+	if bytes <= 0 {
+		return 0
+	}
+	target := time.Duration(float64(bytes) / float64(nativePrefetchRateLimit) * float64(time.Second))
+	if target <= elapsed {
+		return 0
+	}
+	return target - elapsed
+}
+
+// readPrefetchBody 分块读取预取响应：限速分片在块之间按
+// 平均速率等待，不把整片以链路全速突发拉完。最后一块
+// 读完不再等待，避免预算到期把已完整取到的分片丢弃。
+func readPrefetchBody(body io.Reader, limit int64, throttled bool, throttle func(int64) bool) ([]byte, error) {
+	var data []byte
+	counted := 0
+	chunk := make([]byte, 256<<10)
+	for int64(len(data)) < limit {
+		if throttled && len(data) > counted {
+			if !throttle(int64(len(data) - counted)) {
+				return nil, context.Canceled
+			}
+			counted = len(data)
+		}
+		want := min(int64(len(chunk)), limit-int64(len(data)))
+		read, err := body.Read(chunk[:want])
+		if read > 0 {
+			data = append(data, chunk[:read]...)
+		}
+		if err == io.EOF {
+			return data, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if read == 0 {
+			return data, nil
+		}
+	}
+	return data, nil
 }
 
 var nativeContentRangePattern = regexp.MustCompile(`^bytes ([0-9]+)-([0-9]+)/([0-9]+)$`)
@@ -260,9 +352,25 @@ func (stream *nativeStreamServer) nativeServePrefix(ctx context.Context, writer 
 	if err == nil && response != nil {
 		buf := getStreamCopyBuffer()
 		defer putStreamCopyBuffer(buf)
-		_, _ = io.CopyBuffer(streamWriterOnly{writer}, io.LimitReader(response.Body, end-int64(len(asset.data))+1), buf[:])
+		_, err = io.CopyBuffer(streamWriterOnly{writer}, io.LimitReader(response.Body, end-int64(len(asset.data))+1), buf[:])
+	}
+	// 前缀已被完整播过：标记已消费，内存预算淘汰时最先
+	// 回收（不立即清，CENC 解密/回跳还能复用前缀）。
+	if err == nil && start == 0 && end >= asset.total-1 {
+		session.markServed(asset.address)
 	}
 	return true
+}
+
+func (session *nativeStreamSession) markServed(address string) {
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	for id, asset := range session.assets {
+		if asset.address == address && len(asset.data) > 0 {
+			asset.served = true
+			session.assets[id] = asset
+		}
+	}
 }
 
 func (session *nativeStreamSession) invalidate(address string) {
