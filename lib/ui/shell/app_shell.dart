@@ -577,10 +577,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ),
         ),
         FormFactor.pad || FormFactor.window => _wide(pages),
-        // TV 左侧导航栏 + 右侧内容区。子页 covered 时整栏隐藏，
-        // 内容全宽（与原顶栏 covered 时隐藏一致），左栏不可聚焦。
+        // TV 与 PC 同为顶部导航（参考图版式）：左站源、中间导航
+        // 胶囊、右排行榜/刷一刷/搜索。子页 covered 时整栏隐藏，
+        // 内容全高。栏内左右移动即切 tab（_followFocus），按下
+        // 进内容，内容里按返回先回顶栏（_back）。
         FormFactor.television => Scaffold(
-          body: Row(
+          body: Column(
             children: [
               if (!covered)
                 Focus(
@@ -590,25 +592,30 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   onFocusChange: (focused) =>
                       setState(() => _headerFocused = focused),
                   onKeyEvent: (_, event) {
-                    // 左栏按右进入内容：追剧/我的有固定入口焦点，
-                    // 其余页交给方向遍历找右侧最近的可聚焦项。
+                    // 顶栏按下进入内容：追剧/我的有固定入口焦点，
+                    // 其余页交给方向遍历找下方最近的可聚焦项。
                     final entry = switch (_tab) {
                       AppTab.follow => _followEntry,
                       AppTab.mine => _mineEntry,
                       AppTab.explore || AppTab.history => null,
                     };
                     if (event is KeyUpEvent ||
-                        event.logicalKey != LogicalKeyboardKey.arrowRight ||
+                        event.logicalKey != LogicalKeyboardKey.arrowDown ||
                         entry?.context == null) {
                       return KeyEventResult.ignored;
                     }
                     revealFocus(entry!);
                     return KeyEventResult.handled;
                   },
-                  child: _televisionNav(),
+                  child: _topNav(television: true),
                 ),
               Expanded(
-                child: SafeArea(left: covered, child: pages),
+                child: SafeArea(
+                  top: covered,
+                  left: false,
+                  right: false,
+                  child: pages,
+                ),
               ),
             ],
           ),
@@ -620,130 +627,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _badged(AppTab tab, Widget icon) => tab == AppTab.mine
       ? _DownloadBadge(downloads: _downloads!, child: icon)
       : icon;
-
-  /// TV 左侧图标导航栏（短剧之家暖黑窄栏，选中白胶囊黑字）：
-  /// 图标 + 小字竖排，搜索/站源沉底，给内容区让出宽度。
-  /// 整栏就是原顶栏的 _header 焦点作用域——栏内上下移动即切 tab
-  /// （见 _followFocus），按右进内容，内容里按返回先回左栏
-  /// （见 _back），语义与顶栏时代一致，只是方向从横排变竖排。
-  Widget _televisionNav() {
-    final visibleTabs = _tabs;
-    final store = widget.store;
-    final source = store.canBrowse && store.source.isNotEmpty
-        ? SourceSite.byId(store.source)
-        : null;
-    final colors = Theme.of(context).colorScheme;
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: _v3Ui ? V3.bgPrimary : colors.surfaceContainer,
-        border: Border(
-          right: BorderSide(
-            color: _v3Ui
-                ? V3.glassCardBorder
-                : colors.outlineVariant.withValues(alpha: 0.6),
-          ),
-        ),
-      ),
-      child: SafeArea(
-        right: false,
-        child: SizedBox(
-          width: _v3Ui ? 88 : 188,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              _v3Ui ? 10 : 16,
-              28,
-              _v3Ui ? 10 : 16,
-              24,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: EdgeInsets.fromLTRB(_v3Ui ? 0 : 14, 0, 0, 30),
-                  child: Column(
-                    crossAxisAlignment: _v3Ui
-                        ? CrossAxisAlignment.center
-                        : CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        tr('糖果TV'),
-                        maxLines: 1,
-                        style: TextStyle(
-                          fontSize: _v3Ui ? 17 : 26,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                          color: _v3Ui ? Colors.white : null,
-                        ),
-                      ),
-                      if (!_v3Ui) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          tr('好剧 · 好时光'),
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: colors.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                for (final tab in visibleTabs) ...[
-                  _TelevisionTab(
-                    tab: tab,
-                    selected: tab == _tab,
-                    autofocus: tab == visibleTabs.first,
-                    focusNode: _tabFocus[tab.index],
-                    badged: _badged,
-                    compact: _v3Ui,
-                    onTap: () => _select(tab),
-                  ),
-                  const SizedBox(height: 8),
-                ],
-                const Spacer(),
-                if (source != null) ...[
-                  // TV 顶栏整行隐藏，排行榜/刷一刷原先在电视上无入口
-                  // （刷一刷本身已支持遥控上下键）；沉到左栏底部补齐，
-                  // 双主题一致。无站源时与搜索/切源一同隐藏，不进死页。
-                  _TelevisionNavAction(
-                    icon: Icons.leaderboard_rounded,
-                    label: tr('排行榜'),
-                    compact: _v3Ui,
-                    onTap: () =>
-                        openPage(context, (_) => RankingsPage(store: store)),
-                  ),
-                  const SizedBox(height: 8),
-                  _TelevisionNavAction(
-                    icon: Icons.shuffle_rounded,
-                    label: tr('刷一刷'),
-                    compact: _v3Ui,
-                    onTap: () =>
-                        openPage(context, (_) => SwipeFeedPage(store: store)),
-                  ),
-                  const SizedBox(height: 8),
-                  _TelevisionNavAction(
-                    icon: Icons.search_rounded,
-                    label: tr('搜索'),
-                    compact: _v3Ui,
-                    onTap: () => openSearch(context, store, source),
-                  ),
-                  const SizedBox(height: 8),
-                  Builder(
-                    builder: (anchor) => _TelevisionNavAction(
-                      icon: Icons.public_rounded,
-                      label: source.name,
-                      compact: _v3Ui,
-                      onTap: () => pickSource(anchor, store),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 
   Widget _wide(Widget pages) {
     // PC 改顶部导航（参考图版式合理化）：左站源胶囊、中间导航
@@ -775,7 +658,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ? Scaffold(
             body: Column(
               children: [
-                _desktopTopNav(),
+                _topNav(),
                 Expanded(child: RepaintBoundary(child: bodyContent)),
               ],
             ),
@@ -855,10 +738,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  /// PC 顶部导航：左站源、中间导航胶囊、右功能圆钮。
+  /// PC/TV 顶部导航：左站源、中间导航胶囊、右功能圆钮。
   /// 首页顶栏的站源/搜索/刷一刷/排行榜/模糊封面全部收进这里，
   /// 首页不再重复放一份（见 V3Home/ExplorePage 的 window 判断）。
-  Widget _desktopTopNav() {
+  /// TV 版放大尺寸并接遥控焦点（栏内移动即切 tab）。
+  Widget _topNav({bool television = false}) {
     final store = widget.store;
     final source = store.canBrowse && store.source.isNotEmpty
         ? SourceSite.byId(store.source)
@@ -887,14 +771,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: SafeArea(
         bottom: false,
         child: SizedBox(
-          height: 68,
+          height: television ? 84 : 68,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
+            padding: EdgeInsets.symmetric(horizontal: television ? 48 : 20),
             child: Row(
               children: [
                 // 左右等宽，中间胶囊真居中（参考图版式）。
                 SizedBox(
-                  width: 230,
+                  width: television ? 300 : 230,
                   child: Align(
                     alignment: Alignment.centerLeft,
                     child: source == null
@@ -1011,18 +895,23 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                   clipBehavior: Clip.antiAlias,
                                   child: InkWell(
                                     key: ValueKey('nav-${tab.name}'),
+                                    focusNode: television
+                                        ? _tabFocus[tab.index]
+                                        : null,
+                                    autofocus: television && tab == _tabs.first,
+                                    focusColor: Colors.transparent,
                                     onTap: () => _tap(tab),
                                     child: Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 20,
-                                        vertical: 9,
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: television ? 28 : 20,
+                                        vertical: television ? 12 : 9,
                                       ),
                                       child: _badged(
                                         tab,
                                         Text(
                                           label(tab),
                                           style: TextStyle(
-                                            fontSize: 15,
+                                            fontSize: television ? 18 : 15,
                                             fontWeight: tab == _tab
                                                 ? FontWeight.w700
                                                 : FontWeight.w500,
@@ -1048,15 +937,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   ),
                 ),
                 SizedBox(
-                  width: 230,
+                  width: television ? 300 : 230,
                   child: Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     spacing: 8,
                     children: [
                       if (source != null) ...[
-                        if (store.blurCoversButton)
+                        if (!television && store.blurCoversButton)
                           if (CoverBlurScope.of(context) case final blur?)
                             BarButton(
+                              size: television ? 52 : V3.headerCircleSize,
                               icon: blur.mode != CoverBlur.off
                                   ? Icons.visibility_off_rounded
                                   : Icons.visibility_rounded,
@@ -1066,6 +956,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                               onPressed: blur.onToggle,
                             ),
                         BarButton(
+                          size: television ? 52 : V3.headerCircleSize,
                           icon: Icons.leaderboard_rounded,
                           tooltip: tr('排行榜'),
                           onPressed: () => openPage(
@@ -1074,6 +965,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           ),
                         ),
                         BarButton(
+                          size: television ? 52 : V3.headerCircleSize,
                           icon: Icons.shuffle_rounded,
                           tooltip: tr('刷一刷'),
                           onPressed: () => openPage(
@@ -1082,6 +974,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           ),
                         ),
                         BarButton(
+                          size: television ? 52 : V3.headerCircleSize,
                           icon: Icons.search_rounded,
                           tooltip: tr('搜索'),
                           onPressed: () => openSearch(context, store, source),
@@ -1494,210 +1387,6 @@ class _DownloadBadge extends StatelessWidget {
     },
     child: child,
   );
-}
-
-/// TV 左栏导航项：图标 + 文字，V3 选中白色胶囊黑字；
-/// 焦点态由 FocusRing 描边 + 放大表示（栏内移动即选中，见 _followFocus）。
-class _TelevisionTab extends StatelessWidget {
-  const _TelevisionTab({
-    required this.tab,
-    required this.selected,
-    required this.autofocus,
-    required this.focusNode,
-    required this.badged,
-    required this.onTap,
-    this.compact = false,
-  });
-  final AppTab tab;
-  final bool selected;
-  final bool autofocus;
-  final FocusNode focusNode;
-  final Widget Function(AppTab tab, Widget icon) badged;
-  final VoidCallback onTap;
-
-  /// 窄图标栏：图标上、12 号小字下，选中白色圆角块黑字。
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final foreground = selected
-        ? (compact ? V3.onPillWhite : Colors.white)
-        : compact
-        ? V3.textTertiary
-        : colors.onSurfaceVariant;
-    return Semantics(
-      selected: selected,
-      child: FocusRing(
-        radius: compact ? 16 : 26,
-        child: AnimatedContainer(
-          duration: Motion.of(context, Motion.medium),
-          curve: Motion.standard,
-          decoration: ShapeDecoration(
-            shape: compact
-                ? RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  )
-                : const StadiumBorder(),
-            color: selected
-                ? (compact ? V3.pillWhite : V3.accentSolid)
-                : Colors.transparent,
-          ),
-          child: Material(
-            type: MaterialType.transparency,
-            shape: compact
-                ? RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(16),
-                  )
-                : const StadiumBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: ValueKey('nav-${tab.name}'),
-              focusNode: focusNode,
-              autofocus: autofocus,
-              focusColor: Colors.transparent,
-              onTap: onTap,
-              child: SizedBox(
-                height: compact ? 66 : 52,
-                child: compact
-                    ? Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          badged(
-                            tab,
-                            Icon(
-                              selected ? tab.selectedIcon : tab.icon,
-                              size: 24,
-                              color: foreground,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            tab.label,
-                            maxLines: 1,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: selected
-                                  ? FontWeight.w600
-                                  : FontWeight.w600,
-                              color: foreground,
-                            ),
-                          ),
-                        ],
-                      )
-                    : Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: Row(
-                          children: [
-                            badged(
-                              tab,
-                              Icon(
-                                selected ? tab.selectedIcon : tab.icon,
-                                size: 22,
-                                color: foreground,
-                              ),
-                            ),
-                            const SizedBox(width: 12),
-                            Text(
-                              tab.label,
-                              style: TextStyle(
-                                fontSize: 17,
-                                fontWeight: selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w600,
-                                color: foreground,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// TV 左栏底部动作项（搜索 / 切换站源）：与导航项同形，但永不选中。
-class _TelevisionNavAction extends StatelessWidget {
-  const _TelevisionNavAction({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.compact = false,
-  });
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final foreground = compact
-        ? V3.textTertiary
-        : Theme.of(context).colorScheme.onSurfaceVariant;
-    return FocusRing(
-      radius: compact ? 16 : 26,
-      child: Material(
-        type: MaterialType.transparency,
-        shape: compact
-            ? RoundedRectangleBorder(borderRadius: BorderRadius.circular(16))
-            : const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          focusColor: Colors.transparent,
-          onTap: onTap,
-          child: SizedBox(
-            height: compact ? 66 : 52,
-            child: compact
-                ? Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(icon, size: 24, color: foreground),
-                      const SizedBox(height: 4),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 4),
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: foreground,
-                          ),
-                        ),
-                      ),
-                    ],
-                  )
-                : Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    child: Row(
-                      children: [
-                        Icon(icon, size: 22, color: foreground),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w500,
-                              color: foreground,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 手机端浮动胶囊导航：64 高、32 圆角、距底 12，选中态是白色药丸 + 反色文字。
