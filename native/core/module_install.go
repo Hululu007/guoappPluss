@@ -288,12 +288,25 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 	target := filepath.Join(root, id)
 	// 热替换保留模块本地持久化（catvod local 键值与刷新戳）：
 	// 整目录替换会把登录态/本地存储一并删掉，更新后失效。
-	preserved := map[string][]byte{}
+	// 刷新戳连 mtime 一起保留：节流按 mtime 算，只保留内容
+	// 重写会把 mtime 刷成现在，每次重装都把 24 小时节流
+	// 重新计时，远程更新检查被无限推迟。
+	type preservedFile struct {
+		raw     []byte
+		modTime time.Time
+	}
+	preserved := map[string]preservedFile{}
 	for _, name := range []string{catvodLocalFile, ".catvod-checked"} {
-		if raw, err := os.ReadFile(filepath.Join(target, name)); err == nil &&
-			len(raw) > 0 {
-			preserved[name] = raw
+		path := filepath.Join(target, name)
+		raw, err := os.ReadFile(path)
+		if err != nil || len(raw) == 0 {
+			continue
 		}
+		file := preservedFile{raw: raw}
+		if info, err := os.Stat(path); err == nil {
+			file.modTime = info.ModTime()
+		}
+		preserved[name] = file
 	}
 	if err := os.RemoveAll(target); err != nil {
 		return err
@@ -301,8 +314,12 @@ func (d *Downloader) writeModuleLocked(id string, manifest, code []byte) error {
 	if err := os.Rename(temporary, target); err != nil {
 		return err
 	}
-	for name, raw := range preserved {
-		_ = os.WriteFile(filepath.Join(target, name), raw, 0o600)
+	for name, file := range preserved {
+		path := filepath.Join(target, name)
+		if err := os.WriteFile(path, file.raw, 0o600); err == nil &&
+			!file.modTime.IsZero() {
+			_ = os.Chtimes(path, file.modTime, file.modTime)
+		}
 	}
 	return nil
 }
@@ -461,17 +478,37 @@ func modulePackageFiles(raw []byte) (manifest, code []byte, err error) {
 // index.js > 同目录唯一 .js/.mjs；同目录没有时退到包内
 // 最浅的 main.js/index.js（清单与脚本分目录打包形态）。
 func packageEntryFile(files map[string]*zip.File, folder string, manifestRaw []byte) *zip.File {
+	// 入口文件名大小写不敏感：Windows 打包常见 Main.JS /
+	// INDEX.JS，清单 MANIFEST.JSON 本就 EqualFold 认，入口
+	// 只认小写时多脚本包会报缺少 main.js。精确命中优先，
+	// 其次同目录大小写变体（排序保证确定性）。
+	find := func(name string) *zip.File {
+		if file := files[name]; file != nil {
+			return file
+		}
+		var variants []string
+		for candidate := range files {
+			if strings.EqualFold(candidate, name) {
+				variants = append(variants, candidate)
+			}
+		}
+		if len(variants) == 0 {
+			return nil
+		}
+		slices.Sort(variants)
+		return files[variants[0]]
+	}
 	var declared ModuleManifest
 	if json.Unmarshal(trimJSONBOM(manifestRaw), &declared) == nil && declared.Entry != "" {
 		entry := path.Base(strings.ReplaceAll(declared.Entry, `\`, "/"))
 		if entry != "." && entry != "/" {
-			if file := files[folder+entry]; file != nil {
+			if file := find(folder + entry); file != nil {
 				return file
 			}
 		}
 	}
 	for _, name := range []string{moduleEntry, "index.js", "main.mjs", "index.mjs"} {
-		if file := files[folder+name]; file != nil {
+		if file := find(folder + name); file != nil {
 			return file
 		}
 	}
@@ -489,7 +526,8 @@ func packageEntryFile(files map[string]*zip.File, folder string, manifestRaw []b
 	// 包内任意位置最浅的 main.js/index.js 兜底。
 	var fallback []string
 	for name := range files {
-		if base := path.Base(name); base == moduleEntry || base == "index.js" {
+		if base := path.Base(name); strings.EqualFold(base, moduleEntry) ||
+			strings.EqualFold(base, "index.js") {
 			fallback = append(fallback, name)
 		}
 	}

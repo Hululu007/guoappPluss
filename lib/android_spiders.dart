@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'app_language.dart';
 import 'diary_service.dart';
 import 'local_config_paths.dart';
+import 'local_loopback.dart';
 import 'models.dart';
 import 'python_spider_host.dart';
 import 'source_modules.dart';
@@ -1270,11 +1271,19 @@ class AndroidSpiderService {
           ? '${url.substring(0, url.length - 2)}.py'
           : '${url.substring(0, queryIndex - 2)}.py${url.substring(queryIndex)}';
     }
+    // 回环本地资源地址自愈：已装记录/旧 config 里的 api 与
+    // configUrl 带旧进程令牌（或无令牌、旧顺延端口），重启后
+    // 原样请求一律 403 未载入。请求前改写成本进程端口+令牌
+    // 并确保服务在跑；远程地址不受影响。
+    url = await freshLocalResourceUrlEnsured(url);
+    final configUrl = await freshLocalResourceUrlEnsured(
+      _text(raw['configUrl']),
+    );
     final uri = Uri.tryParse(url);
     var localPath = androidSpiderLocalPath(url);
     // file:// 只许来自本地文件配置，远程配置塞 file:// 读本机
     // 文件一律拒绝（与 Go classify 对齐）。
-    final configPath = androidSpiderLocalPath(_text(raw['configUrl']));
+    final configPath = androidSpiderLocalPath(configUrl);
     final fromLocalConfig = configPath != null;
     // 本地 config 的相对 api（./py/甲.py、py/甲.py、..\py\甲.py）
     // 未经 Go 分类解析时（刷新链）在这里按 config 所在目录补齐，
@@ -1301,15 +1310,20 @@ class AndroidSpiderService {
     // 脚本缓存（FongMi 级别）：同站同 api 已装且脚本文件在，
     // 导入/重载接口直接复用本地脚本不重下载（更新走刷新链
     // 强制下载比对）；ext/name 等配置字段仍按新配置生成。
+    // 本地脚本不走缓存：api 是 file://（localPath 非空）或
+    // 回环本地资源时，本地读便宜且文件随时被编辑，只比 api
+    // 地址命中旧缓存会让改了的脚本刷新不生效。
     List<int>? cachedBytes;
-    if (useCache && localPath == null) {
+    var cachedUpdatedAt = '';
+    if (useCache && localPath == null && !isLocalResourceUrl(url)) {
       for (final existing in [..._sites, ..._pending.values]) {
         if (existing.id == id &&
-            existing.api.trim() == _text(raw['api']).trim() &&
+            existing.api.trim() == url &&
             existing.scriptPath.isNotEmpty) {
           final cached = File(existing.scriptPath);
           if (await cached.exists() && await cached.length() > 0) {
             cachedBytes = await cached.readAsBytes();
+            cachedUpdatedAt = existing.updatedAt;
           }
           break;
         }
@@ -1336,8 +1350,10 @@ class AndroidSpiderService {
       siteKey: siteKey,
       name: _text(raw['name']).isEmpty ? siteKey : _text(raw['name']),
       kind: 'python',
-      api: _text(raw['api']).trim(),
-      ext: _rewriteLocalFileExt(raw['ext'], _text(raw['configUrl'])),
+      // 落盘去掉回环令牌：记录里不留重启即过期的凭据，
+      // 刷新/自愈请求前再补当前令牌（见上）。
+      api: stripLocalResourceToken(url),
+      ext: _rewriteLocalFileExt(raw['ext'], configUrl),
       // FongMi 缺省 searchable/filterable 为 1（与 JS 站点缺省不同）。
       searchable: flag('searchable', 1),
       quickSearch: flag('quickSearch', 0),
@@ -1347,8 +1363,12 @@ class AndroidSpiderService {
           .whereType<String>()
           .toList(),
       scriptPath: file.path,
-      configUrl: _text(raw['configUrl']),
-      updatedAt: DateTime.now().toUtc().toIso8601String(),
+      configUrl: stripLocalResourceToken(configUrl),
+      // updatedAt 是刷新节流戳：缓存命中没真检查过远程，
+      // 保留旧戳，不因重载接口把 24 小时节流重新计时。
+      updatedAt: cachedBytes != null && cachedUpdatedAt.isNotEmpty
+          ? cachedUpdatedAt
+          : DateTime.now().toUtc().toIso8601String(),
     );
   }
 
@@ -1409,7 +1429,23 @@ class AndroidSpiderService {
     }
   }
 
+  /// 下载入口：回环本地资源地址先改写成当前端口+令牌自愈
+  /// （旧记录地址重启后令牌已失效，原样请求 403）；仍失败
+  /// 且地址已变化（服务顺延端口刚定下来等）时用新地址重试
+  /// 一次，不把 403 直接报给用户。
   Future<List<int>> _fetch(String url, int maxBytes) async {
+    final healed = await freshLocalResourceUrlEnsured(url);
+    try {
+      return await _fetchOnce(healed, maxBytes);
+    } on AndroidSpiderFailure {
+      if (!isLocalResourceUrl(healed)) rethrow;
+      final retry = await freshLocalResourceUrlEnsured(healed);
+      if (retry == healed) rethrow;
+      return _fetchOnce(retry, maxBytes);
+    }
+  }
+
+  Future<List<int>> _fetchOnce(String url, int maxBytes) async {
     final downloader = _downloader;
     if (downloader != null) {
       final bytes = await downloader(url, maxBytes);
@@ -1871,12 +1907,22 @@ class AndroidSpiderService {
     return results;
   }
 
+  /// 站点是否本地脚本（回环本地资源或本机文件）：本地读
+  /// 便宜且文件随时被编辑，刷新不吃 24 小时节流，否则
+  /// prepare/重载刚重置 updatedAt 后改文件，静默刷新
+  /// 一天内都跳过、改动不生效。远程站仍节流。
+  bool _isLocalSite(AndroidSpiderSite site) =>
+      isLocalResourceUrl(site.api) ||
+      isLocalResourceUrl(site.configUrl) ||
+      androidSpiderLocalPath(site.api) != null ||
+      androidSpiderLocalPath(site.configUrl) != null;
+
   /// 返回是否实际更新；null 表示节流跳过。
   Future<bool?> _refreshSite(
     AndroidSpiderSite site, {
     required bool force,
   }) async {
-    if (!force) {
+    if (!force && !_isLocalSite(site)) {
       final updatedAt = DateTime.tryParse(site.updatedAt);
       if (updatedAt != null &&
           DateTime.now().toUtc().difference(updatedAt) <
@@ -1890,10 +1936,13 @@ class AndroidSpiderService {
       await _validate(refreshed);
       return _replace(site, refreshed);
     }
-    final localConfig = androidSpiderLocalPath(site.configUrl);
+    // 记录里的 configUrl 可能带旧进程令牌/无令牌：先改写成
+    // 当前回环地址再拉订阅配置，否则重启后刷新恒 403。
+    final configUrl = await freshLocalResourceUrlEnsured(site.configUrl);
+    final localConfig = androidSpiderLocalPath(configUrl);
     final bytes = localConfig != null
         ? await _readLocal(localConfig, 4 << 20)
-        : await _fetch(site.configUrl, 4 << 20);
+        : await _fetch(configUrl, 4 << 20);
     final Object? decoded;
     try {
       // 订阅配置可能是 base64/图片伪装格式，统一还原后再解析。
@@ -1918,12 +1967,12 @@ class AndroidSpiderService {
     if (matched == null) {
       throw AndroidSpiderFailure(tr('订阅配置里已没有该站点，保留现有版本'));
     }
-    matched['configUrl'] = site.configUrl;
+    matched['configUrl'] = configUrl;
     final kind = androidSpiderKindOf(matched);
     if (kind != site.kind) {
       throw AndroidSpiderFailure(tr('订阅里该站点类型已变化，保留现有版本'));
     }
-    _resolveRelative(matched, site.configUrl);
+    _resolveRelative(matched, configUrl);
     final refreshed = await _download(matched);
     await _validate(refreshed);
     return _replace(site, refreshed);

@@ -321,7 +321,16 @@ class _VodConfigPageState extends State<VodConfigPage> {
             removeFailures.add('${stale.name}：$failure');
           }
         }
-        await _store.setVodConfigAddress(isUrl || isLocalFile ? input : '');
+        // 本地资源地址落盘只存无令牌基地址：带令牌的地址
+        // 重启即失效，存下来只会被原样复用吃 403；识别与
+        // 刷新都认基地址，实际请求时生成当前地址。
+        await _store.setVodConfigAddress(
+          isLocalConfigUrl(input)
+              ? localConfigUrl
+              : isUrl || isLocalFile
+              ? input
+              : '',
+        );
         await _store.setConfigLoaded(true);
         try {
           await _store.setSourceOrder([
@@ -424,6 +433,14 @@ class _VodConfigPageState extends State<VodConfigPage> {
       _localScan = scan;
     });
     if (scan.sites.isEmpty) {
+      if (!scan.readable) {
+        // 扫不到不等于删空：没权限时保留已装站，明确提示。
+        _show(tr('本地资源目录不可读（可能没有全部文件访问权限），已保留已装站点。'));
+        return;
+      }
+      // 确认删空：卸载残留本地站，与启动热加载同口径。
+      await uninstallConfirmedEmptyLocalSites(_repository, scan);
+      await _reload();
       _show(
         tr(
           '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。',
@@ -474,9 +491,17 @@ class _VodConfigPageState extends State<VodConfigPage> {
       await _loadLocalResources();
       return;
     }
-    try {
-      await _repository.uninstallModule(androidSpiderSiteId(site.key));
-    } catch (_) {}
+    // 删空走与启动/点本地资源相同的卸载口径；helper 没认出
+    // 本地站（旧记录 configUrl 缺失等）时兜底卸掉刚删的这一站。
+    var removed = 0;
+    if (scan != null) {
+      removed = await uninstallConfirmedEmptyLocalSites(_repository, scan);
+    }
+    if (removed == 0) {
+      try {
+        await _repository.uninstallModule(androidSpiderSiteId(site.key));
+      } catch (_) {}
+    }
     await _reload();
     _show(
       tr(

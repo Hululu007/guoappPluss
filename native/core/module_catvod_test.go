@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const catvodTestManifest = `{"id":"catvod-demo","name":"演示爬虫","version":"1.0.0",` +
@@ -497,7 +498,7 @@ func TestCatvodRefreshFromSubscription(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := engine.catvodRefresh(context.Background(), "catvod-demo", true)
+	result, err := engine.catvodRefresh(context.Background(), "catvod-demo", true, "")
 	if err != nil || !result.Updated {
 		t.Fatalf("refresh = %+v, %v", result, err)
 	}
@@ -508,10 +509,236 @@ func TestCatvodRefreshFromSubscription(t *testing.T) {
 	if raw, _ := os.ReadFile(filepath.Join(directory, catvodLocalFile)); string(raw) != `{"catvod:keep":"1"}` {
 		t.Fatalf("local data lost: %s", raw)
 	}
-	again, err := engine.catvodRefresh(context.Background(), "catvod-demo", false)
+	again, err := engine.catvodRefresh(context.Background(), "catvod-demo", false, "")
 	if err != nil || !again.Skipped {
 		t.Fatalf("throttled refresh = %+v, %v", again, err)
 	}
+}
+
+// 回环本地资源刷新自愈：manifest 存的 configUrl/api 带旧进程
+// 令牌与旧端口，重启后原样拉取恒 403；Dart 传入本进程当前
+// 回环 config 地址后应改写自愈，落盘 manifest 不再带令牌。
+func TestCatvodRefreshLoopbackTokenHeals(t *testing.T) {
+	spiderV2 := strings.Replace(catvodTestSpider, "演示剧", "新版剧", 1)
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") != "newtoken" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/local/config.json":
+			fmt.Fprint(w, `{"sites":[{"key":"demo","name":"演示站","type":3,`+
+				`"api":"./js/demo.js?token=newtoken","searchable":1}]}`)
+		case "/local/js/demo.js":
+			fmt.Fprint(w, spiderV2)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	// 纯函数口径：旧令牌/旧端口/无令牌都改写，远程与 9978 不动。
+	fresh := server.URL + "/local/config.json?token=newtoken"
+	for _, old := range []string{
+		"http://127.0.0.1:9979/local/config.json?token=oldtoken",
+		"http://127.0.0.1:9985/local/js/demo.js",
+	} {
+		healed := freshCatvodLocalURL(old, fresh)
+		if !strings.HasPrefix(healed, server.URL+"/local/") ||
+			!strings.Contains(healed, "token=newtoken") {
+			t.Fatalf("healed %q -> %q", old, healed)
+		}
+	}
+	for _, remote := range []string{
+		"https://example.com/local/config.json?token=x",
+		"http://127.0.0.1:9978/file/py/demo.py",
+	} {
+		if got := freshCatvodLocalURL(remote, fresh); got != remote {
+			t.Fatalf("remote rewritten %q -> %q", remote, got)
+		}
+		if got := stripCatvodLocalToken(remote); got != remote {
+			t.Fatalf("remote stripped %q -> %q", remote, got)
+		}
+	}
+	if got := stripCatvodLocalToken(fresh); got !=
+		"http://127.0.0.1:9979/local/config.json" {
+		t.Fatalf("strip = %q", got)
+	}
+
+	dataDir := t.TempDir()
+	engine := &nativeEngine{downloader: &Downloader{
+		cfg: Config{dataDir: dataDir}, client: server.Client(),
+	}}
+	directory := filepath.Join(engine.downloader.moduleRoot(), "catvod-demo")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	manifest := strings.Replace(catvodTestManifest,
+		`"searchable":1}}`,
+		`"searchable":1,`+
+			`"configUrl":"http://127.0.0.1:9979/local/config.json?token=oldtoken",`+
+			`"apiUrl":"http://127.0.0.1:9979/local/js/demo.js?token=oldtoken",`+
+			`"codeHash":"old"}}`, 1)
+	for name, content := range map[string]string{
+		moduleManifest: manifest, moduleEntry: catvodTestSpider,
+	} {
+		if err := os.WriteFile(filepath.Join(directory, name),
+			[]byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := engine.catvodRefresh(
+		context.Background(), "catvod-demo", true, fresh)
+	if err != nil || !result.Updated {
+		t.Fatalf("loopback refresh = %+v, %v", result, err)
+	}
+	code, _ := os.ReadFile(filepath.Join(directory, moduleEntry))
+	if !strings.Contains(string(code), "新版剧") {
+		t.Fatal("spider code not updated via healed loopback")
+	}
+	updated, err := readModule(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(updated.manifest.Catvod.ConfigURL, "token=") ||
+		strings.Contains(updated.manifest.Catvod.APIURL, "token=") {
+		t.Fatalf("manifest still stores token: %+v", updated.manifest.Catvod)
+	}
+}
+
+// 本地脚本编辑后刷新生效：prepare 对回环/file:// api 不走
+// 脚本缓存（只比 api 地址会命中旧代码），静默刷新不吃
+// .catvod-checked 节流；远程 api 仍走缓存。重装保留刷新
+// 戳时连 mtime 一起保留，不把节流重新计时。
+func TestPrepareCatvodLocalScriptSkipsCacheAndThrottle(t *testing.T) {
+	version := "新版剧"
+	hits := map[string]int{}
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits[r.URL.Path]++
+		switch r.URL.Path {
+		case "/local/config.json":
+			fmt.Fprint(w, `{"sites":[{"key":"demo","name":"演示站","type":3,`+
+				`"api":"./js/demo.js?token=<redacted>","searchable":1}]}`)
+		case "/local/js/demo.js", "/spider.js":
+			fmt.Fprint(w, strings.Replace(catvodTestSpider, "演示剧", version, 1))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	engine := &nativeEngine{
+		downloader: &Downloader{
+			cfg: Config{dataDir: t.TempDir()}, client: server.Client(),
+		},
+		cacheDirectory: t.TempDir(),
+	}
+	directory := filepath.Join(engine.downloader.moduleRoot(), "catvod-demo")
+	if err := os.MkdirAll(directory, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeInstalled := func(configURL, apiURL string) {
+		manifest := strings.Replace(catvodTestManifest,
+			`"searchable":1}}`,
+			fmt.Sprintf(`"searchable":1,"type":3,"configUrl":%q,"apiUrl":%q,`+
+				`"codeHash":"old"}}`, configURL, apiURL), 1)
+		for name, content := range map[string]string{
+			moduleManifest: manifest, moduleEntry: catvodTestSpider,
+		} {
+			if err := os.WriteFile(
+				filepath.Join(directory, name), []byte(content), 0o600,
+			); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	prepareInstall := func(raw string) {
+		info, err := engine.prepareCatvodSite(
+			context.Background(), json.RawMessage(raw))
+		if err != nil {
+			t.Fatalf("prepare: %v", err)
+		}
+		if _, err := engine.installModule(info.Token); err != nil {
+			t.Fatalf("install: %v", err)
+		}
+	}
+	installedCode := func() string {
+		code, err := os.ReadFile(filepath.Join(directory, moduleEntry))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(code)
+	}
+
+	// 回环本地 api：同 api 已装也不命中缓存，取到编辑后的新代码。
+	localAPI := server.URL + "/local/js/demo.js?token=<redacted>"
+	localConfig := server.URL + "/local/config.json?token=<redacted>"
+	writeInstalled(localConfig, localAPI)
+	stamp := filepath.Join(directory, ".catvod-checked")
+	if err := os.WriteFile(stamp, []byte("checked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stampTime := time.Now().Add(-2 * time.Hour).Truncate(time.Second)
+	if err := os.Chtimes(stamp, stampTime, stampTime); err != nil {
+		t.Fatal(err)
+	}
+	prepareInstall(fmt.Sprintf(
+		`{"key":"demo","name":"演示站","type":3,"api":%q,"configUrl":%q,`+
+			`"searchable":1}`, localAPI, localConfig))
+	if !strings.Contains(installedCode(), "新版剧") || hits["/local/js/demo.js"] != 1 {
+		t.Fatalf("local prepare hit cache: hits=%v code updated=%v",
+			hits, strings.Contains(installedCode(), "新版剧"))
+	}
+	// 刷新戳保留且 mtime 不被重写刷新（节流不重新计时）。
+	if got := stampModTime(t, stamp); !got.Equal(stampTime) {
+		t.Fatalf("stamp mtime rewritten: %v -> %v", stampTime, got)
+	}
+	// 静默刷新（force=false）：戳在 24 小时内也照常检查本地站。
+	version = "三版剧"
+	result, err := engine.catvodRefresh(
+		context.Background(), "catvod-demo", false, localConfig)
+	if err != nil || result.Skipped || !result.Updated {
+		t.Fatalf("local refresh throttled: %+v, %v", result, err)
+	}
+	if !strings.Contains(installedCode(), "三版剧") {
+		t.Fatal("local refresh did not pick up edited script")
+	}
+
+	// 远程 api：同 api 已装仍走缓存，不重下载。
+	remoteAPI := server.URL + "/spider.js"
+	writeInstalled(server.URL+"/config.json", remoteAPI)
+	prepareInstall(fmt.Sprintf(
+		`{"key":"demo","name":"演示站","type":3,"api":%q,`+
+			`"configUrl":%q,"searchable":1}`,
+		remoteAPI, server.URL+"/config.json"))
+	if hits["/spider.js"] != 0 || strings.Contains(installedCode(), "三版剧") {
+		t.Fatalf("remote prepare should reuse cache: hits=%v", hits)
+	}
+
+	// file:// api：同样不走缓存，读编辑后的本地文件。
+	scriptPath := filepath.Join(t.TempDir(), "demo.js")
+	if err := os.WriteFile(scriptPath, []byte(
+		strings.Replace(catvodTestSpider, "演示剧", "文件版剧", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fileAPI := "file://" + scriptPath
+	fileConfig := "file://" + filepath.Join(filepath.Dir(scriptPath), "config.json")
+	writeInstalled(fileConfig, fileAPI)
+	prepareInstall(fmt.Sprintf(
+		`{"key":"demo","name":"演示站","type":3,"api":%q,"configUrl":%q,`+
+			`"searchable":1}`, fileAPI, fileConfig))
+	if !strings.Contains(installedCode(), "文件版剧") {
+		t.Fatal("file prepare hit cache")
+	}
+}
+
+func stampModTime(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
 }
 
 // 接口 UA 伪装：服务端只对 okhttp UA 下发配置（摸鱼式），

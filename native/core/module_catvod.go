@@ -1695,6 +1695,83 @@ func isCatvodJSConfigPath(path string) bool {
 		lower == "index.js" || lower == "index.js.md5"
 }
 
+// ---- 回环本地资源地址自愈 ----
+//
+// 本地资源 config/脚本经 Dart 回环服务下发，令牌每进程轮换、
+// 端口被占顺延。manifest 里存下的 configUrl/api 带旧进程
+// 令牌，重启后原样拉订阅配置/下载脚本一律 403。Dart 刷新
+// 时把本进程当前回环 config 地址传进来，这里把旧回环地址
+// 改写成当前端口+令牌；落盘 manifest 则去掉令牌存，记录
+// 里不留重启即过期的凭据。与 Dart lib/local_loopback.dart
+// 同口径，改一处须同步另一处。
+
+// isCatvodLocalResourceURL 判断是否回环本地资源地址
+// （config 或 py/js 脚本，任意端口、带不带令牌都算）。
+// py/js 目录大小写不敏感（用户建的 Py/JS 同样认），与
+// Dart lib/local_loopback.dart 同口径。
+func isCatvodLocalResourceURL(address string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	if err != nil || parsed.Scheme != "http" || parsed.Hostname() != "127.0.0.1" {
+		return false
+	}
+	path := parsed.Path
+	lower := strings.ToLower(path)
+	return path == "/local/config.json" ||
+		strings.HasPrefix(lower, "/local/py/") && len(path) > len("/local/py/") ||
+		strings.HasPrefix(lower, "/local/js/") && len(path) > len("/local/js/")
+}
+
+// isCatvodLocalAddress 判断站点地址是否本地脚本（回环本地
+// 资源或 file:// 本机文件）：本地读便宜且文件随时被编辑，
+// prepare 不走脚本缓存、刷新不吃节流，远程才缓存/节流。
+func isCatvodLocalAddress(address string) bool {
+	return isCatvodLocalResourceURL(address) ||
+		strings.HasPrefix(strings.ToLower(strings.TrimSpace(address)), "file:")
+}
+
+// freshCatvodLocalURL 把旧回环本地资源地址改写成 freshConfig
+// （本进程当前回环 config 地址）的端口+令牌，路径保留；
+// 任一不是回环本地资源地址时原样返回。
+func freshCatvodLocalURL(address, freshConfig string) string {
+	if !isCatvodLocalResourceURL(address) ||
+		!isCatvodLocalResourceURL(freshConfig) {
+		return address
+	}
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	if err != nil {
+		return address
+	}
+	fresh, err := url.Parse(strings.TrimSpace(freshConfig))
+	if err != nil {
+		return address
+	}
+	parsed.Host = fresh.Host
+	query := parsed.Query()
+	if token := fresh.Query().Get("token"); token != "" {
+		query.Set("token", token)
+	}
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
+// stripCatvodLocalToken 落盘口径：回环本地资源地址去掉令牌、
+// 端口归一 9979，manifest 里不存会过期的凭据；刷新时再经
+// freshCatvodLocalURL 补当前令牌。非本地资源地址原样返回。
+func stripCatvodLocalToken(address string) string {
+	if !isCatvodLocalResourceURL(address) {
+		return address
+	}
+	parsed, err := url.Parse(strings.TrimSpace(address))
+	if err != nil {
+		return address
+	}
+	parsed.Host = "127.0.0.1:9979"
+	query := parsed.Query()
+	query.Del("token")
+	parsed.RawQuery = query.Encode()
+	return parsed.String()
+}
+
 // catvodSites 解析 FongMi/TVBox 配置（地址、本地文件或粘贴文本），列出站点与支持情况。
 func (engine *nativeEngine) catvodSites(ctx context.Context, address, text string) (map[string]any, error) {
 	raw := []byte(strings.TrimSpace(text))
@@ -1830,16 +1907,21 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 	} else {
 		// 脚本缓存（FongMi 级别）：同站同 api 已装时复用本地代码，
 		// 重载接口不重下载 JS（更新走 catvodRefresh 哈希比对链）。
+		// 本地脚本不走缓存：api 是回环本地资源/file:// 时本地
+		// 读便宜且文件随时被编辑，只比 api 地址命中旧缓存会
+		// 让改了的脚本刷新不生效。
 		installedDir := filepath.Join(
 			engine.downloader.moduleRoot(), catvodModuleID(site.Key))
-		if installed, err := readModuleManifest(installedDir); err == nil &&
-			installed.manifest.Catvod != nil &&
-			installed.manifest.Catvod.Type == site.Type &&
-			installed.manifest.Catvod.APIURL == site.API {
-			if cached, err := os.ReadFile(
-				filepath.Join(installedDir, moduleEntry)); err == nil &&
-				len(cached) > 0 {
-				code = cached
+		if !isCatvodLocalAddress(site.API) {
+			if installed, err := readModuleManifest(installedDir); err == nil &&
+				installed.manifest.Catvod != nil &&
+				installed.manifest.Catvod.Type == site.Type &&
+				installed.manifest.Catvod.APIURL == site.API {
+				if cached, err := os.ReadFile(
+					filepath.Join(installedDir, moduleEntry)); err == nil &&
+					len(cached) > 0 {
+					code = cached
+				}
 			}
 		}
 		if len(code) == 0 {
@@ -1866,8 +1948,11 @@ func (engine *nativeEngine) prepareCatvodSite(ctx context.Context, raw json.RawM
 			SiteKey: site.Key, Type: site.Type, Ext: site.Ext,
 			PlayURL: site.PlayURL, Categories: site.Categories,
 			Searchable: site.searchableValue(), QuickSearch: intValue(site.QuickSearch),
-			Filterable: site.filterableValue(), ConfigURL: site.ConfigURL,
-			APIURL: site.API, CodeHash: catvodCodeHash(code),
+			Filterable: site.filterableValue(),
+			// 回环地址落盘去掉令牌（重启即过期，刷新时改写补当前）。
+			ConfigURL: stripCatvodLocalToken(site.ConfigURL),
+			APIURL:    stripCatvodLocalToken(site.API),
+			CodeHash:  catvodCodeHash(code),
 			UpdatedAt: time.Now().UTC().Format(time.RFC3339),
 		},
 	}
@@ -1942,7 +2027,7 @@ const catvodCheckInterval = 24 * time.Hour
 // catvodRefresh 刷新一个已装爬虫：有订阅地址先拉配置更新 ext/api，
 // 再下载爬虫代码比对哈希，有变化才写入并热重载。force=false 时
 // 24 小时内检查过直接跳过（定期自动检查用）。
-func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force bool) (catvodRefreshResult, error) {
+func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force bool, freshLocalConfig string) (catvodRefreshResult, error) {
 	directory := filepath.Join(engine.downloader.moduleRoot(), id)
 	module, err := readModule(directory)
 	if err != nil {
@@ -1954,7 +2039,12 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		return result, errors.New("不是 catvod 爬虫模块")
 	}
 	stamp := filepath.Join(directory, ".catvod-checked")
-	if !force {
+	// 本地脚本不吃节流：本地读便宜且文件随时被编辑，重载
+	// 安装保留的旧戳不能让静默刷新一天内跳过、改动不生效。
+	// 远程站仍按戳节流。
+	localSite := isCatvodLocalAddress(manifest.Catvod.APIURL) ||
+		isCatvodLocalAddress(manifest.Catvod.ConfigURL)
+	if !force && !localSite {
 		if info, err := os.Stat(stamp); err == nil &&
 			time.Since(info.ModTime()) < catvodCheckInterval {
 			result.Skipped = true
@@ -1973,8 +2063,11 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 		Filterable:  intPointer(manifest.Catvod.Filterable),
 		PlayURL:     manifest.Catvod.PlayURL,
 		Categories:  manifest.Catvod.Categories,
-		ConfigURL:   manifest.Catvod.ConfigURL,
+		// manifest 里的回环地址带旧进程令牌：改写成当前
+		// 端口+令牌再拉订阅配置/脚本，否则重启后刷新恒 403。
+		ConfigURL: freshCatvodLocalURL(manifest.Catvod.ConfigURL, freshLocalConfig),
 	}
+	site.API = freshCatvodLocalURL(site.API, freshLocalConfig)
 	if site.ConfigURL != "" {
 		var raw []byte
 		var err error
@@ -2012,7 +2105,9 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 				return result, errors.New("订阅里该站点已变为不支持的类型：" + candidate.Reason)
 			}
 			site = candidate
-			site.ConfigURL = manifest.Catvod.ConfigURL
+			site.ConfigURL = freshCatvodLocalURL(
+				manifest.Catvod.ConfigURL, freshLocalConfig)
+			site.API = freshCatvodLocalURL(site.API, freshLocalConfig)
 			found = true
 			break
 		}
@@ -2037,7 +2132,9 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 	hash := catvodCodeHash(code)
 	extChanged := string(site.Ext) != string(manifest.Catvod.Ext)
 	if hash == manifest.Catvod.CodeHash && !extChanged &&
-		site.API == manifest.Catvod.APIURL && site.Type == siteType &&
+		stripCatvodLocalToken(site.API) ==
+			stripCatvodLocalToken(manifest.Catvod.APIURL) &&
+		site.Type == siteType &&
 		site.PlayURL == manifest.Catvod.PlayURL &&
 		strings.Join(site.Categories, "\x00") == strings.Join(manifest.Catvod.Categories, "\x00") {
 		// 检查成功（无变化）才写节流戳；失败不写，坏一次不锁一天。
@@ -2047,7 +2144,8 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 	manifest.Name = site.Name
 	manifest.Catvod.Type = site.Type
 	manifest.Catvod.Ext = site.Ext
-	manifest.Catvod.APIURL = site.API
+	manifest.Catvod.APIURL = stripCatvodLocalToken(site.API)
+	manifest.Catvod.ConfigURL = stripCatvodLocalToken(site.ConfigURL)
 	manifest.Catvod.PlayURL = site.PlayURL
 	manifest.Catvod.Categories = site.Categories
 	manifest.Catvod.Searchable = site.searchableValue()
@@ -2085,7 +2183,7 @@ func (engine *nativeEngine) catvodRefresh(ctx context.Context, id string, force 
 }
 
 // catvodRefreshAll 批量检查全部已装爬虫，单个失败不影响其他。
-func (engine *nativeEngine) catvodRefreshAll(ctx context.Context, force bool) (map[string]any, error) {
+func (engine *nativeEngine) catvodRefreshAll(ctx context.Context, force bool, freshLocalConfig string) (map[string]any, error) {
 	entries, err := os.ReadDir(engine.downloader.moduleRoot())
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string]any{"items": []catvodRefreshResult{}}, nil
@@ -2102,7 +2200,7 @@ func (engine *nativeEngine) catvodRefreshAll(ctx context.Context, force bool) (m
 		if err != nil || module.manifest.Runtime != moduleRuntimeCatvod {
 			continue
 		}
-		result, err := engine.catvodRefresh(ctx, entry.Name(), force)
+		result, err := engine.catvodRefresh(ctx, entry.Name(), force, freshLocalConfig)
 		if err != nil {
 			result.Error = err.Error()
 		}

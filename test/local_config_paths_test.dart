@@ -133,4 +133,39 @@ void main() {
       '/data/config.json',
     );
   });
+
+  test('带空格/括号的相对 config 文件名认本地，不当粘贴 JSON', () {
+    expect(isLocalConfigInput('我的 配置.json'), isTrue);
+    expect(isLocalConfigInput('py/config (1).json'), isTrue);
+    expect(isLocalConfigInput('{"sites": []}'), isFalse);
+    expect(isLocalConfigInput('[\n{"key":"a"}\n]'), isFalse);
+    expect(
+      resolveLocalConfigInput('我的 配置.json', candy.path),
+      '${candy.path}/我的 配置.json',
+    );
+  });
+
+  test('file 地址大小写/单斜杠/未编码空格中文归一成本机路径', () {
+    final config = '${candy.path}/config.json';
+    for (final ref in [
+      'FILE://${candy.path}/py/甲站.py',
+      'File:${candy.path}/py/甲站.py',
+      'file://${candy.path}/py/甲站.py',
+    ]) {
+      expect(isLocalConfigReference(ref), isTrue, reason: ref);
+      expect(resolveLocalConfigReference(config, ref)!.ok, isTrue, reason: ref);
+    }
+    expect(isLocalConfigInput('FILE:///data/我的 配置.json'), isTrue);
+    expect(
+      resolveLocalConfigInput('file:///data/我的 配置.json', candy.path),
+      '/data/我的 配置.json',
+    );
+    expect(
+      resolveLocalConfigInput(
+        'file:///data/%E6%88%91%E7%9A%84%20%E9%85%8D%E7%BD%AE.json',
+        candy.path,
+      ),
+      '/data/我的 配置.json',
+    );
+  });
 }

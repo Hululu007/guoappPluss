@@ -108,6 +108,12 @@ List<ModuleArchiveFile> mergeModuleArchives(Iterable<ModuleArchiveFile> files) {
   final merged = <ModuleArchiveFile>[];
   for (final file in files) {
     if (file.name.isEmpty || file.location.isEmpty) continue;
+    // macOS 拷贝/解压留下的 AppleDouble 影子文件（._包.zip、
+    // __MACOSX/._包.zip）不是模块包，列出来点安装恒失败。
+    if (file.name.startsWith('._') ||
+        file.relativePath.split('/').contains('__MACOSX')) {
+      continue;
+    }
     final key = file.relativePath.isNotEmpty
         ? 'rel:${file.relativePath}'
         : 'loc:${file.location}';
@@ -163,13 +169,15 @@ List<ModuleArchiveFile> scanCandyArchives(Directory candyDirectory) {
           .last;
       final relative = prefix.isEmpty ? name : '$prefix/$name';
       if (entity is Directory) {
-        if (name.startsWith('.')) continue;
+        if (name.startsWith('.') || name == '__MACOSX') continue;
         if (depth < moduleArchiveMaxSubdirectoryDepth) {
           stack.add((entity, relative, depth + 1));
         }
         continue;
       }
-      if (!name.toLowerCase().endsWith('.zip')) continue;
+      if (!name.toLowerCase().endsWith('.zip') || name.startsWith('._')) {
+        continue;
+      }
       final isFile =
           entity is File ||
           (entity is Link &&

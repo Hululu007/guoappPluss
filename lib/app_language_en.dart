@@ -1783,6 +1783,8 @@ const englishTexts = <String, String>{
   '本地资源：Python 爬虫 {0} 个，JS 爬虫 {1} 个':
       'Local resources: {0} Python spiders, {1} JS spiders',
   '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
+  '本地资源目录不可读（可能没有全部文件访问权限），已保留已装站点。':
+      'The local resources folder is not readable (all-files access may be missing); installed sites were kept.',
   '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。':
       'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then tap Local resources to refresh and load.',
   '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':

@@ -148,17 +148,73 @@ def _load_class(script_path):
         return clazz
 
 
+def _decode_legacy_source(source):
+    """本地 py 文件编码兜底：Windows 记事本存的 UTF-16
+    （带/不带 BOM）与 ANSI/GBK（无 coding cookie）直接
+    compile(bytes) 恒报编码语法错误、站点未载入。只在
+    原生解析报编码类错误时才走到这里转码，正常 UTF-8/
+    带 cookie 的脚本不改一字节。转码后去掉 coding cookie
+    行（Unicode 源码里留 cookie 反而报错）。"""
+    text = None
+    if source.startswith((b"\xff\xfe", b"\xfe\xff")):
+        text = source.decode("utf-16")
+    elif len(source) >= 16:
+        sample = source[:512]
+        even_nul = sum(1 for i in range(0, len(sample), 2)
+                       if sample[i] == 0)
+        odd_nul = sum(1 for i in range(1, len(sample), 2)
+                      if sample[i] == 0)
+        pairs = len(sample) // 2
+        if odd_nul > pairs // 3 and even_nul == 0:
+            text = source.decode("utf-16-le")
+        elif even_nul > pairs // 3 and odd_nul == 0:
+            text = source.decode("utf-16-be")
+    if text is None:
+        text = source.decode("gb18030")
+    lines = text.splitlines(True)
+    for index in range(min(2, len(lines))):
+        if "coding" in lines[index] and lines[index].lstrip().startswith("#"):
+            lines[index] = "#\n"
+    return "".join(lines).lstrip("\ufeff")
+
+
+def _is_encoding_error(exc):
+    message = str(getattr(exc, "msg", exc)).lower()
+    return ("encoding" in message or "non-utf-8" in message
+            or "decode" in message or "null bytes" in message)
+
+
+def _parse_source(source, script_path):
+    try:
+        return ast.parse(source, script_path)
+    except (SyntaxError, ValueError) as exc:
+        if not _is_encoding_error(exc):
+            raise
+        return ast.parse(_decode_legacy_source(source), script_path)
+
+
+def _compile_source(source, script_path):
+    try:
+        return compile(source, script_path, "exec")
+    except (SyntaxError, ValueError) as exc:
+        if not _is_encoding_error(exc):
+            raise
+        return compile(_decode_legacy_source(source), script_path, "exec")
+
+
 def _load_class_locked(script_path):
     if not os.path.isfile(script_path):
         raise SpiderError("Python 脚本不存在：%s" % script_path)
     try:
         with open(script_path, "rb") as handle:
             source = handle.read()
-        code = compile(source, script_path, "exec")
+        code = _compile_source(source, script_path)
     except SyntaxError as exc:
         raise SpiderError(
             "Python 脚本语法错误（第 %s 行）：%s" % (exc.lineno, exc.msg)
         )
+    except ValueError as exc:
+        raise SpiderError("Python 脚本无法解析：%s" % exc)
     except OSError as exc:
         _fail("读取 Python 脚本", exc)
 
@@ -277,7 +333,7 @@ def validate(script_path):
     except OSError as exc:
         _fail("读取 Python 脚本", exc)
     try:
-        tree = ast.parse(source, script_path)
+        tree = _parse_source(source, script_path)
         compile(tree, script_path, "exec")
     except SyntaxError as exc:
         raise SpiderError(

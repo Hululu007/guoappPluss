@@ -182,4 +182,27 @@ void main() {
     final found = scanCandyArchives(root);
     expect(found.map((e) => e.relativePath).toSet(), {'real.zip', 'alias.zip'});
   });
+
+  test('macOS AppleDouble 影子包不列入热加载', () async {
+    final root = await Directory.systemTemp.createTemp('hotload-macosx');
+    addTearDown(() => root.delete(recursive: true));
+    Future<void> put(String relative) async {
+      final target = File('${root.path}/$relative');
+      await target.parent.create(recursive: true);
+      await target.writeAsBytes([1, 2, 3]);
+    }
+
+    await put('modules/真包.zip');
+    await put('modules/._真包.zip');
+    await put('__MACOSX/modules/._真包.zip');
+    await put('modules/__MACOSX/._真包.zip');
+    final found = scanModuleArchives(Directory('${root.path}/modules'));
+    expect(found.map((e) => e.relativePath), ['modules/真包.zip']);
+    // MediaStore 路径合并同样过滤。
+    final merged = mergeModuleArchives([
+      file('._真包.zip', 10, relativePath: 'modules/._真包.zip'),
+      file('真包.zip', 10, relativePath: '__MACOSX/真包.zip'),
+    ]);
+    expect(merged, isEmpty);
+  });
 }

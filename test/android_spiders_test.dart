@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:duanju_app/android_spiders.dart';
+import 'package:duanju_app/local_loopback.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/web_sniff.dart';
 import 'package:flutter/services.dart';
@@ -591,6 +592,183 @@ void main() {
       await service.uninstall(id);
       expect(service.isAndroidSource(id), isFalse);
       expect(File(scriptPath).existsSync(), isFalse);
+    });
+
+    test('回环旧令牌地址 prepare/刷新自愈，落盘不带令牌', () async {
+      // 模拟重启后：记录/config 里的回环地址带旧进程令牌与
+      // 旧顺延端口，服务端只认本进程令牌（旧令牌即 403）。
+      final requested = <String>[];
+      final healed = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        downloader: (url, maxBytes) async {
+          requested.add(url);
+          final uri = Uri.parse(url);
+          if (uri.queryParameters['token'] != localLoopbackToken ||
+              uri.port != localLoopbackPort) {
+            throw const AndroidSpiderFailure('下载失败（HTTP 403）');
+          }
+          if (url.contains('/local/config.json')) {
+            return utf8.encode(
+              jsonEncode({
+                'sites': [
+                  {
+                    'key': 'local-demo',
+                    'name': '本地站新版',
+                    'type': 3,
+                    'api': './py/demo.py?token=$localLoopbackToken',
+                    'searchable': 1,
+                  },
+                ],
+              }),
+            );
+          }
+          return utf8.encode('# spider v2');
+        },
+      );
+      await healed.load(support);
+      final module = await healed.prepare({
+        'key': 'local-demo',
+        'name': '本地站',
+        'type': 3,
+        'api': 'http://127.0.0.1:9985/local/py/demo.py?token=oldtoken',
+        'configUrl': 'http://127.0.0.1:9985/local/config.json?token=oldtoken',
+        'searchable': 1,
+      });
+      final id = await healed.install(module.token);
+      expect(healed.isAndroidSource(id), isTrue);
+      // 落盘记录去掉令牌、端口归一，不留过期凭据。
+      expect(
+        healed.installed.single.api,
+        'http://127.0.0.1:9979/local/py/demo.py',
+      );
+      expect(healed.installed.single.configUrl, localConfigUrl);
+      final record = File(
+        '${support.path}/android-spiders.json',
+      ).readAsStringSync();
+      expect(record.contains('oldtoken'), isFalse);
+      expect(record.contains(localLoopbackToken), isFalse);
+      // 刷新：旧记录 configUrl 无令牌，改写后拉配置+脚本成功。
+      final refreshed = await healed.refresh(force: true);
+      expect(refreshed.single['error'], isNull);
+      expect(healed.installed.single.name, '本地站新版');
+      expect(requested.every((url) => !url.contains('oldtoken')), isTrue);
+    });
+
+    test('本地脚本编辑后重载取新内容，静默刷新不吃节流', () async {
+      var version = 1;
+      final local = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        desktop: false,
+        downloader: (url, maxBytes) async {
+          if (url.contains('/local/config.json')) {
+            return utf8.encode(
+              jsonEncode({
+                'sites': [
+                  {
+                    'key': 'local-demo',
+                    'name': '本地站',
+                    'type': 3,
+                    'api': './py/demo.py?token=<redacted>',
+                    'searchable': 1,
+                  },
+                ],
+              }),
+            );
+          }
+          return utf8.encode('# spider v$version');
+        },
+      );
+      await local.load(support);
+      Map<String, dynamic> raw() => {
+        'key': 'local-demo',
+        'name': '本地站',
+        'type': 3,
+        'api': 'http://127.0.0.1:9979/local/py/demo.py',
+        'configUrl': localConfigUrl,
+        'searchable': 1,
+      };
+      await local.install((await local.prepare(raw())).token);
+      expect(
+        File(local.installed.single.scriptPath).readAsStringSync(),
+        contains('v1'),
+      );
+      // 编辑本地文件后重载（prepare 同 api）：不命中脚本缓存。
+      version = 2;
+      await local.install((await local.prepare(raw())).token);
+      expect(
+        File(local.installed.single.scriptPath).readAsStringSync(),
+        contains('v2'),
+      );
+      // 再编辑后静默刷新（force=false）：本地站绕过 24 小时
+      // 节流，不因刚重载重置 updatedAt 被跳过。
+      version = 3;
+      final refreshed = await local.refresh();
+      expect(refreshed.single['skipped'], isNull);
+      expect(refreshed.single['error'], isNull);
+      expect(
+        File(local.installed.single.scriptPath).readAsStringSync(),
+        contains('v3'),
+      );
+    });
+
+    test('远程脚本缓存命中不重下载，也不重置刷新节流', () async {
+      var scriptDownloads = 0;
+      final remote = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        desktop: false,
+        downloader: (url, maxBytes) async {
+          if (url.endsWith('config.json')) {
+            return utf8.encode(
+              jsonEncode({
+                'sites': [
+                  {
+                    'key': 'demo',
+                    'name': '演示站',
+                    'type': 3,
+                    'api': 'https://x.com/spider.py',
+                    'searchable': 1,
+                  },
+                ],
+              }),
+            );
+          }
+          scriptDownloads++;
+          return utf8.encode('# spider');
+        },
+      );
+      // 预置已装记录：updatedAt 已过期、脚本文件在。
+      final script = File('${support.path}/android-spiders/demo.py');
+      script.parent.createSync(recursive: true);
+      script.writeAsStringSync('# spider');
+      File('${support.path}/android-spiders.json').writeAsStringSync(
+        jsonEncode({
+          'sites': [
+            {
+              'id': 'catvod-demo',
+              'siteKey': 'demo',
+              'name': '演示站',
+              'kind': 'python',
+              'api': 'https://x.com/spider.py',
+              'searchable': 1,
+              'scriptPath': script.path,
+              'configUrl': 'https://x.com/config.json',
+              'updatedAt': '2000-01-01T00:00:00.000Z',
+            },
+          ],
+        }),
+      );
+      await remote.load(support);
+      await remote.install((await remote.prepare(pythonRaw())).token);
+      // 缓存命中：没重下载脚本。
+      expect(scriptDownloads, 0);
+      // 节流戳保留旧值：非 force 刷新照常检查，不被重载推迟。
+      final refreshed = await remote.refresh();
+      expect(refreshed.single['skipped'], isNull);
+      expect(refreshed.single['error'], isNull);
+      expect(scriptDownloads, 1);
     });
 
     test('推荐为空回退首个分类（贝乐虎 home 只给分类）', () async {

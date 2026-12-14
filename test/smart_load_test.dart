@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:duanju_app/android_spiders.dart';
 import 'package:duanju_app/smart_load.dart';
 import 'package:duanju_app/ui/modules/module_bundle.dart';
 import 'package:duanju_app/ui/modules/module_export.dart';
@@ -232,5 +233,70 @@ void main() {
       scanSmartLoadDirectory(Directory('/nonexistent-smart-load')),
       isEmpty,
     );
+  });
+
+  test('key/id collisions are renamed, never silently dropped', () async {
+    final root = await Directory.systemTemp.createTemp('smart-load-collide');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        'class Spider:\\n    def homeContent(self, filter): return {}\\n',
+      );
+    }
+
+    // py/a-b.py 与 py/a/b.py 派生 key 同为 smart-py-a-b；
+    // py/A.py 与 py/a.py key 不同但 id 大小写归一后相同；
+    // py/a.b.py 与 py/a-b.py id 标点归一后相同。
+    write('py/a-b.py');
+    write('py/a/b.py');
+    write('py/A.py');
+    write('py/a.py');
+    write('py/a.b.py');
+    if (!File('${root.path}/py/A.py').existsSync() ||
+        File('${root.path}/py/A.py').path ==
+            File('${root.path}/py/a.py').path) {
+      markTestSkipped('case-insensitive filesystem');
+      return;
+    }
+    final sites = scanSmartLoadDirectory(root);
+    expect(sites, hasLength(5));
+    expect(sites.map((site) => site.key).toSet(), hasLength(5));
+    expect(
+      sites.map((site) => androidSpiderSiteId(site.key)).toSet(),
+      hasLength(5),
+    );
+    // 首个（相对路径定序）保留原 key，已装站 id 不变。
+    final byPath = {for (final site in sites) site.relativePath: site};
+    expect(byPath['py/a-b.py']!.key, 'smart-py-a-b');
+    expect(byPath['py/a/b.py']!.key, startsWith('smart-py-a-b-'));
+    // 重扫结果稳定，key 不漂移。
+    expect(
+      scanSmartLoadDirectory(root).map((site) => site.key),
+      sites.map((site) => site.key),
+    );
+  });
+
+  test('hidden and shadow files/dirs are not scanned', () async {
+    final root = await Directory.systemTemp.createTemp('smart-load-hidden');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        'class Spider:\\n    def homeContent(self, filter): return {}\\n',
+      );
+    }
+
+    write('py/正站.py');
+    write('py/.隐藏.py');
+    write('py/._正站.py');
+    write('py/.hidden/藏站.py');
+    write('__MACOSX/py/影子.py');
+    write('__MACOSX/._正站.py');
+    write(r'$RECYCLE.BIN/删站.py');
+    final sites = scanSmartLoadDirectory(root);
+    expect(sites.map((site) => site.relativePath), ['py/正站.py']);
   });
 }

@@ -654,3 +654,52 @@ func TestHostFetchLimitClamped(t *testing.T) {
 		t.Fatalf("oversized response with huge limit: err=%v response=%+v", err, response)
 	}
 }
+
+// 启动懒加载的 catvod JS 站点首次调用必须过 catvod 变换，
+// 与安装时同口径；旧实现普通包裹恒 SyntaxError（重启后
+// JS 站点未载入、重装才恢复）。
+func TestLazyLoadedCatvodModuleCompiles(t *testing.T) {
+	directory := writeTestModule(t, catvodTestManifest, catvodTestSpider)
+	module, err := readModuleManifest(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := &catvodTestHost{}
+	host.state = map[string][]byte{}
+	categories, err := module.provider(host).Categories(
+		context.Background(), false)
+	if err != nil || len(categories) != 1 || categories[0].ID != "movie" {
+		t.Fatalf("lazy catvod categories = %v, %v", categories, err)
+	}
+}
+
+// 本地 js 脚本编码归一：UTF-8 BOM、UTF-16LE/BE（带/不带
+// BOM）、GBK 中文都转 UTF-8 再编译，合法 UTF-8 不动。
+func TestNormalizeModuleCodeEncodings(t *testing.T) {
+	source := "export default {homeContent() { return {class: []}; }} // 中文站"
+	utf16le := []byte{0xFF, 0xFE}
+	utf16be := []byte{0xFE, 0xFF}
+	utf16leNoBom := []byte{}
+	for _, unit := range []rune(source) {
+		utf16le = append(utf16le, byte(unit), byte(unit>>8))
+		utf16be = append(utf16be, byte(unit>>8), byte(unit))
+		utf16leNoBom = append(utf16leNoBom, byte(unit), byte(unit>>8))
+	}
+	gbk := []byte(encodeLegacyText(source, "gbk"))
+	for name, code := range map[string][]byte{
+		"utf8":          []byte(source),
+		"utf8-bom":      append([]byte{0xEF, 0xBB, 0xBF}, source...),
+		"utf16le":       utf16le,
+		"utf16be":       utf16be,
+		"utf16le-nobom": utf16leNoBom,
+		"gbk":           gbk,
+	} {
+		if got := string(normalizeModuleCode(code)); got != source {
+			t.Fatalf("%s normalized = %q", name, got)
+		}
+		if _, err := parseModule(
+			[]byte(catvodTestManifest), code); err != nil {
+			t.Fatalf("%s parseModule: %v", name, err)
+		}
+	}
+}

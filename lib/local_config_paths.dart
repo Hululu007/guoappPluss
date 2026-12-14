@@ -62,13 +62,33 @@ class LocalConfigRef {
 bool _isWindowsPath(String value) => RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value);
 
 /// 引用是否为本地相对/绝对路径形态（非 http(s) 等远程地址）。
+/// file 方案大小写不敏感（FILE://、File:/ 同样是本地文件，
+/// URL 方案本就不分大小写，旧口径只认小写 file:// 会把
+/// 这类 api 当远程地址拒绝）。
 bool isLocalConfigReference(String reference) {
   final text = reference.trim();
   if (text.isEmpty) return false;
-  if (text.startsWith('file://')) return true;
+  if (text.toLowerCase().startsWith('file:')) return true;
   if (text.contains('://')) return false;
   if (text.startsWith('//')) return false;
   return true;
+}
+
+/// file: 地址转本机路径：方案大小写、file:/ 单斜杠、路径里
+/// 未编码的空格/中文都认；解析不了返回 null。
+String? localFileUriPath(String address) {
+  final text = address.trim();
+  if (!text.toLowerCase().startsWith('file:')) return null;
+  // 未编码空格会让 Uri.parse 直接抛错，先编码再解析；
+  // 已编码的 %20 不动，不双重编码。
+  final encoded = text.replaceAll(' ', '%20');
+  final uri = Uri.tryParse(encoded);
+  if (uri == null) return null;
+  try {
+    return uri.toFilePath();
+  } catch (_) {
+    return null;
+  }
 }
 
 /// config 文件的允许范围根目录：最近的 Candy 祖先目录；
@@ -122,14 +142,10 @@ LocalConfigRef? resolveLocalConfigReference(
   // 查询串/锚点不属于文件路径（./py/甲.py?v=1 仍是那个文件）。
   var refPath = text.split('?').first.split('#').first;
   String resolved;
-  if (refPath.startsWith('file://')) {
-    final uri = Uri.tryParse(refPath);
-    if (uri == null) return null;
-    try {
-      resolved = uri.toFilePath();
-    } catch (_) {
-      return null;
-    }
+  if (refPath.toLowerCase().startsWith('file:')) {
+    final filePath = localFileUriPath(refPath);
+    if (filePath == null) return null;
+    resolved = filePath;
   } else {
     // 反斜杠相对路径（py\甲.py、..\modules\包.zip）归一为正斜杠，
     // 与 Go 侧 resolveCatvodRelative 同口径；盘符绝对路径保留。
@@ -169,14 +185,17 @@ LocalConfigRef? resolveLocalConfigReference(
 
 /// 影视配置输入框的本地路径识别：绝对路径/file:///./ ../ 之外，
 /// 裸相对路径（`config.json`、`py/config.json`，以 Candy 目录
-/// 为基准）也认本地文件，不再被当粘贴 JSON。带空格/花括号的粘贴 JSON
-/// 与 http(s) 地址不认。
+/// 为基准）也认本地文件，不再被当粘贴 JSON。文件名带空格/
+/// 括号（`我的 配置.json`、`config (1).json`）同样是本地文件，
+/// 旧口径见空格就当粘贴 JSON、载入恒报配置无效；粘贴 JSON
+/// 以 { 或 [ 开头、多行或带花括号引号，仍不认本地。
 bool isLocalConfigInput(String input) {
   final text = input.trim();
-  if (text.isEmpty || (text.contains('://') && !text.startsWith('file://'))) {
+  if (text.isEmpty ||
+      (text.contains('://') && !text.toLowerCase().startsWith('file:'))) {
     return false;
   }
-  if (text.startsWith('file://') ||
+  if (text.toLowerCase().startsWith('file:') ||
       text.startsWith('/') ||
       text.startsWith('./') ||
       text.startsWith('../') ||
@@ -185,7 +204,11 @@ bool isLocalConfigInput(String input) {
       _isWindowsPath(text)) {
     return true;
   }
-  if (text.contains(RegExp(r'[\s{}"\[\]]'))) return false;
+  if (text.startsWith('{') ||
+      text.startsWith('[') ||
+      text.contains(RegExp(r'[\r\n{}"]'))) {
+    return false;
+  }
   final lower = text.replaceAll('\\', '/').toLowerCase();
   return lower.endsWith('.json') || lower.endsWith('.txt');
 }
@@ -197,9 +220,12 @@ bool isLocalConfigInput(String input) {
 /// `../config.json`）返回 null，由调用方给中文提示。
 String? resolveLocalConfigInput(String input, String candyRootPath) {
   final text = input.trim();
-  if (text.startsWith('file://') ||
-      text.startsWith('/') ||
-      _isWindowsPath(text)) {
+  if (text.toLowerCase().startsWith('file:')) {
+    // file:// 地址归一成本机路径再交给核心：带未编码空格/
+    // 中文的 file 地址核心 url.Parse 直接报错、误判非本地。
+    return localFileUriPath(text) ?? text;
+  }
+  if (text.startsWith('/') || _isWindowsPath(text)) {
     return text;
   }
   final normalized = text.replaceAll('\\', '/');

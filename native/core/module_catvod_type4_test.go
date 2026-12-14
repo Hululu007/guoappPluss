@@ -197,7 +197,7 @@ func TestCatvodType4RefreshFromSubscription(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	result, err := engine.catvodRefresh(context.Background(), "catvod-cms", true)
+	result, err := engine.catvodRefresh(context.Background(), "catvod-cms", true, "")
 	if err != nil || !result.Updated || result.Name != "新接口站" {
 		t.Fatalf("refresh type4 = %+v, %v", result, err)
 	}

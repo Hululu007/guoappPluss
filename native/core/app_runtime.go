@@ -599,12 +599,14 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "prepareCatvod":
 		return engine.prepareCatvodSite(ctx, input.Account)
 	case "catvodRefresh":
+		// input.URL 是 Dart 本进程当前回环本地资源 config
+		// 地址，刷新时改写 manifest 里旧令牌的回环地址自愈。
 		if input.Source != "" {
-			result, err := engine.catvodRefresh(ctx, input.Source, input.Force)
+			result, err := engine.catvodRefresh(ctx, input.Source, input.Force, input.URL)
 			return map[string]any{"items": []catvodRefreshResult{result},
 				"sources": engine.sourceList()}, err
 		}
-		return engine.catvodRefreshAll(ctx, input.Force)
+		return engine.catvodRefreshAll(ctx, input.Force, input.URL)
 	case "lxInit":
 		return engine.nativeLxInit(ctx, input.Music)
 	case "lxRequest":

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"encoding/hex"
@@ -18,6 +19,8 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 )
@@ -126,6 +129,17 @@ func (module *jsModule) compiledProgram() (*goja.Program, error) {
 			module.compileErr = err
 			return
 		}
+		// 启动懒加载（readModuleManifest）不预编译，首次调用才
+		// 走到这里：catvod 爬虫必须与安装时 parseModule 同口径
+		// 过 catvodProgram（import/export 变换 + shim + ext 注入），
+		// 旧实现一律普通模块包裹，重启后 JS 站点首次打开恒
+		// SyntaxError 未载入，直到重装/刷新才恢复。
+		code = normalizeModuleCode(code)
+		if module.manifest.Runtime == moduleRuntimeCatvod {
+			module.program, module.compileErr = catvodProgram(
+				module.manifest, code)
+			return
+		}
 		module.program, module.compileErr = goja.Compile(
 			module.manifest.ID+"/"+moduleEntry,
 			"(function(module, exports, host) {"+string(code)+"\n})",
@@ -133,6 +147,77 @@ func (module *jsModule) compiledProgram() (*goja.Program, error) {
 		)
 	})
 	return module.program, module.compileErr
+}
+
+// normalizeModuleCode 把脚本源码归一为 UTF-8：本地 js 文件
+// 常见 Windows 记事本存的 UTF-16（带/不带 BOM）与 ANSI/GBK
+// 编码，原样喂 goja 不是 SyntaxError 就是中文字符串乱码。
+// UTF-8 BOM 去掉；UTF-16 按 BOM 或 NUL 分布判定解码；
+// 不是合法 UTF-8 的按 GB18030 解（GBK 是其子集）。合法
+// UTF-8 原样返回，不改动正常脚本一字节。落盘文件不改写，
+// 每次编译前归一，安装/懒加载/刷新三条链同口径。
+func normalizeModuleCode(code []byte) []byte {
+	if bytes.HasPrefix(code, []byte{0xEF, 0xBB, 0xBF}) {
+		return code[3:]
+	}
+	if decoded, ok := decodeUTF16ModuleCode(code); ok {
+		return decoded
+	}
+	if utf8.Valid(code) {
+		return code
+	}
+	return []byte(decodeLegacyText(code, "gb18030"))
+}
+
+func decodeUTF16ModuleCode(code []byte) ([]byte, bool) {
+	littleEndian := false
+	body := code
+	switch {
+	case bytes.HasPrefix(code, []byte{0xFF, 0xFE}):
+		littleEndian, body = true, code[2:]
+	case bytes.HasPrefix(code, []byte{0xFE, 0xFF}):
+		body = code[2:]
+	default:
+		// 无 BOM：ASCII 为主的 UTF-16 里 NUL 集中在同一奇偶位。
+		sample := code
+		if len(sample) > 512 {
+			sample = sample[:512]
+		}
+		if len(sample) < 16 {
+			return nil, false
+		}
+		var evenNul, oddNul int
+		for index, value := range sample {
+			if value != 0 {
+				continue
+			}
+			if index%2 == 0 {
+				evenNul++
+			} else {
+				oddNul++
+			}
+		}
+		pairs := len(sample) / 2
+		switch {
+		case oddNul > pairs/3 && evenNul == 0:
+			littleEndian = true
+		case evenNul > pairs/3 && oddNul == 0:
+		default:
+			return nil, false
+		}
+	}
+	if len(body)%2 != 0 {
+		body = body[:len(body)-1]
+	}
+	units := make([]uint16, len(body)/2)
+	for index := range units {
+		if littleEndian {
+			units[index] = uint16(body[2*index]) | uint16(body[2*index+1])<<8
+		} else {
+			units[index] = uint16(body[2*index])<<8 | uint16(body[2*index+1])
+		}
+	}
+	return []byte(string(utf16.Decode(units))), true
 }
 
 var loadedModules = struct {
@@ -456,6 +541,7 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 	if len(code) > moduleEntryBytes {
 		return nil, fmt.Errorf("%s 超过 %d MB", moduleEntry, moduleEntryBytes>>20)
 	}
+	code = normalizeModuleCode(code)
 	var program *goja.Program
 	if manifest.Runtime == moduleRuntimeCatvod {
 		program, err = catvodProgram(manifest, code)

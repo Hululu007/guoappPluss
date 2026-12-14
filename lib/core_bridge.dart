@@ -13,6 +13,7 @@ import 'app_language.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
 import 'background_downloads.dart';
+import 'local_loopback.dart';
 import 'local_store.dart';
 import 'ranking_models.dart';
 import 'cover_decoder.dart';
@@ -1390,9 +1391,13 @@ class NativeRepository extends AppRepository {
     String text = '',
   }) async {
     _adminPermission();
+    // 粘贴/历史里的旧回环本地资源地址带旧进程令牌（或无
+    // 令牌）：先确保服务在跑并改写成当前端口+令牌再拉
+    // config，否则重启后载入恒 403。
+    final healedUrl = await freshLocalResourceUrlEnsured(url);
     final result = await _call({
       'action': 'catvodSites',
-      'url': url,
+      'url': healedUrl,
       'message': text,
     });
     return [
@@ -1407,11 +1412,32 @@ class NativeRepository extends AppRepository {
     // Python 爬虫走内置引擎通道（安卓 Chaquopy / PC 离线包，
     // iOS 在服务内明确报错）；Java（csp_）已不支持，同样分流
     // 到服务内明确报错。JS/type4 走 Go 核心内置引擎，全端不变。
-    if (isAndroidSpiderSite(site.raw)) {
-      return _androidSpiders.prepare(site.raw);
+    // 站点 raw 里的回环 api/configUrl 同样先改写成当前
+    // 端口+令牌（JS 走 Go 下载脚本，旧令牌会 403 未载入）；
+    // 复制一份不改调用方的 raw。
+    final raw = Map<String, dynamic>.from(site.raw);
+    for (final key in ['api', 'configUrl']) {
+      final value = raw[key];
+      if (value is String && value.isNotEmpty) {
+        raw[key] = await freshLocalResourceUrlEnsured(value);
+      }
+    }
+    // ext 里若有回环本地资源地址（旧分类结果残留）同样改写；
+    // 加密串/token 等非地址字符串不匹配口径、原样透传。
+    Object? healExt(Object? value) => switch (value) {
+      String text => freshLocalResourceUrl(text),
+      Map map => {
+        for (final entry in map.entries) entry.key: healExt(entry.value),
+      },
+      List list => [for (final item in list) healExt(item)],
+      _ => value,
+    };
+    if (raw.containsKey('ext')) raw['ext'] = healExt(raw['ext']);
+    if (isAndroidSpiderSite(raw)) {
+      return _androidSpiders.prepare(raw);
     }
     return SourceModule.fromJson(
-      await _call({'action': 'prepareCatvod', 'account': site.raw}),
+      await _call({'action': 'prepareCatvod', 'account': raw}),
     );
   }
 
@@ -1430,10 +1456,18 @@ class NativeRepository extends AppRepository {
           if (item['id'] == id) item,
       ];
     }
+    // Go 侧已装 JS 站点的 manifest 里存着旧回环 configUrl/
+    // api（旧令牌）：把本进程当前回环 config 地址传过去，
+    // Go 刷新时改写旧地址自愈，不再拉订阅配置恒 403。
+    // 先确保服务在跑，端口才是实际监听端口。
+    try {
+      await localLoopbackEnsureStarted?.call();
+    } catch (_) {}
     final result = await _call({
       'action': 'catvodRefresh',
       'source': id,
       'force': force,
+      'url': currentLocalConfigUrl,
     });
     _installSources(result['sources']);
     final items = [
