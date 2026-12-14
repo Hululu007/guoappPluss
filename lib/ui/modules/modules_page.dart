@@ -1098,6 +1098,13 @@ class _ModulesPageState extends State<ModulesPage>
               enabled: canManage,
               onTap: canManage ? () => _exportInstalled(installed) : null,
             ),
+            SettingsTile(
+              icon: Icons.delete_sweep_rounded,
+              title: tr('一键卸载全部'),
+              subtitle: tr('卸载全部已安装模块（内置红果保留），追剧、历史、收藏与下载记录保留'),
+              enabled: canManage,
+              onTap: canManage ? () => _uninstallAllInstalled(installed) : null,
+            ),
           ],
         ),
       if (_error case final error?)
@@ -1248,6 +1255,78 @@ class _ModulesPageState extends State<ModulesPage>
     await _run(() async {
       await _repository.uninstallModule(module.id);
       _show(tr('{0} 已卸载', [module.name]));
+    });
+  }
+
+  /// 一键卸载全部：二次确认；内置红果原版不删（同名替换版卸载后
+  /// 恢复内置原版），追剧/历史/收藏/下载记录保留，重新安装后恢复。
+  /// 当前站源被卸载时自动切回红果，不留无站源死路。逐个卸载，
+  /// 单个失败不中断其余，最后汇总结果。
+  Future<void> _uninstallAllInstalled(List<SourceModule> installed) async {
+    final targets = [
+      for (final module in installed)
+        if (!(module.id == hongguoSourceId && module.bundledOriginal)) module,
+    ];
+    if (targets.isEmpty) {
+      _show(tr('没有可卸载的模块，内置红果不能删除'));
+      return;
+    }
+    final currentGone = targets.any((module) => module.id == _store.source);
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('卸载全部 {0} 个模块？', [targets.length])),
+        content: Text(
+          [
+            tr('内置红果保留不删；同名替换版卸载后恢复内置原版。'),
+            tr('追剧、观看历史、收藏和已下载视频都保留，重新安装模块后恢复显示。'),
+            if (currentGone) tr('当前站源在卸载之列，卸载后自动切回红果。'),
+            tr('此操作不能撤销，建议先一键导出全部备份。'),
+          ].join('\n'),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(tr('全部卸载')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (accepted != true || !mounted) return;
+    await _run(() async {
+      var done = 0;
+      final failed = <String>[];
+      for (final module in targets) {
+        try {
+          await _repository.uninstallModule(module.id);
+          done++;
+        } catch (_) {
+          failed.add(module.name);
+        }
+      }
+      if (currentGone) {
+        await _store.setSource(hongguoSourceId).catchError((Object _) {});
+      }
+      _show(
+        failed.isEmpty
+            ? tr('已卸载全部 {0} 个模块，内置红果与记录保留', [done])
+            : tr('已卸载 {0} 个，{1} 个失败：{2}', [
+                done,
+                failed.length,
+                failed.join('、'),
+              ]),
+      );
     });
   }
 
