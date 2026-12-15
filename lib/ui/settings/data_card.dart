@@ -11,8 +11,11 @@ import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 import 'storage_view.dart';
 
-/// 清缓存结果文案：只有清理前后都实测到字节数、且确实变小，
-/// 才报释放量；测不到或没变小就如实说已清理，不编数字。
+/// 清缓存结果文案：释放量与确认框「当前缓存已用」同一口径
+/// ——都是原生缓存目录实测字节，确认时现测的值即清理前值，
+/// 清理后再测一次作差。只有前后都测到且确实变小才报释放
+/// 量；测不到或没变小就如实说已清理，不编数字。内存图片
+/// 缓存一并清但不计入释放量（非磁盘占用）。
 String cacheClearedMessage(int? beforeBytes, int? afterBytes) {
   if (beforeBytes == null ||
       afterBytes == null ||
@@ -54,23 +57,25 @@ class _DataCardState extends State<DataCard> {
     if (mounted) setState(() => _cacheBytes = bytes);
   }
 
-  Future<int> _measureBytes() => AppScope.of(
-    context,
-  ).repository.cacheBytes().catchError((Object _) => -1);
+  Future<int> _measureBytes() =>
+      AppScope.of(context).repository.cacheBytes().catchError((Object _) => -1);
 
   Future<void> _clearCache() async {
     // 先确认再清：说清只清可重新下载的缓存，数据一律保留。
     // 原生 clearCache 只清缓存目录（海报/目录/榜单/模块暂存包），
     // 且缓存目录若包含数据或下载目录会直接拒绝，不会误删。
-    final bytes = _cacheBytes;
+    // 确认框数字现测，不用进页时的旧值：它同时是释放量
+    // 的清理前基线，前后同一口径作差。
+    final bytes = await _measureBytes();
+    if (!mounted) return;
+    if (bytes >= 0) setState(() => _cacheBytes = bytes);
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(tr('清理缓存？')),
         content: Text(
           [
-            if (bytes != null && bytes >= 0)
-              tr('当前缓存已用 {0}。', [storageSize(bytes)]),
+            if (bytes >= 0) tr('当前缓存已用 {0}。', [storageSize(bytes)]),
             tr(
               '将清理海报图片、目录与榜单缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。',
             ),
@@ -99,11 +104,13 @@ class _DataCardState extends State<DataCard> {
     setState(() => _clearing = true);
     final messenger = ScaffoldMessenger.of(context);
     final repository = AppScope.of(context).repository;
-    final before = await _measureBytes();
+    final before = bytes;
     try {
       await repository.clearCache();
-      // 内存里的海报图一并清掉，否则清完仍占内存、显示旧图。
+      // 内存里的海报图一并清掉（含 live 图），否则清完仍占
+      // 内存、显示旧图；与低内存自救同一清法。
       PaintingBinding.instance.imageCache.clear();
+      PaintingBinding.instance.imageCache.clearLiveImages();
     } catch (failure) {
       if (mounted) {
         setState(() => _clearing = false);
@@ -115,7 +122,7 @@ class _DataCardState extends State<DataCard> {
     if (!mounted) return;
     setState(() {
       _clearing = false;
-      if (after >= 0) _cacheBytes = after;
+      _cacheBytes = after;
     });
     messenger.showSnackBar(
       SnackBar(content: Text(cacheClearedMessage(before, after))),

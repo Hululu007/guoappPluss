@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,8 +19,8 @@ type RankingBoard struct {
 	Description string `json:"description"`
 	// Group/GroupName 两级分组（内容组 -> 榜单），无分组的站源为空；
 	// omitempty 兼容旧缓存与未声明分组的模块。
-	Group     string `json:"group,omitempty"`
-	GroupName string `json:"groupName,omitempty"`
+	Group       string `json:"group,omitempty"`
+	GroupName   string `json:"groupName,omitempty"`
 	Path        string `json:"-"`
 	UpstreamKey string `json:"-"`
 }
@@ -34,15 +35,19 @@ type RankingItem struct {
 }
 
 type RankingPage struct {
-	BoardID     string        `json:"boardId"`
-	Page        int           `json:"page"`
-	Items       []RankingItem `json:"items"`
-	HasMore     bool          `json:"hasMore"`
-	TotalPages  int           `json:"totalPages,omitempty"`
-	UpdatedText string        `json:"updatedText,omitempty"`
-	FetchedAt   time.Time     `json:"fetchedAt"`
-	Stale       bool          `json:"stale,omitempty"`
-	Warning     string        `json:"warning,omitempty"`
+	BoardID    string        `json:"boardId"`
+	Page       int           `json:"page"`
+	Items      []RankingItem `json:"items"`
+	HasMore    bool          `json:"hasMore"`
+	TotalPages int           `json:"totalPages,omitempty"`
+	// BoardName/GroupName 接口原文榜名/组名（模块 selector
+	// show_name 等），为空时应用回退 manifest 声明，不自造。
+	BoardName   string    `json:"boardName,omitempty"`
+	GroupName   string    `json:"groupName,omitempty"`
+	UpdatedText string    `json:"updatedText,omitempty"`
+	FetchedAt   time.Time `json:"fetchedAt"`
+	Stale       bool      `json:"stale,omitempty"`
+	Warning     string    `json:"warning,omitempty"`
 }
 
 type rankingCall struct {
@@ -113,6 +118,11 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 	cache.mu.Unlock()
 
 	result, err := d.fetchRankingPage(ctx, board, page)
+	if err == nil {
+		result.BoardName = trimRankingName(result.BoardName)
+		result.GroupName = trimRankingName(result.GroupName)
+		result.UpdatedText = trimRankingText(result.UpdatedText)
+	}
 	var snapshot rankingCacheSnapshot
 	cache.mu.Lock()
 	if err == nil {
@@ -166,4 +176,29 @@ func (d *Downloader) fetchRankingPage(ctx context.Context, board RankingBoard, p
 		}
 	}
 	return RankingPage{}, fmt.Errorf("不支持的榜单站源 %s", board.Source)
+}
+
+// trimRankingName 接口原文榜名/组名清洗：去空白与控制字符、
+// 限长，异常文案不撑爆胶囊；清洗后为空即回退 manifest。
+func trimRankingName(value string) string {
+	return trimRankingRunes(value, 40)
+}
+
+func trimRankingText(value string) string {
+	return trimRankingRunes(value, 200)
+}
+
+func trimRankingRunes(value string, limit int) string {
+	runes := []rune(strings.TrimSpace(value))
+	kept := runes[:0]
+	for _, r := range runes {
+		if r < 0x20 || r == 0x7f {
+			continue
+		}
+		kept = append(kept, r)
+		if len(kept) >= limit {
+			break
+		}
+	}
+	return strings.TrimSpace(string(kept))
 }

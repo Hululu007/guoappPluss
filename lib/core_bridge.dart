@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import 'app_language.dart';
+import 'image_cache_budget.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
 import 'review_models.dart';
@@ -474,16 +475,29 @@ class NativeRepository extends AppRepository {
   static final _coverPaths = <String, String>{};
   static final _memoryCovers = <String, Uint8List>{};
 
-  /// 内存封面总字节预算：此前只有 200 张张数上限，单张
-  /// 可达数 MB，低内存盒子上与图片解码缓存叠加有 LMK
-  /// 风险。超预算淘汰最旧，单张超限不驻留（照常返回）。
-  static const _memoryCoverBudget = 32 << 20;
+  /// 内存封面预算：按设备总内存分档（见 image_cache_budget），
+  /// 默认历史高档，启动探到内存后 applyImageCacheBudget 收紧/
+  /// 放宽并立即淘汰超额。单张超限不驻留（照常返回）。
+  static var _memoryCoverBudget = ImageCacheBudget.high.memoryCoverBytes;
+  static var _memoryCoverEntries = ImageCacheBudget.high.memoryCoverEntries;
   static var _memoryCoverBytes = 0;
+
+  static void applyImageCacheBudget(ImageCacheBudget budget) {
+    _memoryCoverBudget = budget.memoryCoverBytes;
+    _memoryCoverEntries = budget.memoryCoverEntries;
+    while (_memoryCovers.length > _memoryCoverEntries ||
+        _memoryCoverBytes > _memoryCoverBudget) {
+      final oldest = _memoryCovers.remove(_memoryCovers.keys.first);
+      if (oldest == null) break;
+      _memoryCoverBytes -= oldest.length;
+    }
+  }
 
   static void _clearMemoryCovers() {
     _memoryCovers.clear();
     _memoryCoverBytes = 0;
   }
+
   static final _coverInflight = <String, Future<CoverAsset>>{};
   NativeRepository({this.background = false, this.nativeRequest}) {
     _androidSpiders.proxyUrlResolver = _sniffProxyUrl;
@@ -1710,6 +1724,7 @@ class NativeRepository extends AppRepository {
     Directory? supportDirectory,
     Directory? cacheDirectory,
     Directory? externalDirectory,
+    ImageCacheBudget? imageCacheBudget,
   }) async {
     final (directory, cache, external) = await (
       supportDirectory != null
@@ -1732,6 +1747,14 @@ class NativeRepository extends AppRepository {
       if (external != null) 'downloads': path.join(external.path, 'downloads'),
     });
     _initialized = true;
+    if (imageCacheBudget != null) {
+      applyImageCacheBudget(imageCacheBudget);
+      // Go 磁盘/内存封面同档；失败不挡启动（保持默认档）。
+      await _call({
+        'action': 'imageCacheBudget',
+        ...imageCacheBudget.toNativeJson(),
+      }).catchError((Object _) => <String, dynamic>{});
+    }
     // 已移除的媒体库站源存量配置（含登录令牌）不再读取，启动时清掉；
     // 其历史/追剧记录按未安装站源安全忽略，不崩。
     try {
@@ -2008,7 +2031,7 @@ class NativeRepository extends AppRepository {
     if (bytes.length > _memoryCoverBudget) return bytes;
     _memoryCovers[key] = bytes;
     _memoryCoverBytes += bytes.length;
-    while (_memoryCovers.length > 200 ||
+    while (_memoryCovers.length > _memoryCoverEntries ||
         _memoryCoverBytes > _memoryCoverBudget) {
       final oldest = _memoryCovers.remove(_memoryCovers.keys.first);
       if (oldest == null) break;

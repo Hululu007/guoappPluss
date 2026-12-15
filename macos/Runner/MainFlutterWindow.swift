@@ -92,6 +92,10 @@ class MainFlutterWindow: NSWindow {
       name: "duanju/device", binaryMessenger: flutterViewController.engine.binaryMessenger)
     deviceChannel = channel
     channel.setMethodCallHandler { [weak self] call, result in
+      if call.method == "deviceMemory" {
+        result(Int64(ProcessInfo.processInfo.physicalMemory))
+        return
+      }
       if call.method == "windowFrame" {
         guard let window = self, !window.styleMask.contains(.fullScreen),
               !window.isZoomed, !window.isMiniaturized else {

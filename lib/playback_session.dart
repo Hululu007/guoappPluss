@@ -15,6 +15,7 @@ import 'direct_playback.dart';
 import 'diary_service.dart';
 import 'drama_skip_range.dart';
 import 'follow_state.dart';
+import 'interpolation_guard.dart';
 import 'ios_mpv_queue_player.dart';
 import 'local_store.dart';
 import 'media_controls.dart';
@@ -25,6 +26,53 @@ import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_skip.dart';
 import 'playback_stagger.dart';
+
+/// 60 帧补帧开启时写的全部 mpv 参数。
+@visibleForTesting
+const interpolationMpvProperties = <String, String>{
+  'video-sync': 'display-resample',
+  'interpolation': 'yes',
+  'tscale': 'mitchell',
+  'display-fps-override': '60',
+};
+
+/// 补帧关闭/降级时逐项复位到 mpv 默认，与开启表同键集，
+/// 不留 display-resample/tscale/display-fps 残留影响后续播放。
+@visibleForTesting
+const interpolationResetMpvProperties = <String, String>{
+  'video-sync': 'audio',
+  'interpolation': 'no',
+  'tscale': 'oversample',
+  'display-fps-override': '0',
+};
+
+/// 画质增强开启时写的全部 mpv 参数。
+@visibleForTesting
+const qualityEnhanceMpvProperties = <String, String>{
+  'scale': 'lanczos',
+  'cscale': 'lanczos',
+  'dscale': 'mitchell',
+  'sigmoid-upscaling': 'yes',
+  'correct-downscaling': 'yes',
+  'deband': 'yes',
+  'deband-iterations': '2',
+  'deband-threshold': '48',
+  'sharpen': '0.4',
+};
+
+/// 画质增强关闭时逐项复位到 mpv 默认，与开启表同键集。
+@visibleForTesting
+const qualityEnhanceResetMpvProperties = <String, String>{
+  'scale': 'bilinear',
+  'cscale': 'bilinear',
+  'dscale': 'bilinear',
+  'sigmoid-upscaling': 'no',
+  'correct-downscaling': 'yes',
+  'deband': 'no',
+  'deband-iterations': '1',
+  'deband-threshold': '48',
+  'sharpen': '0',
+};
 
 final _mpvHardwareLog = RegExp(
   r'hwdec|videotoolbox|hardware decod|software decoding|CVOpenGLESTexture',
@@ -409,6 +457,16 @@ class PlaybackSession extends ChangeNotifier {
   PlaybackFailureMode get _failureMode =>
       preview ? PlaybackFailureMode.off : store.playbackPreferences.failureMode;
   final _health = PlaybackHealth();
+
+  /// 60 帧补帧实际状态（mpv only）：_interpolationActive 由
+  /// 采样回读 mpv interpolation 属性确认，不凭开关猜；
+  /// _interpolationDegraded 为本会话掉帧降级标记，降级后
+  /// 本会话后续集/预开都不再开补帧，下次进播放重试。
+  bool _interpolationActive = false;
+  bool _interpolationDegraded = false;
+  bool _interpolationSampling = false;
+  int _interpolationTick = 0;
+  final _dropGuard = InterpolationDropGuard();
   final int _epoch;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   Timer? _saveTimer;
@@ -557,11 +615,11 @@ class PlaybackSession extends ChangeNotifier {
       _standbyOpen && _standbySeasonId == detail.drama.id;
   Player? get standby => _standbyIsCurrentSeason ? _standby : null;
   int get standbyIndex => _standbyIsCurrentSeason ? _standbyIndex : -1;
+
   /// 当前集下标钳制值：换线/换站/换季后新集表可能更短，
   /// _index 定版前 UI 先读 getter 也不能越界灰屏。
-  int get _clampedIndex => detail.episodes.isEmpty
-      ? 0
-      : _index.clamp(0, detail.episodes.length - 1);
+  int get _clampedIndex =>
+      detail.episodes.isEmpty ? 0 : _index.clamp(0, detail.episodes.length - 1);
   int get index => _clampedIndex;
   Episode get episode => detail.episodes[_clampedIndex];
   bool get loading => _loading;
@@ -622,6 +680,36 @@ class PlaybackSession extends ChangeNotifier {
   /// 可以不同（已选自动由源决定、已选档位本集没有时回退到邻近档）。
   /// 未就绪（加载中/报错/尚无计划）返回 0，UI 不得据此标「在播」。
   int get actualQuality => ready ? _plan?.quality ?? 0 : 0;
+
+  /// 补帧实际状态：开关关=off；ExoPlayer 等非 mpv 内核=
+  /// unavailable（不误报）；mpv 回读确认在播=active；
+  /// 掉帧已自动降级=degraded。
+  InterpolationState get interpolationState {
+    if (!store.playbackPreferences.frameInterpolation60) {
+      return InterpolationState.off;
+    }
+    if (_interpolationDegraded) return InterpolationState.degraded;
+    if (player.platform is! NativePlayer) {
+      return InterpolationState.unavailable;
+    }
+    return _interpolationActive && ready
+        ? InterpolationState.active
+        : InterpolationState.unavailable;
+  }
+
+  /// 补帧徽标文案：只有实际在播/已降级才显，其余为空。
+  String get interpolationLabel => switch (interpolationState) {
+    InterpolationState.active => tr('60帧补帧'),
+    InterpolationState.degraded => tr('补帧已降级'),
+    _ => '',
+  };
+
+  /// 画质按钮文案带补帧状态（如「自动（1080P） · 60帧补帧」）。
+  String get qualityLabelWithInterpolation {
+    final label = interpolationLabel;
+    return label.isEmpty ? qualityLabel : '$qualityLabel · $label';
+  }
+
   bool get local => _plan?.local == true;
 
   /// 可选清晰度：当前档不在本集档位表里时也补进去，
@@ -651,6 +739,7 @@ class PlaybackSession extends ChangeNotifier {
       );
   bool get skipRemembered =>
       SkipMemory(store.preferences).ruleOf(detail.drama) != null;
+
   /// 听书模式生效值：全局开关（默认关）或本会话经听剧页
   /// 显式进入听剧。关时返回播放页即停、切后台暂停。
   bool get listenMode => _backgroundPlayback;
@@ -765,6 +854,79 @@ class PlaybackSession extends ChangeNotifier {
       );
       unawaited(_recover('position_stalled_20s'));
     }
+    // 补帧掉帧采样节流：健康检查 1 秒一轮，隔轮采样，
+    // 属性回读不进每秒热路径。
+    if (++_interpolationTick % 2 == 0) {
+      unawaited(_sampleInterpolation());
+    }
+  }
+
+  /// 补帧状态回读 + 掉帧采样（mpv only）。ExoPlayer 直接
+  /// 返回，状态恒 unavailable，绝不误报补帧中/掉帧降级。
+  Future<void> _sampleInterpolation() async {
+    if (_closed || _interpolationSampling || _interpolationDegraded) return;
+    if (!store.playbackPreferences.frameInterpolation60) return;
+    final platform = player.platform;
+    if (platform is! NativePlayer) return;
+    if (!ready || audio || !player.state.playing || player.state.buffering) {
+      return;
+    }
+    final position = player.state.position.inMilliseconds / 1000;
+    if (position < 2) return;
+    _interpolationSampling = true;
+    try {
+      final interpolation = await platform.getProperty('interpolation');
+      if (_closed || player.platform != platform) return;
+      if (interpolation != 'yes') {
+        // 开关开着但 mpv 没真开（属性被内核拒绝/未生效）：
+        // 如实 unavailable，不显徽标。
+        if (_interpolationActive) {
+          _interpolationActive = false;
+          _dropGuard.reset();
+          _notify();
+        }
+        return;
+      }
+      if (!_interpolationActive) {
+        _interpolationActive = true;
+        _notify();
+      }
+      var dropped = 0;
+      for (final name in ['frame-drop-count', 'decoder-frame-drop-count']) {
+        try {
+          dropped += int.tryParse(await platform.getProperty(name)) ?? 0;
+        } catch (_) {}
+      }
+      if (_closed || player.platform != platform) return;
+      if (_dropGuard.sample(positionSeconds: position, droppedTotal: dropped)) {
+        await _degradeInterpolation(platform);
+      }
+    } catch (_) {
+      // 属性回读失败不打扰播放，下轮再采样。
+    } finally {
+      _interpolationSampling = false;
+    }
+  }
+
+  /// 掉帧严重自动降级：关补帧恢复 audio 同步，本会话不再
+  /// 重开（预开/下一集 _configure 同样尊重降级标记），
+  /// 提示用户且徽标转「补帧已降级」。
+  Future<void> _degradeInterpolation(NativePlayer platform) async {
+    _interpolationDegraded = true;
+    _interpolationActive = false;
+    _dropGuard.reset();
+    _diary('[Play] 补帧掉帧严重，本次播放自动降级关闭60帧补帧');
+    for (final target in [platform, _standby?.platform]) {
+      if (target is! NativePlayer) continue;
+      try {
+        for (final property in interpolationResetMpvProperties.entries) {
+          await target.setProperty(property.key, property.value);
+        }
+      } catch (_) {}
+    }
+    if (_closed) return;
+    _emitSkipNotice(tr('掉帧严重，本次播放已自动关闭60帧补帧'));
+    _notify();
   }
 
   void _notify() {
@@ -2165,30 +2327,26 @@ class PlaybackSession extends ChangeNotifier {
     // 目标 60 帧；关掉恢复 audio 同步。增强：高质量缩放+
     // 去色带+sigmoid 上采样，低清源更锐利、渐变不结块。
     final prefs = store.playbackPreferences;
-    if (prefs.frameInterpolation60) {
-      await platform.setProperty('video-sync', 'display-resample');
-      await platform.setProperty('interpolation', 'yes');
-      await platform.setProperty('tscale', 'mitchell');
-      await platform.setProperty('display-fps-override', '60');
-    } else {
-      await platform.setProperty('interpolation', 'no');
-      if (!Platform.isAndroid) {
-        await platform.setProperty('video-sync', 'audio');
-      }
+    if (identical(target, _player)) {
+      // 新开一集先撤下在播徽标，采样回读确认后再亮，
+      // 不拿上一集状态冒充本集。
+      _interpolationActive = false;
+      _dropGuard.reset();
     }
-    if (prefs.qualityEnhance) {
-      await platform.setProperty('scale', 'lanczos');
-      await platform.setProperty('cscale', 'lanczos');
-      await platform.setProperty('dscale', 'mitchell');
-      await platform.setProperty('sigmoid-upscaling', 'yes');
-      await platform.setProperty('correct-downscaling', 'yes');
-      await platform.setProperty('deband', 'yes');
-      await platform.setProperty('deband-iterations', '2');
-      await platform.setProperty('deband-threshold', '48');
-      await platform.setProperty('sharpen', '0.4');
-    } else {
-      await platform.setProperty('deband', 'no');
-      await platform.setProperty('sharpen', '0');
+    // 开/关都整表写：关时逐项复位到 mpv 默认，不留上一集
+    // 或上次开启的缩放/tscale/display-fps 残留。
+    final interpolationProperties =
+        prefs.frameInterpolation60 && !_interpolationDegraded
+        ? interpolationMpvProperties
+        : interpolationResetMpvProperties;
+    for (final property in interpolationProperties.entries) {
+      await platform.setProperty(property.key, property.value);
+    }
+    final enhanceProperties = prefs.qualityEnhance
+        ? qualityEnhanceMpvProperties
+        : qualityEnhanceResetMpvProperties;
+    for (final property in enhanceProperties.entries) {
+      await platform.setProperty(property.key, property.value);
     }
     await platform.setProperty('network-timeout', '20');
     if (Platform.isLinux) {

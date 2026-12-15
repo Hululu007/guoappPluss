@@ -20,6 +20,7 @@ import '../music/music_page.dart';
 import '../shell/app_shell.dart';
 import '../settings/settings_page.dart';
 import '../settings/settings_sections.dart';
+import '../widgets/bar_button.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
@@ -102,6 +103,14 @@ class MinePage extends StatelessWidget {
         (_) => SettingsPage(store: store, initialGroup: group),
         target: ('settings', group),
       );
+
+  /// 页顶齿轮直达设置页（手机「我的」页顶栏；TV/PC 齿轮在
+  /// 壳层顶栏/侧栏，口径一致：齿轮=设置，「我的」=个人中心）。
+  Widget _settingsGear(BuildContext context) => BarButton(
+    icon: Icons.settings_outlined,
+    tooltip: tr('设置'),
+    onPressed: () => _openSettings(context),
+  );
 
   void _openMusic(BuildContext context) =>
       openPage<void>(context, (_) => MusicPage(store: store));
@@ -322,16 +331,16 @@ class MinePage extends StatelessWidget {
 
   Widget _phone(BuildContext context) {
     if (_v3) {
-      // 参考图「设置」页：分组玻璃卡，无页标题/最近观看排
+      // 「我的」页：页顶标题+齿轮（直达设置）+ 分组玻璃卡
       // （最近观看与追剧是独立底栏 tab，预约在「我的」组内）。
       return ListView(
         // 悬浮底栏 64+上下 padding 16+系统安全区，再加间距，
         // 虚拟键机型最后一组入口不被底栏遮住（与发现页同式）。
         padding: EdgeInsets.only(
-          top: 14,
           bottom: 110 + ShellTabBar.bottomInsetOf(context),
         ),
         children: [
+          PageHeader(title: tr('我的'), actions: [_settingsGear(context)]),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: _entries(context),
@@ -341,10 +350,10 @@ class MinePage extends StatelessWidget {
     }
     const width = 100.0;
     final history = store.history.take(20).toList();
-    // 标题行锁定位置，不随内容滚动移位/消失（V3 设置页无页标题，见上）。
+    // 标题行锁定位置，不随内容滚动移位/消失。
     return Column(
       children: [
-        PageHeader(title: tr('我的')),
+        PageHeader(title: tr('我的'), actions: [_settingsGear(context)]),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),

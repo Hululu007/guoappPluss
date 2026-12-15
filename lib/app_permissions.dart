@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'app_device.dart';
+import 'app_flavor.dart';
+
 /// 糖果用到的系统权限，统一从这里申请，不再各功能自己弹各的：
 /// - [notifications] 追剧更新、下载完成、播放控制提醒；
 /// - [storage] 旧系统读写下载目录；新系统是「全部文件访问」
@@ -15,9 +18,28 @@ enum AppPermission { notifications, storage }
 
 class AppPermissions {
   static const channel = MethodChannel('duanju/permissions');
-  static const _startupKey = 'permissions.startupRequested.v1';
 
-  static bool get supported => !kIsWeb && Platform.isAndroid;
+  /// 旧版首启一次申请齐的标记：老用户已经弹过，用时申请不再重弹。
+  static const _startupKey = 'permissions.startupRequested.v1';
+  static String _requestedKey(AppPermission permission) =>
+      'permissions.requested.${permission.name}.v1';
+
+  /// 测试注入：桌面测试机不是安卓，置 true 才能走通道逻辑。
+  @visibleForTesting
+  static bool? debugSupportedOverride;
+
+  /// 测试注入：模拟电视形态。
+  @visibleForTesting
+  static bool? debugTelevisionOverride;
+
+  /// 电视形态不弹系统权限框（遥控难操作、盒子多已预授权）：
+  /// 只回当前状态，功能按未授权降级，不打扰观看。
+  static bool get _television =>
+      debugTelevisionOverride ??
+      (isTelevisionFlavor || AppDevice.televisionMode);
+
+  static bool get supported =>
+      debugSupportedOverride ?? (!kIsWeb && Platform.isAndroid);
 
   /// 当前授予状态；非安卓返回全 true（桌面/iOS 不走这套申请）。
   static Future<Map<AppPermission, bool>> status() async {
@@ -41,7 +63,7 @@ class AppPermissions {
   static Future<Map<AppPermission, bool>> request(
     List<AppPermission> permissions,
   ) async {
-    if (!supported) return status();
+    if (!supported || _television) return status();
     try {
       final data = await channel.invokeMapMethod<String, dynamic>('request', {
         'names': [for (final permission in permissions) permission.name],
@@ -55,18 +77,30 @@ class AppPermissions {
     }
   }
 
-  /// 首次启动把涉及的权限一次申请齐（通知+存储），之后不再
-  /// 启动就弹；没给的之后可在系统设置里开，存储（全部文件访问）
-  /// 在模块页另有设置引导。电视盒子不弹（遥控操作弹窗别扭）。
-  static Future<void> requestOnStartupOnce({required bool television}) async {
-    if (!supported || television) return;
+  /// 用时申请：首启不再弹权限框，用户第一次真正用到该功能时
+  /// 才申请（通知=首次追剧/预约，存储=进热加载页签），且每项
+  /// 只弹一次——已授予、已申请过（含旧版首启弹过）都直接返回
+  /// 当前状态，不反复打扰。用户在设置里主动打开提醒开关时传
+  /// [force]，明确意愿下允许再申请一次。返回申请后是否已授予。
+  static Future<bool> requestWhenNeeded(
+    AppPermission permission, {
+    bool force = false,
+  }) async {
+    if (!supported) return true;
+    // TV 不弹框也不落「已申请」标记：切回手机形态后
+    // 用时申请照常，不被电视形态的一次跳过永久吞掉。
+    if (_television) return (await status())[permission] ?? false;
     final preferences = await SharedPreferences.getInstance();
-    if (preferences.getBool(_startupKey) == true) return;
-    // 先落标记：申请框里杀进程也不至于每次启动都弹。
-    await preferences.setBool(_startupKey, true);
-    // 等首页先露出来再弹，别盖住启动画面。
-    await Future<void>.delayed(const Duration(milliseconds: 600));
-    await request(const [AppPermission.notifications, AppPermission.storage]);
+    if (!force &&
+        (preferences.getBool(_requestedKey(permission)) == true ||
+            preferences.getBool(_startupKey) == true)) {
+      return (await status())[permission] ?? false;
+    }
+    if ((await status())[permission] == true) return true;
+    // 先落标记：申请框里杀进程也不至于下次用时再弹。
+    await preferences.setBool(_requestedKey(permission), true);
+    final after = await request([permission]);
+    return after[permission] ?? false;
   }
 
   /// 打开本应用系统设置页（永久拒绝后引导授权，回来复查状态）。

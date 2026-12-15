@@ -25,6 +25,7 @@ import '../explore/source_actions.dart';
 import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../mine/mine_page.dart';
+import '../settings/settings_page.dart';
 import '../calendar/calendar_page.dart';
 import '../calendar/source_features.dart';
 import '../ranking/ranking_page.dart';
@@ -75,6 +76,26 @@ class PagePushGate {
   void reset() {
     _target = null;
     _at = null;
+  }
+}
+
+/// Esc 退页闸：一次 Esc 只退一页。长按连发/连按在窗口内
+/// 的后续 Esc 直接吞掉，不连退多页把用户甩回首页；
+/// 输入框聚焦时 Esc 先让给输入框（取消编辑/收键盘），
+/// 不退页。纯逻辑可测，壳层快捷键与它共用口径。
+@visibleForTesting
+class EscapePopGate {
+  static const window = Duration(milliseconds: 350);
+
+  DateTime? _lastPopAt;
+
+  /// 返回 true 表示本次 Esc 可以退页并记录时刻。
+  bool tryPop(DateTime now, {required bool textFieldFocused}) {
+    if (textFieldFocused) return false;
+    final last = _lastPopAt;
+    if (last != null && now.difference(last) < window) return false;
+    _lastPopAt = now;
+    return true;
   }
 }
 
@@ -350,6 +371,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   AppTab? _wasTab;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
+  final _escapePopGate = EscapePopGate();
   Timer? _startupTimer;
   DownloadOverview? _downloads;
   DownloadConverter? _converter;
@@ -718,8 +740,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       shown: hiders.isEmpty,
                       child: FloatingTabBar(
                         names: [for (final tab in tabs) tab.name],
-                        // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
-                        // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
+                        // V3 手机底栏：发现/追剧/最近观看/我的
+                        // + 指南针/书签/时钟/人像；「我的」是个人中心，
+                        // 设置在「我的」页内与顶栏齿轮直达，不再把
+                        // tab 叫设置（内容不只是设置）。经典模式同理。
                         labels: [
                           for (final tab in tabs)
                             _v3Ui
@@ -727,7 +751,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                     AppTab.explore => tr('发现'),
                                     AppTab.follow => tr('追剧'),
                                     AppTab.history => tr('最近观看'),
-                                    AppTab.mine => tr('设置'),
+                                    AppTab.mine => tr('我的'),
                                   }
                                 : tab.label,
                         ],
@@ -743,7 +767,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                         AppTab.follow =>
                                           Icons.bookmark_border_rounded,
                                         AppTab.history => Icons.history_rounded,
-                                        AppTab.mine => Icons.settings_outlined,
+                                        AppTab.mine =>
+                                          Icons.person_outline_rounded,
                                       }
                                     : tab.icon,
                               ),
@@ -759,7 +784,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                         AppTab.explore => Icons.explore_rounded,
                                         AppTab.follow => Icons.bookmark_rounded,
                                         AppTab.history => Icons.history_rounded,
-                                        AppTab.mine => Icons.settings_rounded,
+                                        AppTab.mine => Icons.person_rounded,
                                       }
                                     : tab.selectedIcon,
                               ),
@@ -874,6 +899,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             onSelect: _tap,
             onCalendar: () =>
                 openPage(context, (_) => CalendarPage(store: widget.store)),
+            // PC 无顶栏：侧栏底部齿轮直达设置页，「我的」tab 只管
+            // 个人中心（下载/统计/模块等），与 TV 齿轮同口径。
+            onSettings: () => openPage(
+              context,
+              (_) => SettingsPage(store: widget.store),
+              target: ('settings', null),
+            ),
             // 窄窗口隐藏菜单钮（点了也没反应，不留死键）。
             onToggle: roomy ? cycleSidebar : null,
           ),
@@ -894,9 +926,25 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ),
     );
     // 快捷键：Ctrl+B 侧栏展开/收起（不隐藏）、Ctrl+K/Ctrl+F 搜索、
-    // Ctrl+1~4 切页。输入框里同样生效（组合键不抢打字）。
+    // Ctrl+1~4 切页、Esc 返回上一页。组合键输入框里同样生效；
+    // Esc 只在当前 tab 有子页时退页，输入框聚焦时让给输入框、
+    // 连按不连退（播放页 Esc 先被播放器
+    // 处理关面板/退全屏，不会落到这里重复退）。
     return CallbackShortcuts(
       bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () {
+          // 输入框聚焦时 Esc 让给输入框；长按连发/连按不连退。
+          if (!_escapePopGate.tryPop(
+            DateTime.now(),
+            textFieldFocused: focusedTextField() != null,
+          )) {
+            return;
+          }
+          final navigator = _navigator;
+          if (navigator != null && navigator.canPop()) {
+            unawaited(navigator.maybePop());
+          }
+        },
         const SingleActivator(LogicalKeyboardKey.keyB, control: true):
             cycleSidebar,
         const SingleActivator(LogicalKeyboardKey.keyK, control: true):
@@ -925,7 +973,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// TV 版放大尺寸并接遥控焦点（栏内移动即切 tab）。
   /// TV 顶栏动作（排行榜/刷一刷/搜索/站源）：遥控焦点横穿 tab
   /// 才能到达动作键，途中 _followFocus 已切页；打开前记住来源
-  /// tab，关闭后恢复，避免搜完落在设置页。
+  /// tab，关闭后恢复，避免搜完落在「我的」页。
   Future<void> _topAction(Future<void> Function() open) async {
     final origin = _tab;
     await open();
@@ -948,7 +996,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             AppTab.explore => tr('发现'),
             AppTab.follow => tr('追剧'),
             AppTab.history => tr('最近观看'),
-            AppTab.mine => tr('设置'),
+            AppTab.mine => tr('我的'),
           }
         : tab.label;
     return DecoratedBox(
@@ -1070,9 +1118,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                           mainAxisSize: MainAxisSize.min,
                           spacing: 2,
                           children: [
-                            for (final tab in _tabs.where(
-                              (t) => t != AppTab.mine,
-                            ))
+                            // 「我的」与其它 tab 同为顶栏胶囊；右侧
+                            // 齿轮单独直达设置页，不再兼任「我的」。
+                            for (final tab in _tabs)
                               Semantics(
                                 selected: tab == _tab,
                                 button: true,
@@ -1262,22 +1310,21 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             : colors.outlineVariant,
                       ),
                       Semantics(
-                        selected: _tab == AppTab.mine,
                         button: true,
                         label: tr('设置'),
-                        child: _badged(
-                          AppTab.mine,
-                          BarButton(
-                            size: television ? 54 : 42,
-                            icon: Icons.settings_outlined,
-                            tooltip: tr('设置'),
-                            // 齿轮是「我的」tab 的顶栏落点：挂上
-                            // _tabFocus[mine]，_followFocus 切页与
-                            // 我的页按上回顶栏才有焦点可落。
-                            focusNode: television
-                                ? _tabFocus[AppTab.mine.index]
-                                : null,
-                            onPressed: () => _tap(AppTab.mine),
+                        child: BarButton(
+                          size: television ? 54 : 42,
+                          icon: Icons.settings_outlined,
+                          tooltip: tr('设置'),
+                          // 齿轮直达设置页（不再进「我的」tab）；
+                          // 「我的」胶囊挂 _tabFocus[mine] 承接
+                          // _followFocus 切页与按上回顶栏的焦点。
+                          onPressed: () => _topAction(
+                            () => openPage(
+                              context,
+                              (_) => SettingsPage(store: store),
+                              target: ('settings', null),
+                            ),
                           ),
                         ),
                       ),
@@ -1454,6 +1501,7 @@ class _SideBar extends StatefulWidget {
     required this.badged,
     required this.onSelect,
     required this.onCalendar,
+    required this.onSettings,
     this.onToggle,
   });
   final LocalStore store;
@@ -1463,6 +1511,7 @@ class _SideBar extends StatefulWidget {
   final Widget Function(AppTab tab, Widget icon) badged;
   final ValueChanged<AppTab> onSelect;
   final VoidCallback onCalendar;
+  final VoidCallback onSettings;
   final VoidCallback? onToggle;
 
   /// V3 侧栏：暖黑底 + 选中白色胶囊黑字（短剧之家风格）。
@@ -1556,6 +1605,15 @@ class _SideBarState extends State<_SideBar> {
                     metrics: metrics,
                     onTap: widget.onCalendar,
                   ),
+                ),
+                const Spacer(),
+                _SideAction(
+                  v3: widget.v3,
+                  icon: Icons.settings_outlined,
+                  label: tr('设置'),
+                  expanded: expanded,
+                  metrics: metrics,
+                  onTap: widget.onSettings,
                 ),
               ],
             ),

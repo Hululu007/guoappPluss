@@ -505,6 +505,17 @@ class MainActivity : FlutterActivity() {
                                         Configuration.TOUCHSCREEN_NOTOUCH),
                                     "version" to version,
                                     "compatibleRendering" to compatibleRendering(),
+                                    // 图片缓存分档依据：总内存 + 系统低内存声明。
+                                    "totalMemory" to runCatching {
+                                        val info = ActivityManager.MemoryInfo()
+                                        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                                            .getMemoryInfo(info)
+                                        info.totalMem
+                                    }.getOrDefault(0L),
+                                    "lowMemoryDevice" to runCatching {
+                                        (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
+                                            .isLowRamDevice
+                                    }.getOrDefault(false),
                                 ),
                             )
                         }

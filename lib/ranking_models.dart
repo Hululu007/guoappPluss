@@ -106,6 +106,8 @@ class RankingPage {
     this.page = 1,
     this.hasMore = false,
     this.warning = '',
+    this.boardName = '',
+    this.groupName = '',
     this.updatedText = '',
     this.stale = false,
   });
@@ -113,6 +115,14 @@ class RankingPage {
   final int page;
   final bool hasMore;
   final String warning;
+
+  /// 接口原文榜名/组名（selector show_name）；为空回退
+  /// manifest 声明的 RankingBoard.name/groupName，不自造。
+  final String boardName;
+  final String groupName;
+
+  /// 接口原文口径/更新文案（selector sub_title）；为空才
+  /// 回退 manifest description。
   final String updatedText;
   final bool stale;
   factory RankingPage.fromJson(Map<String, dynamic> json) => RankingPage(
@@ -123,6 +133,8 @@ class RankingPage {
     page: intValue(json['page']),
     hasMore: json['hasMore'] == true,
     warning: json['warning'] as String? ?? '',
+    boardName: json['boardName'] as String? ?? '',
+    groupName: json['groupName'] as String? ?? '',
     updatedText: json['updatedText'] as String? ?? '',
     stale: json['stale'] == true,
   );
@@ -157,6 +169,8 @@ RankingPage mergeRankingPage(
       page: current.page,
       hasMore: more ? false : current.hasMore,
       warning: current.warning,
+      boardName: current.boardName,
+      groupName: current.groupName,
       updatedText: current.updatedText,
       stale: true,
     );
@@ -167,9 +181,39 @@ RankingPage mergeRankingPage(
       page: page.page,
       hasMore: page.hasMore,
       warning: page.warning,
-      updatedText: page.updatedText,
+      boardName: page.boardName.isNotEmpty ? page.boardName : current.boardName,
+      groupName: page.groupName.isNotEmpty ? page.groupName : current.groupName,
+      updatedText: page.updatedText.isNotEmpty
+          ? page.updatedText
+          : current.updatedText,
       stale: page.stale,
     );
   }
   return page;
+}
+
+/// 榜单显示名：接口原文优先，缺失回退 manifest 声明。
+String rankingBoardDisplayName(RankingBoard board, RankingPage? page) {
+  final name = page?.boardName.trim() ?? '';
+  return name.isNotEmpty ? name : board.name;
+}
+
+/// 内容组显示名：组内任一已加载榜单的接口组名原文优先，
+/// 缺失回退 manifest 分组名。
+String rankingGroupDisplayName(
+  RankingGroup group,
+  Map<String, RankingPage> pages,
+) {
+  for (final board in group.boards) {
+    final name = pages[board.id]?.groupName.trim() ?? '';
+    if (name.isNotEmpty) return name;
+  }
+  return group.name;
+}
+
+/// 口径行文案：接口 sub_title 原文优先且只显原文（不再
+/// 拼接 manifest 自述）；接口缺失才回退 manifest description。
+String rankingBasisText(RankingBoard board, RankingPage? page) {
+  final updated = page?.updatedText.trim() ?? '';
+  return updated.isNotEmpty ? updated : board.description.trim();
 }

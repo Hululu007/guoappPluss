@@ -50,3 +50,33 @@ func TestNativeNormalizeRemarkAndTags(t *testing.T) {
 		t.Fatalf("标签未过滤: %v", got.Tags)
 	}
 }
+
+// 榜名/口径接口原文清洗：去空白控制字符、限长，空回退 manifest。
+func TestTrimRankingNameAndText(t *testing.T) {
+	if got := trimRankingName("  热播榜\n"); got != "热播榜" {
+		t.Fatalf("榜名清洗 = %q", got)
+	}
+	if got := trimRankingName(" \x00\x01 "); got != "" {
+		t.Fatalf("纯控制字符应清洗为空，实际 %q", got)
+	}
+	long := strings.Repeat("榜", 100)
+	if got := []rune(trimRankingName(long)); len(got) != 40 {
+		t.Fatalf("榜名应限长 40 字，实际 %d", len(got))
+	}
+	if got := []rune(trimRankingText(strings.Repeat("口", 300))); len(got) != 200 {
+		t.Fatalf("口径应限长 200 字，实际 %d", len(got))
+	}
+	// RankingPage 原文名字段透传 JSON，空时 omitempty。
+	body, err := json.Marshal(RankingPage{BoardName: "接口榜名", GroupName: "接口组名"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"boardName":"接口榜名"`) ||
+		!strings.Contains(string(body), `"groupName":"接口组名"`) {
+		t.Fatalf("原文名未透传: %s", body)
+	}
+	body, _ = json.Marshal(RankingPage{})
+	if strings.Contains(string(body), "boardName") {
+		t.Fatalf("空榜名不应输出: %s", body)
+	}
+}

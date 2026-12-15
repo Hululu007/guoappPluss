@@ -490,6 +490,62 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     ),
   );
 
+  String _lineLabel(PlaybackSession session) {
+    final lines = session.detail.playLines;
+    if (lines.length < 2) return tr('单线路');
+    final current = lines
+        .where((line) => line.id == session.detail.lineId)
+        .firstOrNull;
+    return current == null || current.name.isEmpty
+        ? tr('{0} 条线路', [lines.length])
+        : current.name;
+  }
+
+  /// 线路面板：只列线路（当前线高亮、已选/在播标记同选集
+  /// 面板口径），点选即换线关面板；单线路如实提示不弹空面板。
+  Future<void> _openLines() async {
+    final session = _session;
+    if (session.detail.playLines.length < 2) {
+      _say(tr('当前只有一条线路'));
+      return;
+    }
+    await _sheet(
+      (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SheetHeader(
+            children: [
+              Expanded(child: Text(tr('换线路'), style: sheetTitle)),
+              IconButton(
+                onPressed: () => Navigator.pop(sheetContext),
+                icon: const Icon(Icons.close_rounded),
+                tooltip: tr('关闭'),
+              ),
+            ],
+          ),
+          ListenableBuilder(
+            listenable: session,
+            builder: (context, _) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+              child: _LineChips(
+                lines: session.detail.playLines,
+                currentId: session.detail.lineId,
+                selectedId: session.store.playLineOf(session.detail.drama.id),
+                playingId: session.ready ? session.detail.lineId : null,
+                onSelected: (lineId) {
+                  Navigator.pop(sheetContext);
+                  session.switchLine(lineId);
+                },
+              ),
+            ),
+          ),
+        ],
+      ),
+      fitContent: true,
+    );
+  }
+
   Future<void> _openEpisodes() => _sheet(
     (_) => EpisodeSheet(
       session: _session,
@@ -625,30 +681,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                       ),
                     ),
             ),
-          FadePresence(
-            duration: Motion.medium,
-            child: waiting
-                ? Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 16,
-                      children: [
-                        Text(
-                          tr('第 {0} 集', [
-                            session.detail.episodes[index].number,
-                          ]),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        if (current) const CircularProgressIndicator(),
-                      ],
-                    ),
-                  )
-                : null,
-          ),
           if (current) ...[
             DanmakuOverlay(
               key: const ValueKey('danmaku'),
@@ -678,6 +710,35 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ),
             ),
           ],
+          // 等待层在手势层之上：换线路按钮可点，集号/转圈
+          // IgnorePointer 不挡单击暂停与滑动手势。
+          FadePresence(
+            duration: Motion.medium,
+            child: waiting
+                ? Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 16,
+                      children: [
+                        IgnorePointer(
+                          child: Text(
+                            tr('第 {0} 集', [
+                              session.detail.episodes[index].number,
+                            ]),
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        // 加载超阈浮现「换线路」，与横屏/TV 同口径。
+                        if (current) PlaybackStalled(session: session),
+                      ],
+                    ),
+                  )
+                : null,
+          ),
         ],
       ),
     );
@@ -804,9 +865,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         FadePresence(
           duration: Motion.medium,
           child: session.ready && session.stalled
-              ? const IgnorePointer(
-                  child: Center(child: CircularProgressIndicator()),
-                )
+              ? Center(child: PlaybackStalled(session: session))
               : null,
         ),
         FadePresence(
@@ -969,8 +1028,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   /// 竖屏底部控制区：与横屏小窗/全屏同一套控件、同一顺序——
   /// 进度+时间、双玻璃胶囊（左播放/上一集/下一集，右选集/全屏）、
-  /// 倍速/清晰度/弹幕/设置四方卡（横屏宽度够时是胶囊文字/图标，
+  /// 倍速/清晰度/弹幕/线路四方卡（横屏宽度够时是胶囊文字/图标，
   /// 竖屏空间大用带字卡，顺序图标一致）、投屏胶囊。
+  /// 第四卡原为「设置」：倍速/清晰度/弹幕已是设置子项的快捷卡，
+  /// 设置整表与前三卡重复且低频，换成高频救急的「线路」；
+  /// 播放设置整表改走顶栏齿轮（长按画面中央也可开），不丢入口。
   /// 小窗在顶栏（与横屏一致），不再占底胶囊；选集/上/下集只出现一次。
   Widget _bottomCard(
     BuildContext context, {
@@ -1093,7 +1155,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               _squareCard(
                 icon: Icons.high_quality_rounded,
                 label: tr('清晰度'),
-                value: session.qualityLabel,
+                value: session.qualityLabelWithInterpolation,
                 onTap: () =>
                     unawaited(_openSettings(PlaybackSettingsSection.quality)),
               ),
@@ -1120,12 +1182,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                   onTap: () =>
                       unawaited(_openSettings(PlaybackSettingsSection.fit)),
                 ),
-              // 第四卡恒为设置：小窗在顶栏，不再重复放小窗卡。
+              // 第四卡恒为线路：卡死/失败时一键换线，不用先开
+              // 选集面板再找线路 chips；设置整表在顶栏齿轮。
               _squareCard(
-                icon: Icons.settings_rounded,
-                label: tr('设置'),
-                value: tr('播放设置'),
-                onTap: () => unawaited(_openSettings()),
+                icon: Icons.swap_horiz_rounded,
+                label: tr('线路'),
+                value: _lineLabel(session),
+                onTap: () => unawaited(_openLines()),
               ),
             ],
           ),
@@ -1285,6 +1348,15 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ),
             ],
           ),
+        ),
+        // 播放设置整表入口：四卡第四位给了线路，设置改顶栏
+        // 齿轮（长按画面中央同路），不丢功能。
+        PlayerControlIcon(
+          icon: Icons.settings_rounded,
+          label: tr('播放设置'),
+          onPressed: () => unawaited(_openSettings()),
+          size: 44,
+          circled: _v3,
         ),
         FollowIcon(
           store: widget.store,
@@ -1855,8 +1927,7 @@ class _LineChips extends StatelessWidget {
                                 selectedId: selectedId,
                                 playingId: playingId,
                               )
-                              case final mark
-                              when mark != PlaybackMark.none)
+                              case final mark when mark != PlaybackMark.none)
                             PlaybackMarkBadge(
                               mark: mark,
                               onLight: line.id == currentId,

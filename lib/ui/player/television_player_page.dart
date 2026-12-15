@@ -472,11 +472,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   bool get _reversed => EpisodeOrder.reversed.value;
 
-  int _offsetOf(int index) => episodeOffsetOfIndex(
-    _session.detail.episodes.length,
-    index,
-    _reversed,
-  );
+  int _offsetOf(int index) =>
+      episodeOffsetOfIndex(_session.detail.episodes.length, index, _reversed);
 
   int _indexAt(int offset) => episodeIndexAtOffset(
     _session.detail.episodes.length,
@@ -489,14 +486,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (!mounted || _session.detail.episodes.isEmpty) return;
     setState(() {
       _groupChipRevealed = -1;
-      _panelIndex = _panelIndex.clamp(
-        0,
-        _session.detail.episodes.length - 1,
-      );
+      _panelIndex = _panelIndex.clamp(0, _session.detail.episodes.length - 1);
       // 焦点集展示行变了，把它滚回面板可见行内。
       final row = _offsetOf(_panelIndex) ~/ 2;
       _panelTop = (row - _panelRows ~/ 2)
-          .clamp(0, math.max(0, ((_groupEnd - _groupStart) + 1) ~/ 2 - _panelRows))
+          .clamp(
+            0,
+            math.max(0, ((_groupEnd - _groupStart) + 1) ~/ 2 - _panelRows),
+          )
           .toInt();
     });
   }
@@ -750,6 +747,28 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
     final key = event.logicalKey;
     final down = event is KeyDownEvent;
+    // 焦点在浮现的「换线路」按钮上：确认键/空格放行给按钮
+    // 本身激活，不呼出菜单/不暂停；方向键先呼出播控（焦点
+    // 留在按钮），再按方向键才进播控行。
+    if (_menu == null &&
+        !_panel &&
+        FocusManager.instance.primaryFocus?.debugLabel ==
+            switchLineFocusLabel) {
+      if (_confirms.contains(key) || key == LogicalKeyboardKey.space) {
+        return KeyEventResult.ignored;
+      }
+      if (_arrows.contains(key)) {
+        if (down) {
+          if (!_visible) {
+            setState(() => _visible = true);
+            _scheduleHide();
+          } else {
+            _play.requestFocus();
+          }
+        }
+        return KeyEventResult.handled;
+      }
+    }
     switch (key) {
       case LogicalKeyboardKey.mediaPlayPause || LogicalKeyboardKey.space:
         if (down) _session.togglePlayback();
@@ -913,18 +932,6 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       ),
                     ),
                     FadePresence(
-                      duration: Motion.medium,
-                      child: _session.loading
-                          ? PlaybackLoading(session: _session)
-                          : null,
-                    ),
-                    FadePresence(
-                      duration: Motion.medium,
-                      child: _session.ready && _session.stalled
-                          ? const Center(child: CircularProgressIndicator())
-                          : null,
-                    ),
-                    FadePresence(
                       child: !_visible && _seekShown
                           ? const _Shade(top: false)
                           : null,
@@ -949,6 +956,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         maintainState: true,
                         child: _controls(context),
                       ),
+                    ),
+                    // 加载/卡住层在播控之上：换线路按钮浮现即
+                    // autofocus，遥控确认键直接可达（见 _key 守卫）。
+                    FadePresence(
+                      duration: Motion.medium,
+                      child: _session.loading
+                          ? PlaybackLoading(session: _session)
+                          : null,
+                    ),
+                    FadePresence(
+                      duration: Motion.medium,
+                      child: _session.ready && _session.stalled
+                          ? Center(child: PlaybackStalled(session: _session))
+                          : null,
                     ),
                     if (_panel && !failed) _episodePanel(),
                     if (_session.saveWarning case final warning?)
@@ -1076,7 +1097,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   link: _links[_Menu.quality]!,
                   child: _pill(
                     _quality,
-                    _session.qualityLabel,
+                    _session.qualityLabelWithInterpolation,
                     tr('清晰度'),
                     () => _openMenu(_Menu.quality),
                   ),
@@ -1652,10 +1673,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                               ),
                             ),
                             if (mark != PlaybackMark.none)
-                              PlaybackMarkBadge(
-                                mark: mark,
-                                onLight: focused,
-                              ),
+                              PlaybackMarkBadge(mark: mark, onLight: focused),
                           ],
                         ),
                       ),
@@ -1790,7 +1808,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                               children: [
                                 for (var column = 0; column < 2; column++)
                                   Expanded(
-                                    child: row * 2 + column <
+                                    child:
+                                        row * 2 + column <
                                             _groupEnd - _groupStart
                                         ? _episodeCell(
                                             _indexAt(row * 2 + column),

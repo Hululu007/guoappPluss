@@ -629,18 +629,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         ),
         FadePresence(
           duration: Motion.medium,
-          child: session.ready && session.stalled
-              ? const IgnorePointer(
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              : null,
-        ),
-        FadePresence(
-          duration: Motion.medium,
-          child: session.loading ? PlaybackLoading(session: session) : null,
-        ),
-        FadePresence(
-          duration: Motion.medium,
           child: switch (session.error) {
             final error? => PlaybackFailure(session: session, error: error),
             null => null,
@@ -693,6 +681,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                   )
                 : null,
           ),
+        ),
+        // 卡住/加载层在播控与中心按钮之上：换线路按钮可点
+        // 可聚焦，不被手势层/中心播放钮吞掉（加载暗底已
+        // IgnorePointer，返回键照常可达）。
+        FadePresence(
+          duration: Motion.medium,
+          child: session.ready && session.stalled
+              ? Center(child: PlaybackStalled(session: session))
+              : null,
+        ),
+        FadePresence(
+          duration: Motion.medium,
+          child: session.loading ? PlaybackLoading(session: session) : null,
         ),
         Positioned(
           left: 0,
@@ -1113,7 +1114,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 CompositedTransformTarget(
                   link: _links[_Panel.quality]!,
                   child: _textButton(
-                    session.qualityLabel,
+                    session.qualityLabelWithInterpolation,
                     tr('清晰度'),
                     ready && !session.local
                         ? () => _openPanel(_Panel.quality)
@@ -1577,9 +1578,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 child: _LineChips(
                   lines: session.detail.playLines,
                   currentId: session.detail.lineId,
-                  selectedId: session.store.playLineOf(
-                    session.detail.drama.id,
-                  ),
+                  selectedId: session.store.playLineOf(session.detail.drama.id),
                   playingId: session.ready ? session.detail.lineId : null,
                   onSelected: session.switchLine,
                 ),
@@ -2063,8 +2062,7 @@ class _LineChips extends StatelessWidget {
                                 selectedId: selectedId,
                                 playingId: playingId,
                               )
-                              case final mark
-                              when mark != PlaybackMark.none)
+                              case final mark when mark != PlaybackMark.none)
                             PlaybackMarkBadge(
                               mark: mark,
                               onLight: line.id == currentId,

@@ -36,6 +36,10 @@ import MediaPlayer
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "DeviceSettings") {
       let channel = FlutterMethodChannel(name: "duanju/device", binaryMessenger: registrar.messenger())
       channel.setMethodCallHandler { call, result in
+        if call.method == "deviceMemory" {
+          result(Int64(ProcessInfo.processInfo.physicalMemory))
+          return
+        }
         if call.method == "battery" {
           let device = UIDevice.current
           device.isBatteryMonitoringEnabled = true

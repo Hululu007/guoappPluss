@@ -217,17 +217,16 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   bool _exceedsCached = false;
   PlaybackHandle? _watched;
 
-  /// 打开播放的同步闸：VIP 确认等 await 期间连点不能压两个播放页/
+  /// 打开播放的同步闸：开播 await 期间连点不能压两个播放页/
   /// 开两个会话。_watching 只在压页后才置位，挡不住 await 窗口。
   bool _opening = false;
   Listenable? _buildListenable;
   bool _orderSeen = EpisodeOrder.reversed.value;
   bool _pagerOrderSeen = EpisodeOrder.reversed.value;
-  bool _vipPromptOpen = false;
   bool _followBusy = false;
 
-  /// VIP 确认按剧记忆（进程内）：同剧只问一次，重启应用后重新问。
-  static final _vipConfirmed = <String>{};
+  /// VIP 小提示按剧记忆（进程内）：同剧只提示一次，不弹窗拦播放。
+  static final _vipHinted = <String>{};
   late final bool _direct =
       !AppScope.of(context).television &&
       widget.store.playbackPreferences.directPlay;
@@ -243,10 +242,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       widget.drama,
     )..addListener(_detailsChanged);
     // 选集顺序切换也要重建详情（分组/分页/网格映射随之翻转）。
-    _buildListenable ??= Listenable.merge([
-      _details!,
-      EpisodeOrder.reversed,
-    ]);
+    _buildListenable ??= Listenable.merge([_details!, EpisodeOrder.reversed]);
   }
 
   @override
@@ -458,41 +454,27 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
   }
 
-  Future<bool> _confirmVip(int index) async {
+  /// VIP 集直接播，不再弹窗确认：同剧首次播 VIP 集时给一条
+  /// 小提示（可能只试看），之后不再打扰。返回 false 仅当集号
+  /// 越界（与旧口径一致，调用方据此中止）。
+  bool _hintVip(int index) {
     final details = _details!;
     if (index < 0 || index >= details.episodes.length) return false;
     final episode = details.episodes[index];
     if (!episode.vip || !SourceSite.byId(details.drama.source).vipPrompt) {
       return true;
     }
-    if (_vipConfirmed.contains(details.drama.id)) return true;
-    if (_vipPromptOpen) return false;
-    _vipPromptOpen = true;
-    try {
-      final confirmed =
-          await showDialog<bool>(
-            context: context,
-            builder: (context) => AlertDialog(
-              title: Text(tr('这是一集 VIP 内容')),
-              content: Text(tr('站源可能只提供试看或限制播放。')),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context, false),
-                  child: Text(tr('取消')),
-                ),
-                FilledButton(
-                  onPressed: () => Navigator.pop(context, true),
-                  child: Text(tr('尝试播放')),
-                ),
-              ],
-            ),
-          ) ==
-          true;
-      if (confirmed) _vipConfirmed.add(details.drama.id);
-      return confirmed;
-    } finally {
-      _vipPromptOpen = false;
+    if (_vipHinted.add(details.drama.id) && mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(tr('VIP 集：站源可能只提供试看或限制播放')),
+            duration: const Duration(seconds: 3),
+          ),
+        );
     }
+    return true;
   }
 
   Future<bool> _play(int index, {bool resume = false}) async {
@@ -507,7 +489,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   Future<bool> _playGated(int index, {bool resume = false}) async {
     final details = _details!;
-    if (!await _confirmVip(index)) return false;
+    if (!_hintVip(index)) return false;
     if (!mounted ||
         _watching ||
         !details.allowed ||
@@ -2248,6 +2230,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     _followBusy = true;
     final drama = details.drama;
     final wasFollowed = widget.store.isFavorite(drama.id);
+    final followState = widget.store.following(drama.id);
     try {
       await widget.store.toggleFavorite(drama);
     } catch (failure) {
@@ -2261,9 +2244,31 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       _followBusy = false;
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(wasFollowed ? tr('已取消追剧') : tr('已加入追剧'))),
-    );
+    final messenger = ScaffoldMessenger.of(context);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          persist: false,
+          content: Text(wasFollowed ? tr('已取消追剧') : tr('已加入追剧')),
+          // 误点可撤销：取消追剧的把状态原样放回，刚加入的再
+          // 切换一次取消，不弹确认。
+          action: SnackBarAction(
+            label: tr('撤销'),
+            onPressed: () =>
+                (wasFollowed
+                        ? widget.store.restoreFavorites([
+                            (drama: drama, state: followState),
+                          ])
+                        : widget.store.toggleFavorite(drama))
+                    .catchError(
+                      (Object failure) => messenger.showSnackBar(
+                        SnackBar(content: Text('$failure')),
+                      ),
+                    ),
+          ),
+        ),
+      );
   }
 
   /// 评分/热度/播放 pills（真实数据，无数据返回 null）：
@@ -2740,7 +2745,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                         SourceSite.byId(
                                           season.drama.source,
                                         ).name,
-                                        if (season.drama.episodeLabel
+                                        if (season
+                                            .drama
+                                            .episodeLabel
                                             .isNotEmpty)
                                           season.drama.episodeLabel,
                                         if (season.onlineLabel

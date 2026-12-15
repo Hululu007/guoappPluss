@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../../app_language.dart';
 import '../../desktop_player_bindings.dart';
 import '../../picture_in_picture.dart';
+import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
@@ -100,6 +101,20 @@ class PlayerInputController {
         onHint?.call(_volumeHint(volume));
       case PlayerInputAction.fullscreen:
         onFullscreen?.call();
+      case PlayerInputAction.speedUp || PlayerInputAction.speedDown:
+        final speed = steppedPlaybackSpeed(
+          playback.speed,
+          up: action == PlayerInputAction.speedUp,
+        );
+        unawaited(playback.setSpeed(speed).catchError((Object _) {}));
+        onHint?.call(tr('倍速 {0}', [speedLabel(speed)]));
+      case PlayerInputAction.danmakuToggle:
+        if (!playback.danmakuSupported) {
+          onHint?.call(tr('本集暂无弹幕'));
+          return;
+        }
+        unawaited(playback.toggleDanmaku().catchError((Object _) {}));
+        onHint?.call(playback.danmakuEnabled ? tr('弹幕已关闭') : tr('弹幕已开启'));
     }
   }
 
@@ -174,6 +189,20 @@ class _DesktopPlayerShortcutsState extends State<DesktopPlayerShortcuts> {
         ModalRoute.of(context)?.isCurrent == false ||
         focusedTextField() != null) {
       return false;
+    }
+    // Esc 返回：走 maybePop 尊重各播放页 PopScope（先关面板/
+    // 退全屏/解锁，再退页），不直接 pop 跳过这些状态。
+    final keyboard = HardwareKeyboard.instance;
+    if (event.logicalKey == LogicalKeyboardKey.escape &&
+        !keyboard.isAltPressed &&
+        !keyboard.isControlPressed &&
+        !keyboard.isMetaPressed &&
+        !keyboard.isShiftPressed) {
+      if (event is KeyDownEvent) {
+        unawaited(Navigator.maybePop(context));
+      }
+      PlayerKeyClaim.claim(event);
+      return true;
     }
     final action = widget.controller.bindings.resolveKey(
       event,

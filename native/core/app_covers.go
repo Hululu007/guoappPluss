@@ -70,6 +70,11 @@ type nativeCoverCache struct {
 	repairs       map[string]*nativeCoverRepair
 	size          int64
 	limit         int64
+	// entriesLimit/memoryLimit/memoryEntries 图片缓存分档预算
+	// （Dart 按设备总内存下发，低内存盒子收紧）；默认历史档。
+	entriesLimit  int
+	memoryLimit   int64
+	memoryEntries int
 }
 
 func (cache *nativeCoverCache) coverPath(key string, heic bool) string {
@@ -85,6 +90,8 @@ func newNativeCoverCache(directory string, downloader *Downloader) *nativeCoverC
 		entries: map[string]nativeCoverEntry{}, pending: map[string]*nativeCoverCall{},
 		memory: map[string]nativeMemoryCover{}, memoryPending: map[string]*nativeMemoryCoverCall{},
 		slots: make(chan struct{}, 8), limit: nativeCoverCacheBytes,
+		entriesLimit: nativeCoverCacheEntries,
+		memoryLimit:  nativeCoverMemoryBytes, memoryEntries: nativeCoverMemoryEntries,
 		repairSlots: make(chan struct{}, 2), repairs: map[string]*nativeCoverRepair{},
 	}
 }
@@ -1079,11 +1086,15 @@ func nativeIsCoverImage(data []byte) bool {
 }
 
 func (cache *nativeCoverCache) collectPruneLocked(keep string) []string {
-	if cache.size <= cache.limit && len(cache.entries) <= nativeCoverCacheEntries {
+	entriesLimit := cache.entriesLimit
+	if entriesLimit <= 0 {
+		entriesLimit = nativeCoverCacheEntries
+	}
+	if cache.size <= cache.limit && len(cache.entries) <= entriesLimit {
 		return nil
 	}
 	targetBytes := cache.limit * 9 / 10
-	targetEntries := nativeCoverCacheEntries * 9 / 10
+	targetEntries := entriesLimit * 9 / 10
 	keys := make([]string, 0, len(cache.entries))
 	for key := range cache.entries {
 		if key != keep {
@@ -1189,7 +1200,7 @@ func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDram
 	}
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
-	if err == nil && int64(len(data)) <= nativeCoverMemoryBytes {
+	if err == nil && int64(len(data)) <= cache.memoryLimitBytes() {
 		cache.memorySize -= int64(len(cache.memory[key].data))
 		cache.memory[key] = nativeMemoryCover{data: data, usedAt: time.Now()}
 		cache.memorySize += int64(len(data))
@@ -1200,12 +1211,24 @@ func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDram
 	close(call.done)
 }
 
+func (cache *nativeCoverCache) memoryLimitBytes() int64 {
+	if cache.memoryLimit > 0 {
+		return cache.memoryLimit
+	}
+	return nativeCoverMemoryBytes
+}
+
 func (cache *nativeCoverCache) pruneMemory(keep string) {
-	if cache.memorySize <= nativeCoverMemoryBytes && len(cache.memory) <= nativeCoverMemoryEntries {
+	memoryLimit := cache.memoryLimitBytes()
+	memoryEntries := cache.memoryEntries
+	if memoryEntries <= 0 {
+		memoryEntries = nativeCoverMemoryEntries
+	}
+	if cache.memorySize <= memoryLimit && len(cache.memory) <= memoryEntries {
 		return
 	}
-	targetBytes := int64(nativeCoverMemoryBytes) * 9 / 10
-	targetEntries := nativeCoverMemoryEntries * 9 / 10
+	targetBytes := memoryLimit * 9 / 10
+	targetEntries := memoryEntries * 9 / 10
 	keys := make([]string, 0, len(cache.memory))
 	for key := range cache.memory {
 		if key != keep {
@@ -1220,4 +1243,43 @@ func (cache *nativeCoverCache) pruneMemory(keep string) {
 		cache.memorySize -= int64(len(cache.memory[key].data))
 		delete(cache.memory, key)
 	}
+}
+
+// applyBudget 应用图片缓存分档预算并立即按新预算淘汰超额
+// 磁盘/内存封面（低内存盒子启动后不留旧档大缓存）。数值
+// 钳制在合理区间，异常下发不把缓存清零或放任无界。
+func (cache *nativeCoverCache) applyBudget(diskBytes int64, diskEntries int, memoryBytes int64, memoryEntries int) {
+	clampBytes := func(value, fallback, min, max int64) int64 {
+		if value <= 0 {
+			return fallback
+		}
+		if value < min {
+			return min
+		}
+		if value > max {
+			return max
+		}
+		return value
+	}
+	clampEntries := func(value, fallback, min, max int) int {
+		if value <= 0 {
+			return fallback
+		}
+		if value < min {
+			return min
+		}
+		if value > max {
+			return max
+		}
+		return value
+	}
+	cache.mu.Lock()
+	cache.limit = clampBytes(diskBytes, nativeCoverCacheBytes, 16<<20, 1<<30)
+	cache.entriesLimit = clampEntries(diskEntries, nativeCoverCacheEntries, 100, 10000)
+	cache.memoryLimit = clampBytes(memoryBytes, nativeCoverMemoryBytes, 2<<20, 256<<20)
+	cache.memoryEntries = clampEntries(memoryEntries, nativeCoverMemoryEntries, 16, 2000)
+	evicted := cache.collectPruneLocked("")
+	cache.pruneMemory("")
+	cache.mu.Unlock()
+	cache.removeFiles(evicted)
 }

@@ -64,7 +64,8 @@ class SourceBar extends StatelessWidget {
           const SizedBox(width: 4),
           _RecentSearchField(
             width: AppScope.wideSearchOf(context) ? 320 : 240,
-            hint: hint,
+            // PC 搜索框把快捷键写进 placeholder，不用猜。
+            hint: tr('{0}（Ctrl+K）', [hint]),
             controller: searchController,
             recent: recentSearches,
             onSubmitted: onSearchSubmitted,

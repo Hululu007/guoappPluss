@@ -75,8 +75,7 @@ class _RankingsPageState extends State<RankingsPage> {
 
   AppRepository get _repository => AppScope.of(context).repository;
 
-  RankingGroup? get _group =>
-      _groups.isEmpty
+  RankingGroup? get _group => _groups.isEmpty
       ? null
       : _groups[_groupIndex.clamp(0, _groups.length - 1)];
 
@@ -149,8 +148,7 @@ class _RankingsPageState extends State<RankingsPage> {
       final scroll = ScrollController();
       scroll.addListener(() {
         if (!scroll.hasClients) return;
-        if (scroll.position.pixels <
-            scroll.position.maxScrollExtent - 600) {
+        if (scroll.position.pixels < scroll.position.maxScrollExtent - 600) {
           return;
         }
         // 刷新后榜单对象可能换批，按 id 取当前声明再翻页。
@@ -176,9 +174,7 @@ class _RankingsPageState extends State<RankingsPage> {
     final switched = _loadedSource != null && _loadedSource != source;
     _loadedSource = source;
     bool alive() =>
-        mounted &&
-        generation == _generation &&
-        widget.store.source == source;
+        mounted && generation == _generation && widget.store.source == source;
     final hadBoards = _groups.isNotEmpty;
     setState(() {
       _loading = !hadBoards;
@@ -288,13 +284,20 @@ class _RankingsPageState extends State<RankingsPage> {
 
   void _selectGroup(int index) {
     if (index < 0 || index >= _groups.length) return;
-    final currentName = _board?.name;
+    final current = _board;
+    final currentName = current == null
+        ? null
+        : rankingBoardDisplayName(current, _pages[current.id]);
     setState(() {
       _groupIndex = index;
       // 切内容组尽量停在同名榜单（如各组热播榜），没有则第一榜。
+      // 同名判定用显示名（接口原文优先），与胶囊所见一致。
       final boards = _groups[index].boards;
       _boardId = boards
-          .where((board) => board.name == currentName)
+          .where(
+            (board) =>
+                rankingBoardDisplayName(board, _pages[board.id]) == currentName,
+          )
           .firstOrNull
           ?.id;
     });
@@ -498,10 +501,8 @@ class _RankingsPageState extends State<RankingsPage> {
     _animatePagerTo(pager, index, page.round().clamp(0, count - 1));
   }
 
-  void _open(Drama drama) => openPage(
-    context,
-    (_) => DetailPage(store: widget.store, drama: drama),
-  );
+  void _open(Drama drama) =>
+      openPage(context, (_) => DetailPage(store: widget.store, drama: drama));
 
   ReservationBook get _book => ReservationBook(
     widget.store.preferences,
@@ -513,9 +514,9 @@ class _RankingsPageState extends State<RankingsPage> {
   Future<void> _reserve(Drama drama) async {
     final store = widget.store;
     if (store.isIncognito(drama.source)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('无痕模式下不保存预约，关闭无痕后再预约'))));
       return;
     }
     if (_book.isReserved(drama.id)) {
@@ -601,17 +602,13 @@ class _RankingsPageState extends State<RankingsPage> {
     return _rankingBody(inset);
   }
 
-  /// 口径行：榜单说明 + 接口更新文案原文，一行不重复
-  /// （更新文案已含口径时只显示更新文案）；stale/warning
+  /// 口径行：接口 sub_title 原文优先（缺失回退 manifest
+  /// 说明）；stale/warning
   /// 单独一行提示，不与口径混排。
   Widget _basisLine(RankingBoard board, RankingPage? page, double inset) {
-    final description = board.description.trim();
-    final updated = page?.updatedText.trim() ?? '';
-    final basis = updated.isEmpty
-        ? description
-        : description.isEmpty || updated.contains(description)
-        ? updated
-        : '$updated · $description';
+    // 口径取接口 sub_title 原文且只显原文，不拼接 manifest
+    // 自述；接口缺失才回退 manifest description。
+    final basis = rankingBasisText(board, page);
     final warning = page == null
         ? ''
         : page.warning.isNotEmpty
@@ -694,14 +691,19 @@ class _RankingsPageState extends State<RankingsPage> {
         if (showGroups)
           _BoardChipRow(
             inset: inset,
-            labels: [for (final g in _groups) g.name],
+            labels: [
+              for (final g in _groups) rankingGroupDisplayName(g, _pages),
+            ],
             selected: _groupIndex,
             strong: true,
             onTap: _selectGroup,
           ),
         _BoardChipRow(
           inset: inset,
-          labels: [for (final b in group.boards) b.name],
+          labels: [
+            for (final b in group.boards)
+              rankingBoardDisplayName(b, _pages[b.id]),
+          ],
           selected: boardIndex < 0 ? 0 : boardIndex,
           onTap: (index) => _selectBoardIndex(index, group.boards),
         ),
@@ -710,14 +712,16 @@ class _RankingsPageState extends State<RankingsPage> {
           child: paged
               ? NotificationListener<ScrollNotification>(
                   onNotification: _pageScrolled,
-                  child: PageViewEdgeGuard(child: PageView.builder(
-                    controller: _pagerFor(_pagerDesiredIndex),
-                    allowImplicitScrolling: true,
-                    itemCount: group.boards.length,
-                    onPageChanged: _pageChanged,
-                    itemBuilder: (context, index) =>
-                        _boardPage(group.boards[index], inset),
-                  )),
+                  child: PageViewEdgeGuard(
+                    child: PageView.builder(
+                      controller: _pagerFor(_pagerDesiredIndex),
+                      allowImplicitScrolling: true,
+                      itemCount: group.boards.length,
+                      onPageChanged: _pageChanged,
+                      itemBuilder: (context, index) =>
+                          _boardPage(group.boards[index], inset),
+                    ),
+                  ),
                 )
               : _boardPage(board, inset),
         ),
@@ -770,12 +774,9 @@ class _RankingsPageState extends State<RankingsPage> {
             television: AppScope.of(context).television,
             upcoming: upcoming,
             reserved: upcoming && _book.isReserved(item.drama.id),
-            onTap: () => upcoming
-                ? unawaited(_reserve(item.drama))
-                : _open(item.drama),
-            onReserve: upcoming
-                ? () => unawaited(_reserve(item.drama))
-                : null,
+            onTap: () =>
+                upcoming ? unawaited(_reserve(item.drama)) : _open(item.drama),
+            onReserve: upcoming ? () => unawaited(_reserve(item.drama)) : null,
           );
         },
       ),

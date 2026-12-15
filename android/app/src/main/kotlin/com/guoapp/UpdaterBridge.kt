@@ -55,6 +55,11 @@ class UpdaterBridge(
                     call.argument<List<String>>("locations"),
                     result,
                 )
+                "shareText" -> shareText(
+                    call.argument<String>("title"),
+                    call.argument<String>("text"),
+                    result,
+                )
                 "moduleArchiveAccess" -> result.success(moduleArchiveAccess())
                 "openModuleArchiveAccess" -> openModuleArchiveAccess(result)
                 "ensureCandyDirectories" -> ensureCandyDirectories(result)
@@ -504,6 +509,28 @@ class UpdaterBridge(
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             activity.startActivity(
                 Intent.createChooser(intent, "分享模块包")
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            result.success(true)
+        } catch (error: Exception) {
+            result.error("share_failed", error.message ?: "无法打开系统分享", null)
+        }
+    }
+
+    // 系统分享纯文本（诊断报告已在 Dart 侧脱敏）：走 ACTION_SEND
+    // 分享面板，用户自己选发给谁，应用不直接外发任何内容。
+    private fun shareText(title: String?, text: String?, result: MethodChannel.Result) {
+        if (text.isNullOrBlank()) {
+            result.error("missing_text", "没有要分享的内容", null)
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_SEND)
+                .setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, title ?: "分享")
+                .putExtra(Intent.EXTRA_TEXT, text)
+            activity.startActivity(
+                Intent.createChooser(intent, title ?: "分享")
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
             result.success(true)

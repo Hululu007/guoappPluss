@@ -22,6 +22,22 @@ double clampCustomSpeed(double value) => value.isNaN
 String speedLabel(double speed) =>
     '${speed == speed.roundToDouble() ? speed.toInt() : speed}x';
 
+/// [ ] 快捷键步进倍速：沿常规档位上下一档；当前是自定义
+/// 倍速（如 1.03）时跳到相邻档位（] 到 1.1、[ 到 1.0），
+/// 到头停在首尾档不回绕。
+double steppedPlaybackSpeed(double current, {required bool up}) {
+  if (up) {
+    for (final speed in playbackSpeeds) {
+      if (speed > current + 0.001) return speed;
+    }
+    return playbackSpeeds.last;
+  }
+  for (final speed in playbackSpeeds.reversed) {
+    if (speed < current - 0.001) return speed;
+  }
+  return playbackSpeeds.first;
+}
+
 const boostSpeeds = [1.5, 2.0, 2.5, 3.0, 4.0];
 const danmakuColors = [
   0xFFFFFFFF,
@@ -221,6 +237,7 @@ class PlaybackPreferences {
   final bool portraitStyleForWide;
   final bool directPlay;
   final bool autoPictureInPicture;
+
   /// 听书模式总开关，默认关。开：返回详情页/主界面后停靠底部
   /// 小条继续播放，切后台/锁屏也继续；关：返回即停止播放，
   /// 切后台暂停。旧版「后台播放」「退出播放页后继续播放」两个

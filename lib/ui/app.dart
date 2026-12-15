@@ -179,6 +179,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   late (ThemeData, ThemeData) _themes;
   final _backgroundPlayback = BackgroundPlaybackController();
   String? _syncedLanguage;
+  DateTime? _lastEscapePopAt;
   (String, int)? _syncedIncognito;
   bool? _syncedTranslating;
   bool? _syncedHighlightTelevision;
@@ -378,7 +379,21 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         keyboard.isShiftPressed) {
       return KeyEventResult.ignored;
     }
-    return _navigateBack() ? KeyEventResult.handled : KeyEventResult.ignored;
+    // 输入框聚焦时 Esc 先退出编辑，不退页；连按不连退，
+    // 一次 Esc 只退一页（与壳层 EscapePopGate 同口径）。
+    if (focusedTextField() != null) {
+      FocusManager.instance.primaryFocus?.unfocus();
+      return KeyEventResult.handled;
+    }
+    final now = DateTime.now();
+    final last = _lastEscapePopAt;
+    if (last != null &&
+        now.difference(last) < const Duration(milliseconds: 350)) {
+      return KeyEventResult.handled;
+    }
+    if (!_navigateBack()) return KeyEventResult.ignored;
+    _lastEscapePopAt = now;
+    return KeyEventResult.handled;
   }
 
   void _pointerDown(PointerDownEvent event) {

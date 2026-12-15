@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_language.dart';
+import 'app_permissions.dart';
 import 'catalog_sort.dart' show normalizedSearchText;
 import 'diary_service.dart';
 import 'download_preferences.dart';
@@ -778,6 +779,8 @@ class LocalStore extends ChangeNotifier {
 
   List<String> _restoredModules = const [];
 
+  bool get hasRestoredModules => _restoredModules.isNotEmpty;
+
   List<String> takeRestoredModules() {
     final modules = _restoredModules;
     _restoredModules = const [];
@@ -1141,6 +1144,17 @@ class LocalStore extends ChangeNotifier {
       _userSettings['recentSearches'],
     ).whereType<String>().take(_maxRecentSearches).toList();
   }
+
+  /// 搜索模式上次选择：true=聚合搜索，false=本站搜索，
+  /// null=从未选过（多站源默认聚合、单站源本站）。
+  bool? get searchAggregate {
+    if (locked) return null;
+    final value = _userSettings['searchAggregate'];
+    return value is bool ? value : null;
+  }
+
+  Future<void> setSearchAggregate(bool aggregate) =>
+      _userSetting('searchAggregate', aggregate);
 
   Map<String, Map<String, int>> _cleanDramaSkips(Object? raw) {
     final cleaned = <String, Map<String, int>>{};
@@ -1576,8 +1590,18 @@ class LocalStore extends ChangeNotifier {
           if (!identical(pruned, entry.value)) states[entry.key] = pruned;
         }
       }
+      final added =
+          entries.containsKey(drama.id) && !_favorites.containsKey(drama.id);
       await _saveFavorites(entries, states);
       _notify();
+      // 首次追剧才申请通知权限（只弹一次，见 requestWhenNeeded）：
+      // 首启不弹，用户明确表达想追更新时弹最合理。取消追剧、
+      // 撤销恢复不弹；提醒开关关着也不弹。
+      if (added && followNotifications) {
+        unawaited(
+          AppPermissions.requestWhenNeeded(AppPermission.notifications),
+        );
+      }
     });
   }
 
@@ -1656,6 +1680,33 @@ class LocalStore extends ChangeNotifier {
       },
     });
   });
+
+  /// 撤销取消追剧：把删除前的剧与追剧状态原样放回（已重新
+  /// 追上的不覆盖，避免撤销把更新的状态冲掉）。
+  Future<void> restoreFavorites(
+    Iterable<({Drama drama, FollowState? state})> entries,
+  ) {
+    final epoch = _epoch;
+    final snapshot = entries.toList();
+    return _queue(() async {
+      if (epoch != _epoch) return;
+      final favorites = Map.of(_favorites);
+      final states = Map.of(_followStates);
+      var changed = false;
+      for (final entry in snapshot) {
+        final drama = entry.drama;
+        if (favorites.containsKey(drama.id) || !allowsSource(drama.source)) {
+          continue;
+        }
+        favorites[drama.id] = drama;
+        states[drama.id] = entry.state ?? FollowState.initial(drama);
+        changed = true;
+      }
+      if (!changed) return;
+      await _saveFavorites(favorites, states);
+      _notify();
+    });
+  }
 
   Future<void> removeFavorites(Set<String> ids) {
     final epoch = _epoch;
@@ -1875,6 +1926,25 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
+  /// 撤销删历史：把删除前的记录（集数/进度/时间）原样放回；
+  /// 期间已重新看过同剧的保留新记录，不被旧快照覆盖。
+  Future<void> restoreHistory(Iterable<WatchEntry> entries) {
+    final epoch = _epoch;
+    final snapshot = entries.toList();
+    return _queue(() async {
+      if (epoch != _epoch) return;
+      final restored = [
+        for (final entry in snapshot)
+          if (!_history.containsKey(entry.drama.id) &&
+              allowsSource(entry.drama.source))
+            entry,
+      ];
+      if (restored.isEmpty) return;
+      await _saveHistory([..._history.values, ...restored]);
+      _notify();
+    });
+  }
+
   Future<void> refreshDrama(Drama drama) => refreshDramas([drama]);
 
   Future<void> refreshDramas(Iterable<Drama> dramas) {
@@ -2055,6 +2125,12 @@ class LocalStore extends ChangeNotifier {
 
   Future<String> exportBackup({Iterable<String> modules = const []}) async {
     await _writes.catchError((Object _) {});
+    return _exportBackup(modules: modules);
+  }
+
+  /// 不等写队列的导出：importBackup 在队列内给自己拍回滚快照时用，
+  /// 等 _writes 会等到自己头上死锁。
+  Future<String> _exportBackup({Iterable<String> modules = const []}) async {
     _requireAdmin();
     final libraries = <String, Object?>{};
     for (final profile in _profiles) {
@@ -2076,6 +2152,10 @@ class LocalStore extends ChangeNotifier {
         if (settings['incognitoBrowse'] case final String mode
             when incognitoBrowseModes.containsKey(mode))
           'incognitoBrowse': mode,
+        // 搜索聚合/本站选择随备份走（tmdbApiKey 是本机专有
+        // 密钥，不进备份，恢复时保留本机的，见 _installBackup）。
+        if (settings['searchAggregate'] case final bool aggregate)
+          'searchAggregate': aggregate,
         'playback': _map(settings['playback']),
         'downloadPreferences': _map(settings['downloadPreferences']),
         'recentSearches': _list(settings['recentSearches']),
@@ -2199,6 +2279,10 @@ class LocalStore extends ChangeNotifier {
           !incognitoBrowseModes.containsKey(library['incognitoBrowse'])) {
         throw FormatException(tr('备份无痕浏览设置无效'));
       }
+      if (library.containsKey('searchAggregate') &&
+          library['searchAggregate'] is! bool) {
+        throw FormatException(tr('备份搜索设置无效'));
+      }
       PlaybackPreferences.fromJson(
         Map<String, dynamic>.from(library['playback'] as Map? ?? {}),
       );
@@ -2271,18 +2355,36 @@ class LocalStore extends ChangeNotifier {
     };
     for (final profile in profiles) {
       final library = libraries[profile.id] as Map;
+      // 本机专有键恢复时不被覆盖：tmdbApiKey 不进备份、
+      // followChecks 是本机检查进度、searchAggregate 本机
+      // 已选过就保留本机（没选过才用备份里的，换机能带走）。
+      final localSettings = await _readMap(
+        _userFile(profile.id, 'settings'),
+      ).catchError((Object _) => <String, Object?>{});
+      final localChecks = await _readFile(
+        _userFile(profile.id, 'followChecks'),
+      ).catchError((Object _) => null);
       contents.addAll({
         _userFile(profile.id, 'history'): library['history'],
         _userFile(profile.id, 'favorites'): {
           'favorites': library['favorites'],
           'followStates': library['followStates'] ?? {},
         },
-        _userFile(profile.id, 'followChecks'): const {},
+        _userFile(profile.id, 'followChecks'): localChecks is Map
+            ? localChecks
+            : const {},
         _userFile(profile.id, 'settings'): {
           'source': library['source'],
           if (library['incognitoBrowse'] case final String mode
               when incognitoBrowseModes.containsKey(mode))
             'incognitoBrowse': mode,
+          if (localSettings['tmdbApiKey'] case final String key
+              when key.isNotEmpty)
+            'tmdbApiKey': key,
+          if (localSettings['searchAggregate'] case final bool aggregate)
+            'searchAggregate': aggregate
+          else if (library['searchAggregate'] case final bool aggregate)
+            'searchAggregate': aggregate,
           'playback': library['playback'] ?? {},
           'downloadPreferences': library['downloadPreferences'] ?? {},
           'recentSearches': library['recentSearches'] ?? [],
@@ -2305,9 +2407,31 @@ class LocalStore extends ChangeNotifier {
     _notify();
   }
 
+  /// 恢复备份：先给当前记录拍快照，安装中途失败自动回滚到快照，
+  /// 原有记录不丢。快照拍不出来（如超上限）时仍尝试恢复，
+  /// replaceAll 的暂存区机制保证落盘失败时原目录不动。
   Future<void> importBackup(String content) => _queue(() async {
     _requireAdmin();
-    await _installBackup(validateBackup(content));
+    final data = validateBackup(content);
+    String? snapshot;
+    try {
+      snapshot = await _exportBackup();
+    } catch (error) {
+      DiaryService.add('[存储] 恢复前快照失败，无回滚副本继续：$error');
+    }
+    try {
+      await _installBackup(data);
+    } catch (error) {
+      if (snapshot != null) {
+        try {
+          await _installBackup(validateBackup(snapshot));
+          DiaryService.add('[存储] 恢复备份失败，已回滚到恢复前记录');
+        } catch (rollbackError) {
+          DiaryService.add('[存储] 恢复回滚也失败：$rollbackError');
+        }
+      }
+      rethrow;
+    }
   });
 
   Future<LocalProfile?> _originalAdmin() async {

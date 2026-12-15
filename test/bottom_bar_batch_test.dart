@@ -21,10 +21,7 @@ void main() {
     const systemBottom = 48.0; // 虚拟键高度，手势条同理只小不大
     tester.view.physicalSize = screen;
     tester.view.devicePixelRatio = 1.0;
-    tester.view.padding = const FakeViewPadding(
-      top: 24,
-      bottom: systemBottom,
-    );
+    tester.view.padding = const FakeViewPadding(top: 24, bottom: systemBottom);
     tester.view.viewPadding = const FakeViewPadding(
       top: 24,
       bottom: systemBottom,
@@ -78,23 +75,29 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expectBatchBarFullyVisible(find.byKey(const ValueKey('follow-batch-bar')));
 
-    // 按钮真可点：点开取消追剧确认框（被遮挡时点不到）。
+    // 按钮真可点：单部取消追剧不再弹确认，直接取消 +
+    // SnackBar 撤销（傻瓜化 P0）；点撤销原样恢复。
     await tester.tap(
-      find.descendant(
-        of: find.byType(FollowPage),
-        matching: find.text('取消追剧'),
-      ),
+      find.descendant(of: find.byType(FollowPage), matching: find.text('取消追剧')),
     );
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('取消追剧 1 部？'), findsOneWidget);
-    await tester.tap(find.text('取消'));
+    // 删除走真实落盘队列，须给真实异步时间再断言。
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
     await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('取消追剧 1 部？'), findsNothing);
+    expect(store.isFavorite('hongguo:f0'), isFalse);
+    expect(find.text('撤销'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(store.isFavorite('hongguo:f0'), isTrue);
 
-    // 退出批量后底栏恢复常驻。让位同步在帧后、恢复动画
-    // 下一帧才起步，须先 pump 两帧再推进动画时长。
-    await tester.tap(
-      find.descendant(of: find.byType(FollowPage), matching: find.text('完成')),
-    );
+    // 单条操作后已退出批量，底栏恢复常驻。让位同步在帧后、
+    // 恢复动画下一帧才起步，须先 pump 两帧再推进动画时长。
     await tester.pump();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
@@ -112,25 +115,25 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
-    expectBatchBarFullyVisible(
-      find.byKey(const ValueKey('history-batch-bar')),
-    );
+    expectBatchBarFullyVisible(find.byKey(const ValueKey('history-batch-bar')));
     await tester.tap(
-      find.descendant(
-        of: find.byType(HistoryPage),
-        matching: find.text('删除'),
-      ),
+      find.descendant(of: find.byType(HistoryPage), matching: find.text('删除')),
     );
     await tester.pump(const Duration(milliseconds: 400));
-    expect(find.text('删除 1 条观看记录？'), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pump(const Duration(milliseconds: 400));
-    await tester.tap(
-      find.descendant(
-        of: find.byType(HistoryPage),
-        matching: find.text('完成'),
-      ),
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
     );
+    await tester.pump(const Duration(milliseconds: 400));
+    // 单条历史删除同样直接删 + 撤销，不弹确认。
+    expect(find.text('删除 1 条观看记录？'), findsNothing);
+    expect(store.watched('hongguo:h0'), isNull);
+    expect(find.text('撤销'), findsOneWidget);
+    await tester.tap(find.text('撤销'));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 200)),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(store.watched('hongguo:h0')?.episode, 3);
     // 同上：帧后同步+动画起始帧，再推进时长。
     await tester.pump();
     await tester.pump();

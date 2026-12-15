@@ -11,9 +11,11 @@ import '../../app_language.dart';
 import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_preferences.dart';
+import '../../playback_recovery.dart';
 import '../../playback_session.dart';
 import '../../source_account.dart';
 import '../app_scope.dart';
+import '../settings/diagnostics_actions.dart';
 import '../settings/source_account_view.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
@@ -567,20 +569,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
               ),
             FadePresence(
               duration: Motion.medium,
-              child: _session.ready && _session.stalled
-                  ? const IgnorePointer(
-                      child: Center(child: CircularProgressIndicator()),
-                    )
-                  : null,
-            ),
-            FadePresence(
-              duration: Motion.medium,
-              child: _session.loading
-                  ? PlaybackLoading(session: _session)
-                  : null,
-            ),
-            FadePresence(
-              duration: Motion.medium,
               child: switch (_session.error) {
                 final error? => PlaybackFailure(
                   session: _session,
@@ -612,6 +600,20 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   ),
                 ),
               ),
+            ),
+            // 卡住/加载层在播控之上：换线路按钮可点可聚焦，
+            // 不被手势层/中心播放钮吞掉。
+            FadePresence(
+              duration: Motion.medium,
+              child: _session.ready && _session.stalled
+                  ? Center(child: PlaybackStalled(session: _session))
+                  : null,
+            ),
+            FadePresence(
+              duration: Motion.medium,
+              child: _session.loading
+                  ? PlaybackLoading(session: _session)
+                  : null,
             ),
             Positioned(
               left: 0,
@@ -1017,7 +1019,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         widget.onWide != null &&
         fits(_iconSlot);
     final showSpeed = fits(_textSlot(speed, bold: true));
-    final showQuality = fits(_textSlot(_session.qualityLabel));
+    final showQuality = fits(_textSlot(_session.qualityLabelWithInterpolation));
     final showDanmaku = _session.danmakuSupported && fits(_iconSlot + 4);
     final showVolume = !widget.touch && fits(_iconSlot);
     final showDanmakuSettings = showDanmaku && fits(_iconSlot);
@@ -1093,7 +1095,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           _popupTarget(
             _Popup.quality,
             _text(
-              _session.qualityLabel,
+              _session.qualityLabelWithInterpolation,
               tr('清晰度'),
               ready && !_session.local ? () => _open(_Popup.quality) : null,
             ),
@@ -1803,26 +1805,199 @@ class _PlaybackProgressBuilderState extends State<PlaybackProgressBuilder> {
   Widget build(BuildContext context) => widget.builder(context);
 }
 
-class PlaybackLoading extends StatelessWidget {
+/// 缓冲/加载超过这个时长仍没好，就在画面上浮现「换线路」，
+/// 不让用户对着转圈干等或去选集面板里翻线路。
+const switchLineHintAfter = Duration(seconds: 8);
+
+/// 下一条可换线路（按顺序轮转，跳过当前线与空集线路）；
+/// 单线路返回 null，UI 不浮现按钮。
+String? nextSwitchableLineId(PlaybackSession session) => nextUntriedLineId(
+  session.detail.playLines,
+  session.detail.lineId,
+  {session.detail.lineId},
+);
+
+/// 换线路按钮的焦点标记：TV 播放页靠它识别「焦点在换线路
+/// 按钮上」，确认键放行给按钮而不是呼出播控菜单。
+const switchLineFocusLabel = 'switch-line-hint';
+
+class _SwitchLineButton extends StatefulWidget {
+  const _SwitchLineButton({required this.session});
+  final PlaybackSession session;
+
+  @override
+  State<_SwitchLineButton> createState() => _SwitchLineButtonState();
+}
+
+class _SwitchLineButtonState extends State<_SwitchLineButton> {
+  final _focus = FocusNode(debugLabel: switchLineFocusLabel);
+
+  @override
+  void dispose() {
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final session = widget.session;
+    final nextId = nextSwitchableLineId(session);
+    if (nextId == null) return const SizedBox.shrink();
+    final nextName = session.detail.playLines
+        .where((line) => line.id == nextId)
+        .firstOrNull
+        ?.name;
+    return FilledButton.tonalIcon(
+      key: const ValueKey('switch-line-hint'),
+      // 浮现即拿焦点：TV 遥控不用先呼出菜单再找，方向键/
+      // 确认键直接可达；手机/PC 拿焦点无副作用。
+      autofocus: true,
+      focusNode: _focus,
+      onPressed: () => session.switchLine(nextId),
+      icon: const Icon(Icons.swap_horiz_rounded, size: 18),
+      label: Text(
+        nextName == null || nextName.isEmpty
+            ? tr('换线路')
+            : tr('换线路：{0}', [nextName]),
+      ),
+    );
+  }
+}
+
+/// 播放中卡住（stalled）覆盖层：先只转圈，超阈浮现换线路。
+/// 各播放面共用，按钮可点（不再 IgnorePointer 挡住）。
+class PlaybackStalled extends StatefulWidget {
+  const PlaybackStalled({super.key, required this.session});
+  final PlaybackSession session;
+
+  @override
+  State<PlaybackStalled> createState() => _PlaybackStalledState();
+}
+
+class _PlaybackStalledState extends State<PlaybackStalled> {
+  Timer? _timer;
+  bool _showSwitch = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(PlaybackStalled oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _showSwitch = false;
+    _timer = Timer(switchLineHintAfter, () {
+      if (mounted) setState(() => _showSwitch = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    spacing: 16,
+    children: [
+      const IgnorePointer(child: CircularProgressIndicator()),
+      if (_showSwitch) _SwitchLineButton(session: widget.session),
+    ],
+  );
+}
+
+class PlaybackLoading extends StatefulWidget {
   const PlaybackLoading({super.key, required this.session});
   final PlaybackSession session;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: Colors.black.withValues(alpha: .78),
-    child: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const CircularProgressIndicator(),
-          const SizedBox(height: 16),
-          Text(
-            session.loadingMessage,
-            style: const TextStyle(color: Colors.white, fontSize: 14),
-          ),
-        ],
+  State<PlaybackLoading> createState() => _PlaybackLoadingState();
+}
+
+class _PlaybackLoadingState extends State<PlaybackLoading> {
+  Timer? _timer;
+  bool _showSwitch = false;
+  String _signature = '';
+
+  String get _currentSignature =>
+      '${widget.session.detail.lineId}|${widget.session.index}|'
+      '${widget.session.loadingMessage}';
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  @override
+  void didUpdateWidget(PlaybackLoading oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 换线/换集/进入自动恢复后重新计时：新线路同样给足
+    // 阈值时间，不一进来就催用户再换。
+    if (_currentSignature != _signature) _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _showSwitch = false;
+    _signature = _currentSignature;
+    _timer = Timer(switchLineHintAfter, () {
+      if (mounted) setState(() => _showSwitch = true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      // 暗底只做视觉：不吞点击，下层返回/播控与手势层
+      // 照常可达，只有换线路按钮自己接点击。
+      IgnorePointer(
+        child: ColoredBox(color: Colors.black.withValues(alpha: .78)),
       ),
-    ),
+      Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 16,
+          children: [
+            const IgnorePointer(child: CircularProgressIndicator()),
+            IgnorePointer(
+              child: Text(
+                widget.session.loadingMessage,
+                style: const TextStyle(color: Colors.white, fontSize: 14),
+              ),
+            ),
+            if (_showSwitch) ...[
+              IgnorePointer(
+                child: Text(
+                  tr('加载较慢，可能是当前线路不稳定'),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .72),
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              _SwitchLineButton(session: widget.session),
+            ],
+          ],
+        ),
+      ),
+    ],
   );
 }
 
@@ -1924,11 +2099,28 @@ class PlaybackFailure extends StatelessWidget {
                           unawaited(session.switchSourceManually()),
                       child: Text(tr('换源播放')),
                     ),
+                  // 播放失败一键复制脱敏诊断，直接粘贴反馈，
+                  // 不用退出去设置里翻诊断页。
+                  TextButton.icon(
+                    onPressed: () =>
+                        copyDiagnosticsReport(context, session.store),
+                    icon: const Icon(Icons.content_copy_rounded, size: 16),
+                    label: Text(tr('复制诊断')),
+                  ),
                 ],
               ),
               if (!session.loginRequired &&
                   session.detail.playLines.length > 1) ...[
                 const SizedBox(height: 16),
+                Text(
+                  tr('换线路'),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .72),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 8),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
                   child: Wrap(
@@ -1973,9 +2165,10 @@ class PlaybackFailure extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 420),
                   child: PlayerSeasonStrip(
                     session: session,
-                    onFailure: (message) => ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text(message))),
+                    onFailure: (message) =>
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          diagnosticsSnackBar(context, session.store, message),
+                        ),
                   ),
                 ),
               ],

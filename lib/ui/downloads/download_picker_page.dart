@@ -26,8 +26,28 @@ class DownloadPickerPage extends StatefulWidget {
   State<DownloadPickerPage> createState() => _DownloadPickerPageState();
 }
 
+/// 默认预选：全部未下载、未在下载中的集；VIP 集默认不选，
+/// 用户在「包含 VIP 集」开关打开时才一并预选。
+Set<int> defaultDownloadSelection(
+  List<Episode> episodes, {
+  required bool includeVip,
+  Set<int> downloaded = const {},
+  Set<int> downloading = const {},
+}) => {
+  for (final (index, episode) in episodes.indexed)
+    if (!downloaded.contains(index) &&
+        !downloading.contains(index) &&
+        (includeVip || !episode.vip))
+      index,
+};
+
 class _DownloadPickerPageState extends State<DownloadPickerPage> {
-  final _selected = <int>{};
+  // 进页即预选全部可选集（已下载/下载中标记回来后再剔除），
+  // 用户不用先点全选；想少下再逐集取消或反选/清空。
+  late final _selected = defaultDownloadSelection(
+    widget.detail.episodes,
+    includeVip: widget.store.downloadPreferences.includeVip,
+  );
   Set<int> _downloaded = const {};
   Set<int> _downloading = const {};
   bool _marked = false;
@@ -64,16 +84,12 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
     } catch (_) {}
   }
 
-  List<int> get _selectable {
-    final includeVip = widget.store.downloadPreferences.includeVip;
-    return [
-      for (final (index, episode) in _episodes.indexed)
-        if (!_downloaded.contains(index) &&
-            !_downloading.contains(index) &&
-            (includeVip || !episode.vip))
-          index,
-    ];
-  }
+  List<int> get _selectable => defaultDownloadSelection(
+    _episodes,
+    includeVip: widget.store.downloadPreferences.includeVip,
+    downloaded: _downloaded,
+    downloading: _downloading,
+  ).toList();
 
   void _selectAll() => setState(() => _selected.addAll(_selectable));
 
@@ -123,9 +139,26 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         onSelected: (value) {
           switch (value) {
             case 'vip':
+              final includeVip = !preferences.includeVip;
               widget.store.updateDownloadPreferences(
-                (p) => p.copyWith(includeVip: !p.includeVip),
+                (p) => p.copyWith(includeVip: includeVip),
               );
+              // 开关与选择同步：打开即把未下载 VIP 集选上，
+              // 关闭即把已选 VIP 集摘掉，不用再手动全选/逐集点。
+              setState(() {
+                if (includeVip) {
+                  _selected.addAll(
+                    defaultDownloadSelection(
+                      _episodes,
+                      includeVip: true,
+                      downloaded: _downloaded,
+                      downloading: _downloading,
+                    ),
+                  );
+                } else {
+                  _selected.removeWhere((index) => _episodes[index].vip);
+                }
+              });
             case 'danmaku':
               widget.store.updateDownloadPreferences(
                 (p) => p.copyWith(downloadDanmaku: !p.downloadDanmaku),

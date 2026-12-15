@@ -134,7 +134,8 @@ const englishTexts = <String, String>{
   'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
   'Python 爬虫排队超时，已跳过该站点': 'Python spider queue timed out; site skipped',
   'Python 爬虫执行队列已满，请稍后重试': 'Python spider queue is full; please retry later',
-  '该站点连续超时已暂时熔断，约 {0} 秒后自动重试': 'Site temporarily disabled after repeated timeouts; retry in about {0}s',
+  '该站点连续超时已暂时熔断，约 {0} 秒后自动重试':
+      'Site temporarily disabled after repeated timeouts; retry in about {0}s',
   '本机未安装该 Python 模块': 'Python module not installed on this device',
   '成功': 'OK',
   '6 位配对码': '6-digit pairing code',
@@ -1535,6 +1536,33 @@ const englishTexts = <String, String>{
       'Current version {0}. After choosing "Don\'t remind", you can turn update checks back on in Settings › About.',
   '不再提醒': 'Don\'t remind',
   '忽略此版本': 'Ignore this version',
+  '当前版本 {0}。不想更新此版本，可在设置 › 关于中忽略。':
+      'Current version {0}. To skip this version, ignore it in Settings › About.',
+  '已取消忽略，新版本将恢复启动提示':
+      'Ignore cleared; new versions will prompt at startup again',
+  '已是最新版本，无需忽略': 'Already up to date; nothing to ignore',
+  '已忽略 {0}，启动不再提示此版本': 'Ignored {0}; it will no longer prompt at startup',
+  '启动不再提示当前最新版；有更新的版本仍会提示':
+      'Stop prompting for the current latest version at startup; newer versions still prompt',
+  '已忽略 {0}，点按取消忽略': 'Ignored {0}; tap to clear',
+  'VIP 集：站源可能只提供试看或限制播放':
+      'VIP episode: the source may only offer a preview or restricted playback',
+  '删除「{0}」': 'Delete "{0}"',
+  '倍速加快': 'Speed up',
+  '倍速减慢': 'Speed down',
+  '弹幕开关': 'Toggle danmaku',
+  '倍速 {0}': 'Speed {0}',
+  '本集暂无弹幕': 'No danmaku for this episode',
+  '弹幕已开启': 'Danmaku on',
+  '{0}（Ctrl+K）': '{0} (Ctrl+K)',
+  '搜索（Ctrl+K）': 'Search (Ctrl+K)',
+  '任意页面打开搜索（Ctrl+F 同样可用）': 'Open search from any page (Ctrl+F also works)',
+  '返回上一页': 'Back',
+  '播放时先关面板/退全屏，再退页': 'During playback, closes panels/exits fullscreen first',
+  '展开 / 收起侧栏': 'Expand / collapse sidebar',
+  '切换页面': 'Switch page',
+  '首页 / 追剧 / 历史 / 我的': 'Home / Following / History / Mine',
+  '快捷键': 'Shortcuts',
   '忽略': 'Ignore',
   '加速下载': 'Mirror download',
   'GitHub 发布页': 'GitHub release',
@@ -2496,8 +2524,7 @@ const englishTexts = <String, String>{
       'Secure connection (certificate) check failed — wrong system time or network interception',
   '连接被中断，多为网络不稳或代理出口问题':
       'The connection was interrupted — unstable network or proxy issue',
-  '代理出口异常，检查代理模式与内核状态':
-      'Proxy issue — check the proxy mode and core status',
+  '代理出口异常，检查代理模式与内核状态': 'Proxy issue — check the proxy mode and core status',
   '返回数据解析失败，多为接口格式变化':
       'Failed to parse the response — the interface format may have changed',
   '本地存储写入失败，检查剩余空间': 'Local storage write failed — check free space',
@@ -2524,4 +2551,42 @@ const englishTexts = <String, String>{
   '发布于 {0}': 'Released {0}',
   '更新内容': 'What\'s new',
   '热搜': 'Trending',
+  '发现新版本 {0}，可随时更新': 'Version {0} is available — update anytime',
+  '查看更新': 'View update',
+  '站源已自动更新：{0}': 'Sources auto-updated: {0}',
+  '站源自动更新失败，已保留旧版继续使用，可在模块中心手动更新':
+      'Source auto-update failed; the previous version is kept. Update manually in the module center.',
+  '站源已自动更新 {0} 个，{1} 个失败已保留旧版':
+      'Auto-updated {0} sources; {1} failed and kept the previous version',
+  '开启将切换到 mpv 内核': 'This switches to the mpv engine',
+  '切换并开启': 'Switch and enable',
+  '当前为 ExoPlayer 内核，点开关可一键切到 mpv 并开启':
+      'Currently on ExoPlayer — tap to switch to mpv and enable',
+  '已删除 1 条观看记录': 'Deleted 1 watch record',
+  '已删除「{0}」的观看记录': 'Deleted the watch record for "{0}"',
+  '换线路': 'Switch line',
+  '换线路：{0}': 'Switch line: {0}',
+  '加载较慢，可能是当前线路不稳定': 'Loading slowly — the current line may be unstable',
+  '单线路': 'Single line',
+  '{0} 条线路': '{0} lines',
+  '当前只有一条线路': 'Only one line available',
+  '复制诊断': 'Copy diagnostics',
+  '分享诊断（已脱敏）': 'Share diagnostics (redacted)',
+  '当前平台不支持直接分享，诊断报告已复制（已脱敏）':
+      'Direct sharing is not supported here; the redacted diagnostics report was copied',
+  '60帧补帧与画质增强只在 mpv 内核生效，当前是 ExoPlayer。\n\n点「切换并开启」会一并切到 mpv 并打开该功能，下次打开视频时生效。代价：mpv 没有 ExoPlayer 的单实例无缝连播，换集时可能短暂黑屏或重新缓冲，耗电也会增加。不习惯可随时在上方「播放内核」切回 ExoPlayer。':
+      '60fps interpolation and quality enhancement only work on the mpv engine; you are currently on ExoPlayer.\n\n"Switch and enable" switches to mpv and turns the feature on, effective the next time you open a video. Trade-off: mpv lacks ExoPlayer\'s seamless episode transitions, so switching episodes may briefly black out or re-buffer, and battery use increases. You can switch back under "Playback engine" above anytime.',
+  '60帧补帧': '60fps interpolation',
+  '补帧已降级': 'Interpolation degraded',
+  '补帧状态：{0}': 'Interpolation: {0}',
+  '掉帧严重，本次播放已自动关闭60帧补帧':
+      'Severe frame drops — 60fps interpolation turned off for this playback',
+  '搜索已下载的剧名': 'Search downloaded titles',
+  '清除搜索': 'Clear search',
+  '没有搜到已下载的剧': 'No downloaded title matches',
+  '换个剧名或拼音首字母试试': 'Try another title or pinyin initials',
+  '这个站源没有已下载的剧': 'No downloads from this source',
+  '共 {0} 部 · {1} 集 · 占用 {2}': '{0} titles · {1} episodes · {2}',
+  '当前 {0} 部 · 占用 {1}；全部 {2} 部 · 共占用 {3}':
+      'Showing {0} titles · {1}; all {2} titles · {3} total',
 };

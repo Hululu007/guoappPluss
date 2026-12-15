@@ -90,16 +90,45 @@ class PlayerBindingsSettings extends StatelessWidget {
                   ),
               ],
             ),
+          // 快捷键表：上卡是可自定义的播放器键位（点按改绑，
+          // 自定义优先于默认），下卡是固定快捷键。
           SettingsCard(
             children: [
               for (final action in PlayerInputAction.values)
                 SettingsTile(
                   title: action.label,
-                  value: bindings.labels(action).isEmpty
-                      ? tr('未绑定')
-                      : bindings.labels(action).join(tr('、')),
+                  value: () {
+                    final labels = [
+                      ...bindings.labels(action),
+                      // F 全屏兜底只在全屏未自定义时生效，表里明示。
+                      if (action == PlayerInputAction.fullscreen &&
+                          !bindings.isCustomized(action))
+                        'F',
+                    ];
+                    return labels.isEmpty ? tr('未绑定') : labels.join(tr('、'));
+                  }(),
                   onTap: () => _choose(context, action),
                 ),
+            ],
+          ),
+          SettingsCard(
+            children: [
+              SettingsTile(
+                title: tr('搜索'),
+                value: 'Ctrl+K',
+                subtitle: tr('任意页面打开搜索（Ctrl+F 同样可用）'),
+              ),
+              SettingsTile(
+                title: tr('返回上一页'),
+                value: 'Esc',
+                subtitle: tr('播放时先关面板/退全屏，再退页'),
+              ),
+              SettingsTile(title: tr('展开 / 收起侧栏'), value: 'Ctrl+B'),
+              SettingsTile(
+                title: tr('切换页面'),
+                value: 'Ctrl+1~4',
+                subtitle: tr('首页 / 追剧 / 历史 / 我的'),
+              ),
             ],
           ),
           Align(

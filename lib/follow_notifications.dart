@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app_language.dart';
+import 'app_permissions.dart';
 import 'local_store.dart';
 import 'reserve/reservation_book.dart';
 
@@ -155,19 +156,20 @@ class FollowNotifier {
   }
 
   /// 预约动作发生后调用：同步定时提醒；新预约时顺带申请通知权限
-  /// （用户刚明确表达想被提醒，这时弹权限框最合理）。
+  /// （用户刚明确表达想被提醒，这时弹权限框最合理，只弹一次）。
+  /// 设置里主动打开提醒开关传 [forcePermission]，允许再申请。
   static Future<void> syncReservations(
     LocalStore store, {
     bool requestPermission = false,
+    bool forcePermission = false,
   }) async {
     if (!Platform.isAndroid) return;
     final notifier = FollowNotifier(store.preferences);
     if (requestPermission && store.followNotifications) {
-      try {
-        await notifier._channel.invokeMethod<void>(
-          'requestNotificationPermission',
-        );
-      } catch (_) {}
+      await AppPermissions.requestWhenNeeded(
+        AppPermission.notifications,
+        force: forcePermission,
+      );
     }
     // 无痕站源的预约不排系统闹钟：通知标题会带剧名，
     // 与追剧更新通知跳过无痕站源一致（账本条目保留，关无痕后恢复）。

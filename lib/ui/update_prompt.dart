@@ -20,7 +20,9 @@ const _manualCooldown = Duration(seconds: 30);
 DateTime? _lastManualCheck;
 AppUpdate? _lastManualUpdate;
 
-enum _UpdateChoice { mute, skip, dismiss, download, mirrorDownload, install }
+/// 更新弹窗只有「稍后 / 立即更新」两个按钮；忽略此版本、不再
+/// 提醒收进设置 › 关于，不在弹窗里堆选项。
+enum _UpdateChoice { dismiss, download, mirrorDownload, install }
 
 Timer? _hongguoUpdateTimer;
 
@@ -64,10 +66,12 @@ Future<void> runStartupChecks(
   bool checkModules = true,
 }) async {
   startBackgroundStartupTasks(context, store);
-  await _checkAppUpdateAtStartup(context, store);
-  if (checkModules && context.mounted) {
-    await checkModuleUpdatesAtStartup(context, store);
-  }
+  // 启动检查不再串行弹窗：App 更新只挂非阻塞横幅、站源静默
+  // 自动更新，两边并行跑，用户进首页立刻能用，不被弹窗排队挡。
+  await Future.wait([
+    _checkAppUpdateAtStartup(context, store),
+    if (checkModules) checkModuleUpdatesAtStartup(context, store),
+  ]);
 }
 
 Future<void> _checkAppUpdateAtStartup(
@@ -89,12 +93,41 @@ Future<void> _checkAppUpdateAtStartup(
     return;
   }
   if (update.version == store.ignoredUpdate || !context.mounted) return;
+  // 非阻塞横幅：不抢焦点、不挡操作，用户点「查看更新」才弹
+  // 完整更新窗（只有稍后/立即更新，忽略此版本在设置 › 关于）；点「忽略」只
+  // 收横幅，下次启动再提醒。横幅挂在壳层 ScaffoldMessenger，
+  // 切 tab 不丢，手动检查更新时先收掉避免叠两份。
+  final messenger = ScaffoldMessenger.of(context);
+  messenger.hideCurrentMaterialBanner();
+  messenger.showMaterialBanner(
+    MaterialBanner(
+      content: Text(tr('发现新版本 {0}，可随时更新', [update.version])),
+      actions: [
+        TextButton(
+          onPressed: messenger.hideCurrentMaterialBanner,
+          child: Text(tr('忽略')),
+        ),
+        TextButton(
+          onPressed: () async {
+            messenger.hideCurrentMaterialBanner();
+            if (!context.mounted) return;
+            await _handleStartupUpdateChoice(context, store, current, update);
+          },
+          child: Text(tr('查看更新')),
+        ),
+      ],
+    ),
+  );
+}
+
+Future<void> _handleStartupUpdateChoice(
+  BuildContext context,
+  LocalStore store,
+  String current,
+  AppUpdate update,
+) async {
   final choice = await _askUpdate(context, current, update, manual: false);
   switch (choice) {
-    case _UpdateChoice.mute:
-      await store.setCheckUpdates(false);
-    case _UpdateChoice.skip:
-      await store.setIgnoredUpdate(update.version);
     case _UpdateChoice.download:
       if (context.mounted) await _openRelease(context, update.url);
     case _UpdateChoice.mirrorDownload:
@@ -109,6 +142,7 @@ Future<void> _checkAppUpdateAtStartup(
 Future<void> checkUpdateManually(BuildContext context) async {
   final repository = AppScope.of(context).repository;
   final messenger = ScaffoldMessenger.of(context);
+  messenger.hideCurrentMaterialBanner();
   final String current;
   final AppUpdate? update;
   try {
@@ -169,19 +203,14 @@ Future<_UpdateChoice?> _askUpdate(
         manual: manual,
       ),
       actions: [
-        for (final (choice, label) in [
-          if (!manual) (_UpdateChoice.mute, tr('不再提醒')),
-          if (!manual) (_UpdateChoice.skip, tr('忽略此版本')),
-          (_UpdateChoice.dismiss, tr('忽略')),
-          if (hasDirect) (_UpdateChoice.download, tr('GitHub 发布页')),
-        ])
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              onPressed: () => Navigator.pop(dialogContext, choice),
-              child: Text(label),
-            ),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, _UpdateChoice.dismiss),
+            child: Text(tr('稍后')),
           ),
+        ),
         FocusRing(
           radius: 20,
           child: FilledButton(
@@ -194,13 +223,7 @@ Future<_UpdateChoice?> _askUpdate(
                   ? _UpdateChoice.mirrorDownload
                   : _UpdateChoice.download,
             ),
-            child: Text(
-              inApp
-                  ? tr('立即更新')
-                  : hasDirect
-                  ? tr('加速下载')
-                  : tr('更新'),
-            ),
+            child: Text(tr('立即更新')),
           ),
         ),
       ],
@@ -240,9 +263,7 @@ class _UpdateDialogContent extends StatelessWidget {
             Text(
               manual
                   ? tr('当前版本 {0}。', [current])
-                  : tr('当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。', [
-                      current,
-                    ]),
+                  : tr('当前版本 {0}。不想更新此版本，可在设置 › 关于中忽略。', [current]),
             ),
             if (meta.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -335,8 +356,9 @@ Future<bool> _ensureInstallPermission(BuildContext context) async {
     if (await AppUpdater.canInstall()) return true;
   }
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('权限还没打开，请到系统设置里允许糖果安装应用'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('权限还没打开，请到系统设置里允许糖果安装应用'))));
   }
   return false;
 }
@@ -373,8 +395,9 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
       await _ensureInstallPermission(context);
       return;
     }
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('已打开系统安装界面，确认安装后糖果会自动重启'))));
   } catch (failure) {
     if (navigator.canPop()) navigator.pop();
     if (!context.mounted) return;
@@ -416,8 +439,9 @@ Future<void> _openRelease(BuildContext context, String url) async {
   if (opened) return;
   await Clipboard.setData(ClipboardData(text: url));
   if (context.mounted) {
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
   }
 }
 

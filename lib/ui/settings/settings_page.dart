@@ -184,7 +184,7 @@ class _SettingsPageState extends State<SettingsPage> {
       SettingsGroup.download =>
         Platform.isAndroid ? tr('默认画质、同时下载数量、自动导出') : tr('默认画质、VIP 集、同时下载数量'),
       SettingsGroup.storage => tr('下载目录、清理缓存、删除全部数据'),
-      SettingsGroup.backup => tr('导出与恢复备份'),
+      SettingsGroup.backup => tr('备份、WebDAV 同步与换机迁移'),
       SettingsGroup.proxy => tr('连接方式、代理地址'),
       SettingsGroup.users => tr('当前：{0}', [store.profile.name]),
       SettingsGroup.advanced => tr('重置播放设置、重置全部设置'),

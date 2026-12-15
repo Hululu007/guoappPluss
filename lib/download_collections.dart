@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import 'app_language.dart';
+import 'catalog_sort.dart';
 import 'core_bridge.dart';
 import 'local_store.dart';
 import 'models.dart';
@@ -83,6 +84,28 @@ List<DownloadedDrama> downloadedDramas(Iterable<DownloadJob> jobs) {
       ),
   ];
 }
+
+/// 已下载搜索：剧名（含拼音首字母）/分类/站源名命中即可，
+/// 空查询原样返回。只过滤展示，不动下载记录与占用统计口径。
+List<DownloadedDrama> searchDownloadedDramas(
+  List<DownloadedDrama> items,
+  String query,
+) {
+  final term = query.trim();
+  if (term.isEmpty) return items;
+  return [
+    for (final item in items)
+      if (matchesTitle(item.drama.title, term) ||
+          matchesTitle(item.drama.category, term) ||
+          matchesTitle(SourceSite.byId(item.drama.source).name, term))
+        item,
+  ];
+}
+
+/// 已下载总占用（已完成集字节和；下载中部分不计入，与
+/// 卡片占用同一口径）。
+int downloadedTotalBytes(Iterable<DownloadedDrama> items) =>
+    items.fold(0, (total, item) => total + item.bytes);
 
 /// 下载列表里出现的站源（chips）：[allowed] 传门控后的站源
 /// （store.gatedSources），未变身时不泄漏隐藏模块名。

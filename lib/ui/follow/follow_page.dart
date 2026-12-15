@@ -150,12 +150,14 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         canSwitch: false,
       );
     }
-    return TabSwipePreview(tr(switch (_FollowTab.values[next]) {
-      _FollowTab.all => '全部',
-      _FollowTab.want => '想看',
-      _FollowTab.watching => '在看',
-      _FollowTab.updates => '有更新',
-    }));
+    return TabSwipePreview(
+      tr(switch (_FollowTab.values[next]) {
+        _FollowTab.all => '全部',
+        _FollowTab.want => '想看',
+        _FollowTab.watching => '在看',
+        _FollowTab.updates => '有更新',
+      }),
+    );
   }
 
   void _keepFocus(FocusNode target) =>
@@ -240,6 +242,43 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   Future<void> _unfollow(List<FollowEntry> selected) async {
     final ids = {for (final entry in selected) ...entry.followedIds};
     if (ids.isEmpty) return;
+    // 单部取消追剧傻瓜化：不弹确认，直接取消 + SnackBar 撤销
+    // （追剧状态原样恢复）；批量/整系列多季影响大，保留确认框。
+    if (selected.length == 1 && ids.length == 1) {
+      final id = ids.single;
+      final drama = widget.store.favoritesAll
+          .where((item) => item.id == id)
+          .firstOrNull;
+      final state = widget.store.following(id);
+      final messenger = ScaffoldMessenger.of(context);
+      await saveSetting(context, () => widget.store.removeFavorites(ids));
+      if (!mounted) return;
+      setState(() => _selection = null);
+      _keepFocus(widget.entryFocus);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            content: Text(
+              drama == null ? tr('已取消追剧') : tr('已取消追剧「{0}」', [drama.title]),
+            ),
+            action: drama == null
+                ? null
+                : SnackBarAction(
+                    label: tr('撤销'),
+                    onPressed: () => widget.store
+                        .restoreFavorites([(drama: drama, state: state)])
+                        .catchError(
+                          (Object failure) => messenger.showSnackBar(
+                            SnackBar(content: Text('$failure')),
+                          ),
+                        ),
+                  ),
+          ),
+        );
+      return;
+    }
     final hasSeries = ids.length > selected.length;
     final title = !hasSeries
         ? tr('取消追剧 {0} 部？', [ids.length])

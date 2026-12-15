@@ -379,4 +379,112 @@ void main() {
     addTearDown(reset.dispose);
     expect(reset.playbackPreferences.desktopBindings.isDefault, isTrue);
   });
+
+  test('F 全屏兜底、[ ] 倍速、D 弹幕默认键', () {
+    KeyDownEvent key(
+      PhysicalKeyboardKey physical,
+      LogicalKeyboardKey logical,
+    ) => KeyDownEvent(
+      physicalKey: physical,
+      logicalKey: logical,
+      timeStamp: Duration.zero,
+    );
+    expect(defaults.labels(PlayerInputAction.speedUp), [']']);
+    expect(defaults.labels(PlayerInputAction.speedDown), ['[']);
+    expect(defaults.labels(PlayerInputAction.danmakuToggle), ['D']);
+    // D 是开关：长按连发不重复翻转（倍速/音量才允许连发）。
+    expect(PlayerInputAction.danmakuToggle.repeats, isFalse);
+    expect(PlayerInputAction.speedUp.repeats, isTrue);
+    expect(
+      defaults.resolveKey(
+        key(PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
+        PlayerInputScope.video,
+      ),
+      PlayerInputAction.fullscreen,
+    );
+    expect(
+      defaults.resolveKey(
+        key(PhysicalKeyboardKey.bracketRight, LogicalKeyboardKey.bracketRight),
+        PlayerInputScope.video,
+      ),
+      PlayerInputAction.speedUp,
+    );
+    expect(
+      defaults.resolveKey(
+        key(PhysicalKeyboardKey.bracketLeft, LogicalKeyboardKey.bracketLeft),
+        PlayerInputScope.audio,
+      ),
+      PlayerInputAction.speedDown,
+    );
+    expect(
+      defaults.resolveKey(
+        key(PhysicalKeyboardKey.keyD, LogicalKeyboardKey.keyD),
+        PlayerInputScope.video,
+      ),
+      PlayerInputAction.danmakuToggle,
+    );
+    // 音频页无弹幕，D 不生效。
+    expect(
+      defaults.resolveKey(
+        key(PhysicalKeyboardKey.keyD, LogicalKeyboardKey.keyD),
+        PlayerInputScope.audio,
+      ),
+      isNull,
+    );
+  });
+
+  test('用户自定义绑定优先于新默认与 F 兜底', () {
+    KeyDownEvent key(
+      PhysicalKeyboardKey physical,
+      LogicalKeyboardKey logical,
+    ) => KeyDownEvent(
+      physicalKey: physical,
+      logicalKey: logical,
+      timeStamp: Duration.zero,
+    );
+    // 老用户把 D 绑给静音、F 绑给下一集：新默认/兜底不抢键，
+    // 且存档清洗不把老绑定挤掉。
+    final custom = DesktopPlayerBindings.fromJson({
+      'v': 2,
+      'actions': {
+        'mute': [
+          {'type': 'key', 'key': LogicalKeyboardKey.keyD.keyId},
+          null,
+        ],
+        'nextEpisode': [
+          {'type': 'key', 'key': LogicalKeyboardKey.keyF.keyId},
+          null,
+        ],
+      },
+    });
+    expect(custom.labels(PlayerInputAction.mute), ['D']);
+    expect(
+      custom.resolveKey(
+        key(PhysicalKeyboardKey.keyD, LogicalKeyboardKey.keyD),
+        PlayerInputScope.video,
+      ),
+      PlayerInputAction.mute,
+    );
+    expect(
+      custom.resolveKey(
+        key(PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
+        PlayerInputScope.video,
+      ),
+      PlayerInputAction.nextEpisode,
+    );
+    // 用户改过全屏绑定后 F 不再兜底全屏。
+    final remapped = defaults.setSlot(
+      PlayerInputAction.fullscreen,
+      0,
+      const PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.keyG)),
+    );
+    expect(remapped.isCustomized(PlayerInputAction.fullscreen), isTrue);
+    expect(
+      remapped.resolveKey(
+        key(PhysicalKeyboardKey.keyF, LogicalKeyboardKey.keyF),
+        PlayerInputScope.video,
+      ),
+      isNull,
+    );
+  });
 }

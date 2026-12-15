@@ -63,6 +63,29 @@ void main() {
     expect(marks.downloading, {2});
   });
 
+  test('已下载搜索按剧名/拼音/分类过滤，总占用同口径', () {
+    final jobs = [
+      downloadJob(first, 1, bytes: 300),
+      downloadJob(second, 1, bytes: 50),
+      downloadJob(second, 2, state: 'downloading', bytes: 999),
+    ];
+    final items = downloadedDramas(jobs);
+    expect(searchDownloadedDramas(items, ''), items);
+    expect(
+      [
+        for (final item in searchDownloadedDramas(items, '剧甲'))
+          item.drama.title,
+      ],
+      ['剧甲'],
+    );
+    // 拼音首字母可搜（TV 遥控字母键盘同口径）。
+    expect(searchDownloadedDramas(items, 'jj').length, 1);
+    expect(searchDownloadedDramas(items, '不存在的剧'), isEmpty);
+    // 总占用只算已完成集，下载中部分不计。
+    expect(downloadedTotalBytes(items), 350);
+    expect(downloadedTotalBytes(searchDownloadedDramas(items, '剧乙')), 50);
+  });
+
   test('enqueue uses the saved quality and splits large selections', () async {
     final repository = FakeRepository();
     final store = await openStore();

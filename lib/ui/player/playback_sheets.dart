@@ -381,6 +381,13 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
                       ),
                   ],
           ),
+          if (session.interpolationLabel.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              tr('补帧状态：{0}', [session.interpolationLabel]),
+              style: label.copyWith(fontWeight: FontWeight.w500),
+            ),
+          ],
           if (!session.audio) ...[
             const SizedBox(height: 18),
             Text(

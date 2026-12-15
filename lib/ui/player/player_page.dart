@@ -360,6 +360,11 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
         if (down) _episode(1);
       case PlayerInputAction.previousEpisode:
         if (down) _episode(-1);
+      case PlayerInputAction.speedUp || PlayerInputAction.speedDown:
+        if (repeat) _inputs.invoke(action!);
+      case PlayerInputAction.danmakuToggle:
+        // D 是开关：长按连发只翻转一次，不反复开关弹幕。
+        if (down) _inputs.invoke(action!);
       default:
         return false;
     }
@@ -574,8 +579,7 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                                   when mark != PlaybackMark.none)
                                 PlaybackMarkBadge(
                                   mark: mark,
-                                  onLight:
-                                      line.id == _playback.detail.lineId,
+                                  onLight: line.id == _playback.detail.lineId,
                                 ),
                             ],
                           ),

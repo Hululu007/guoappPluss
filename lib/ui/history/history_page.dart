@@ -108,6 +108,41 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
 
   Future<void> _remove(Set<String> ids, {required bool clear}) async {
     if (ids.isEmpty) return;
+    // 单条删除傻瓜化：不弹确认，直接删 + SnackBar 撤销（进度
+    // 原样恢复）；批量与清空影响大，保留确认框。
+    if (!clear && ids.length == 1) {
+      final entry = widget.store.watched(ids.single);
+      final messenger = ScaffoldMessenger.of(context);
+      await saveSetting(context, () => widget.store.removeHistory(ids));
+      if (!mounted) return;
+      setState(() => _selection = null);
+      _keepFocus(_firstPoster, _searchField);
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            persist: false,
+            content: Text(
+              entry == null
+                  ? tr('已删除 1 条观看记录')
+                  : tr('已删除「{0}」的观看记录', [entry.drama.title]),
+            ),
+            action: entry == null
+                ? null
+                : SnackBarAction(
+                    label: tr('撤销'),
+                    onPressed: () => widget.store
+                        .restoreHistory([entry])
+                        .catchError(
+                          (Object failure) => messenger.showSnackBar(
+                            SnackBar(content: Text('$failure')),
+                          ),
+                        ),
+                  ),
+          ),
+        );
+      return;
+    }
     final colors = Theme.of(context).colorScheme;
     final confirmed = await showDialog<bool>(
       context: context,

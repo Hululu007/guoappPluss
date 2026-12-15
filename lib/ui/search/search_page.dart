@@ -109,7 +109,8 @@ class _SearchPageState extends State<SearchPage> {
     _ready = true;
     _repository = AppScope.of(context).repository;
     _catalog = SourceCatalog(_repository, widget.source);
-    _aggregate = _canAggregate;
+    // 记住上次聚合/本站选择；从未选过才多站源默认聚合。
+    _aggregate = _canAggregate && (widget.store.searchAggregate ?? true);
     // 带词进来也要备热搜：无结果空态下可直接点热搜换词。
     unawaited(_loadHotWords());
     if (widget.query.trim().isNotEmpty) _submit(widget.query);
@@ -314,6 +315,12 @@ class _SearchPageState extends State<SearchPage> {
                   onSelected: (_) {
                     if (_aggregate == aggregate) return;
                     setState(() => _aggregate = aggregate);
+                    // 记住这次选择，下次进搜索直接是这个模式。
+                    unawaited(
+                      widget.store
+                          .setSearchAggregate(aggregate)
+                          .catchError((Object _) {}),
+                    );
                     if (_submitted.isNotEmpty) _submit(_submitted);
                   },
                 ),
@@ -683,9 +690,7 @@ class _SearchPageState extends State<SearchPage> {
                   inset,
                   8,
                   inset,
-                  television
-                      ? 27
-                      : 16 + MediaQuery.paddingOf(context).bottom,
+                  television ? 27 : 16 + MediaQuery.paddingOf(context).bottom,
                 ),
                 sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
               ),
@@ -813,7 +818,8 @@ class _SearchPageState extends State<SearchPage> {
               FocusRing(
                 radius: 999,
                 child: TextButton(
-                  onPressed: () => widget.store.clearRecentSearches()
+                  onPressed: () => widget.store
+                      .clearRecentSearches()
                       .catchError((Object _) {}),
                   child: Text(tr('清空')),
                 ),
@@ -830,17 +836,10 @@ class _SearchPageState extends State<SearchPage> {
               runSpacing: 8,
               children: [
                 for (final query in recent)
-                  FocusRing(
-                    radius: 8,
-                    child: GestureDetector(
-                      onLongPress: () => _forget(query),
-                      onSecondaryTap: () => _forget(query),
-                      child: ActionChip(
-                        avatar: const Icon(Icons.history_rounded, size: 16),
-                        label: Text(query),
-                        onPressed: () => _submit(query),
-                      ),
-                    ),
+                  _RecentChip(
+                    query: query,
+                    onTap: () => _submit(query),
+                    onForget: () => _forget(query),
                   ),
               ],
             ),
@@ -851,6 +850,75 @@ class _SearchPageState extends State<SearchPage> {
           _hotSection(context),
         ],
       ],
+    );
+  }
+}
+
+/// 最近搜索词胶囊：点词搜索，点右侧 × 删除该词（不用再靠
+/// 长按/右键猜）；长按/右键删除保留。× 是独立可聚焦钮，
+/// TV 遥控方向键能落上去确认删除。
+class _RecentChip extends StatelessWidget {
+  const _RecentChip({
+    required this.query,
+    required this.onTap,
+    required this.onForget,
+  });
+  final String query;
+  final VoidCallback onTap;
+  final VoidCallback onForget;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return GestureDetector(
+      onLongPress: onForget,
+      onSecondaryTap: onForget,
+      child: Material(
+        color: colors.surfaceContainerLow,
+        shape: StadiumBorder(side: BorderSide(color: colors.outlineVariant)),
+        clipBehavior: Clip.antiAlias,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            FocusRing(
+              radius: 999,
+              child: InkWell(
+                onTap: onTap,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 8, 4, 8),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    spacing: 6,
+                    children: [
+                      const Icon(Icons.history_rounded, size: 16),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 220),
+                        child: Text(
+                          query,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            FocusRing(
+              radius: 999,
+              child: IconButton(
+                tooltip: tr('删除「{0}」', [query]),
+                visualDensity: VisualDensity.compact,
+                constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                padding: EdgeInsets.zero,
+                iconSize: 16,
+                onPressed: onForget,
+                icon: const Icon(Icons.close_rounded),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

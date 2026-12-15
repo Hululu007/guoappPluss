@@ -39,6 +39,7 @@ import 'mihomo_settings.dart';
 import 'settings_rows.dart';
 import 'player_bindings_settings.dart';
 import 'storage_view.dart';
+import 'sync_settings.dart';
 
 /// 分组按使用频率排：播放/外观/弹幕/下载在前，备份与站源相关居中，
 /// 低频与危险项（代理、控制、用户、重置）收进后面与「高级」。
@@ -164,6 +165,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '老板键 键位 快捷键 小窗贴边',
     group: SettingsGroup.bindings,
   ),
+  (
+    title: tr('快捷键'),
+    keywords: '快捷键 键位 全屏 倍速 弹幕 搜索 返回 Ctrl F Esc',
+    group: SettingsGroup.bindings,
+  ),
   (title: tr('追剧更新提醒'), keywords: '通知 提醒 追剧 新集 新季', group: SettingsGroup.about),
   (
     title: tr('诊断'),
@@ -173,6 +179,16 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (
     title: tr('导出与恢复备份'),
     keywords: '备份 导出 恢复 导入 还原',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('WebDAV 云同步'),
+    keywords: '同步 webdav 坚果云 云端 自动同步 冲突',
+    group: SettingsGroup.backup,
+  ),
+  (
+    title: tr('换机迁移'),
+    keywords: '换机 迁移 配对码 新设备 转移',
     group: SettingsGroup.backup,
   ),
   (
@@ -279,6 +295,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('连接方式'), keywords: '连接 代理 直连 自动 网络', group: SettingsGroup.proxy),
   (title: tr('检查更新'), keywords: '更新 版本 升级', group: SettingsGroup.about),
   (title: tr('启动时检查更新'), keywords: '更新 启动 提示 版本', group: SettingsGroup.about),
+  (title: tr('忽略此版本'), keywords: '忽略 更新 版本 不再提醒', group: SettingsGroup.about),
   (title: tr('红果模块自动更新'), keywords: '红果 模块 更新 热更新', group: SettingsGroup.about),
   (title: tr('匿名使用统计'), keywords: '统计 匿名 隐私 使用人数', group: SettingsGroup.about),
   (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
@@ -425,7 +442,7 @@ class SettingsSection extends StatelessWidget {
               SettingsGroup.bindings => [PlayerBindingsSettings(store: store)],
               SettingsGroup.download => _download(context),
               SettingsGroup.storage => _storage(),
-              SettingsGroup.backup => _backup(),
+              SettingsGroup.backup => _backup(context),
               SettingsGroup.proxy => _proxy(context),
               SettingsGroup.users => [UsersView(store: store, open: open)],
               SettingsGroup.advanced => _advanced(context),
@@ -486,7 +503,7 @@ class SettingsSection extends StatelessWidget {
     return [
       _speedCard(preferences, savePreferences),
       _qualityCard(preferences, savePreferences),
-      _enhanceCard(preferences, savePreferences),
+      _enhanceCard(context, preferences, savePreferences),
       SettingsCard(
         children: [
           ValueTile<PlaybackFailureMode>(
@@ -895,35 +912,78 @@ class SettingsSection extends StatelessWidget {
   }
 
   Widget _enhanceCard(
+    BuildContext context,
     PlaybackPreferences preferences,
     void Function(PlaybackPreferences Function(PlaybackPreferences)) save,
   ) {
-    // 补帧/画质增强只在 mpv 内核生效：Android 当前选 ExoPlayer
-    // 时禁用并注明需切内核，显示有效值（关），存值不丢，
-    // 切到 mpv 后恢复。非 Android 本就是 mpv，不禁用。
+    // 补帧/画质增强只在 mpv 内核生效。Android 当前选 ExoPlayer
+    // 时不再是死开关：点开关弹窗说明并一键「切换并开启」，
+    // 内核与功能同一次保存完成，不用用户自己去上方找内核项。
+    // 显示有效值（Exo 下为关），存值不丢，切回 mpv 后恢复。
+    // 非 Android 本就是 mpv，直接开关。
     final exo =
         Platform.isAndroid &&
         preferences.androidEngine == AndroidPlayerEngine.exoplayer;
+
+    Future<void> enableWithMpv(
+      PlaybackPreferences Function(PlaybackPreferences) enable,
+    ) async {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: Text(tr('开启将切换到 mpv 内核')),
+          content: Text(
+            tr(
+              '60帧补帧与画质增强只在 mpv 内核生效，当前是 ExoPlayer。\n\n'
+              '点「切换并开启」会一并切到 mpv 并打开该功能，下次打开视频时生效。'
+              '代价：mpv 没有 ExoPlayer 的单实例无缝连播，换集时可能短暂黑屏或重新缓冲，耗电也会增加。'
+              '不习惯可随时在上方「播放内核」切回 ExoPlayer。',
+            ),
+          ),
+          actions: [
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(dialog, false),
+                child: Text(tr('取消')),
+              ),
+            ),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(dialog, true),
+                child: Text(tr('切换并开启')),
+              ),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true) return;
+      save((p) => enable(p).copyWith(androidEngine: AndroidPlayerEngine.mpv));
+    }
+
     return SettingsCard(
       children: [
         SwitchTile(
           title: tr('60帧补帧'),
           subtitle: exo
-              ? tr('当前为 ExoPlayer 内核，需先在上方切到 mpv 内核才能开启')
+              ? tr('当前为 ExoPlayer 内核，点开关可一键切到 mpv 并开启')
               : tr('把低帧率视频插值平滑到60帧，动作更流畅；mpv内核生效，耗电增加'),
           value: !exo && preferences.frameInterpolation60,
           onChanged: exo
-              ? null
+              ? (_) =>
+                    enableWithMpv((p) => p.copyWith(frameInterpolation60: true))
               : (value) => save((p) => p.copyWith(frameInterpolation60: value)),
         ),
         SwitchTile(
           title: tr('画质增强'),
           subtitle: exo
-              ? tr('当前为 ExoPlayer 内核，需先在上方切到 mpv 内核才能开启')
+              ? tr('当前为 ExoPlayer 内核，点开关可一键切到 mpv 并开启')
               : tr('高质量缩放、锐化与去色带，低清源更清晰；mpv内核生效'),
           value: !exo && preferences.qualityEnhance,
           onChanged: exo
-              ? null
+              ? (_) => enableWithMpv((p) => p.copyWith(qualityEnhance: true))
               : (value) => save((p) => p.copyWith(qualityEnhance: value)),
         ),
       ],
@@ -1065,7 +1125,10 @@ class SettingsSection extends StatelessWidget {
     StorageView(store: store),
   ];
 
-  List<Widget> _backup() => [_BackupCard(store: store)];
+  List<Widget> _backup(BuildContext context) => [
+    _BackupCard(store: store),
+    SyncSettingsCard(store: store, open: open),
+  ];
 
   List<Widget> _proxy(BuildContext context) {
     final admin = store.profile.admin;
@@ -1349,6 +1412,7 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 saveSetting(context, () => store.setCheckUpdates(value)),
           ),
+          _IgnoredUpdateTile(store: store),
           SwitchTile(
             title: tr('红果模块自动更新'),
             subtitle: tr('启动时和每 6 小时检查内置红果站源新版，静默热更新，失败保留旧版'),
@@ -1407,6 +1471,8 @@ class SettingsSection extends StatelessWidget {
               await FollowNotifier.syncReservations(
                 store,
                 requestPermission: value,
+                // 设置里主动打开：此前拒过也允许再申请一次。
+                forcePermission: value,
               );
             }),
           ),
@@ -1504,6 +1570,70 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
   );
 }
 
+/// 忽略此版本（从更新弹窗收进关于页）：未忽略时点按忽略当前
+/// 最新版（启动不再提示该版，更新的版本仍会提示）；已忽略时
+/// 点按取消忽略，恢复启动提示。
+class _IgnoredUpdateTile extends StatefulWidget {
+  const _IgnoredUpdateTile({required this.store});
+  final LocalStore store;
+
+  @override
+  State<_IgnoredUpdateTile> createState() => _IgnoredUpdateTileState();
+}
+
+class _IgnoredUpdateTileState extends State<_IgnoredUpdateTile> {
+  var _busy = false;
+
+  Future<void> _tap() async {
+    final store = widget.store;
+    final messenger = ScaffoldMessenger.of(context);
+    if (store.ignoredUpdate.isNotEmpty) {
+      await saveSetting(context, () => store.setIgnoredUpdate(''));
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(tr('已取消忽略，新版本将恢复启动提示'))));
+      }
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final current = await currentAppVersion();
+      if (!mounted) return;
+      final update = await AppScope.of(context).repository.checkUpdate(current);
+      if (!mounted) return;
+      if (update == null) {
+        messenger.showSnackBar(SnackBar(content: Text(tr('已是最新版本，无需忽略'))));
+        return;
+      }
+      await store.setIgnoredUpdate(update.version);
+      if (mounted) {
+        messenger.showSnackBar(
+          SnackBar(content: Text(tr('已忽略 {0}，启动不再提示此版本', [update.version]))),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(SnackBar(content: Text(tr('检查更新失败，请稍后再试'))));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ignored = widget.store.ignoredUpdate;
+    return SettingsTile(
+      title: tr('忽略此版本'),
+      subtitle: ignored.isEmpty
+          ? tr('启动不再提示当前最新版；有更新的版本仍会提示')
+          : tr('已忽略 {0}，点按取消忽略', [ignored]),
+      value: _busy ? tr('检查中') : null,
+      enabled: !_busy,
+      onTap: _tap,
+    );
+  }
+}
+
 class _HongguoUpdateTile extends StatefulWidget {
   const _HongguoUpdateTile();
 
@@ -1581,7 +1711,9 @@ class _BackupCardState extends State<_BackupCard> {
         SettingsTile(
           title: tr('导出备份'),
           subtitle: admin
-              ? tr('包含本地用户、追剧、观看记录、设置、站源开关和已安装模块，不含视频文件')
+              ? tr(
+                  '包含本地用户、追剧、观看记录、收藏、设置、站源开关和已安装模块清单；不含视频文件、影视配置地址、py/js 脚本、mihomo 订阅与 WebDAV 密码',
+                )
               : adminOnly,
           enabled: admin && !_busy,
           onTap: () => _run(() => exportBackupFile(context, widget.store)),

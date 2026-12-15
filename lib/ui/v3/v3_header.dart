@@ -3,6 +3,7 @@ import 'package:flutter/rendering.dart' show RenderBox;
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../app_scope.dart';
 import 'squircle.dart';
 import 'v3_tokens.dart';
 
@@ -116,7 +117,8 @@ class V3SourceHeader extends StatelessWidget {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  tr('搜索'),
+                                  // PC 搜索框把快捷键写进 placeholder。
+                                  desktopPlatform ? tr('搜索（Ctrl+K）') : tr('搜索'),
                                   style: TextStyle(
                                     fontSize: 13,
                                     color: Colors.white.withValues(alpha: 0.65),

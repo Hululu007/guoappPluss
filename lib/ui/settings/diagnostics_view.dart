@@ -1,7 +1,6 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../crash_evidence.dart';
@@ -13,6 +12,7 @@ import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
+import 'diagnostics_actions.dart';
 import 'diary_view.dart';
 import 'settings_rows.dart';
 
@@ -59,10 +59,7 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
             .then((status) => status.running)
             .catchError((Object _) => false);
       }
-      return proxyStatusText(
-        settings.proxyMode,
-        mihomoRunning: mihomoRunning,
-      );
+      return proxyStatusText(settings.proxyMode, mihomoRunning: mihomoRunning);
     } catch (_) {
       return proxyStatusText('');
     }
@@ -79,31 +76,18 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     return SourceSite.byId(id).name;
   }
 
+  // 复制/分享共用 diagnostics_actions 的现读脱敏报告，
+  // 与播放失败浮层的「复制诊断」同一份，不各拼一份。
   Future<void> _copyReport() async {
-    final version = AppScope.of(context).version;
-    final proxyStatus = _proxyStatus.isEmpty
-        ? await _fetchProxyStatus()
-        : _proxyStatus;
-    // 导出前现读：原生日志（含 background_panic）与崩溃证据都
-    // 可能在进页面后才落盘，不能用进页面时的快照。
-    await DiaryService.refreshNativeLogs();
+    await copyDiagnosticsReport(context, widget.store);
     final crashes = await CrashReporter.recentCrashes();
     if (mounted) setState(() => _crashes = crashes);
-    final report = buildDiagnosticsReport(
-      version: version.isEmpty ? tr('版本未知') : version,
-      platform:
-          '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
-      sourceName: _sourceName,
-      proxyStatus: proxyStatus,
-      entries: DiaryService.entries,
-      crashes: crashes,
-    );
-    await Clipboard.setData(ClipboardData(text: report));
-    if (mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(tr('诊断报告已复制（已脱敏）'))));
-    }
+  }
+
+  Future<void> _shareReport() async {
+    await shareDiagnosticsReport(context, widget.store);
+    final crashes = await CrashReporter.recentCrashes();
+    if (mounted) setState(() => _crashes = crashes);
   }
 
   @override
@@ -195,6 +179,14 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                     onPressed: _copyReport,
                     icon: const Icon(Icons.copy_rounded),
                     label: Text(tr('导出诊断（复制，已脱敏）')),
+                  ),
+                ),
+                FocusRing(
+                  radius: 999,
+                  child: TextButton.icon(
+                    onPressed: _shareReport,
+                    icon: const Icon(Icons.share_rounded),
+                    label: Text(tr('分享诊断（已脱敏）')),
                   ),
                 ),
               ],

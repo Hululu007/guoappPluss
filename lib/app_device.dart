@@ -18,6 +18,8 @@ class AppDevice {
     this.touchscreen = false,
     this.version = '',
     this.usesCompatibleRendering = false,
+    this.totalMemoryBytes = 0,
+    this.lowMemoryDevice = false,
   });
   final bool television;
 
@@ -26,8 +28,18 @@ class AppDevice {
   final bool touchscreen;
   final String version;
   final bool usesCompatibleRendering;
+
+  /// 设备总内存字节（0=未知）：图片缓存分档依据。
+  final int totalMemoryBytes;
+
+  /// 系统声明低内存设备（Android isLowRamDevice）。
+  final bool lowMemoryDevice;
   static const channel = MethodChannel('duanju/device');
   static var _televisionMode = false;
+
+  /// 当前是否电视形态（壳层按形态判定后同步进来）：
+  /// 权限申请等按形态分流的地方读它，TV 不弹系统权限框。
+  static bool get televisionMode => _televisionMode;
   static var _phoneMode = false;
   static var _orientation = PlayerOrientation.auto;
   static PlayerOrientation? _heldOrientation;
@@ -40,14 +52,27 @@ class AppDevice {
       // 把 iPad 外接键盘方向键误判成遥控自救；桌面端
       // 自救已被 desktopPlatform 门控，报 false 无碍。
       final touchscreen = defaultTargetPlatform == TargetPlatform.iOS;
+      var memory = fallback.totalMemoryBytes;
+      try {
+        final value = await channel
+            .invokeMethod<int>('deviceMemory')
+            .timeout(const Duration(seconds: 2));
+        if (value != null && value > 0) memory = value;
+      } catch (_) {}
       try {
         final info = await PackageInfo.fromPlatform();
-        return AppDevice(version: info.version, touchscreen: touchscreen);
+        return AppDevice(
+          version: info.version,
+          touchscreen: touchscreen,
+          totalMemoryBytes: memory,
+        );
       } catch (_) {
         return AppDevice(
           version: fallback.version,
           touchscreen: touchscreen,
           usesCompatibleRendering: fallback.usesCompatibleRendering,
+          totalMemoryBytes: memory,
+          lowMemoryDevice: fallback.lowMemoryDevice,
         );
       }
     }
@@ -60,6 +85,8 @@ class AppDevice {
       final version = data?['version'];
       final compatible = data?['compatibleRendering'];
       final touchscreen = data?['touchscreen'];
+      final totalMemory = data?['totalMemory'];
+      final lowMemory = data?['lowMemoryDevice'];
       return AppDevice(
         television: television,
         touchscreen: touchscreen is bool ? touchscreen : fallback.touchscreen,
@@ -69,6 +96,12 @@ class AppDevice {
         usesCompatibleRendering: compatible is bool
             ? compatible
             : fallback.usesCompatibleRendering,
+        totalMemoryBytes: totalMemory is num && totalMemory > 0
+            ? totalMemory.toInt()
+            : fallback.totalMemoryBytes,
+        lowMemoryDevice: lowMemory is bool
+            ? lowMemory
+            : fallback.lowMemoryDevice,
       );
     } on PlatformException {
       return fallback;
@@ -101,8 +134,8 @@ class AppDevice {
   }
 
   static Future<void> setTelevisionMode(bool enabled) async {
+    _televisionMode = enabled;
     if (defaultTargetPlatform == TargetPlatform.iOS) {
-      _televisionMode = enabled;
       return setPlayerOrientation(PlayerOrientation.auto);
     }
     if (defaultTargetPlatform != TargetPlatform.android) return;

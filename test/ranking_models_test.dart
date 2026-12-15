@@ -82,4 +82,62 @@ void main() {
     expect(mergeRankingPage(current, next, more: true).items.length, 2);
     expect(mergeRankingPage(current, next, more: false).items.single.rank, 2);
   });
+
+  test('榜名/组名/口径取接口原文，缺失才回退 manifest', () {
+    const board = RankingBoard(
+      id: 'hongguo-rank:all:ranklist_hot_play_sc',
+      source: 'hongguo',
+      name: '热播榜',
+      description: 'manifest 自述口径',
+      group: 'all',
+      groupName: '全部',
+    );
+    const page = RankingPage(
+      items: [],
+      boardName: '接口热播榜',
+      groupName: '接口全部',
+      updatedText: '接口口径原文 · 每日更新',
+    );
+    expect(rankingBoardDisplayName(board, page), '接口热播榜');
+    expect(
+      rankingGroupDisplayName(RankingGroup('all', '全部', [board]), {
+        board.id: page,
+      }),
+      '接口全部',
+    );
+    // 口径只显接口原文，不拼接 manifest 自述。
+    expect(rankingBasisText(board, page), '接口口径原文 · 每日更新');
+    // 接口缺失（未加载/旧缓存/网页回退）回退 manifest。
+    expect(rankingBoardDisplayName(board, null), '热播榜');
+    expect(rankingBasisText(board, null), 'manifest 自述口径');
+    const bare = RankingPage(items: []);
+    expect(rankingBoardDisplayName(board, bare), '热播榜');
+    expect(rankingBasisText(board, bare), 'manifest 自述口径');
+    // fromJson 透传原文名，旧 JSON 无字段不崩。
+    final parsed = RankingPage.fromJson({
+      'items': [],
+      'boardName': '接口榜名',
+      'groupName': '接口组名',
+      'updatedText': '接口口径',
+    });
+    expect(parsed.boardName, '接口榜名');
+    expect(parsed.groupName, '接口组名');
+    expect(RankingPage.fromJson({'items': []}).boardName, '');
+  });
+
+  test('翻页合并保留接口原文名与口径', () {
+    final current = RankingPage(
+      items: [RankingItem(1, drama('1'))],
+      page: 1,
+      hasMore: true,
+      boardName: '接口榜名',
+      groupName: '接口组名',
+      updatedText: '接口口径',
+    );
+    final next = RankingPage(items: [RankingItem(2, drama('2'))], page: 2);
+    final merged = mergeRankingPage(current, next, more: true);
+    expect(merged.boardName, '接口榜名');
+    expect(merged.groupName, '接口组名');
+    expect(merged.updatedText, '接口口径');
+  });
 }

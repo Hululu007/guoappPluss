@@ -120,6 +120,11 @@ type nativeInput struct {
 	Mihomo    mihomoSettingsInput `json:"mihomo"`
 	Headers   map[string]string   `json:"headers"`
 	Key       string              `json:"key"`
+	// 图片缓存分档预算（initialize 后由 Dart 按设备内存下发）。
+	CoverDiskBytes     int64 `json:"coverDiskBytes"`
+	CoverDiskEntries   int   `json:"coverDiskEntries"`
+	CoverMemoryBytes   int64 `json:"coverMemoryBytes"`
+	CoverMemoryEntries int   `json:"coverMemoryEntries"`
 }
 
 type nativeCatalogResult struct {
@@ -678,6 +683,12 @@ func nativeDispatch(input nativeInput) (any, error) {
 		return map[string]int64{"bytes": engine.cacheBytes()}, nil
 	case "clearCache":
 		return true, engine.clearCache()
+	case "imageCacheBudget":
+		if engine.covers != nil {
+			engine.covers.applyBudget(input.CoverDiskBytes, input.CoverDiskEntries,
+				input.CoverMemoryBytes, input.CoverMemoryEntries)
+		}
+		return true, nil
 	case "deleteAllData":
 		leftover, err := engine.deleteAllData()
 		return map[string]any{"leftover": leftover}, err

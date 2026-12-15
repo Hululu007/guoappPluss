@@ -2,8 +2,9 @@
 // 官方 App 榜单接口（plan/v + cell/change 分页）替代旧网页抓取，
 // 覆盖全部/真人/漫剧/AI 四个内容组的推荐/热播/臻果/预约/新剧/
 // 热搜/追更/必看/收藏榜（各组实际有的榜单才声明，见 manifest）。
-// 口径文案与行指标全部取接口原文（selector sub_title /
-// secondary_info_list / score），不自编。旧四热播榜 id 映射到
+// 榜名/组名/口径文案与行指标全部取接口原文（selector
+// show_name / sub_title、secondary_info_list / score），不自编；
+// 接口缺字段时返回空，应用回退 manifest 声明。旧四热播榜 id 映射到
 // 对应官方热播榜保持兼容；官方接口失败时热播类第一页回退旧
 // 网页抓取（rankingPageLegacyWeb），其余如实报错走应用 stale 兜底。
 // 榜单 id 格式：hongguo-rank:<内容组>:<榜单key>。
@@ -238,6 +239,10 @@ function rankingFirstCell(target, deadline) {
   }
   return {
     videos: rankingCellVideos(cell),
+    // 榜名/组名取 selector 原文（show_name 为官方字段，
+    // title/name 兜底同义字段）；截断防异常长文案撑爆胶囊。
+    boardName: mapString(selectedBoard, "show_name", "title", "name").slice(0, 40),
+    groupName: mapString(selectedGroup, "show_name", "title", "name").slice(0, 40),
     updatedText: mapString(selectedBoard, "sub_title"),
     cellId: mapString(cell, "cell_id_str"),
     sessionId: mapString(cell, "session_id"),
@@ -261,6 +266,8 @@ function rankingNextCell(target, context, deadline) {
   }
   return {
     videos: rankingCellVideos(view),
+    boardName: context.boardName || "",
+    groupName: context.groupName || "",
     updatedText: context.updatedText,
     cellId: context.cellId,
     sessionId: firstNonEmpty(mapString(data, "session_id"), context.sessionId),
@@ -297,7 +304,7 @@ function officialRankingPage(boardId, target, page) {
     cell = rankingFirstCell(target, deadline);
     for (let current = 1; current < page; current++) {
       if (!cell.hasMore || !(cell.nextOffset > 0)) {
-        return { items: [], hasMore: false, totalPages: current, updatedText: cell.updatedText };
+        return { items: [], hasMore: false, totalPages: current, boardName: cell.boardName || "", groupName: cell.groupName || "", updatedText: cell.updatedText };
       }
       rankBase += cell.videos.length;
       cell = rankingNextCell(target, cell, deadline);
@@ -322,12 +329,12 @@ function officialRankingPage(boardId, target, page) {
   }
   try {
     cacheWrite(cacheKey, {
-      page, rankBase: rankBase + items.length, updatedText: cell.updatedText,
+      page, rankBase: rankBase + items.length, boardName: cell.boardName || "", groupName: cell.groupName || "", updatedText: cell.updatedText,
       cellId: cell.cellId, sessionId: cell.sessionId, rankVersion: cell.rankVersion,
       nextOffset: cell.nextOffset, hasMore: cell.hasMore,
     }, 10 * minuteMs);
   } catch (error) {}
-  return { items, hasMore: cell.hasMore, totalPages: 0, updatedText: cell.updatedText };
+  return { items, hasMore: cell.hasMore, totalPages: 0, boardName: cell.boardName || "", groupName: cell.groupName || "", updatedText: cell.updatedText };
 }
 
 function rankingPage(boardId, page) {

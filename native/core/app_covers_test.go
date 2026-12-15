@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -366,5 +367,52 @@ func TestCachedPathsPromotesLegacyHEICAndKeepsMigratedEntry(t *testing.T) {
 	}
 	if entry, exists := cache.entries[key]; !exists || !entry.heic || !entry.heicKnown {
 		t.Fatalf("concurrently migrated HEIC entry should not be dropped: exists=%v entry=%+v", exists, entry)
+	}
+}
+
+// 图片缓存分档：低档预算下发后立即淘汰超额磁盘/内存封面，
+// 异常数值钳制不把缓存清零。
+func TestCoverCacheApplyBudgetPrunes(t *testing.T) {
+	cache := newNativeCoverCache(t.TempDir(), &Downloader{})
+	if err := os.MkdirAll(cache.directory, 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	// 3 张磁盘封面各 10MB（文件真实落盘，淘汰要删文件）。
+	for i, key := range []string{
+		strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64),
+	} {
+		path := cache.coverPath(key, false)
+		if err := os.WriteFile(path, make([]byte, 10<<20), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cache.entries[key] = nativeCoverEntry{
+			size: 10 << 20, updatedAt: now, usedAt: now.Add(time.Duration(i) * time.Minute),
+		}
+		cache.size += 10 << 20
+	}
+	cache.memory["m1"] = nativeMemoryCover{data: make([]byte, 6<<20), usedAt: now}
+	cache.memory["m2"] = nativeMemoryCover{data: make([]byte, 6<<20), usedAt: now.Add(time.Minute)}
+	cache.memorySize = 12 << 20
+
+	// 低档：磁盘 16MB（钳制下限）/内存 8MB。
+	cache.applyBudget(16<<20, 600, 8<<20, 80)
+	if cache.limit != 16<<20 || cache.memoryLimit != 8<<20 {
+		t.Fatalf("预算未生效 limit=%d memoryLimit=%d", cache.limit, cache.memoryLimit)
+	}
+	if cache.size > cache.limit {
+		t.Fatalf("磁盘封面未淘汰到预算内 size=%d limit=%d", cache.size, cache.limit)
+	}
+	if cache.memorySize > cache.memoryLimit {
+		t.Fatalf("内存封面未淘汰到预算内 size=%d limit=%d", cache.memorySize, cache.memoryLimit)
+	}
+	// 异常下发钳制：0 回退默认、超大钳到上限，不清零。
+	cache.applyBudget(0, 0, 0, 0)
+	if cache.limit != nativeCoverCacheBytes || cache.memoryLimit != nativeCoverMemoryBytes {
+		t.Fatalf("零预算应回退默认 limit=%d memoryLimit=%d", cache.limit, cache.memoryLimit)
+	}
+	cache.applyBudget(1<<40, 1<<30, 1<<40, 1<<30)
+	if cache.limit != 1<<30 || cache.entriesLimit != 10000 {
+		t.Fatalf("超大预算应钳制 limit=%d entries=%d", cache.limit, cache.entriesLimit)
 	}
 }

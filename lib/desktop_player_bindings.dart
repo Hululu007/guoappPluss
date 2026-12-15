@@ -14,13 +14,20 @@ enum PlayerInputAction {
   volumeUp('增加音量'),
   volumeDown('降低音量'),
   mute('静音 / 恢复音量'),
-  fullscreen('全屏（视频）');
+  fullscreen('全屏（视频）'),
+  speedUp('倍速加快'),
+  speedDown('倍速减慢'),
+  danmakuToggle('弹幕开关');
 
   const PlayerInputAction(this._label);
   final String _label;
   String get label => tr(_label);
 
-  bool get repeats => this == volumeUp || this == volumeDown;
+  bool get repeats =>
+      this == volumeUp ||
+      this == volumeDown ||
+      this == speedUp ||
+      this == speedDown;
   bool get episode => this == nextEpisode || this == previousEpisode;
 }
 
@@ -231,6 +238,29 @@ const _defaults = <PlayerInputAction, List<PlayerInputBinding?>>{
     PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.f11)),
     PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.enter)),
   ],
+  // [ ] 调倍速、D 开关弹幕（主流播放器习惯）；F 全屏走
+  // resolveKey 的兜底（全屏两槽已被 F11/Enter 占满，见下）。
+  PlayerInputAction.speedUp: [
+    PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.bracketRight)),
+    null,
+  ],
+  PlayerInputAction.speedDown: [
+    PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.bracketLeft)),
+    null,
+  ],
+  PlayerInputAction.danmakuToggle: [
+    PlayerInputBinding.key(PlayerKeyBinding(LogicalKeyboardKey.keyD)),
+    null,
+  ],
+};
+
+/// 后补的默认键：老用户若已把 [ ] D 自定义给别的功能，
+/// 自定义优先，新默认不许把老绑定挤掉（_sanitize 跳过它们，
+/// resolveKey 先查自定义绑定再查默认）。
+const _lateDefaultActions = {
+  PlayerInputAction.speedUp,
+  PlayerInputAction.speedDown,
+  PlayerInputAction.danmakuToggle,
 };
 
 List<PlayerInputBinding?> _defaultSlots(PlayerInputAction action) =>
@@ -273,8 +303,12 @@ class DesktopPlayerBindings {
       if (item != null) item.label,
   ];
 
+  /// 该功能是否被用户改过绑定（F 全屏兜底只在未改时生效）。
+  bool isCustomized(PlayerInputAction action) => actions.containsKey(action);
+
   bool _allowed(PlayerInputAction action, PlayerInputScope scope) =>
-      action != PlayerInputAction.fullscreen ||
+      (action != PlayerInputAction.fullscreen &&
+          action != PlayerInputAction.danmakuToggle) ||
       scope == PlayerInputScope.video ||
       scope == PlayerInputScope.portrait;
 
@@ -282,11 +316,24 @@ class DesktopPlayerBindings {
     if (mediaAction(event) case final media? when _allowed(media, scope)) {
       return media;
     }
-    for (final action in PlayerInputAction.values) {
-      if (!_allowed(action, scope)) continue;
-      for (final item in slots(action)) {
-        if (item?.key?.matches(event) == true) return action;
+    // 用户自定义绑定优先：先查改过的功能，再查默认键位。
+    // 老用户把 D/[ /] 绑给别的功能时，新默认不抢键。
+    for (final customized in [true, false]) {
+      for (final action in PlayerInputAction.values) {
+        if (actions.containsKey(action) != customized) continue;
+        if (!_allowed(action, scope)) continue;
+        for (final item in slots(action)) {
+          if (item?.key?.matches(event) == true) return action;
+        }
       }
+    }
+    // F 全屏兜底：全屏默认两槽是 F11/Enter，F 不占槽位；
+    // 用户改过全屏绑定、或把 F 绑给别的功能（上面已命中）
+    // 时不兜底，完全尊重自定义。
+    if (!actions.containsKey(PlayerInputAction.fullscreen) &&
+        _allowed(PlayerInputAction.fullscreen, scope) &&
+        const PlayerKeyBinding(LogicalKeyboardKey.keyF).matches(event)) {
+      return PlayerInputAction.fullscreen;
     }
     return null;
   }
@@ -496,6 +543,8 @@ class DesktopPlayerBindings {
       changed = false;
       for (final action in PlayerInputAction.values) {
         if (clean.containsKey(action)) continue;
+        // 后补默认键（[ ] D）不挤老用户的自定义绑定。
+        if (_lateDefaultActions.contains(action)) continue;
         final defaults = _defaultSlots(action);
         for (final other in clean.keys.toList()) {
           final list = clean[other]!;

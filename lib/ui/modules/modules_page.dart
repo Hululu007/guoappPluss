@@ -352,6 +352,9 @@ class _ModulesPageState extends State<ModulesPage>
     if (_scanningArchives) return;
     setState(() => _scanningArchives = true);
     try {
+      // 存储权限用时申请：进热加载页签才弹（只弹一次）；新系统
+      // 弹不了框，靠下方「全部文件访问」设置引导，不阻塞扫描。
+      await AppPermissions.requestWhenNeeded(AppPermission.storage);
       final access = await moduleArchiveAccess();
       final files = await listModuleArchives();
       ModuleDirectories? directories;

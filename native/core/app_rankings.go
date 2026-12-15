@@ -131,8 +131,10 @@ func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput
 		dramas = append(dramas, drama)
 	}
 	response := map[string]any{"boardId": page.BoardID, "page": page.Page, "items": items,
-		"hasMore": page.HasMore, "totalPages": page.TotalPages, "updatedText": page.UpdatedText,
-		"fetchedAt": page.FetchedAt, "stale": page.Stale, "warning": page.Warning}
+		"hasMore": page.HasMore, "totalPages": page.TotalPages,
+		"boardName": page.BoardName, "groupName": page.GroupName,
+		"updatedText": page.UpdatedText,
+		"fetchedAt":   page.FetchedAt, "stale": page.Stale, "warning": page.Warning}
 	if coverPaths := engine.covers.cachedPaths(dramas); len(coverPaths) > 0 {
 		response["coverPaths"] = coverPaths
 	}

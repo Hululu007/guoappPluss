@@ -53,6 +53,8 @@ class _DownloadsPageState extends State<DownloadsPage>
   final _sources = ['', '', ''];
   Set<String>? _selection;
   bool _busy = false;
+  final _searchController = TextEditingController();
+  String _downloadedQuery = '';
   final _enteredJobs = <Object>{};
   final _gridColumns = GridColumnsRef();
 
@@ -78,6 +80,7 @@ class _DownloadsPageState extends State<DownloadsPage>
   @override
   void dispose() {
     widget.downloads.unwatch();
+    _searchController.dispose();
     _tabs.dispose();
     super.dispose();
   }
@@ -174,10 +177,10 @@ class _DownloadsPageState extends State<DownloadsPage>
       for (final job in pendingDownloads(jobs))
         if (shown(job.drama)) job,
     ];
-    final downloaded = [
+    final downloaded = searchDownloadedDramas([
       for (final drama in downloadedDramas(jobs))
         if (shown(drama.drama)) drama,
-    ];
+    ], index == 1 ? _downloadedQuery : '');
     return (
       pending: pending,
       downloaded: downloaded,
@@ -764,22 +767,100 @@ class _DownloadsPageState extends State<DownloadsPage>
   Widget _downloadedGrid(BuildContext context, _View view) => FadeSwitcher(
     scale: true,
     child: KeyedSubtree(
-      key: ValueKey(view.downloaded.isEmpty),
+      // 只按「有没有已下载」切子树：搜索结果空/非空切换时
+      // 搜索框不能被重建丢焦点。
+      key: ValueKey(downloadedDramas(_visibleJobs).isEmpty),
       child: _downloadedBody(context, view),
     ),
   );
 
   Widget _downloadedBody(BuildContext context, _View view) {
-    if (view.downloaded.isEmpty) {
+    final inset = AppScope.formFactorOf(context) == FormFactor.phone
+        ? 16.0
+        : 24.0;
+    // 总占用按门控后全部已下载统计（不随站源筛选/搜索变），
+    // 当前列表占用随筛选变，两者口径分开标注不混。
+    final allDownloaded = downloadedDramas(_visibleJobs);
+    if (allDownloaded.isEmpty) {
       return StatusView(
         title: tr('没有下载完成的剧集'),
         message: _missingHint(context),
         icon: Icons.download_done_rounded,
       );
     }
-    final inset = AppScope.formFactorOf(context) == FormFactor.phone
-        ? 16.0
-        : 24.0;
+    final searching = _downloadedQuery.trim().isNotEmpty;
+    final filtered = searching || view.source.isNotEmpty;
+    final summary = filtered
+        ? tr('当前 {0} 部 · 占用 {1}；全部 {2} 部 · 共占用 {3}', [
+            view.downloaded.length,
+            formatBytes(downloadedTotalBytes(view.downloaded)),
+            allDownloaded.length,
+            formatBytes(downloadedTotalBytes(allDownloaded)),
+          ])
+        : tr('共 {0} 部 · {1} 集 · 占用 {2}', [
+            allDownloaded.length,
+            allDownloaded.fold<int>(
+              0,
+              (sum, item) => sum + item.episodes.length,
+            ),
+            formatBytes(downloadedTotalBytes(allDownloaded)),
+          ]);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+          child: FocusRing(
+            radius: 14,
+            child: TextField(
+              controller: _searchController,
+              textInputAction: TextInputAction.search,
+              onChanged: (value) => setState(() => _downloadedQuery = value),
+              decoration: InputDecoration(
+                hintText: tr('搜索已下载的剧名'),
+                prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                suffixIcon: searching
+                    ? IconButton(
+                        tooltip: tr('清除搜索'),
+                        icon: const Icon(Icons.clear_rounded, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _downloadedQuery = '');
+                        },
+                      )
+                    : null,
+                isDense: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
+          child: Text(
+            summary,
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          child: view.downloaded.isEmpty
+              ? StatusView(
+                  title: searching ? tr('没有搜到已下载的剧') : tr('这个站源没有已下载的剧'),
+                  message: searching ? tr('换个剧名或拼音首字母试试') : null,
+                  icon: Icons.search_off_rounded,
+                )
+              : _downloadedGridView(context, view, inset),
+        ),
+      ],
+    );
+  }
+
+  Widget _downloadedGridView(BuildContext context, _View view, double inset) {
     return GridView.builder(
       padding: EdgeInsets.fromLTRB(inset, 12, inset, 32),
       gridDelegate: AdaptivePosterGridDelegate.progress(

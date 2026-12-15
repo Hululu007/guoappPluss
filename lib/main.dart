@@ -12,11 +12,11 @@ import 'package:window_manager/window_manager.dart';
 import 'app_device.dart';
 import 'app_flavor.dart';
 import 'app_language.dart';
-import 'app_permissions.dart';
 import 'boss_key.dart';
 import 'crash_reporter.dart';
 import 'core_bridge.dart';
 import 'diary_service.dart';
+import 'image_cache_budget.dart';
 import 'local_files.dart';
 import 'local_resources.dart';
 import 'local_store.dart';
@@ -25,6 +25,7 @@ import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
 import 'source_modules.dart';
+import 'sync/sync_service.dart';
 import 'ui/app.dart';
 import 'ui/modules/module_restore.dart';
 import 'ui/player/playback_handle.dart';
@@ -36,13 +37,20 @@ import 'windows_data_migration.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   CrashReporter.install();
-  // TV 盒子普遍低内存：图片解码缓存降档，避免与播放缓冲/
-  // Python 解释器叠加被 LMK 杀进程；手机/PC 保持 128MB。
+  // 图片解码缓存先按渠道保守档，探到设备总内存后按分档
+  // 预算校正（低内存盒子收紧，避免与播放缓冲/Python
+  // 解释器叠加被 LMK 杀进程）。
   PaintingBinding.instance.imageCache.maximumSizeBytes =
-      (isTelevisionFlavor ? 48 : 128) << 20;
+      (isTelevisionFlavor ? ImageCacheBudget.low : ImageCacheBudget.high)
+          .decodeBytes;
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
       onExitRequested: () async {
+        // 退出前把本机新记录推上云（限时，失败不挡退出）。
+        // 限时内没传完就取消在途请求，不留半截云端文件。
+        await SyncService.instance.pushOnBackground(
+          deadline: const Duration(seconds: 6),
+        );
         await PlaybackSession.disposeForAppExit();
         return AppExitResponse.exit;
       },
@@ -90,15 +98,24 @@ Future<void> main() async {
   final deviceFuture = AppDevice.detect();
   if (edgeToEdge != null) await edgeToEdge;
   final device = await deviceFuture;
+  final imageBudget = ImageCacheBudget.forDevice(
+    totalMemoryBytes: device.totalMemoryBytes,
+    lowMemoryDevice: device.lowMemoryDevice,
+    television: device.television || isTelevisionFlavor,
+  );
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      imageBudget.decodeBytes;
+  PaintingBinding.instance.imageCache.maximumSize = imageBudget.decodeEntries;
+  NativeRepository.applyImageCacheBudget(imageBudget);
   final rendering = Platform.isAndroid
       ? ', 渲染: ${device.usesCompatibleRendering ? 'skia' : 'impeller'}'
       : '';
   CrashReporter.version = device.version;
   DiaryService.add(
-    '[App] 应用启动，版本: ${device.version}, '
+    '[App] 应用启动，版本: ${device.version}, 图片缓存档: ${imageBudget.tier.name}, '
     '平台: ${Platform.operatingSystem}$rendering',
   );
-  runApp(AppBootstrap(device: device));
+  runApp(AppBootstrap(device: device, imageBudget: imageBudget));
 }
 
 Future<void> _installLinuxExitGuard() async {
@@ -116,6 +133,9 @@ class _LinuxExitGuard with WindowListener {
     if (_closing) return;
     _closing = true;
     try {
+      await SyncService.instance.pushOnBackground(
+        deadline: const Duration(seconds: 6),
+      );
       await PlaybackSession.disposeForAppExit();
     } finally {
       windowManager.removeListener(this);
@@ -125,8 +145,13 @@ class _LinuxExitGuard with WindowListener {
 }
 
 class AppBootstrap extends StatefulWidget {
-  const AppBootstrap({super.key, this.device = const AppDevice()});
+  const AppBootstrap({
+    super.key,
+    this.device = const AppDevice(),
+    this.imageBudget = ImageCacheBudget.high,
+  });
   final AppDevice device;
+  final ImageCacheBudget imageBudget;
   @override
   State<AppBootstrap> createState() => _AppBootstrapState();
 }
@@ -166,6 +191,13 @@ class _AppBootstrapState extends State<AppBootstrap>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     DiaryService.add('[App] 生命周期：${state.name}');
+    // 切后台/退出上传：指纹未变直接跳过，失败不阻塞，
+    // 状态在设置「备份」里可见。
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden ||
+        state == AppLifecycleState.detached) {
+      unawaited(SyncService.instance.pushOnBackground());
+    }
     if (state == AppLifecycleState.resumed) {
       if (Platform.isAndroid) {
         unawaited(_refreshDevice());
@@ -250,6 +282,7 @@ class _AppBootstrapState extends State<AppBootstrap>
           supportDirectory: support,
           cacheDirectory: cache,
           externalDirectory: external,
+          imageCacheBudget: widget.imageBudget,
         ),
         LocalStore.open(
           preferences,
@@ -263,11 +296,22 @@ class _AppBootstrapState extends State<AppBootstrap>
         store = local;
         repository.access = local;
       });
-      // 首次启动把通知/存储权限一次申请齐；没给的之后去系统设置开。
+      // WebDAV 自动同步：接线后启动拉取一次，不阻塞首屏；
+      // 云端较新才恢复，冲突保留本机并在设置里提示。
+      unawaited(
+        SyncService.instance
+            .attach(
+              local,
+              moduleIds: () async => [
+                for (final module in await repository.modules()) module.id,
+              ],
+            )
+            .then((_) => SyncService.instance.pullOnStartup())
+            .catchError((Object _) => SyncOutcome.failed),
+      );
+      // 首启不弹权限框：通知在首次追剧/预约时申请，存储在进
+      // 热加载页签时申请（AppPermissions.requestWhenNeeded）。
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(
-          AppPermissions.requestOnStartupOnce(television: device.television),
-        );
         // 重装后热加载目录里的包自动装回，不用手动导入。
         // 本地资源热加载：启动建 Candy 三文件夹并扫描 py、js 生成
         // 配置，当前接口是本地资源时站点同步到最新。
