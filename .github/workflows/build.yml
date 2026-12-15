@@ -190,10 +190,16 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
       - run: flutter pub get
         timeout-minutes: 5
-      # format 只报告不阻塞：存量代码未全量格式化，阻塞会误杀发版；
-      # 待单独格式化批完成后去掉 continue-on-error。只在分片 0 跑，
+      # format 只报告不阻塞（口径定版，2026-12-15）：存量
+      # 87 个文件未按当前 dart format 格式化，format=failure
+      # 是已知存量、不是本批回归，更不拦发版（continue-on-error
+      # 且汇总判红只看 validate/main/hongguo 三步）。全量
+      # 格式化会产生 87 文件的无关 churn 并与并行功能批冲突，
+      # 必须单独开格式化批做完后，才去掉 continue-on-error
+      # 改阻塞；功能批里不要顺手全量 format。只在分片 0 跑，
       # 其余分片不重复同一结论。
       - id: format
+        name: dart format 检查（仅报告，不阻塞发版）
         if: matrix.shard == 0
         run: dart format --output=none --set-exit-if-changed lib test
         timeout-minutes: 3
@@ -252,7 +258,7 @@ jobs:
             echo "## checks 分片 ${{ matrix.shard }} 结果"
             echo "| 步骤 | 结果 | 阻塞 |"
             echo "|---|---|---|"
-            echo "| format | $FORMAT_OUTCOME | 否（仅报告） |"
+            echo "| format（存量未格式化，单独格式化批处理） | $FORMAT_OUTCOME | 否（仅报告，不拦发版） |"
             echo "| flaky 名单校验 | $VALIDATE_OUTCOME | 是 |"
             echo "| flutter test | $MAIN_OUTCOME | 是 |"
             echo "| flutter test ONLY_HONGGUO | $HONGGUO_OUTCOME | 是 |"

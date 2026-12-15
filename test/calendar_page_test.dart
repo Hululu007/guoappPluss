@@ -459,6 +459,10 @@ void main() {
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('今日新剧甲'), findsOneWidget);
+    // 首轮 5 页 + 挂死轮占槽 4 页；排队的第 5 页在截止后
+    // 拿到转交槽位也必须直接放弃、不新发挂死请求（否则它
+    // 的超时定时器悬空到测试结束，timersPending 断言红）。
+    expect(repository.catalogCalls, 9);
 
     // 站源恢复（新请求不再挂死）后 force 刷新必须能拿到槽
     // 并完成，而不是被上一轮泄漏的槽位永久堵住。

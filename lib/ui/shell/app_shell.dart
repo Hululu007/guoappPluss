@@ -148,6 +148,159 @@ class ShellForeground extends InheritedWidget {
       foreground != oldWidget.foreground;
 }
 
+/// 手机悬浮底栏让位信号：根页进入批量选择等底部操作场景时
+/// 隐藏底栏，给页面自己的底部操作栏腾位。2.5.55 顶/底栏常驻
+/// 锁定误删了滚动自动隐藏，追剧批量「取消追剧」被底栏+系统
+/// 导航遮挡只露上半截——常驻只适用于普通浏览，底部操作场景
+/// 必须让位。详情/播放/选集面板走根路由整屏覆盖底栏，不经此。
+/// 页面以自身 State 为 token 同步进出，多个根页互不误清。
+class ShellTabBar extends InheritedNotifier<ValueNotifier<Set<Object>>> {
+  const ShellTabBar({
+    super.key,
+    required super.notifier,
+    required super.child,
+    this.systemBottomInset = 0,
+  });
+
+  /// 壳层 Scaffold 之上量到的系统底部安全区（虚拟键/手势条）。
+  /// 壳层 Scaffold 会把 body 的 padding.bottom 与
+  /// viewPadding.bottom 一并剥掉，根页在里面量不到，只能由
+  /// 壳层下传给 [ShellActionBar] 兜底。
+  final double systemBottomInset;
+
+  static ValueNotifier<Set<Object>>? notifierOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<ShellTabBar>()?.notifier;
+
+  @override
+  bool updateShouldNotify(ShellTabBar oldWidget) =>
+      super.updateShouldNotify(oldWidget) ||
+      oldWidget.systemBottomInset != systemBottomInset;
+
+  /// 同步 [token] 的让位状态。须在帧后调用（build 期改通知会
+  /// 让壳层在构建中重建）；无壳层祖先（宽屏/TV/根路由子页）
+  /// 时为空操作。状态未变不发通知。
+  static void sync(BuildContext context, Object token, bool hidden) {
+    final notifier = notifierOf(context);
+    if (notifier != null) syncNotifier(notifier, token, hidden);
+  }
+
+  static void syncNotifier(
+    ValueNotifier<Set<Object>> notifier,
+    Object token,
+    bool hidden,
+  ) {
+    final current = notifier.value;
+    if (hidden == current.contains(token)) return;
+    notifier.value = hidden
+        ? {...current, token}
+        : ({...current}..remove(token));
+  }
+}
+
+/// 底栏让位动画：高度收拢到 0，壳层 Scaffold 底部高度随之
+/// 缩小，页面底部操作栏（[ShellActionBar]）跟着滑到系统
+/// 安全区上方。
+class _HideTabBar extends StatelessWidget {
+  const _HideTabBar({super.key, required this.shown, required this.child});
+  final bool shown;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedAlign(
+      alignment: Alignment.topCenter,
+      heightFactor: shown ? 1 : 0,
+      duration: Motion.of(context, Motion.medium),
+      curve: Motion.standard,
+      child: IgnorePointer(
+        ignoring: !shown,
+        child: ExcludeSemantics(excluding: !shown, child: child),
+      ),
+    ),
+  );
+}
+
+/// 壳层销毁后页面 dispose 的帧后清理可能晚到，吞掉对已销毁
+/// notifier 的写入，避免调试期抛错。
+class _TabBarHiders extends ValueNotifier<Set<Object>> {
+  _TabBarHiders() : super(const {});
+  var _disposed = false;
+
+  @override
+  set value(Set<Object> newValue) {
+    if (!_disposed) super.value = newValue;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+}
+
+/// 根页底部操作场景（批量选择）让位底栏的接线：页面实现
+/// [shellTabBarHidden] 并在 build 里调 [syncShellTabBar]，
+/// 销毁时自动清掉自己的让位标记，不把底栏永久藏掉。
+mixin ShellTabBarHider<T extends StatefulWidget> on State<T> {
+  ValueNotifier<Set<Object>>? _shellTabBar;
+
+  bool get shellTabBarHidden;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shellTabBar = ShellTabBar.notifierOf(context);
+  }
+
+  void syncShellTabBar() {
+    final hidden = shellTabBarHidden;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ShellTabBar.sync(context, this, hidden);
+    });
+  }
+
+  @override
+  void dispose() {
+    final notifier = _shellTabBar;
+    if (notifier != null) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => ShellTabBar.syncNotifier(notifier, this, false),
+      );
+    }
+    super.dispose();
+  }
+}
+
+/// 根页底部操作栏（批量选择等）的外壳：左右 16、上 8、下 12
+/// 边距之外再避开底部遮挡。不能只用普通 SafeArea——壳层
+/// Scaffold 有 bottomNavigationBar 时会把 body 的
+/// padding.bottom 剥成 0（extendBody 时改写为壳层底栏高度）、
+/// viewPadding.bottom 也连带扣减到 0，底栏让位收拢到 0 后
+/// 内层 SafeArea 拿到 0，操作按钮就沉到系统虚拟键/手势条
+/// 底下只露上半截。以壳层下传的系统安全区
+/// （[ShellTabBar.systemBottomInset]）作 SafeArea 的 minimum
+/// 下限：让位动画/停靠条在场时 padding 更大、按钮停在它们
+/// 上方，收拢完成后下限兜底系统安全区。非根页（根路由
+/// 整屏，无壳层祖先）用自身 viewPadding，取大不重复计。
+class ShellActionBar extends StatelessWidget {
+  const ShellActionBar({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final shell = context.dependOnInheritedWidgetOfExactType<ShellTabBar>();
+    final floor =
+        shell?.systemBottomInset ?? MediaQuery.viewPaddingOf(context).bottom;
+    return SafeArea(
+      minimum: EdgeInsets.only(bottom: floor),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+        child: child,
+      ),
+    );
+  }
+}
+
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.store});
   final LocalStore store;
@@ -176,6 +329,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _header = FocusNode();
   final _explore = GlobalKey<ExplorePageState>();
   final _v3Home = GlobalKey<V3HomeState>();
+  final _tabBarHiders = _TabBarHiders();
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   late final _visitedTabs = <AppTab>{_tab};
   var _headerFocused = false;
@@ -270,6 +424,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _followEntry.dispose();
     _mineEntry.dispose();
     _header.dispose();
+    _tabBarHiders.dispose();
     _exitWindow?.cancel();
     _startupTimer?.cancel();
     stopBackgroundStartupTasks();
@@ -483,83 +638,101 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        // 手机底栏锁定位置：四 tab 位置一致、不随内容滚动隐藏，
-        // 只有子页 covered（进详情/播放）才让位。
-        FormFactor.phone => Scaffold(
-          // V3 内容滑到悬浮深色胶囊底栏下（各 tab 底部已留白）。
-          extendBody: _v3Ui,
-          body: pages,
-          bottomNavigationBar: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DockedPlaybackBar(store: widget.store, bottomInset: covered),
-              if (!covered)
-                FloatingTabBar(
-                  names: [for (final tab in tabs) tab.name],
-                  // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
-                  // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
-                  labels: [
-                    for (final tab in tabs)
-                      _v3Ui
-                          ? switch (tab) {
-                              AppTab.explore => tr('发现'),
-                              AppTab.follow => tr('追剧'),
-                              AppTab.history => tr('最近观看'),
-                              AppTab.mine => tr('设置'),
-                            }
-                          : tab.label,
-                  ],
-                  icons: [
-                    for (final tab in tabs)
-                      _badged(
-                        tab,
-                        Icon(
-                          _v3Ui
-                              ? switch (tab) {
-                                  AppTab.explore =>
-                                    Icons.explore_outlined,
-                                  AppTab.follow =>
-                                    Icons.bookmark_border_rounded,
-                                  AppTab.history => Icons.history_rounded,
-                                  AppTab.mine => Icons.settings_outlined,
-                                }
-                              : tab.icon,
-                        ),
+        // 手机底栏锁定位置：四 tab 位置一致、不随内容滚动隐藏；
+        // 子页 covered（进详情/播放）整栏不建，根页批量选择等
+        // 底部操作场景经 ShellTabBar 让位隐藏（见 ShellTabBar）。
+        FormFactor.phone => ShellTabBar(
+          notifier: _tabBarHiders,
+          // 在壳层 Scaffold 之上量系统安全区，下传给根页
+          // 底部操作栏兜底（Scaffold 内量不到，见 ShellActionBar）。
+          systemBottomInset: MediaQuery.viewPaddingOf(context).bottom,
+          child: Scaffold(
+            // V3 内容滑到悬浮深色胶囊底栏下（各 tab 底部已留白）。
+            extendBody: _v3Ui,
+            body: pages,
+            bottomNavigationBar: ValueListenableBuilder<Set<Object>>(
+              valueListenable: _tabBarHiders,
+              builder: (context, hiders, _) => Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // 底栏让位时停靠条成最底一栏，须自带系统安全区。
+                  DockedPlaybackBar(
+                    store: widget.store,
+                    bottomInset: covered || hiders.isNotEmpty,
+                  ),
+                  if (!covered)
+                    _HideTabBar(
+                      key: const ValueKey('shell-tab-bar'),
+                      shown: hiders.isEmpty,
+                      child: FloatingTabBar(
+                        names: [for (final tab in tabs) tab.name],
+                        // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
+                        // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
+                        labels: [
+                          for (final tab in tabs)
+                            _v3Ui
+                                ? switch (tab) {
+                                    AppTab.explore => tr('发现'),
+                                    AppTab.follow => tr('追剧'),
+                                    AppTab.history => tr('最近观看'),
+                                    AppTab.mine => tr('设置'),
+                                  }
+                                : tab.label,
+                        ],
+                        icons: [
+                          for (final tab in tabs)
+                            _badged(
+                              tab,
+                              Icon(
+                                _v3Ui
+                                    ? switch (tab) {
+                                        AppTab.explore =>
+                                          Icons.explore_outlined,
+                                        AppTab.follow =>
+                                          Icons.bookmark_border_rounded,
+                                        AppTab.history => Icons.history_rounded,
+                                        AppTab.mine => Icons.settings_outlined,
+                                      }
+                                    : tab.icon,
+                              ),
+                            ),
+                        ],
+                        selectedIcons: [
+                          for (final tab in tabs)
+                            _badged(
+                              tab,
+                              Icon(
+                                _v3Ui
+                                    ? switch (tab) {
+                                        AppTab.explore => Icons.explore_rounded,
+                                        AppTab.follow => Icons.bookmark_rounded,
+                                        AppTab.history => Icons.history_rounded,
+                                        AppTab.mine => Icons.settings_rounded,
+                                      }
+                                    : tab.selectedIcon,
+                              ),
+                            ),
+                        ],
+                        selected: tabs.indexOf(_tab),
+                        v3: _v3Ui,
+                        // 搜索圆钮只在 V3 底栏出现；经典主题顶栏已有
+                        // 搜索钮，底栏不再重复放一个。
+                        onSearch:
+                            _v3Ui &&
+                                widget.store.canBrowse &&
+                                widget.store.source.isNotEmpty
+                            ? () => openSearch(
+                                context,
+                                widget.store,
+                                SourceSite.byId(widget.store.source),
+                              )
+                            : null,
+                        onTap: (index) => _tap(tabs[index]),
                       ),
-                  ],
-                  selectedIcons: [
-                    for (final tab in tabs)
-                      _badged(
-                        tab,
-                        Icon(
-                          _v3Ui
-                              ? switch (tab) {
-                                  AppTab.explore => Icons.explore_rounded,
-                                  AppTab.follow => Icons.bookmark_rounded,
-                                  AppTab.history => Icons.history_rounded,
-                                  AppTab.mine => Icons.settings_rounded,
-                                }
-                              : tab.selectedIcon,
-                        ),
-                      ),
-                  ],
-                  selected: tabs.indexOf(_tab),
-                  v3: _v3Ui,
-                  // 搜索圆钮只在 V3 底栏出现；经典主题顶栏已有
-                  // 搜索钮，底栏不再重复放一个。
-                  onSearch:
-                      _v3Ui &&
-                          widget.store.canBrowse &&
-                          widget.store.source.isNotEmpty
-                      ? () => openSearch(
-                          context,
-                          widget.store,
-                          SourceSite.byId(widget.store.source),
-                        )
-                      : null,
-                  onTap: (index) => _tap(tabs[index]),
-                ),
-            ],
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
         FormFactor.pad || FormFactor.window => _wide(pages),

@@ -33,7 +33,11 @@ Future<Object?> _backGesture(
         progress == null
             ? null
             : <String, Object?>{
-                'touchOffset': <double>[0.0, 0.0],
+                // 触点须在左边缘但 y 非零：progress=0 且触点为
+                // Offset.zero 时框架判定为系统返回按钮事件
+                // （PredictiveBackEvent.isButtonEvent），手势
+                // 处理方会拒绝接管，测的就不是预测式返回了。
+                'touchOffset': <double>[0.0, 100.0],
                 'progress': progress,
                 'swipeEdge': 0, // SwipeEdge.left
               },
@@ -188,6 +192,9 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsNothing);
       expect(find.text('打开'), findsOneWidget);
+      // 必须在用例体内复位：addTearDown 在 testWidgets 的
+      // invariant 校验之后才跑，校验会因 debug 变量被改而红。
+      debugDefaultTargetPlatformOverride = null;
     },
       // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
       timeout: const Timeout(Duration(seconds: 90)),

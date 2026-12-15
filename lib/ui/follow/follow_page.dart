@@ -49,7 +49,11 @@ class FollowPage extends StatefulWidget {
   State<FollowPage> createState() => _FollowPageState();
 }
 
-class _FollowPageState extends State<FollowPage> {
+class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
+  // 批量选择时底部操作栏占位，手机悬浮底栏让位隐藏。
+  @override
+  bool get shellTabBarHidden => _selection != null;
+
   final _query = TextEditingController();
   final _searchFocus = FocusNode();
   final _refreshButton = FocusNode();
@@ -283,6 +287,7 @@ class _FollowPageState extends State<FollowPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _listenable,
     builder: (context, _) {
+      syncShellTabBar();
       final follows = widget.store.favorites;
       final entries = groupFollowedDramas(
         follows,
@@ -830,11 +835,17 @@ class _FollowPageState extends State<FollowPage> {
           ],
         ),
       ),
+      // 与历史批量栏一致走 ShellActionBar：底栏让位后按钮
+      // 完整落在系统安全区上方（普通 SafeArea 在嵌套壳层里
+      // 拿到 0，见 ShellActionBar 说明）。
       bottomNavigationBar: selection == null
           ? null
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-              child: SizedBox(height: 48, child: _unfollowButton(view)),
+          : ShellActionBar(
+              child: SizedBox(
+                key: const ValueKey('follow-batch-bar'),
+                height: 48,
+                child: _unfollowButton(view),
+              ),
             ),
     );
   }
@@ -1140,7 +1151,7 @@ class _FollowPageState extends State<FollowPage> {
               bottom: AppScope.of(context).television
                   ? 27
                   : AppScope.formFactorOf(context) == FormFactor.phone && _v3
-                  ? 112
+                  ? 110 + MediaQuery.viewPaddingOf(context).bottom
                   : 32,
             ),
           ),

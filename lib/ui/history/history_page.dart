@@ -37,7 +37,12 @@ class HistoryPage extends StatefulWidget {
   State<HistoryPage> createState() => _HistoryPageState();
 }
 
-class _HistoryPageState extends State<HistoryPage> {
+class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
+  // 根页批量选择时底部删除栏占位，手机悬浮底栏让位隐藏；
+  // 非根页走根路由整屏覆盖，无壳层祖先时同步为空操作。
+  @override
+  bool get shellTabBarHidden => _selection != null;
+
   final _query = TextEditingController();
   final _firstPoster = FocusNode();
   final _editButton = FocusNode();
@@ -147,6 +152,7 @@ class _HistoryPageState extends State<HistoryPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _listenable,
     builder: (context, _) {
+      syncShellTabBar();
       final history = widget.store.history;
       final shown = [
         for (final entry in history)
@@ -585,12 +591,15 @@ class _HistoryPageState extends State<HistoryPage> {
           ],
         ),
       ),
+      // 与追剧批量栏一致走 ShellActionBar，底栏让位后按钮
+      // 完整落在系统安全区上方（见 ShellActionBar 说明）。
       bottomNavigationBar: selection == null
           ? null
-          : SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                child: SizedBox(height: 48, child: _deleteButton(view)),
+          : ShellActionBar(
+              child: SizedBox(
+                key: const ValueKey('history-batch-bar'),
+                height: 48,
+                child: _deleteButton(view),
               ),
             ),
     );
@@ -840,7 +849,7 @@ class _HistoryPageState extends State<HistoryPage> {
                   : AppScope.formFactorOf(context) == FormFactor.phone &&
                         _v3 &&
                         widget.root
-                  ? 112
+                  ? 110 + MediaQuery.viewPaddingOf(context).bottom
                   : 32,
             ),
           ),

@@ -325,7 +325,12 @@ class MinePage extends StatelessWidget {
       // 参考图「设置」页：分组玻璃卡，无页标题/最近观看排
       // （最近观看与追剧是独立底栏 tab，预约在「我的」组内）。
       return ListView(
-        padding: const EdgeInsets.only(top: 14, bottom: 112),
+        // 悬浮底栏 64+上下 padding 16+系统安全区，再加间距，
+        // 虚拟键机型最后一组入口不被底栏遮住（与发现页同式）。
+        padding: EdgeInsets.only(
+          top: 14,
+          bottom: 110 + MediaQuery.viewPaddingOf(context).bottom,
+        ),
         children: [
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),

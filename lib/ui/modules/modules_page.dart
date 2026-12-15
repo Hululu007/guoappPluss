@@ -693,7 +693,13 @@ class _ModulesPageState extends State<ModulesPage>
       );
     }
     final side = ((width - 640) / 2).clamp(16.0, double.infinity);
-    return EdgeInsets.fromLTRB(side, 8, side, 24);
+    // 最后一行模块不被虚拟键/手势条遮住。
+    return EdgeInsets.fromLTRB(
+      side,
+      8,
+      side,
+      24 + MediaQuery.paddingOf(context).bottom,
+    );
   }
 
   Widget _list(List<Widget> children) => LayoutBuilder(

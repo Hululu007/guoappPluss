@@ -198,7 +198,13 @@ void main() {
       await tester.pump();
       expect(find.text('当前源'), findsOneWidget);
       expect(find.text('开（手动代理）'), findsOneWidget);
-      await tester.ensureVisible(find.text('导出诊断（复制，已脱敏）'));
+      // 平台版本串长度随运行环境变，信息卡高度不固定，导出
+      // 按钮可能落在 ListView 缓存区外尚未构建；ensureVisible
+      // 要求元素已存在，必须 scrollUntilVisible 滚到构建为止。
+      await tester.scrollUntilVisible(
+        find.text('导出诊断（复制，已脱敏）'),
+        200,
+      );
       await tester.pump();
       await tester.tap(find.text('导出诊断（复制，已脱敏）'));
       await tester.pump();

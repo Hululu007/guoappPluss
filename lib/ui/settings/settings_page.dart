@@ -28,7 +28,10 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
       : Scaffold(
           appBar: GlassAppBar(title: SettingsGroup.users.label),
           body: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16, 6, 16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               UsersView(
                 store: store,
@@ -75,7 +78,10 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
     child: Scaffold(
       appBar: GlassAppBar(title: SettingsGroup.proxy.label),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16, 6, 16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           SettingsSection(
             group: SettingsGroup.proxy,
@@ -366,7 +372,10 @@ class _SettingsPageState extends State<SettingsPage> {
         body: ListenableBuilder(
           listenable: widget.store,
           builder: (context, _) => ListView(
-            padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+            padding: EdgeInsets.fromLTRB(
+              16, 6, 16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
             children: [
               _searchField(),
               _searchResultsCard(onPick: _openGroup),
@@ -401,7 +410,10 @@ class _SettingsPageState extends State<SettingsPage> {
     child: Scaffold(
       appBar: GlassAppBar(title: group.label, onBack: onBack),
       body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 6, 16, 24),
+        padding: EdgeInsets.fromLTRB(
+          16, 6, 16,
+          24 + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [_section(group)],
       ),
     ),

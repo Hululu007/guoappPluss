@@ -577,7 +577,12 @@ class _SearchPageState extends State<SearchPage> {
         key: const ValueKey('suggest'),
         padding: television
             ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
-            : const EdgeInsets.symmetric(vertical: 8),
+            : EdgeInsets.fromLTRB(
+                0,
+                8,
+                0,
+                8 + MediaQuery.paddingOf(context).bottom,
+              ),
         children: [
           for (final (index, item) in _suggestions.indexed)
             EnterOnce(
@@ -674,7 +679,9 @@ class _SearchPageState extends State<SearchPage> {
                   inset,
                   8,
                   inset,
-                  television ? 27 : 16,
+                  television
+                      ? 27
+                      : 16 + MediaQuery.paddingOf(context).bottom,
                 ),
                 sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
               ),
@@ -740,7 +747,12 @@ class _SearchPageState extends State<SearchPage> {
                   televisionInset,
                   27,
                 )
-              : const EdgeInsets.fromLTRB(16, 0, 16, 24),
+              : EdgeInsets.fromLTRB(
+                  16,
+                  0,
+                  16,
+                  24 + MediaQuery.paddingOf(context).bottom,
+                ),
           child: _hotSection(context),
         ),
       ],
@@ -770,7 +782,12 @@ class _SearchPageState extends State<SearchPage> {
       key: const ValueKey('recent'),
       padding: AppScope.of(context).television
           ? const EdgeInsets.fromLTRB(televisionInset, 8, televisionInset, 27)
-          : const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          : EdgeInsets.fromLTRB(
+              16,
+              8,
+              16,
+              24 + MediaQuery.paddingOf(context).bottom,
+            ),
       children: [
         _modeChips(context),
         if (recent.isNotEmpty) ...[

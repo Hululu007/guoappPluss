@@ -296,6 +296,10 @@ class ExploreFeed extends ChangeNotifier {
     for (final neighbor in [index - 2, index - 1, index + 1, index + 2]) {
       if (neighbor < 0 || neighbor >= tabs.length) continue;
       final tab = tabs[neighbor];
+      // 本地分类（local:）数据来自已拉取条目的本地过滤，其
+      // 请求映射回空分类，与「全部」第一页完全重复；预取它
+      // 只会多发一次相同请求。用户真滑到该 tab 时再创建加载。
+      if (tab.local) continue;
       if (_feeds.containsKey(_feedKey(tab))) continue;
       _create(tab);
     }

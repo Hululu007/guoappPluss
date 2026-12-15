@@ -1064,7 +1064,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          DockedPlaybackBar(store: widget.store),
+          // V3 无底部播放栏，停靠条成最底一栏须自带系统安全区；
+          // 经典模式下方播放栏已有 SafeArea，停靠条不重复垫。
+          DockedPlaybackBar(store: widget.store, bottomInset: _v3),
           if (!_v3)
             Material(
               color: Theme.of(context).colorScheme.surfaceContainerLow,

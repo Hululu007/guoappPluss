@@ -399,6 +399,10 @@ class _CalendarPageState extends State<CalendarPage> {
           );
           if (!acquired) {
             // 排队超时或被新代次取消：未占槽，无需 release。
+            // 同时关闸：本轮已到截止，release 转交槽位时排队
+            // 任务自查 alive() 直接放弃，不在截止后新发请求
+            // （新发挂死请求会占槽到下一轮、超时定时器悬空）。
+            closed = true;
             if (generation == _generation) markTimeout();
             return;
           }
@@ -406,11 +410,16 @@ class _CalendarPageState extends State<CalendarPage> {
           try {
             if (!alive()) return;
             if (!DateTime.now().isBefore(deadline)) {
+              closed = true;
               markTimeout();
               return;
             }
             await task().timeout(_remaining(deadline));
           } on TimeoutException {
+            // 占槽任务超时即总截止到点：先关闸再 release，
+            // 排队任务拿到槽位也只放弃、不新发请求；其余在途
+            // 任务迟到结果同样被 closed 挡在合并之外。
+            closed = true;
             markTimeout();
           } finally {
             if (!released) {
