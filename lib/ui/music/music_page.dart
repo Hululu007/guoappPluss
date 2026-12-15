@@ -224,6 +224,7 @@ class _MusicPageState extends State<MusicPage>
             width: size,
             height: size,
             fit: BoxFit.cover,
+            cacheWidth: (size * 3).round(),
             errorBuilder: (_, _, _) => Container(
               width: size,
               height: size,

@@ -451,6 +451,7 @@ class _ReviewRowState extends State<_ReviewRow> {
               child: Image.network(
                 review.avatar,
                 fit: BoxFit.cover,
+                cacheWidth: 102,
                 errorBuilder: (_, _, _) => fallback,
               ),
             ),

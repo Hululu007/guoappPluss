@@ -1343,15 +1343,21 @@ class Spider:
         self._session = value
 
     def _wrap(self, response):
+        # 响应体封顶 20MB 与 Go 侧对齐，防大响应 OOM 闪退。
+        content = response.content or b""
+        if len(content) > 20 * 1024 * 1024:
+            raise ValueError("响应过大，已拒绝")
         response.encoding = response.apparent_encoding or response.encoding
         return SpiderResponse(response.text, response)
 
     @staticmethod
     def _timeout(value):
+        # 脚本传 None/超限不能关掉超时挂死宿主，钳到 1~30 秒。
         try:
-            return float(value) if value is not None else None
+            seconds = float(value) if value is not None else DEFAULT_TIMEOUT
         except (TypeError, ValueError):
             return DEFAULT_TIMEOUT
+        return min(max(seconds, 1), 30)
 
     def _merged_headers(self, headers):
         """站点默认头（self.header/headers，init 里常设 UA/Referer/

@@ -474,10 +474,18 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     }
   }
 
-  Future<DramaDetail> _detailOf(Drama drama) => _details.putIfAbsent(
-    '${drama.source}:${drama.id}',
-    () => _repository.detail(drama),
-  );
+  Future<DramaDetail> _detailOf(Drama drama) {
+    final key = '${drama.source}:${drama.id}';
+    final cached = _details.remove(key);
+    if (cached != null) return _details[key] = cached;
+    final future = _repository.detail(drama);
+    _details[key] = future;
+    // 详情缓存 LRU 封顶 20：长刷不累积每条分集表占内存。
+    while (_details.length > 20) {
+      _details.remove(_details.keys.first);
+    }
+    return future;
+  }
 
   Future<void> _start(int index) async {
     final tab = _tab;

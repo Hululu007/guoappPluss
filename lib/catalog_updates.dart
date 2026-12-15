@@ -27,7 +27,14 @@ class CatalogUpdates extends ChangeNotifier {
   void publish(Drama drama, {bool retryCover = false}) {
     final previous = _items[drama.id];
     latest = previous?.merge(drama) ?? drama;
+    _items.remove(drama.id);
     _items[drama.id] = latest!;
+    // LRU 封顶 300，长会话不只涨不落。
+    while (_items.length > 300) {
+      final oldest = _items.keys.first;
+      _items.remove(oldest);
+      _coverRetries.remove(oldest);
+    }
     if (retryCover) _coverRetries[drama.id] = coverRevision(drama.id) + 1;
     notifyListeners();
     if (_dramaListeners[drama.id] case final listeners?) {

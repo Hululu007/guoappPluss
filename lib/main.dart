@@ -107,6 +107,11 @@ Future<void> main() async {
       imageBudget.decodeBytes;
   PaintingBinding.instance.imageCache.maximumSize = imageBudget.decodeEntries;
   NativeRepository.applyImageCacheBudget(imageBudget);
+  AppDevice.setLowMemory(
+    device.lowMemoryDevice ||
+        (device.totalMemoryBytes > 0 &&
+            device.totalMemoryBytes <= 3 * 1024 * 1024 * 1024),
+  );
   final rendering = Platform.isAndroid
       ? ', 渲染: ${device.usesCompatibleRendering ? 'skia' : 'impeller'}'
       : '';

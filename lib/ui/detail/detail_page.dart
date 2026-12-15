@@ -576,7 +576,21 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<T?> _coveredByPage<T>(Future<T?> Function() push) => push();
+  Future<T?> _coveredByPage<T>(Future<T?> Function() push) async {
+    // 叠页前释放预开句柄，防多层详情多套播放器占内存带宽；
+    // 返回后重新预开。正在观看的句柄不动。
+    if (!_watching) {
+      _handle?.dispose();
+      _handle = null;
+    }
+    final result = await push();
+    if (mounted && !_watching) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _preopen();
+      });
+    }
+    return result;
+  }
 
   void _download() => unawaited(
     _coveredByPage(

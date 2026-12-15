@@ -40,6 +40,12 @@ class AppDevice {
   /// 当前是否电视形态（壳层按形态判定后同步进来）：
   /// 权限申请等按形态分流的地方读它，TV 不弹系统权限框。
   static bool get televisionMode => _televisionMode;
+  static var _lowMemory = false;
+
+  /// 低内存判定（≤3GB 或系统 lowRam）：播放预算/双播放器分档用，
+  /// 不只认电视形态，误判手机形态的盒子也覆盖。
+  static bool get lowMemory => _lowMemory;
+  static void setLowMemory(bool value) => _lowMemory = value;
   static var _phoneMode = false;
   static var _orientation = PlayerOrientation.auto;
   static PlayerOrientation? _heldOrientation;

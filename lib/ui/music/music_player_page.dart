@@ -130,6 +130,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                         width: 220,
                         height: 220,
                         fit: BoxFit.cover,
+                        cacheWidth: 660,
                         errorBuilder: (_, _, _) => Container(
                           width: 220,
                           height: 220,

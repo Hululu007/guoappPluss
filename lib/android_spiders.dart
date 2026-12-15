@@ -1659,6 +1659,18 @@ class AndroidSpiderService {
       run: () => _callSerialized(site, method, args),
     );
     final queue = _callQueues.putIfAbsent(site.id, () => []);
+    // 队列封顶 8：同站堆积时 background 直接丢、foreground
+    // 挤掉排队 background，防点了没反应干等串行槽。
+    if (queue.length >= 8) {
+      if (priority == SpiderCallPriority.background) {
+        return Future.error(AndroidSpiderFailure(tr('站源忙，预载已跳过')));
+      }
+      _cancelQueuedBackground(site.id);
+      if ((_callQueues[site.id]?.length ?? 0) >= 8) {
+        return Future.error(AndroidSpiderFailure(tr('站源忙，请稍后再试')));
+      }
+    }
+    _callQueues[site.id] = queue;
     if (priority == SpiderCallPriority.foreground) {
       // 插到第一个排队中的 background 之前，foreground
       // 之间保持先来后到。
