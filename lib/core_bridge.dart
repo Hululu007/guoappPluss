@@ -836,15 +836,17 @@ class NativeRepository extends AppRepository {
   }
 
   void _authorize(String source, {bool download = false, bool browse = false}) {
+    // code=source_guard 标记守卫类别：播放 catch 的需登录
+    // 下线提示不得改写守卫错误（口径以守卫为准）。
     if (!SourceSite.isAvailable(source)) {
-      throw AppFailure(tr('当前版本不包含此站源'));
+      throw AppFailure(tr('当前版本不包含此站源'), code: 'source_guard');
     }
     if (access == null) return;
     if (access!.locked ||
         !access!.allowsSource(source) ||
         download && !access!.canDownload ||
         browse && !access!.canBrowse) {
-      throw AppFailure(tr('当前用户没有此操作权限'));
+      throw AppFailure(tr('当前用户没有此操作权限'), code: 'source_guard');
     }
   }
 
@@ -2123,15 +2125,10 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    // 安卓爬虫源的版本/权限守卫在 try 外：catch 里需登录源
-    // 的下线提示不能把守卫错误吞掉改写。非安卓源（模块/js/
-    // type4/红果）不在此重复守卫：_call 对 resolve 动作已有
-    // 同等 _authorize（_dramaActions），且其失败须保留原有
-    // 类别（需登录源下线提示改写）；在此对所有源提前守卫
-    // 会绕过改写、多出一类播放失败。
-    if (_androidSpiders.isAndroidSource(drama.source)) {
-      _authorize(drama.source);
-    }
+    // 版本/权限守卫对所有源在 try 外先行（Jordan 2026-12-15
+    // 拍板口径）：「当前版本不包含此站源」/权限错误类别为准，
+    // catch 里的需登录下线提示不得改写守卫错误。
+    _authorize(drama.source);
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         // 与 preload 同走 Go 流代理（distance=0 不叠同集预取）：
@@ -2152,7 +2149,8 @@ class NativeRepository extends AppRepository {
           'sequence': ++_playbackSequence,
         }),
       );
-    } catch (_) {
+    } catch (error) {
+      if (error is AppFailure && error.code == 'source_guard') rethrow;
       // 已安装的需登录模块已下线：失败别静默成普通播放失败。
       if (await _isLoginSource(drama.source)) {
         throw AppFailure(loginModuleOfflineHint);
@@ -2398,11 +2396,8 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    // 同 resolve：守卫只作用安卓爬虫源且在 try 外；非安卓
-    // 源走 _call 内的同等 _authorize，失败类别不变。
-    if (_androidSpiders.isAndroidSource(drama.source)) {
-      _authorize(drama.source);
-    }
+    // 同 resolve：守卫对所有源在 try 外，类别为准不改写。
+    _authorize(drama.source);
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         // 同 resolve：经 Go 流代理，不直链给播放器。
@@ -2422,7 +2417,8 @@ class NativeRepository extends AppRepository {
           'sequence': ++_playbackSequence,
         }),
       );
-    } catch (_) {
+    } catch (error) {
+      if (error is AppFailure && error.code == 'source_guard') rethrow;
       if (await _isLoginSource(drama.source)) {
         throw AppFailure(loginModuleOfflineHint);
       }

@@ -109,11 +109,11 @@ void main() {
   });
 
   test(
-    'non-android login source resolve keeps offline hint category',
+    'non-android login source resolve guard category not rewritten',
     () async {
-      // 非安卓源（模块/js/type4/红果）不在 resolve 顶层重复
-      // _authorize：守卫在 _call 内，失败保留原有类别——
-      // 需登录源报下线提示，而不是新增的守卫错误。
+      // 口径以守卫为准（Jordan 2026-12-15 拍板）：需登录源
+      // 被守卫拦下时报守卫错误（版本不包含/无权限），catch
+      // 的需登录下线提示不得改写。
       final store = await openStore({
         'profiles': jsonEncode([
           LocalProfile(
@@ -141,15 +141,13 @@ void main() {
       )..access = store;
       final denied = drama('3', source: 'sorani');
       final episode = Episode({'id': '1'}, 1);
-      await expectLater(
-        repository.resolve(denied, episode),
-        _failure('该站源需登录，已下线，请切换其他站源'),
-      );
+      final guard = allSourcesEnabled ? '当前用户没有此操作权限' : '当前版本不包含此站源';
+      await expectLater(repository.resolve(denied, episode), _failure(guard));
       await expectLater(
         repository.resolveOnline(denied, episode),
-        _failure('该站源需登录，已下线，请切换其他站源'),
+        _failure(guard),
       );
-      // 守卫在 _call 内拦截，未真正发到原生核心。
+      // 守卫在 try 外拦截，未真正发到原生核心。
       expect(calls, isEmpty);
     },
   );
