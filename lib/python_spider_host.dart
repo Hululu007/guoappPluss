@@ -467,8 +467,10 @@ class DesktopPythonSpiderHost {
     Duration timeout = const Duration(seconds: 60),
   }) {
     if (_disposed) {
-      return Future.error(
-        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+      return _guarded(
+        Future.error(
+          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        ),
       );
     }
     // validate 与正式调用分开熔断计数，同安卓口径。
@@ -480,16 +482,20 @@ class DesktopPythonSpiderHost {
       final waitSeconds =
           (_breaker.cooldownRemaining(breakerKey).inMilliseconds + 999) ~/
           1000;
-      return Future.error(
-        PythonSpiderHostFailure(
-          tr('该站点连续超时已暂时熔断，约 {0} 秒后自动重试', [waitSeconds]),
+      return _guarded(
+        Future.error(
+          PythonSpiderHostFailure(
+            tr('该站点连续超时已暂时熔断，约 {0} 秒后自动重试', [waitSeconds]),
+          ),
         ),
       );
     }
     if (!_gate.tryEnter()) {
       _breaker.release(breakerKey);
-      return Future.error(
-        PythonSpiderHostFailure(tr('Python 爬虫执行队列已满，请稍后重试')),
+      return _guarded(
+        Future.error(
+          PythonSpiderHostFailure(tr('Python 爬虫执行队列已满，请稍后重试')),
+        ),
       );
     }
     final id = _nextId++;
@@ -512,7 +518,16 @@ class DesktopPythonSpiderHost {
     pending.timer = Timer(timeout, () => _onTimeout(pending));
     _queue.add(pending);
     _pump(_workers[pending.slot]);
-    return pending.completer.future;
+    return _guarded(pending.completer.future);
+  }
+
+  /// 调用方可能先并发等别的请求、之后才 await 本次结果（慢站与
+  /// 快站并行是常态）：超时/熔断错误若在挂监听前就完成，zone 会
+  /// 把它报成未处理异步错误。ignore() 只免除未处理报告，后挂的
+  /// await 仍照常收到同一个错误，不吞错。
+  Future<Object?> _guarded(Future<Object?> future) {
+    future.ignore();
+    return future;
   }
 
   Future<void> validate(String scriptPath) async {

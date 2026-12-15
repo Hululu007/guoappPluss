@@ -624,6 +624,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
+      # 冒烟脚本在仓库里（scripts/smoke_android.sh），先 checkout
+      # 本次构建的 sha 再下 APK，避免脚本与被测包版本漂移。
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: android
@@ -640,37 +645,9 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: |
-            set -euo pipefail
-            apk=$(ls smoke-apk/*-x86_64.apk | head -n1)
-            echo "安装 $apk"
-            adb install -r "$apk"
-            pkg="${PACKAGE_NAME:-com.guoapp.app}"
-            # 预授权通知权限，避免首启权限弹窗抢前台 Activity 误判。
-            adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
-            echo "启动 $pkg/com.guoapp.MainActivity"
-            adb shell am start -W -n "$pkg/com.guoapp.MainActivity"
-            sleep 20
-            adb exec-out screencap -p > smoke.png || true
-            adb logcat -d > smoke-logcat.txt || true
-            pid=$(adb shell pidof "$pkg" | tr -d '\r' || true)
-            if [ -z "$pid" ]; then
-              echo "::error::启动后进程不存活，见 smoke-logcat.txt"
-              exit 1
-            fi
-            echo "进程存活 pid=$pid"
-            resumed=$(adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n1 || true)
-            echo "前台 Activity：$resumed"
-            case "$resumed" in
-              *"$pkg"*) ;;
-              *) echo "::error::前台 Activity 不是本应用：$resumed"; exit 1 ;;
-            esac
-            if grep -E 'FATAL EXCEPTION|Process: '"$pkg"'.*has died' smoke-logcat.txt >/dev/null; then
-              echo "::error::logcat 出现崩溃记录，见 smoke-logcat.txt"
-              grep -E 'FATAL EXCEPTION|AndroidRuntime' smoke-logcat.txt | head -n 30 || true
-              exit 1
-            fi
-            echo "启动冒烟通过。"
+          # 单行调用仓库脚本：emulator-runner 的 script 逐行分开
+          # 执行、变量不跨行，内联多行会让 $apk 变空、adb exit 1。
+          script: bash scripts/smoke_android.sh
       - name: 留档截图与 logcat
         if: always()
         uses: actions/upload-artifact@v4

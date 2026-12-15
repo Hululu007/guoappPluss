@@ -43,6 +43,15 @@ Future<void> _pumpCard(
   await tester.pump();
 }
 
+/// 有界推进对话框动画，不用 pumpAndSettle：CI 上它曾整段挂到
+/// 超时（对话框树里有持续调度帧的控件时 settle 永不成立，
+/// 10 分钟默认超时把 checks 拖死）。Material 对话框进出动画
+/// 约 200ms，推进 400ms 足够且可预期。
+Future<void> _pumpDialog(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 400));
+}
+
 void main() {
   group('cacheClearedMessage', () {
     test('前后实测变小才报释放量', () {
@@ -67,18 +76,18 @@ void main() {
     expect(find.textContaining('已用 10.0 MB'), findsOneWidget);
 
     await tester.tap(find.text('清理缓存'));
-    await tester.pumpAndSettle();
+    await _pumpDialog(tester);
     expect(find.text('清理缓存？'), findsOneWidget);
     expect(find.textContaining('当前缓存已用 10.0 MB'), findsOneWidget);
     expect(find.textContaining('不会删除观看历史、收藏、追剧'), findsOneWidget);
     expect(repository.clearCount, 0);
 
     await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
+    await _pumpDialog(tester);
     expect(repository.clearCount, 0);
 
     await tester.tap(find.text('清理缓存'));
-    await tester.pumpAndSettle();
+    await _pumpDialog(tester);
     await tester.tap(find.text('清理'));
     await tester.pump();
     await tester.pump();
@@ -86,6 +95,8 @@ void main() {
     expect(repository.clearCount, 1);
     expect(find.text('缓存已清理，释放 8.0 MB'), findsOneWidget);
     expect(find.textContaining('已用 2.0 MB'), findsOneWidget);
+    // 排空 SnackBar 的自动消失定时器，不留 pending timer。
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('测不到大小时只说已清理，不报释放量', (tester) async {
@@ -93,7 +104,7 @@ void main() {
     await _pumpCard(tester, repository);
 
     await tester.tap(find.text('清理缓存'));
-    await tester.pumpAndSettle();
+    await _pumpDialog(tester);
     expect(find.textContaining('当前缓存已用'), findsNothing);
     await tester.tap(find.text('清理'));
     await tester.pump();
@@ -102,5 +113,6 @@ void main() {
     expect(repository.clearCount, 1);
     expect(find.text('缓存已清理'), findsOneWidget);
     expect(find.textContaining('释放'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
   });
 }

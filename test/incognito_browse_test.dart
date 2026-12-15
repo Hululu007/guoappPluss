@@ -45,6 +45,11 @@ class _TrackingRepository extends FakeRepository {
 }
 
 void main() {
+  // 非红果站源受变身+配置载入门控（_visibleSource）：未变身/未载入
+  // 时 setSource 直接报「该站源尚未载入」。本文件测的是已载入配置
+  // 后在普通/限制站之间切换，故每次 openStore 都带 transformed+
+  // configLoaded（重开也要带，mock prefs 每次重置）；门控本身的
+  // 口径不在这里放宽。
   setUp(() {
     SourceSite.install(const [
       SourceSite('hongguo', '红果', '', seasons: true),
@@ -63,7 +68,11 @@ void main() {
     'adult incognito blocks adult persistence and restores source',
     () async {
       final files = MemoryFiles();
-      final store = await openStore(const {}, null, files);
+      final store = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
 
       final oldAdult = drama(
         'a0',
@@ -119,7 +128,11 @@ void main() {
               as Map<String, dynamic>;
       expect(rawSettings['source'], 'normal2');
 
-      final reopened = await openStore(const {}, null, files);
+      final reopened = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
       expect(reopened.incognitoBrowse, 'adult');
       expect(reopened.source, 'normal2');
 
@@ -132,7 +145,11 @@ void main() {
     'enabling adult incognito while on adult source falls back safely',
     () async {
       final files = MemoryFiles();
-      final store = await openStore(const {}, null, files);
+      final store = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
       await store.setSource('normal2');
       await store.setSource('adult1');
       expect(store.source, 'adult1');
@@ -144,7 +161,11 @@ void main() {
               as Map<String, dynamic>;
       expect(rawSettings['source'], 'normal2');
 
-      final reopened = await openStore(const {}, null, files);
+      final reopened = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
       expect(reopened.source, 'normal2');
 
       await store.setIncognitoBrowse('off');
@@ -156,7 +177,11 @@ void main() {
     'all incognito blocks all writes and returns to previous source',
     () async {
       final files = MemoryFiles();
-      final store = await openStore(const {}, null, files);
+      final store = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
       await store.setSource('normal2');
 
       await store.setIncognitoBrowse('all');
@@ -173,7 +198,11 @@ void main() {
               as Map<String, dynamic>;
       expect(rawSettings['source'], 'normal2');
 
-      final reopened = await openStore(const {}, null, files);
+      final reopened = await openStore(
+        const {'transformed': true, 'configLoaded': true},
+        null,
+        files,
+      );
       expect(reopened.source, 'normal2');
 
       await store.setIncognitoBrowse('adult');
@@ -188,7 +217,11 @@ void main() {
 
   test('incognito setting is per-user and preserved across backup', () async {
     final files = MemoryFiles();
-    final store = await openStore(const {}, null, files);
+    final store = await openStore(
+      const {'transformed': true, 'configLoaded': true},
+      null,
+      files,
+    );
     await store.saveProfile(
       id: 'default',
       name: '管理员',
@@ -216,7 +249,11 @@ void main() {
     expect((libraries[other.id] as Map)['incognitoBrowse'], 'all');
 
     final restoredFiles = MemoryFiles();
-    final restored = await openStore(const {}, null, restoredFiles);
+    final restored = await openStore(
+      const {'transformed': true, 'configLoaded': true},
+      null,
+      restoredFiles,
+    );
     await restored.importBackup(backup);
     expect(restored.locked, isTrue);
     expect(restored.incognitoBrowse, 'off');
@@ -234,7 +271,11 @@ void main() {
 
   test('follow updater skips incognito sources', () async {
     final files = MemoryFiles();
-    final store = await openStore(const {}, null, files);
+    final store = await openStore(
+      const {'transformed': true, 'configLoaded': true},
+      null,
+      files,
+    );
     final adultDrama = drama('a1', source: 'adult1', episodes: 5);
     final normalDrama = drama('n1', source: 'hongguo', episodes: 5);
     await store.toggleFavorite(adultDrama);
@@ -253,7 +294,11 @@ void main() {
   test('playback session suppresses history and diary in incognito', () async {
     await DiaryService.clear();
     final files = MemoryFiles();
-    final store = await openStore(const {}, null, files);
+    final store = await openStore(
+      const {'transformed': true, 'configLoaded': true},
+      null,
+      files,
+    );
     await store.setIncognitoBrowse('adult');
 
     final repository = _TrackingRepository();

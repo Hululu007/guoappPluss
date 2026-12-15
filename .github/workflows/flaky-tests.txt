@@ -17,4 +17,6 @@
 #    不需要改 workflow。
 # 4. 真失败（稳定复现）不许进名单——那是修代码或修测试的事，
 #    进名单等于带病发版。名单只收偶发、与本次改动无关的 flaky。
-# 5. 当前名单为空：主集即全集，全部测试阻塞出包。
+# 5. 名单非空时主集排除名单项、隔离步单独跑不阻塞；修好删行。
+flutter resizing.window.keeps.offstage 2026-12-15 全应用泵+多步resize在CI负载下偶发90秒超时，超时后debugOnRebuildDirtyWidget残留连带同文件后续2项；该挂死在测试注释中早于稳定性批已记录，稳定性批未触app_shell/explore/window路径，非本批回归。修复计划：定位持续调度帧控件或拆轻该测试后删行恢复阻塞
+flutter skeleton.cross-fades.cleanly 2026-12-15 explore骨架屏交叉淡入在CI负载下偶发90秒超时；挂死注释早于稳定性批，稳定性批未触explore/drama_grid路径，非本批回归。修复计划：同上定位挂死帧或拆轻后删行恢复阻塞

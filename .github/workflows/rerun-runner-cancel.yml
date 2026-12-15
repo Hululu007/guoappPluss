@@ -58,7 +58,12 @@ jobs:
               print(j["name"], j.get("conclusion"),
                     "steps=", len(j.get("steps") or []))
 
-          real_failures = [j for j in jobs if j.get("conclusion") == "failure"]
+          # smoke-android 是非阻塞冒烟（不进 release needs），它的
+          # 失败不该挡住 runner 抢不到的自动重跑，否则冒烟一红、
+          # macos 被取消就永远恢复不了。冒烟红仍在运行详情可见。
+          real_failures = [j for j in jobs
+                           if j.get("conclusion") == "failure"
+                           and j.get("name") != "smoke-android"]
           starved = [j for j in jobs
                      if j.get("conclusion") == "cancelled"
                      and not (j.get("steps") or [])]

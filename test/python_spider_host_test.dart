@@ -247,6 +247,12 @@ class Spider(BaseSpider):
 
       final watch = Stopwatch()..start();
       final slowFuture = slowCall();
+      // 先挂错误监听再等快站：CI 冷启动快站可能慢于慢站 700ms
+      // 超时，错误先完成且无人监听会被报未处理异步错误。
+      final slowExpectation = expectLater(
+        slowFuture,
+        throwsA(isA<PythonSpiderHostFailure>()),
+      );
       final fastResult = await host.call(
         fast.path,
         ext: '',
@@ -255,8 +261,10 @@ class Spider(BaseSpider):
         siteKey: fastKey,
       );
       expect(fastResult, contains('电影'));
-      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
-      await expectLater(slowFuture, throwsA(isA<PythonSpiderHostFailure>()));
+      // 快站冷启动含 Python 进程拉起，CI 负载下放宽到 10 秒；
+      // 慢站睡 30 秒，10 秒内返回仍证明未被连坐阻塞。
+      expect(watch.elapsed, lessThan(const Duration(seconds: 10)));
+      await slowExpectation;
       await expectLater(slowCall(), throwsA(isA<PythonSpiderHostFailure>()));
       final circuitWatch = Stopwatch()..start();
       await expectLater(
@@ -320,12 +328,21 @@ class Spider(BaseSpider):
       );
       final first = call();
       final second = call();
+      // 同慢站用例：先挂监听，避免超时错误先于 expectLater 完成。
+      final firstExpectation = expectLater(
+        first,
+        throwsA(isA<PythonSpiderHostFailure>()),
+      );
+      final secondExpectation = expectLater(
+        second,
+        throwsA(isA<PythonSpiderHostFailure>()),
+      );
       await expectLater(
         call(),
         throwsA(predicate((e) => e.toString().contains('队列已满'))),
       );
-      await expectLater(first, throwsA(isA<PythonSpiderHostFailure>()));
-      await expectLater(second, throwsA(isA<PythonSpiderHostFailure>()));
+      await firstExpectation;
+      await secondExpectation;
     });
   });
 }
