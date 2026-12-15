@@ -81,5 +81,8 @@ void main() {
     expect(filters, findsOneWidget);
     final filter = tester.widget<BackdropFilter>(filters);
     expect(filter.filter, isA<ImageFilter>());
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

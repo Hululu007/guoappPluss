@@ -137,6 +137,24 @@ object CrashEvidence {
         else -> "reason-$reason"
     }
 
+    /**
+     * 桥层捕获到的严重 Error（OOM/栈溢出等）落盘：这类错误
+     * 被 catch 后进程可能稍后仍被系统杀掉，不走未捕获
+     * handler，不记就又是无证据闪退。
+     */
+    fun record(context: Context, source: String, error: Throwable) {
+        runCatching {
+            writePending(
+                context.applicationContext,
+                source = source,
+                type = error.javaClass.name,
+                message = error.message.orEmpty(),
+                stack = error.stackTraceToString()
+                    .lines().take(30).joinToString("\n"),
+            )
+        }
+    }
+
     private fun writePending(
         context: Context,
         source: String,
@@ -172,6 +190,12 @@ object CrashEvidence {
             .put("fingerprint", fingerprint)
             .put("time", isoNow())
         file.writeText(payload.toString())
+        // 待报上限与 Dart 侧同口径（5 条）：反复崩溃且上报
+        // 未开启时不无限堆积小文件。
+        val pending = dir.listFiles { entry ->
+            entry.isFile && entry.name.startsWith("pending-")
+        }?.sortedByDescending { it.lastModified() }.orEmpty()
+        pending.drop(5).forEach { runCatching { it.delete() } }
     }
 
     private fun scrub(value: String): String = value

@@ -31,11 +31,17 @@ class PlaybackPreloader extends ChangeNotifier {
     this.repository, {
     DateTime Function()? now,
     this.isIncognito,
+    this.maxDepth = windowDepth,
   }) : _now = now ?? DateTime.now;
 
   final AppRepository repository;
   final DateTime Function() _now;
   final bool Function(String source)? isIncognito;
+
+  /// 预载深度上限（距当前集的最大距离）：模块/红果滚动
+  /// 窗口 5 集；Python 爬虫站传 1，只备下一集，逐集取链
+  /// 不并发、不连跑远集（对齐 FongMi 按需调用）。
+  final int maxDepth;
 
   /// 同时驻留的预载槽位上限：滚动窗口 5 集 + 下一季首集。
   /// 下一集被 standby/队列取走后不在槽内，实际驻留更少。
@@ -113,8 +119,11 @@ class PlaybackPreloader extends ChangeNotifier {
           ? tr('下一集已准备 · 预取 {0} KB', [(bytes / 1024).ceil()])
           : tr('下一集播放地址已准备');
     }
-    if (loading || _delay != null) return tr('正在准备接下来几集');
-    return error.isNotEmpty ? tr('下一集预加载暂不可用，切集时会重新获取') : tr('开播后滚动准备接下来 5 集');
+    if (loading || _delay != null) {
+      return maxDepth <= 1 ? tr('正在准备下一集') : tr('正在准备接下来几集');
+    }
+    if (error.isNotEmpty) return tr('下一集预加载暂不可用，切集时会重新获取');
+    return maxDepth <= 1 ? tr('开播后准备下一集') : tr('开播后滚动准备接下来 5 集');
   }
 
   String _key(Drama drama, Episode episode, int quality, bool online) =>
@@ -127,13 +136,23 @@ class PlaybackPreloader extends ChangeNotifier {
     final seen = <String>{};
     final queue = <PreloadTarget>[];
     for (final target in targets) {
+      // 深度封顶兜底：Python 站 maxDepth=1，远集目标直接
+      // 丢弃不排队（会话层已封顶，这里防调用方漏封）。
+      if (target.distance > maxDepth) continue;
       final key = _key(
         target.drama,
         target.episode,
         target.quality,
         target.online,
       );
-      if (seen.add(key) && !_slots.containsKey(key)) queue.add(target);
+      // 在途目标不重复排队：进度 tick 反复 prepareMany 时
+      // 同一集只 start 一次，完成后入槽；重复排队会在
+      // 在途被取消/失败后立刻同集再 start 一遍。
+      if (seen.add(key) &&
+          !_slots.containsKey(key) &&
+          !(busy && key == _activeKey)) {
+        queue.add(target);
+      }
     }
     // 播放进度/缓冲 tick 会反复以相同目标调用：目标已全部
     // 入槽且无在途时直接返回，不再每 tick 重建队列并

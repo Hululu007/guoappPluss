@@ -177,6 +177,8 @@ void main() {
       expect((formBuilds, roomyBuilds, wideSearchBuilds), (2, 2, 2));
       expect(latestForm, FormFactor.phone);
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets(
@@ -271,6 +273,8 @@ void main() {
       expect(narrow, isFalse);
       expect(wide, isTrue);
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets(
@@ -327,5 +331,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
       expect(frameQueries, 2);
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 }

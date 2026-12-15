@@ -594,6 +594,81 @@ void main() {
       expect(File(scriptPath).existsSync(), isFalse);
     });
 
+    test('同一爬虫实例调用串行、同参在途去重、不同站可并行', () async {
+      // 通道按站记并发峰值并延迟返回，模拟慢爬虫。
+      final runningBySite = <String, int>{};
+      final peakBySite = <String, int>{};
+      var runningTotal = 0;
+      var peakTotal = 0;
+      var playerCalls = 0;
+      const channel = MethodChannel(androidSpiderChannelName);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'validate') return true;
+            final args = Map<Object?, Object?>.from(call.arguments as Map);
+            final siteId = '${args['siteId']}';
+            if (args['method'] == 'playerContent') playerCalls++;
+            runningBySite[siteId] = (runningBySite[siteId] ?? 0) + 1;
+            runningTotal++;
+            peakBySite[siteId] = peakBySite[siteId] == null ||
+                    runningBySite[siteId]! > peakBySite[siteId]!
+                ? runningBySite[siteId]!
+                : peakBySite[siteId]!;
+            if (runningTotal > peakTotal) peakTotal = runningTotal;
+            await Future<void>.delayed(const Duration(milliseconds: 60));
+            runningBySite[siteId] = runningBySite[siteId]! - 1;
+            runningTotal--;
+            return switch (args['method']) {
+              'detailContent' => jsonEncode({
+                'list': [
+                  {
+                    'vod_id': 'c1',
+                    'vod_name': '分类剧',
+                    'vod_play_from': '线1',
+                    'vod_play_url': r'第1集$play/1#第2集$play/2',
+                  },
+                ],
+              }),
+              'playerContent' => jsonEncode({
+                'parse': 0,
+                'url': 'https://x.com/v.m3u8',
+              }),
+              _ => jsonEncode({'list': [], 'class': []}),
+            };
+          });
+      final module = await service.prepare(pythonRaw());
+      final id = await service.install(module.token);
+      final module2 = await service.prepare({
+        ...pythonRaw(),
+        'key': 'demo2',
+        'name': '演示站二',
+      });
+      final id2 = await service.install(module2.token);
+
+      final drama = Drama(id: 'x', source: id, sourceId: 'c1', title: '分类剧');
+      final detail = await service.detail(drama);
+      // 同站三路并发：详情 + 两集取链，实例内必须逐个跑。
+      await Future.wait([
+        service.detail(drama),
+        service.resolve(detail.drama, detail.episodes[0]),
+        service.resolve(detail.drama, detail.episodes[1]),
+      ]);
+      expect(peakBySite[id], 1);
+      // 同集同参并发两次只进实例一次（预载在途切集场景）。
+      playerCalls = 0;
+      await Future.wait([
+        service.resolve(detail.drama, detail.episodes[0]),
+        service.resolve(detail.drama, detail.episodes[0]),
+      ]);
+      expect(playerCalls, 1);
+      // 不同站可并行，不被串行队列互相堵住。
+      peakTotal = 0;
+      final drama2 = Drama(id: 'y', source: id2, sourceId: 'c1', title: '剧');
+      await Future.wait([service.detail(drama), service.detail(drama2)]);
+      expect(peakTotal, 2);
+      expect(peakBySite[id2], 1);
+    });
+
     test('回环旧令牌地址 prepare/刷新自愈，落盘不带令牌', () async {
       // 模拟重启后：记录/config 里的回环地址带旧进程令牌与
       // 旧顺延端口，服务端只认本进程令牌（旧令牌即 403）。

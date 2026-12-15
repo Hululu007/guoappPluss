@@ -164,7 +164,10 @@ void main() {
     final settledImage = tester.widget<RawImage>(find.byType(RawImage));
     expect(settledImage.opacity, isNull);
     expect(find.byKey(_placeholderKey), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('cached cover renders immediately at full opacity without fade', (
     tester,
@@ -199,7 +202,10 @@ void main() {
     expect(rawImage.opacity?.value ?? 1.0, 1.0);
     expect(find.byKey(_placeholderKey), findsNothing);
     await tester.pump(const Duration(milliseconds: 250));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets(
     'disableAnimations shows decoded cover immediately without fade',
@@ -222,6 +228,8 @@ void main() {
       expect(find.byKey(_placeholderKey), findsNothing);
       await tester.pump(const Duration(milliseconds: 250));
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets('disposing mid-fade cleans up controller without errors', (
@@ -240,5 +248,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 250));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

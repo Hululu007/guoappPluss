@@ -119,30 +119,64 @@ const _calendarMaxConcurrent = 4;
 const _calendarLoadTimeout = Duration(seconds: 20);
 
 /// 简单 FIFO 信号量：跨代次共享，切源/新一轮与旧一轮合计
-/// 也不超过上限；旧代次排队中的任务拿到槽后自查代次跳过。
+/// 也不超过上限。排队必须有截止保护：占槽任务若永不返回
+/// （站源请求挂死），无超时 acquire 会让后续 force 刷新
+/// 永久排队、_busy 永不复位。acquire 超时/被代次取消时
+/// 返回 false 且不占槽，调用方直接放弃本任务。
+class _SemaphoreWaiter {
+  _SemaphoreWaiter(this.generation);
+  final int generation;
+  final completer = Completer<bool>();
+  bool settled = false;
+}
+
 class _Semaphore {
   _Semaphore(this.max);
   final int max;
   int _active = 0;
-  final _queue = <Completer<void>>[];
+  final _queue = <_SemaphoreWaiter>[];
 
-  Future<void> acquire() {
-    if (_active < max) {
+  Future<bool> acquire({
+    required int generation,
+    required Duration timeout,
+  }) {
+    if (timeout <= Duration.zero) return Future.value(false);
+    if (_active < max && _queue.isEmpty) {
       _active++;
-      return Future.value();
+      return Future.value(true);
     }
-    final completer = Completer<void>();
-    _queue.add(completer);
-    return completer.future;
+    final waiter = _SemaphoreWaiter(generation);
+    _queue.add(waiter);
+    final timer = Timer(timeout, () {
+      if (waiter.settled) return;
+      waiter.settled = true;
+      _queue.remove(waiter);
+      waiter.completer.complete(false);
+    });
+    return waiter.completer.future.whenComplete(timer.cancel);
+  }
+
+  /// 新一轮/切源/销毁时把旧代次排队者立即唤醒放弃，
+  /// 不让它们堵在队首等占槽任务慢慢超时。
+  void dropQueued(bool Function(int generation) shouldDrop) {
+    for (final waiter in [..._queue]) {
+      if (waiter.settled || !shouldDrop(waiter.generation)) continue;
+      waiter.settled = true;
+      _queue.remove(waiter);
+      waiter.completer.complete(false);
+    }
   }
 
   void release() {
-    if (_queue.isNotEmpty) {
+    while (_queue.isNotEmpty) {
+      final waiter = _queue.removeAt(0);
+      if (waiter.settled) continue;
+      waiter.settled = true;
       // 槽位直接转交队首，_active 不变。
-      _queue.removeAt(0).complete();
-    } else {
-      _active--;
+      waiter.completer.complete(true);
+      return;
     }
+    if (_active > 0) _active--;
   }
 }
 
@@ -210,8 +244,10 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void dispose() {
     widget.store.removeListener(_storeChanged);
-    // 在途结果代次失效，回来也不再 setState/合并。
+    // 在途结果代次失效，回来也不再 setState/合并；
+    // 排队者立即放弃，不留永不完成的 acquire。
     _generation++;
+    _limiter.dropQueued((_) => true);
     _pager?.dispose();
     for (final scroll in _segmentScrolls.values) {
       scroll.dispose();
@@ -275,6 +311,10 @@ class _CalendarPageState extends State<CalendarPage> {
     if (_busy && widget.store.source == _loadedSource) return;
     _busy = true;
     final generation = ++_generation;
+    // 旧代次排队者立即放弃腾队首；旧占槽任务靠其自身截止
+    // 超时回收槽位（见 limited），新一轮排队也有截止，
+    // 不会因旧请求挂死而永久等不到槽。
+    _limiter.dropQueued((queued) => queued != generation);
     final source = widget.store.source;
     _loadedSource = source;
     final deadline = DateTime.now().add(_calendarLoadTimeout);
@@ -335,20 +375,48 @@ class _CalendarPageState extends State<CalendarPage> {
           }
         }
 
-        // 限并发 + 总截止：排队拿到槽时若已切源/换代次/超时，
-        // 直接放弃不再发出；超时放弃算部分失败，保留旧数据合并。
-        Future<void> limited(Future<void> Function() task) async {
-          await _limiter.acquire();
+        // 限并发 + 总截止，三重截止保护缺一不可：
+        // 1) acquire 带剩余时间超时，排队等不到槽直接放弃；
+        // 2) 占槽任务本身带剩余时间超时，请求挂死也回收槽位
+        //    （底层请求迟到结果被 alive/closed 挡在合并之外，
+        //    截止后短暂超并发好过槽位永久泄漏）；
+        // 3) release 只执行一次，超时与正常完成竞态不重复放槽。
+        // 超时放弃是否算部分失败由 timeoutIsPartial 决定：
+        // 分类/预约榜以前拿得到才算，目录类默认算。
+        Future<void> limited(
+          Future<void> Function() task, {
+          bool Function()? timeoutIsPartial,
+        }) async {
+          void markTimeout() {
+            if (timeoutIsPartial != null && !timeoutIsPartial()) return;
+            partialFailure = true;
+            failure ??= tr('刷新超时，已显示先到的数据');
+          }
+
+          final acquired = await _limiter.acquire(
+            generation: generation,
+            timeout: _remaining(deadline),
+          );
+          if (!acquired) {
+            // 排队超时或被新代次取消：未占槽，无需 release。
+            if (generation == _generation) markTimeout();
+            return;
+          }
+          var released = false;
           try {
             if (!alive()) return;
             if (!DateTime.now().isBefore(deadline)) {
-              partialFailure = true;
-              failure ??= tr('刷新超时，已显示先到的数据');
+              markTimeout();
               return;
             }
-            await task();
+            await task().timeout(_remaining(deadline));
+          } on TimeoutException {
+            markTimeout();
           } finally {
-            _limiter.release();
+            if (!released) {
+              released = true;
+              _limiter.release();
+            }
           }
         }
 
@@ -373,7 +441,7 @@ class _CalendarPageState extends State<CalendarPage> {
             // 分类时不误报。
             if (_hadKindCategories) partialFailure = true;
           }
-        });
+        }, timeoutIsPartial: () => _hadKindCategories);
         if (!alive()) return;
         // 任务顺序即排队顺序：目录第1页与预约榜优先，
         // 其余页/推荐/分类页随后，慢站先有可用数据。
@@ -421,7 +489,7 @@ class _CalendarPageState extends State<CalendarPage> {
                 failure ??= '$error';
               }
             }
-          }),
+          }, timeoutIsPartial: () => _hadSubscribeBoard),
         );
         futures.addAll([
           for (var page = 2; page <= 5; page++)

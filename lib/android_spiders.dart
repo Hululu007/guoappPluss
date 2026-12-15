@@ -1341,7 +1341,14 @@ class AndroidSpiderService {
     final digest = sha256.convert(bytes).toString().substring(0, 32);
     final file = File('${directory.path}/$id-$digest.py');
     if (!await file.exists() || await file.length() == 0) {
-      await file.writeAsBytes(bytes, flush: true);
+      // 原子落盘：先写临时文件再改名。直接写最终路径时
+      // 并发刷新/校验可能读到半截脚本进解释器，进程被杀
+      // 还会留下截断文件被当成好脚本长期复用。
+      final temporary = File(
+        '${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp',
+      );
+      await temporary.writeAsBytes(bytes, flush: true);
+      await temporary.rename(file.path);
     }
     int flag(String key, int fallback) =>
         raw[key] is num ? (raw[key] as num).toInt() : fallback;
@@ -1593,10 +1600,54 @@ class AndroidSpiderService {
     return message.contains('脚本不存在') || message.contains('No such file');
   }
 
+  /// 同一爬虫实例串行队列（按站点 id）：FongMi 按需调用、
+  /// 同一实例不并发。详情/目录/搜索/playerContent（当前集
+  /// 解析与下一集预载取链）全部经 _call 进同一队列逐个跑，
+  /// 不同站互不阻塞。此前并发调用会同时涌入安卓爬虫线程
+  /// 池与 Python 解释器，预载连跑多集时与当前集解析叠加。
+  final _callChains = <String, Future<void>>{};
+
+  /// 在途同参调用去重：预载在途时切集 resolve 同一集、
+  /// 进度 tick 重复排预载等场景只进实例一次，后来者共享
+  /// 同一结果（日志里同集重复 start 的来源）。仅在途期
+  /// 去重，不缓存结果，凭证新鲜度不受影响。
+  final _inflightCalls = <String, Future<Map<String, dynamic>>>{};
+
+  Future<Map<String, dynamic>> _call(
+    AndroidSpiderSite site,
+    String method,
+    List<Object?> args,
+  ) {
+    final dedupKey = '${site.id}\u0000$method\u0000${jsonEncode(args)}';
+    final inflight = _inflightCalls[dedupKey];
+    if (inflight != null) return inflight;
+    final previous = _callChains[site.id] ?? Future<void>.value();
+    final result = previous.then((_) => _callSerialized(site, method, args));
+    // 队列尾吞错续跑：一次失败不能堵死该站后续调用。
+    final tail = result.then<void>((_) {}, onError: (_) {});
+    _callChains[site.id] = tail;
+    unawaited(
+      tail.whenComplete(() {
+        if (identical(_callChains[site.id], tail)) {
+          _callChains.remove(site.id);
+        }
+      }),
+    );
+    _inflightCalls[dedupKey] = result;
+    unawaited(
+      result.then<void>(
+        (_) => _inflightCalls.remove(dedupKey),
+        onError: (_) => _inflightCalls.remove(dedupKey),
+      ),
+    );
+    return result;
+  }
+
   /// 经通道调用爬虫五入口，返回解析后的 JSON 对象。
   /// 调用前自检脚本文件，缺失自动重下载；调用中报文件不存在
   /// （检查后被删等竞态）强制重下载后重试一次。
-  Future<Map<String, dynamic>> _call(
+  /// 只经 _call 串行队列进入，不可直接调用（会绕过串行）。
+  Future<Map<String, dynamic>> _callSerialized(
     AndroidSpiderSite site,
     String method,
     List<Object?> args,

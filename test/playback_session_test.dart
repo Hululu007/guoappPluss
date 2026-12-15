@@ -28,6 +28,12 @@ class _PlaybackRepository extends FakeRepository {
   AppFailure? preloadFailure;
   var _sessions = 0;
 
+  /// 模拟 Python 爬虫站：预载只备下一集。
+  var pythonSpider = false;
+
+  @override
+  bool isPythonSpiderSource(String source) => pythonSpider;
+
   PlaybackPlan _plan({int episode = 0, int route = 0}) {
     _sessions++;
     if (planBuilder case final build?) {
@@ -616,6 +622,30 @@ void main() {
     expect(repository.released.length, greaterThan(releasedBefore));
   });
 
+  test('python spider preloads only the next episode', () async {
+    final repository = _PlaybackRepository()..pythonSpider = true;
+    final store = await openStore();
+    final (session, player) = await openWindow(repository, store);
+
+    // 缓冲再健康也只备下一集，不滚动连跑远集取链。
+    player.state = player.state.copyWith(buffer: _seconds(90));
+    player.progress(_seconds(10), duration: _seconds(100));
+    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await pumpEventQueue();
+    expect(repository.preloaded, [2]);
+    expect(repository.preloadDistances, [1]);
+
+    // 切到下一集后只再备新的一集，逐集串行推进。
+    await session.play(1);
+    player.state = player.state.copyWith(buffer: _seconds(90));
+    player.progress(_seconds(10), duration: _seconds(100));
+    await Future<void>.delayed(const Duration(milliseconds: 700));
+    await pumpEventQueue();
+    expect(session.index, 1);
+    expect(repository.preloaded, [2, 3]);
+    expect(repository.preloadDistances, [1, 1]);
+  });
+
   test('window depth follows buffer health and weak network trims', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();
@@ -1153,6 +1183,49 @@ void main() {
       await pumpEventQueue();
       expect(session.player, same(fallback));
       expect(session.audio, isFalse);
+    },
+  );
+
+  test(
+    'network player error does not immediately switch engine',
+    () async {
+      final repository = _PlaybackRepository();
+      final store = await openStore();
+      final platform = FakeSeamlessPlatform();
+      final player = FakePlayer()..platform = platform;
+      final fallback = FakePlayer();
+      final session = PlaybackSession(
+        repository: repository,
+        store: store,
+        detail: dramaDetail(_show, count: 3),
+        player: player,
+        nativeFallback: () => fallback,
+        index: 0,
+      );
+      addTearDown(() async {
+        session.dispose();
+        await pumpEventQueue();
+      });
+      await pumpEventQueue();
+      player.state = player.state.copyWith(
+        playing: true,
+        buffering: false,
+        width: 1080,
+        height: 1920,
+      );
+      player.progress(_seconds(10), duration: _seconds(100));
+      await pumpEventQueue();
+
+      // 网络类瞬时错误：先自愈判定，不立即永久切 mpv。
+      player.fail('ERROR_CODE_IO_NETWORK_CONNECTION_FAILED: timeout');
+      await pumpEventQueue();
+      expect(session.player, same(player));
+
+      // 判定窗口内播放继续推进 = 已自愈，不切引擎。
+      player.progress(_seconds(11), duration: _seconds(100));
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      await pumpEventQueue();
+      expect(session.player, same(player));
     },
   );
 

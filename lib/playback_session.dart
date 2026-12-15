@@ -107,8 +107,14 @@ class PlaybackSession extends ChangeNotifier {
     ).clamp(1.0, volumeBoostMax);
     _applyVolume(_unmutedVolume);
     _loader = PlaybackLoader(repository);
-    _preloader = PlaybackPreloader(repository, isIncognito: store.isIncognito)
-      ..addListener(_prime);
+    _preloader = PlaybackPreloader(
+      repository,
+      isIncognito: store.isIncognito,
+      // Python 爬虫站预载只备下一集；模块/红果滚动窗口不变。
+      maxDepth: repository.isPythonSpiderSource(detail.drama.source)
+          ? 1
+          : PlaybackPreloader.windowDepth,
+    )..addListener(_prime);
     danmaku = DanmakuController(repository)
       ..setEnabled(_danmakuEnabled)
       ..setMergeWindow(preferences.danmakuMerge)
@@ -618,6 +624,11 @@ class PlaybackSession extends ChangeNotifier {
       _plan?.hasDanmaku == true || SourceSite.byId(detail.drama.source).danmaku;
   bool get danmakuEnabled => _danmakuEnabled;
   bool get directPlayback => isDirectSource(detail.drama.source);
+
+  /// Python 爬虫站：同一实例调用串行（爬虫服务层队列），
+  /// 预载只备下一集，不滚动连跑远集取链；模块站不受影响。
+  bool get _pythonSpider =>
+      repository.isPythonSpiderSource(detail.drama.source);
 
   /// 本剧片头/片尾：按剧记忆优先，否则用全局默认。
   SkipRule get skipRule =>
@@ -1199,12 +1210,13 @@ class PlaybackSession extends ChangeNotifier {
         (state.buffering || (!iosQueue && ahead < 3000));
     if (weak) {
       _weakSince ??= DateTime.now();
-      if (_windowDepth > 2 &&
+      final trimDepth = _pythonSpider ? 1 : 2;
+      if (_windowDepth > trimDepth &&
           DateTime.now().difference(_weakSince!) >=
               const Duration(seconds: 4)) {
-        _windowDepth = 2;
+        _windowDepth = trimDepth;
         _tracePreload('weak_trim');
-        _schedulePreload(depth: 2, retainOnly: true);
+        _schedulePreload(depth: trimDepth, retainOnly: true);
         return;
       }
     } else {
@@ -1253,6 +1265,9 @@ class PlaybackSession extends ChangeNotifier {
     // iOS ahead 不可信会把深度压到 1：播放且不缓冲时保底 3 集，
     // 带宽仍由 Go 让路/限速/距离预算兜底，持续缓冲会收窗。
     if (iosQueue && healthyDepth < 3) healthyDepth = 3;
+    // Python 爬虫站深度封顶 1：只备下一集，缓冲再健康也
+    // 不滚动连跑远集 playerContent（同实例串行逐集取链）。
+    if (_pythonSpider) healthyDepth = 1;
     if (healthyDepth > _windowDepth) _windowDepth = healthyDepth;
     _schedulePreload(depth: _windowDepth);
     // 槽位早已备好、只是 prime 被缓冲/冷却挡住时，靠这里
@@ -1279,6 +1294,8 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   void _schedulePreload({required int depth, bool retainOnly = false}) {
+    // Python 站兜底封顶：任何调用方传的深度都不超过 1。
+    if (_pythonSpider && depth > 1) depth = 1;
     // 滚动窗口：当前集之后 depth 集（满窗 5）逐集串行解析
     // 入槽+首段预取（Go 按距离分预算，远集只取起播首段）。
     // prepareMany 会释放窗口外槽位、取消窗口外在途解析：
@@ -1314,7 +1331,12 @@ class PlaybackSession extends ChangeNotifier {
     final remaining = detail.episodes.length - _index - 1;
     // 下一季首集按它距当前集的距离进窗口：距离在窗内才排
     // 解析，刚好在窗外先把分集表拉回来，窗口前移一步即入槽。
-    if (season != null && remaining <= depth) {
+    // Python 站只在本季最后一集（下一集即下一季首集）才
+    // 预热下一季详情：提前 detailContent 与当前播放/下一集
+    // 取链抢同一爬虫实例串行队列，没必要。
+    if (season != null &&
+        remaining <= depth &&
+        (!_pythonSpider || remaining == 0)) {
       unawaited(_warmNextSeason(season));
       final cached = _nextSeasonDetail;
       final primedSeason =
@@ -1407,11 +1429,26 @@ class PlaybackSession extends ChangeNotifier {
       '[Play] 播放器报错：${_diagnostic(error)} '
       'error_target=${_diagnosticPlaybackTarget(target)} plan_target=$planned',
     );
-    if (_canFallbackEngine) {
+    // 只有解码/格式类错误（换引擎才有救）立即切 mpv；
+    // 网络/源站类瞬时错误先走 900ms 自愈判定，Exo 自己
+    // 恢复了就不切——任意报错永久切 mpv 会丢无缝队列，
+    // 且切引擎本身是原生 surface 重建的崩溃面。判定仍
+    // 坏时 _recover 里照样切引擎，不耽误真故障。
+    if (_canFallbackEngine && _isEngineFatalError(error)) {
       unawaited(_fallbackEngine('player_error'));
       return;
     }
     _queueRecovery('player_error');
+  }
+
+  bool _isEngineFatalError(String error) {
+    final upper = error.toUpperCase();
+    return upper.contains('UNSUPPORTED') ||
+        upper.contains('DECODER') ||
+        upper.contains('PARSING') ||
+        upper.contains('VIDEO_FRAME_PROCESSOR') ||
+        upper.contains('AUDIO_TRACK') ||
+        upper.contains('DRM');
   }
 
   void _resetSkip() {

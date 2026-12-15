@@ -10,7 +10,12 @@ import 'core_bridge.dart';
 class AppDevice {
   const AppDevice({
     this.television = false,
-    this.touchscreen = true,
+    // 默认 false = 未知/未探到，不能默认 true：探不到时默认
+    // 有触摸会堵死盒子遥控自救的方向键判据（无触摸大屏
+    // 横屏），误判平板后方向键永远切不回电视形态。真手机/
+    // 平板由 detect() 探到 FINGER 后明确报 true；未知时
+    // 方向键自救还有大屏横屏尺寸门槛兜底，不误切手机。
+    this.touchscreen = false,
     this.version = '',
     this.usesCompatibleRendering = false,
   });
@@ -31,11 +36,19 @@ class AppDevice {
     AppDevice fallback = const AppDevice(),
   }) async {
     if (defaultTargetPlatform != TargetPlatform.android) {
+      // iOS 设备必有触摸屏，明确报 true，不让未知默认值
+      // 把 iPad 外接键盘方向键误判成遥控自救；桌面端
+      // 自救已被 desktopPlatform 门控，报 false 无碍。
+      final touchscreen = defaultTargetPlatform == TargetPlatform.iOS;
       try {
         final info = await PackageInfo.fromPlatform();
-        return AppDevice(version: info.version);
+        return AppDevice(version: info.version, touchscreen: touchscreen);
       } catch (_) {
-        return fallback;
+        return AppDevice(
+          version: fallback.version,
+          touchscreen: touchscreen,
+          usesCompatibleRendering: fallback.usesCompatibleRendering,
+        );
       }
     }
     try {

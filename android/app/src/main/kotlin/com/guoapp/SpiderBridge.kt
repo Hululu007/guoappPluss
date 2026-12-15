@@ -3,6 +3,7 @@ package com.guoapp
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -63,6 +64,11 @@ class SpiderBridge(
     private val scheduler = Executors.newSingleThreadScheduledExecutor(ThreadFactory { runnable ->
         Thread(runnable, "guoapp-spider-timeout").apply { isDaemon = true }
     })
+
+    // 嗅探 WebView 并发封顶：每个 WebView 都是重型渲染
+    // 进程，多站同时嗅探叠加内存；超限直接回 null 让
+    // Dart 提示重试，不排队占着。
+    private val activeSniffs = java.util.concurrent.atomic.AtomicInteger(0)
 
     /** 内置 Python 引擎（shared/python-engine，随 APK 打包）。 */
     private val bundledPythonEngineDelegate = lazy<PythonSpiderRuntime> {
@@ -161,6 +167,11 @@ class SpiderBridge(
                     mainHandler.post { result.success(value) }
                 }
             } catch (e: Throwable) {
+                // OOM/栈溢出被 catch 后进程可能仍被系统杀掉：
+                // 先落盘留证再回错误，不留无证据闪退。
+                if (e is OutOfMemoryError || e is StackOverflowError) {
+                    CrashEvidence.record(appContext, "spider-bridge", e)
+                }
                 if (completed.compareAndSet(false, true)) {
                     val error = SpiderException.wrap(e)
                     if (error.code == "spider_timeout") {
@@ -233,11 +244,17 @@ class SpiderBridge(
             ?.entries
             ?.associate { it.key.toString() to it.value.toString() }
             ?: emptyMap()
+        if (activeSniffs.incrementAndGet() > 2) {
+            activeSniffs.decrementAndGet()
+            result.success(null)
+            return
+        }
         mainHandler.post {
             val completed = AtomicBoolean(false)
             var webView: WebView? = null
             fun complete(found: String?) {
                 if (!completed.compareAndSet(false, true)) return
+                activeSniffs.decrementAndGet()
                 mainHandler.post {
                     runCatching {
                         webView?.stopLoading()
@@ -257,6 +274,16 @@ class SpiderBridge(
                     it.key.equals("User-Agent", ignoreCase = true)
                 }?.value?.let { view.settings.userAgentString = it }
                 view.webViewClient = object : WebViewClient() {
+                    // 渲染进程崩溃/被杀时默认行为是带崩整个 App；
+                    // 返回 true 表示已处理，只结束本次嗅探。
+                    override fun onRenderProcessGone(
+                        view: WebView?,
+                        detail: RenderProcessGoneDetail?,
+                    ): Boolean {
+                        complete(null)
+                        return true
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: WebResourceRequest?,

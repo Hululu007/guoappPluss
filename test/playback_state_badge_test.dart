@@ -98,5 +98,8 @@ void main() {
     expect(playbackMarkLabel(PlaybackMark.playing), '实际在播');
     expect(playbackMarkLabel(PlaybackMark.selected), '已选，未在播');
     expect(playbackMarkLabel(PlaybackMark.none), '');
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

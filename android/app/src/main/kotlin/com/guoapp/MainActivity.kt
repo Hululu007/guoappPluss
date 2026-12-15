@@ -495,10 +495,14 @@ class MainActivity : FlutterActivity() {
                             result.success(
                                 mapOf(
                                     "television" to isTelevisionDevice(),
+                                    // 与 isTelevisionDevice 同口径：廉价盒子常误报
+                                    // FEATURE_TOUCHSCREEN，不能采信；只认
+                                    // configuration.touchscreen（真手机/平板为
+                                    // FINGER，盒子为 NOTOUCH）。此前上报采信
+                                    // 误报特性，Dart 遥控自救的方向键判据
+                                    // （无触摸大屏横屏）被误报堵死。
                                     "touchscreen" to (resources.configuration.touchscreen !=
-                                        Configuration.TOUCHSCREEN_NOTOUCH ||
-                                        packageManager.hasSystemFeature(
-                                            PackageManager.FEATURE_TOUCHSCREEN)),
+                                        Configuration.TOUCHSCREEN_NOTOUCH),
                                     "version" to version,
                                     "compatibleRendering" to compatibleRendering(),
                                 ),

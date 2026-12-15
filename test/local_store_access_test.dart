@@ -235,6 +235,17 @@ void main() {
   });
 
   group('sources', () {
+    test('zero-config default exposes only hongguo', () async {
+      // 产品口径：未变身/未载入配置时默认只露红果，哪怕
+      // 已安装站源列表里有全站源（fixture 15 个）。全站源
+      // 预期只在变身+载入配置后成立（下一项），不能拿
+      // 全站源断言零配置默认态。
+      final store = await openStore();
+      expect(store.sources.map((site) => site.id), ['hongguo']);
+      expect(store.gatedSources().map((site) => site.id), ['hongguo']);
+      expect(store.source, 'hongguo');
+    });
+
     test('available sources start switched on', () async {
       // 未变身/未载入配置只露红果（门控）；全站源预期须在
       // 已变身+已载入配置下验。

@@ -185,6 +185,14 @@ func (p *jsProvider) catvodProxyBase(local bool) (string, string, error) {
 
 func (p *jsProvider) serveCatvodProxy(
 	writer http.ResponseWriter, request *http.Request) {
+	// 与流代理同口径：handler panic 落盘留证并回 502，
+	// 不靠 net/http 兜底杀连接且无任何记录。
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			saveNativeCrash(recovered, "catvod-proxy-serve")
+			http.Error(writer, "模块代理异常，请重试", http.StatusBadGateway)
+		}
+	}()
 	// 非回环（局域网投屏）请求：只接受私网来源 + 令牌 + 本站
 	// siteKey，三者缺一拒绝，防局域网内其他设备滥用爬虫代理。
 	if !isLoopbackRemote(request.RemoteAddr) {

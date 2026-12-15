@@ -57,14 +57,20 @@ void main() {
     expect(textOnly, greaterThan(0));
     expect(withEmoji, greaterThan(textOnly));
     expect(danmakuEmojiExtent(fontSize: 16), closeTo(16 * 1.15 + 2, 1e-9));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('表情资源都能被打包加载', (tester) async {
     for (final codepoint in danmakuEmojiCodepoints.values) {
       final data = await rootBundle.load('assets/danmaku_emoji/$codepoint.png');
       expect(data.lengthInBytes, greaterThan(0), reason: '缺少 $codepoint.png');
     }
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   test('映射表每个表情都有资源路径', () {
     for (final entry in danmakuEmojiCodepoints.entries) {

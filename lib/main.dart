@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_device.dart';
+import 'app_flavor.dart';
 import 'app_language.dart';
 import 'app_permissions.dart';
 import 'boss_key.dart';
@@ -35,7 +36,10 @@ import 'windows_data_migration.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   CrashReporter.install();
-  PaintingBinding.instance.imageCache.maximumSizeBytes = 128 << 20;
+  // TV 盒子普遍低内存：图片解码缓存降档，避免与播放缓冲/
+  // Python 解释器叠加被 LMK 杀进程；手机/PC 保持 128MB。
+  PaintingBinding.instance.imageCache.maximumSizeBytes =
+      (isTelevisionFlavor ? 48 : 128) << 20;
   if (Platform.isMacOS || Platform.isLinux) {
     AppLifecycleListener(
       onExitRequested: () async {
@@ -146,6 +150,17 @@ class _AppBootstrapState extends State<AppBootstrap>
     WidgetsBinding.instance.removeObserver(this);
     store?.dispose();
     super.dispose();
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    // 低内存盒子：系统告警先释放图片/封面内存缓存自救，
+    // 否则 LMK 直接杀进程闪退回桌面且无堆栈。磁盘缓存与
+    // 播放缓冲不动，恢复显示走磁盘。
+    DiaryService.add('[App] 系统低内存告警，释放图片缓存');
+    PaintingBinding.instance.imageCache.clear();
+    PaintingBinding.instance.imageCache.clearLiveImages();
+    NativeRepository.releaseMemoryCovers();
   }
 
   @override

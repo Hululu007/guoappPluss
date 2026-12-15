@@ -533,6 +533,7 @@ const englishTexts = <String, String>{
       'Next episode preload unavailable; it will be fetched when switching',
   '开播后滚动准备接下来 5 集':
       'Rolling-prepares the next 5 episodes after playback starts',
+  '开播后准备下一集': 'Prepares the next episode after playback starts',
   '正在准备接下来几集': 'Preparing the next episodes',
   '未取得预加载结果': 'No preload result',
   '下一集播放凭证即将过期': 'Next episode playback token is about to expire',

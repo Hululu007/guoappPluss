@@ -111,7 +111,9 @@ class DuanjuApp extends StatefulWidget {
     this.bootstrapError,
     this.onRetry,
     this.television = false,
-    this.touchscreen = true,
+    // 与 AppDevice 同口径：默认 false = 未知，不默认有触摸，
+    // 否则探不到设备信息时遥控自救方向键判据被堵死。
+    this.touchscreen = false,
     this.version = '',
   });
   final AppRepository repository;
@@ -244,9 +246,16 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     )) {
       return false;
     }
+    // 内存先行：先置自救标记，形态判据直接读它（见 build 的
+    // displayMode 覆盖），不依赖落盘完成、也不读 store 的
+    // 旧 displayMode 决定要不要持久化——旧值可能是上次
+    // 落盘失败/同步来的 pad，读它会跳过这次持久化，
+    // 下次启动又误判。setDisplayMode 本身同步改内存再
+    // 排队落盘，这里无条件调用保证存档最终一致；
+    // 落盘失败本会话仍靠 _remoteRescued 保持电视形态。
     _remoteRescued = true;
     final store = widget.store;
-    if (store != null && store.displayMode != 'television') {
+    if (store != null) {
       unawaited(store.setDisplayMode('television').catchError((_) {}));
     }
     if (mounted) setState(() {});
@@ -474,7 +483,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final formFactor = resolveFormFactor(
       televisionFlavor: isTelevisionFlavor,
       deviceTelevision: widget.television || _remoteRescued,
-      displayMode: store?.displayMode,
+      // 自救后内存标记优先于 store 存档值：落盘未完成/失败
+      // 时 store.displayMode 可能仍是 pad，不能把刚切回的
+      // 电视形态又判回去。
+      displayMode: _remoteRescued ? 'television' : store?.displayMode,
       desktop: desktopPlatform,
     );
     _formFactor = formFactor;

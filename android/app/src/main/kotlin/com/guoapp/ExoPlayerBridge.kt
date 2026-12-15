@@ -104,7 +104,37 @@ class ExoPlayerBridge(
         channel.setMethodCallHandler(::onMethodCall)
     }
 
-    private fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    private fun onMethodCall(call: MethodCall, rawResult: MethodChannel.Result) {
+        // 通道 handler 任何异常都不能带崩进程：捕获后回错误
+        // 给 Dart 走恢复链，严重 Error 落盘留证。回复守卫防
+        // 已回复后抛错再回一次（重复回复本身会抛）。
+        val replied = java.util.concurrent.atomic.AtomicBoolean(false)
+        val result = object : MethodChannel.Result {
+            override fun success(value: Any?) {
+                if (replied.compareAndSet(false, true)) rawResult.success(value)
+            }
+
+            override fun error(code: String, message: String?, details: Any?) {
+                if (replied.compareAndSet(false, true)) {
+                    rawResult.error(code, message, details)
+                }
+            }
+
+            override fun notImplemented() {
+                if (replied.compareAndSet(false, true)) rawResult.notImplemented()
+            }
+        }
+        try {
+            onMethodCallGuarded(call, result)
+        } catch (e: Throwable) {
+            if (e is OutOfMemoryError || e is StackOverflowError) {
+                CrashEvidence.record(appContext, "exo-bridge", e)
+            }
+            result.error("exo_bridge_error", e.message ?: "播放器通道异常", null)
+        }
+    }
+
+    private fun onMethodCallGuarded(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
             "create" -> {
                 val id = nextId++

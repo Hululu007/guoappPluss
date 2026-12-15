@@ -4,9 +4,16 @@
 # 偶发失败的测试若直接删/skip，等于把门禁挖洞；隔离是唯一出口，
 # 且必须留痕、可过期、可追责：
 #
-# 格式（每行一条，# 开头为注释，空行忽略）：
-#   flutter <测试名无空格正则片段> <YYYY-MM-DD> <原因与修复计划>
-#   go      <顶层 Test 名>          <YYYY-MM-DD> <原因与修复计划>
+# 格式（每行一条，管道分隔，# 开头为注释，空行忽略）：
+#   flutter | test/<文件>_test.dart | <精确完整测试名> | <YYYY-MM-DD> | <原因与修复计划>
+#   go      | <顶层 Test 名>          | <YYYY-MM-DD> | <原因与修复计划>
+#
+# 精确匹配：必须写完整测试名（可含空格），scripts/ci_checks.py 用
+# re.escape + ^...$ 锚定生成正则。禁止旧写法用 '.' 代替空格拼
+# 正则片段——未锚定子串匹配会误排含相同片段的其他测试，名称
+# 改动时又会漏排（隔离失效还看不见）。校验步核对名称原文确实
+# 存在于所列文件，改名未同步名单 CI 直接红。测试在 group 内时
+# 完整名含 group 前缀（group 名 + 空格 + 测试名），须整串填写。
 #
 # 口径：
 # 1. 名单内测试从阻塞主集排除，但仍在 CI 单独跑一遍（不阻塞、
@@ -18,8 +25,8 @@
 # 4. 真失败（稳定复现）不许进名单——那是修代码或修测试的事，
 #    进名单等于带病发版。名单只收偶发、与本次改动无关的 flaky。
 # 5. 名单非空时主集排除名单项、隔离步单独跑不阻塞；修好删行。
-flutter resizing.window.keeps.offstage 2026-12-15 全应用泵+多步resize在CI负载下偶发90秒超时，超时后debugOnRebuildDirtyWidget残留连带同文件后续2项；该挂死在测试注释中早于稳定性批已记录，稳定性批未触app_shell/explore/window路径，非本批回归。修复计划：定位持续调度帧控件或拆轻该测试后删行恢复阻塞
-flutter skeleton.cross-fades.cleanly 2026-12-15 explore骨架屏交叉淡入在CI负载下偶发90秒超时；挂死注释早于稳定性批，稳定性批未触explore/drama_grid路径，非本批回归。修复计划：同上定位挂死帧或拆轻后删行恢复阻塞
-flutter 清缓存先确认说明范围 2026-12-15 DataCard对话框测试在CI连续两轮挂满testWidgets默认10分钟超时（有界pump后仍挂，本地无工具链未复现）；已加显式90秒timeout封顶+安全存储清理不阻塞openStore+channel mock，隔离单独跑验证是否已修，绿后删行恢复阻塞。修复计划：隔离步连续绿两轮即删行；仍挂则定位持续调度帧控件
-flutter 测不到大小时只说已清理 2026-12-15 同上cache_clear文件级挂死类：首项隔离后此项成首个widget测试可能同挂，一并隔离验证，绿后删行
-flutter disableAnimations.replaces.skeleton 2026-12-15 explore骨架屏disableAnimations测试在CI挂满10分钟默认超时（有界pump、骨架pulse已尊重reduced）；已加显式90秒timeout封顶+同上openStore修复，隔离单独跑验证，绿后删行恢复阻塞
+flutter | test/window_resize_test.dart | resizing window keeps offstage tabs, grid tiles, and backdrop from rebuilding | 2026-12-15 | 全应用泵+多步resize在CI负载下偶发90秒超时，超时后debugOnRebuildDirtyWidget残留连带同文件后续2项；该挂死在测试注释中早于稳定性批已记录，稳定性批未触app_shell/explore/window路径，非本批回归。修复计划：定位持续调度帧控件或拆轻该测试后删行恢复阻塞
+flutter | test/explore_page_test.dart | skeleton cross-fades cleanly into loading-cover grid without blank flash | 2026-12-15 | explore骨架屏交叉淡入在CI负载下偶发90秒超时；挂死注释早于稳定性批，稳定性批未触explore/drama_grid路径，非本批回归。修复计划：同上定位挂死帧或拆轻后删行恢复阻塞
+flutter | test/cache_clear_test.dart | 清缓存先确认说明范围，取消不清，确认后报释放量 | 2026-12-15 | DataCard对话框测试在CI连续两轮挂满testWidgets默认10分钟超时（有界pump后仍挂，本地无工具链未复现）；已加显式90秒timeout封顶+安全存储清理不阻塞openStore+channel mock，隔离单独跑验证是否已修，绿后删行恢复阻塞。修复计划：隔离步连续绿两轮即删行；仍挂则定位持续调度帧控件
+flutter | test/cache_clear_test.dart | 测不到大小时只说已清理，不报释放量 | 2026-12-15 | 同上cache_clear文件级挂死类：首项隔离后此项成首个widget测试可能同挂，一并隔离验证，绿后删行
+flutter | test/explore_page_test.dart | disableAnimations replaces skeleton with grid immediately on first frame | 2026-12-15 | explore骨架屏disableAnimations测试在CI挂满10分钟默认超时（有界pump、骨架pulse已尊重reduced）；已加显式90秒timeout封顶+同上openStore修复，隔离单独跑验证，绿后删行恢复阻塞

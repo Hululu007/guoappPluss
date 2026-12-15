@@ -435,6 +435,40 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+  testWidgets('占槽请求永不返回：超时回收槽位，后续 force 刷新不永久排队', (
+    tester,
+  ) async {
+    final repository = _CalendarRepository();
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('今日新剧甲'), findsOneWidget);
+
+    // 目录请求挂死（闸门永不打开）：4 个槽被占满、其余排队。
+    // 旧实现 acquire 无截止、占槽不回收，下一轮刷新在分类
+    // 任务处永久排队，_busy 永不复位，本用例会挂满超时。
+    repository.gate = Completer<void>();
+    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+    await tester.pump(const Duration(seconds: 21));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('今日新剧甲'), findsOneWidget);
+
+    // 站源恢复（新请求不再挂死）后 force 刷新必须能拿到槽
+    // 并完成，而不是被上一轮泄漏的槽位永久堵住。
+    repository.gate = null;
+    repository.pageOneItems = [_dated('c', '今日新剧丙')];
+    await _refresh(tester);
+    await _settle(tester);
+    expect(find.text('今日新剧丙'), findsOneWidget);
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   testWidgets('切源后日历弃旧源数据按新源重载', (tester) async {
     if (!allSourcesEnabled) return;
     final repository = _CalendarRepository();

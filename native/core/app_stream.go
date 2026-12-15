@@ -659,6 +659,8 @@ func (stream *nativeStreamServer) nativeServe(writer http.ResponseWriter, reques
 	// 在线源播放数秒闪退且无崩溃栈，Go panic 是嫌疑之一。
 	defer func() {
 		if recovered := recover(); recovered != nil {
+			// 落盘留证：只回 502 不记，闪退排查无从下手。
+			saveNativeCrash(recovered, "stream-serve")
 			http.Error(writer, "播放代理异常，请重试", http.StatusBadGateway)
 		}
 	}()

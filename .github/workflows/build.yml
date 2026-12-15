@@ -146,14 +146,25 @@ jobs:
           fi
 
   checks:
+    # 测试阻塞出包：release needs checks，任一分片/任一阻塞步
+    # 失败即拦发版。85 个测试文件轮转分 4 个 matrix job 并行
+    # （scripts/ci_checks.py shard 逻辑），单步挂死只拖一个
+    # 分片；旧版三步串行各 12 分钟，一步挂满吃掉整 job 时间，
+    # 后续步被 job 超时 cancelled，看不出哪步红。
+    # fail-fast 关：一个分片红不取消其余分片，全部结果可见。
+    # 各阻塞步 if: !cancelled() 互不吞没（主集红了 ONLY_HONGGUO
+    # 与隔离步照跑），最后汇总步 always() 出结果表并兜底判红。
+    # job 超时必须大于各步超时之和加 setup，否则 job 被超时
+    # 取消（取消同样拦发版，但分不清测试红还是超时）。
+    name: checks (shard ${{ matrix.shard }})
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    # 测试阻塞出包：release needs checks，任一测试步失败即拦发版。
-    # 步骤各自有超时兜底（见下），job 超时只作最后防线，且必须大于
-    # 各步骤超时之和加 setup/pub get 的耗时，否则 job 被超时取消
-    # （取消同样拦发版，但分不清是测试红还是超时，故留足余量）。
-    timeout-minutes: 60
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -170,7 +181,7 @@ jobs:
           channel: stable
           cache: true
       # flutter-action 的 cache 只缓存 Flutter SDK 本身，pub 依赖
-      # 每 job 重新下载；缓存 ~/.pub-cache，6 个 job 共用同一 key。
+      # 每 job 重新下载；缓存 ~/.pub-cache，各 job 共用同一 key。
       - &cache-pub
         uses: actions/cache@v4
         with:
@@ -180,76 +191,90 @@ jobs:
       - run: flutter pub get
         timeout-minutes: 5
       # format 只报告不阻塞：存量代码未全量格式化，阻塞会误杀发版；
-      # 待单独格式化批完成后去掉 continue-on-error。
-      - run: dart format --output=none --set-exit-if-changed lib test
+      # 待单独格式化批完成后去掉 continue-on-error。只在分片 0 跑，
+      # 其余分片不重复同一结论。
+      - id: format
+        if: matrix.shard == 0
+        run: dart format --output=none --set-exit-if-changed lib test
         timeout-minutes: 3
         continue-on-error: true
-      # flaky 隔离名单口径见 flaky-tests.txt 头注释：格式不对直接红，
-      # 隔离超 30 天 warning 催修。名单为空时下面主集即全集。
-      - name: 校验 flaky 隔离名单
+      # flaky 隔离名单口径见 flaky-tests.txt 头注释：精确全名管道
+      # 格式，名称在所列文件里找不到（改名未同步）直接红，
+      # 隔离超 30 天 warning 催修。名单为空时主集即全集。
+      - id: validate
+        name: 校验 flaky 隔离名单
         timeout-minutes: 2
-        run: |
-          python3 - <<'PYEOF'
-          import datetime, re, sys
-          bad = []
-          for lineno, line in enumerate(open('.github/workflows/flaky-tests.txt', encoding='utf-8'), 1):
-              line = line.strip()
-              if not line or line.startswith('#'):
-                  continue
-              m = re.match(r'^(flutter|go)\s+\S+\s+(\d{4}-\d{2}-\d{2})\s+\S.*$', line)
-              if not m:
-                  bad.append(f'第 {lineno} 行格式不对（须为 flutter|go 名称 日期 原因）：{line}')
-                  continue
-              age = (datetime.date.today() - datetime.date.fromisoformat(m.group(2))).days
-              if age > 30:
-                  print(f'::warning::flaky 隔离已 {age} 天未修（第 {lineno} 行）：{line}')
-          if bad:
-              print('\n'.join(bad), file=sys.stderr)
-              sys.exit(1)
-          print('flaky 隔离名单校验通过。')
-          PYEOF
-      # --timeout 只压 plain test 的默认超时；testWidgets 默认 10 分钟
-      # 不受它影响（CI 实证 cache_clear/explore 各挂满 10 分钟拖死
-      # 整步），widget 测试须在代码里显式 timeout: 90 秒封顶。
-      # 名单非空时主集用负向预查正则排除隔离测试；为空不加过滤参数，
-      # 避免正则本身成为新的失败源。
-      - name: flutter test（阻塞出包）
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
-          if [ -n "$names" ]; then
-            echo "隔离名单 flutter 测试（主集排除）：$names"
-            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --name "^((?!($names)).)*$"
-          else
-            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true
-          fi
-      - name: flutter test ONLY_HONGGUO（阻塞出包）
-        timeout-minutes: 12
-        run: |
-          set -euo pipefail
-          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
-          if [ -n "$names" ]; then
-            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true --name "^((?!($names)).)*$"
-          else
-            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
-          fi
+        run: python3 scripts/ci_checks.py validate
+      # --timeout 只压 plain test 的默认超时；testWidgets 默认
+      # 10 分钟不受它影响，widget 测试须在代码里显式 timeout:
+      # 90 秒封顶（scripts/precheck.py 会扫缺失项）。脚本带
+      # 480 秒硬超时：挂死时杀进程、打印最后启动的测试名与
+      # 尾部日志并以 124 退出，先于 step/job 超时，结果可读，
+      # 不再整步 cancelled。step 超时只作脚本失效的最后防线。
+      - id: main
+        name: flutter test 分片 ${{ matrix.shard }}（阻塞出包）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        run: >-
+          python3 scripts/ci_checks.py run-flutter
+          --shard ${{ matrix.shard }} --shards 4
+          --mode main --timeout-seconds 480
+      - id: hongguo
+        name: flutter test ONLY_HONGGUO 分片 ${{ matrix.shard }}（阻塞出包）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 9
+        run: >-
+          python3 scripts/ci_checks.py run-flutter
+          --shard ${{ matrix.shard }} --shards 4
+          --mode only-hongguo --timeout-seconds 480
       # 隔离测试单独跑、只报告不阻塞：隔离不是删除，红了要看得见。
-      - name: flutter 隔离测试（不阻塞，仅报告）
-        timeout-minutes: 12
+      # 只跑本分片文件内的隔离项（精确全名匹配），无则跳过。
+      - id: isolated
+        name: flutter 隔离测试 分片 ${{ matrix.shard }}（不阻塞，仅报告）
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
         continue-on-error: true
+        run: >-
+          python3 scripts/ci_checks.py run-flutter
+          --shard ${{ matrix.shard }} --shards 4
+          --mode isolated --timeout-seconds 300
+      - name: checks 分片 ${{ matrix.shard }} 结果汇总
+        if: always()
+        timeout-minutes: 2
+        env:
+          FORMAT_OUTCOME: ${{ steps.format.outcome }}
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          MAIN_OUTCOME: ${{ steps.main.outcome }}
+          HONGGUO_OUTCOME: ${{ steps.hongguo.outcome }}
+          ISOLATED_OUTCOME: ${{ steps.isolated.outcome }}
         run: |
-          set -euo pipefail
-          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
-          if [ -z "$names" ]; then
-            echo "隔离名单为空，无隔离测试。"
-            exit 0
+          {
+            echo "## checks 分片 ${{ matrix.shard }} 结果"
+            echo "| 步骤 | 结果 | 阻塞 |"
+            echo "|---|---|---|"
+            echo "| format | $FORMAT_OUTCOME | 否（仅报告） |"
+            echo "| flaky 名单校验 | $VALIDATE_OUTCOME | 是 |"
+            echo "| flutter test | $MAIN_OUTCOME | 是 |"
+            echo "| flutter test ONLY_HONGGUO | $HONGGUO_OUTCOME | 是 |"
+            echo "| flutter 隔离测试 | $ISOLATED_OUTCOME | 否（仅报告） |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "format=$FORMAT_OUTCOME validate=$VALIDATE_OUTCOME main=$MAIN_OUTCOME hongguo=$HONGGUO_OUTCOME isolated=$ISOLATED_OUTCOME"
+          fail=0
+          for outcome in "$VALIDATE_OUTCOME" "$MAIN_OUTCOME" "$HONGGUO_OUTCOME"; do
+            if [ "$outcome" != "success" ]; then fail=1; fi
+          done
+          if [ "$fail" != "0" ]; then
+            echo "::error::checks 分片 ${{ matrix.shard }} 有阻塞步未通过（见上表），拦发版。"
+            exit 1
           fi
-          flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --name "($names)"
+          echo "checks 分片 ${{ matrix.shard }} 阻塞步全绿。"
 
   analyze:
-    # 阻塞出包：Dart 编译/分析错误必须在发版前拦住（此前 analyze
-    # 在 checks 里 continue-on-error，编译错误靠 android job 才暴露）。
+    # 阻塞出包且与 checks 并行：Dart 编译/分析错误在发版前拦住，
+    # 不等测试分片跑完（此前 analyze 在 checks 里
+    # continue-on-error，编译错误靠 android job 才暴露）。
+    # 本地无工具链时这就是推后快速 analyze 门禁，见
+    # scripts/precheck.py 与 DEVELOPMENT.md「检查与测试」。
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
@@ -268,40 +293,60 @@ jobs:
 
   checks-go:
     # 与 checks 同口径：go test 阻塞出包，release needs 本 job。
-    # flaky 隔离名单见 flaky-tests.txt；为空时主集即全集。
+    # flaky 隔离名单见 flaky-tests.txt（精确全名）；为空时主集
+    # 即全集。主集/隔离步互不吞没，汇总步 always() 出结果表。
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
       - *setup-go
-      - name: go test（阻塞出包）
-        working-directory: native
+      - id: validate
+        name: 校验 flaky 隔离名单
+        timeout-minutes: 2
+        run: python3 scripts/ci_checks.py validate
+      # 脚本给 go test 带 -timeout，挂死包 panic 打栈报包名，
+      # 先于 step 超时，不整步 cancelled。
+      - id: main
+        name: go test（阻塞出包）
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
-        run: |
-          set -euo pipefail
-          names=$(grep -E '^go[[:space:]]' ../.github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
-          if [ -n "$names" ]; then
-            echo "隔离名单 go 测试（主集排除）：$names"
-            go test -race -skip "^($names)$" ./...
-          else
-            go test -race ./...
-          fi
-      - name: go 隔离测试（不阻塞，仅报告）
-        working-directory: native
+        run: >-
+          python3 scripts/ci_checks.py run-go
+          --mode main --timeout-seconds 360
+      - id: isolated
+        name: go 隔离测试（不阻塞，仅报告）
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
         continue-on-error: true
+        run: >-
+          python3 scripts/ci_checks.py run-go
+          --mode isolated --timeout-seconds 360
+      - name: checks-go 结果汇总
+        if: always()
+        timeout-minutes: 2
+        env:
+          VALIDATE_OUTCOME: ${{ steps.validate.outcome }}
+          MAIN_OUTCOME: ${{ steps.main.outcome }}
+          ISOLATED_OUTCOME: ${{ steps.isolated.outcome }}
         run: |
-          set -euo pipefail
-          names=$(grep -E '^go[[:space:]]' ../.github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
-          if [ -z "$names" ]; then
-            echo "隔离名单为空，无隔离测试。"
-            exit 0
+          {
+            echo "## checks-go 结果"
+            echo "| 步骤 | 结果 | 阻塞 |"
+            echo "|---|---|---|"
+            echo "| flaky 名单校验 | $VALIDATE_OUTCOME | 是 |"
+            echo "| go test | $MAIN_OUTCOME | 是 |"
+            echo "| go 隔离测试 | $ISOLATED_OUTCOME | 否（仅报告） |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "validate=$VALIDATE_OUTCOME main=$MAIN_OUTCOME isolated=$ISOLATED_OUTCOME"
+          if [ "$VALIDATE_OUTCOME" != "success" ] || [ "$MAIN_OUTCOME" != "success" ]; then
+            echo "::error::checks-go 有阻塞步未通过（见上表），拦发版。"
+            exit 1
           fi
-          go test -race -run "^($names)$" ./...
+          echo "checks-go 阻塞步全绿。"
 
   android:
     needs: prepare

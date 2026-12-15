@@ -37,7 +37,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.following(item.id)?.hasUpdates, isFalse);
     expect(find.byKey(const ValueKey('update-read-chip')), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('未追剧不显示假入口', (tester) async {
     final store = await openStore();
@@ -46,7 +49,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('update-read-chip')), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('系列季未读聚合到当前季详情，批量标读', (tester) async {
     final store = await openStore();
@@ -77,7 +83,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.following(season1.id)?.hasUpdates, isFalse);
     expect(find.byKey(const ValueKey('update-read-chip')), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   test('updateReadInfo 只收有更新的已追 id 并聚合文案', () async {
     final store = await openStore();

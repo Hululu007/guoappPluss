@@ -1,3 +1,4 @@
+import 'package:duanju_app/app_device.dart';
 import 'package:duanju_app/models.dart';
 import 'package:duanju_app/ranking_models.dart';
 import 'package:duanju_app/ui/app.dart';
@@ -164,6 +165,20 @@ void main() {
       expect(rescue(false, const Size(800, 360)), isFalse);
       expect(rescue(false, const Size(720, 1280)), isFalse);
     });
+
+    test('touchscreen 未知默认 false，不堵死方向键自救', () {
+      // 探不到设备信息时默认有触摸会让盒子方向键永远
+      // 切不回电视形态；未知必须按无触摸处理，尺寸门槛兜底。
+      expect(const AppDevice().touchscreen, isFalse);
+      expect(
+        remoteRescueKey(
+          LogicalKeyboardKey.arrowDown,
+          touchscreen: const AppDevice().touchscreen,
+          logicalSize: const Size(1280, 720),
+        ),
+        isTrue,
+      );
+    });
   });
 
   testWidgets(
@@ -209,7 +224,6 @@ void main() {
       expect(FocusManager.instance.primaryFocus, isNot(same(before)));
       await tester.pump(const Duration(seconds: 3));
     },
-
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
   );
@@ -251,7 +265,6 @@ void main() {
       expect(FocusManager.instance.primaryFocus, isNot(same(before)));
       await tester.pump(const Duration(seconds: 3));
     },
-
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
   );

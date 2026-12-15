@@ -54,6 +54,15 @@ go test -race ./...
 
 Flutter 测试一律带 `DISABLE_REMOTE_IMAGES=true`，避免加载站源图片。测试只覆盖数据兼容、权限和逻辑层，界面改动不写测试；公共假仓库在 `test/support/`。
 
+推前自查（尤其本地无 Flutter/Dart 工具链时）：
+
+~~~sh
+python3 scripts/precheck.py            # 静态清单；有 dart 时顺带跑 analyze
+python3 scripts/precheck.py --strict   # warning 也判失败
+~~~
+
+无工具链时预检只查静态项（flaky 名单精确匹配、`testWidgets` 缺 90 秒超时封顶、日历信号量截止、touchscreen 口径、workflow 可解析、diff 空白），并明确打印 analyze/测试「未运行」，不冒充通过。CI 侧 `analyze` job 与 `checks` 四分片并行跑、`release` 同时 needs 两者，是推后快速门禁；`checks` 按测试文件轮转分 4 个 matrix job（fail-fast 关），主集/ONLY_HONGGUO/隔离步互不吞没并有结果汇总，单步挂死由 `scripts/ci_checks.py` 硬超时杀进程并报最后启动的测试，不再整步 cancelled 看不出红。flaky 隔离名单格式与精确匹配口径见 `.github/workflows/flaky-tests.txt` 头注释。
+
 ## 架构
 
 Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下载调度和播放代理都在 Go 里完成，Dart 只负责界面、播放器和本地用户数据。
