@@ -129,6 +129,13 @@ abstract final class V3 {
   static const fontChip = 12.0;
   static const fontChipTv = 14.0;
   static const fontCaption = 12.0;
+  // UI 收敛小步（2026-12-16）：常用字号/圆角先收令牌，数值与定版一致，
+  // 各页逐步替换硬编码，不改视觉。
+  static const fontBody = 14.0;
+  static const fontBodySmall = 13.0;
+  static const fontTitle = 20.0;
+  static const radiusSmall = 12.0;
+  static const radiusMedium = 16.0;
 
   // ---- 板块间距 ----
   static const railGap = 14.0;
