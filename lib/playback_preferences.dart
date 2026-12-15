@@ -8,10 +8,11 @@ import 'playback_skip.dart' show clampSkipSeconds;
 
 const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
 
-/// 自定义倍速范围与步进（滑杆/遥控左右键共用）。
+/// 自定义倍速范围与步进（滑杆/±钮/遥控左右键共用）：
+/// 0.01 微调（如 1.03），常规档位见 playbackSpeeds。
 const customSpeedMin = .25;
 const customSpeedMax = 4.0;
-const customSpeedStep = .05;
+const customSpeedStep = .01;
 
 double clampCustomSpeed(double value) => value.isNaN
     ? 1.0

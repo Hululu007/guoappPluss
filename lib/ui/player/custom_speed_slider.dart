@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../playback_preferences.dart';
 
-/// 自定义倍速滑杆：预设档之外任意调（0.25–4.0，步进 0.05）。
+/// 自定义倍速滑杆：预设档之外任意调（0.25–4.0，0.01 微调，
+/// 如 1.03；滑杆细调 + 两侧 ±0.01 步进钮 + 数值显示）。
 /// 拖动只改本地显示，松手才真正 setSpeed 并落盘，避免拖动中
 /// 反复写偏好/改播放速率；两侧 ± 钮点按即生效（TV/桌面也好用）。
 class CustomSpeedSlider extends StatefulWidget {
@@ -106,7 +107,7 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
               : () => _apply(_value + customSpeedStep),
         ),
         SizedBox(
-          width: 44,
+          width: 48,
           child: Text(
             speedLabel(_value),
             textAlign: TextAlign.end,

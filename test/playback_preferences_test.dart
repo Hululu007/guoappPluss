@@ -97,6 +97,11 @@ void main() {
     expect(clampCustomSpeed(0.1), customSpeedMin);
     expect(clampCustomSpeed(9), customSpeedMax);
     expect(clampCustomSpeed(1.234), 1.23);
+    // 0.01 微调：1.03 这类值原样保留并落盘往返。
+    expect(customSpeedStep, .01);
+    expect(clampCustomSpeed(1.03), 1.03);
+    expect(PlaybackPreferences.fromJson(const {'speed': 1.03}).speed, 1.03);
+    expect(speedLabel(1.03), '1.03x');
     expect(
       () => PlaybackPreferences.fromJson(const {'speed': 9}),
       throwsFormatException,

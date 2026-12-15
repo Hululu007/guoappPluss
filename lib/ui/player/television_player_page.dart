@@ -772,7 +772,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key) {
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
-    // 倍速菜单左右键自定义倍速（步进 0.05，菜单不关，实时生效）。
+    // 倍速菜单左右键自定义倍速（0.01 微调，菜单不关，实时生效）。
     if (menu == _Menu.speed &&
         (key == LogicalKeyboardKey.arrowLeft ||
             key == LogicalKeyboardKey.arrowRight)) {
