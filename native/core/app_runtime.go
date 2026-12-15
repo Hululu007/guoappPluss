@@ -73,6 +73,7 @@ type LibraryDrama struct {
 	Tags           []string `json:"tags,omitempty"`
 	ReleaseStatus  string   `json:"releaseStatus,omitempty"`
 	Badge          string   `json:"badge,omitempty"`
+	Remark         string   `json:"remark,omitempty"`
 }
 
 type nativeInput struct {
