@@ -4,7 +4,9 @@ import 'package:duanju_app/ranking_models.dart';
 import 'package:duanju_app/ui/app.dart';
 import 'package:duanju_app/ui/app_scope.dart';
 import 'package:duanju_app/ui/ranking/ranking_page.dart';
+import 'package:duanju_app/ui/search/search_page.dart';
 import 'package:duanju_app/ui/terms_page.dart';
+import 'package:duanju_app/ui/v3/v3_chips.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -133,6 +135,43 @@ void main() {
       );
     });
 
+    test('盒子误判手机形态时无触摸横屏大屏不吞遥控键', () {
+      for (final key in [
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.enter,
+        LogicalKeyboardKey.select,
+      ]) {
+        expect(
+          shouldBlockFocusKey(
+            television: false,
+            desktop: false,
+            formFactor: FormFactor.phone,
+            key: key,
+            textFieldFocused: false,
+            keyboardControls: false,
+            logicalSize: const Size(640, 360),
+            touchscreen: false,
+          ),
+          isFalse,
+          reason: '$key',
+        );
+      }
+      // 真手机（有触摸）横屏仍吞，不套用 TV 逻辑。
+      expect(
+        shouldBlockFocusKey(
+          television: false,
+          desktop: false,
+          formFactor: FormFactor.phone,
+          key: LogicalKeyboardKey.arrowDown,
+          textFieldFocused: false,
+          keyboardControls: false,
+          logicalSize: const Size(800, 360),
+          touchscreen: true,
+        ),
+        isTrue,
+      );
+    });
+
     test('手机触摸与 PC 鼠标键盘仍吞焦点键，文本框/播放控件不吞', () {
       expect(block(formFactor: FormFactor.phone), isTrue);
       expect(block(desktop: true, formFactor: FormFactor.window), isTrue);
@@ -146,24 +185,75 @@ void main() {
   });
 
   group('遥控自救键', () {
-    test('确认键算遥控，键盘回车空格不算', () {
+    test('纯遥控确认键无条件算遥控，空格不算', () {
       expect(remoteConfirmKey(LogicalKeyboardKey.select), isTrue);
       expect(remoteConfirmKey(LogicalKeyboardKey.gameButtonA), isTrue);
       expect(remoteConfirmKey(LogicalKeyboardKey.enter), isFalse);
       expect(remoteConfirmKey(LogicalKeyboardKey.space), isFalse);
+      // 纯遥控键不受尺寸/触摸/文本框门槛限制。
+      for (final key in [
+        LogicalKeyboardKey.select,
+        LogicalKeyboardKey.gameButtonA,
+      ]) {
+        expect(
+          remoteRescueKey(
+            key,
+            touchscreen: true,
+            logicalSize: const Size(400, 800),
+            textFieldFocused: true,
+          ),
+          isTrue,
+          reason: '$key',
+        );
+      }
     });
 
-    test('方向键只在无触摸大屏横屏算遥控，平板/手机键盘不误切', () {
-      bool rescue(bool touchscreen, Size size) => remoteRescueKey(
-        LogicalKeyboardKey.arrowDown,
+    test('回车只在无触摸横屏大屏算遥控 OK，平板键盘不误切', () {
+      bool rescue(
+        LogicalKeyboardKey key, {
+        bool touchscreen = false,
+        Size size = const Size(1280, 720),
+        bool textField = false,
+      }) => remoteRescueKey(
+        key,
         touchscreen: touchscreen,
         logicalSize: size,
+        textFieldFocused: textField,
       );
+      // 部分盒子 OK 发 ENTER/小键盘回车：无触摸横屏必须能自救，
+      // 含 720p 密度 2 的 640×360 逻辑尺寸。
+      for (final key in [
+        LogicalKeyboardKey.enter,
+        LogicalKeyboardKey.numpadEnter,
+      ]) {
+        expect(rescue(key), isTrue, reason: '$key');
+        expect(rescue(key, size: const Size(640, 360)), isTrue);
+        // 平板/手机外接键盘：有触摸屏，不误切。
+        expect(rescue(key, touchscreen: true), isFalse);
+        // 竖屏不是盒子形态。
+        expect(rescue(key, size: const Size(720, 1280)), isFalse);
+        // 正在打字按回车是提交，不切形态。
+        expect(rescue(key, textField: true), isFalse);
+      }
+      // 空格不是遥控 OK，无触摸大屏也不自救。
+      expect(rescue(LogicalKeyboardKey.space), isFalse);
+    });
+
+    test('方向键只在无触摸横屏大屏算遥控，平板/手机键盘不误切', () {
+      bool rescue(bool touchscreen, Size size, {bool textField = false}) =>
+          remoteRescueKey(
+            LogicalKeyboardKey.arrowDown,
+            touchscreen: touchscreen,
+            logicalSize: size,
+            textFieldFocused: textField,
+          );
       expect(rescue(false, const Size(1280, 720)), isTrue);
       expect(rescue(false, const Size(960, 540)), isTrue);
+      // 720p 盒子密度 2 逻辑 640×360，旧 900×500 门槛挡掉过。
+      expect(rescue(false, const Size(640, 360)), isTrue);
       expect(rescue(true, const Size(1280, 720)), isFalse);
-      expect(rescue(false, const Size(800, 360)), isFalse);
       expect(rescue(false, const Size(720, 1280)), isFalse);
+      expect(rescue(false, const Size(1280, 720), textField: true), isFalse);
     });
 
     test('touchscreen 未知默认 false，不堵死方向键自救', () {
@@ -191,8 +281,9 @@ void main() {
       // store 打开/落盘走平台通道（shared_preferences/凭据库），
       // 在 FakeAsync 区 await 通道回复可能永不达而挂死（CI 实证
       // 本项挂满 10 分钟）；放真实区执行。
-      final store =
-          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
       addTearDown(store.dispose);
       await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
       await tester.runAsync(() => store.setDisplayMode('pad'));
@@ -216,13 +307,19 @@ void main() {
       expect(store.displayMode, 'television');
       expect(find.byKey(const ValueKey('side-bar')), findsNothing);
       expect(find.byKey(const ValueKey('nav-explore')), findsOneWidget);
-      // 初始焦点有落点，方向键能移动焦点。
-      expect(FocusManager.instance.primaryFocus, isNotNull);
-      final before = FocusManager.instance.primaryFocus;
+      // 自救后初始焦点落在顶栏当前 tab 胶囊，不是只有
+      // 整页 FocusScope 的悬空焦点（画面无可见落点）。
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'nav-explore');
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      // 切 tab 后新 Navigator 的 scope 下一帧抢焦，壳层
+      // 第二帧把焦点落回顶栏，故泵两帧再断言。
       await tester.pump();
-      expect(FocusManager.instance.primaryFocus, isNot(same(before)));
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'nav-follow');
       await tester.pump(const Duration(seconds: 3));
+      // 切页新挂的封面加载有 200ms 定时器，再泵一轮收尾，
+      // 免得 pending timer 把本项判失败。
+      await tester.pump(const Duration(seconds: 1));
     },
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
@@ -238,8 +335,9 @@ void main() {
       // store 打开/落盘走平台通道（shared_preferences/凭据库），
       // 在 FakeAsync 区 await 通道回复可能永不达而挂死（CI 实证
       // 本项挂满 10 分钟）；放真实区执行。
-      final store =
-          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
       addTearDown(store.dispose);
       await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
       // 存档模式是 pad 也不能把电视设备降级。
@@ -256,67 +354,225 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const ValueKey('side-bar')), findsNothing);
       expect(find.byKey(const ValueKey('nav-explore')), findsOneWidget);
-      expect(FocusManager.instance.primaryFocus, isNotNull);
+      // 启动初始焦点落在顶栏当前 tab 胶囊（可见落点），
+      // 不是整页 FocusScope。
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'nav-explore');
 
-      final before = FocusManager.instance.primaryFocus;
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(FocusManager.instance.primaryFocus, isNot(same(before)));
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'nav-follow');
       await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
     },
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
-  testWidgets('TV 排行榜：初始焦点在返回键，方向键进胶囊、确认键切榜', (tester) async {
+  testWidgets(
+    '盒子 OK 发 ENTER：误判平板时按回车也自救切电视形态',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
+      await tester.runAsync(() => store.setDisplayMode('pad'));
+      await tester.pumpWidget(
+        DuanjuApp(
+          repository: FakeRepository(),
+          store: store,
+          television: false,
+          touchscreen: false,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byKey(const ValueKey('side-bar')), findsOneWidget);
+
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.enter), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(store.displayMode, 'television');
+      expect(find.byKey(const ValueKey('side-bar')), findsNothing);
+      expect(FocusManager.instance.primaryFocus?.debugLabel, 'nav-explore');
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  testWidgets('V3Chip：TV 遥控可聚焦，确认键触发，外部节点不被架空', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final repository = _RankingRepository();
-    final store =
-        (await tester.runAsync(() => openStore({}, null, null, false)))!;
-    addTearDown(store.dispose);
+    FocusManager.instance.highlightStrategy =
+        FocusHighlightStrategy.alwaysTraditional;
+    addTearDown(
+      () => FocusManager.instance.highlightStrategy =
+          FocusHighlightStrategy.automatic,
+    );
+    var taps = 0;
+    final external = FocusNode(debugLabel: 'chip-external');
+    addTearDown(external.dispose);
     await tester.pumpWidget(
-      AppScope(
-        repository: repository,
-        formFactor: FormFactor.television,
-        // 与 app.dart 相同的遥控确认键映射：select/gameButtonA 触发激活。
-        child: Shortcuts(
-          shortcuts: const {
-            SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
-            SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
-          },
-          child: MaterialApp(home: RankingsPage(store: store)),
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              V3Chip(
+                label: '歌曲',
+                selected: true,
+                television: true,
+                autofocus: true,
+                onTap: () => taps++,
+              ),
+              V3Chip(
+                label: '歌单',
+                selected: false,
+                television: true,
+                focusNode: external,
+                onTap: () => taps += 10,
+              ),
+            ],
+          ),
         ),
       ),
     );
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.pump();
-    expect(find.text('全部热播第1名'), findsOneWidget);
+    // autofocus 胶囊拿到真实焦点（不是 scope 悬空）。
     expect(FocusManager.instance.primaryFocus, isNotNull);
-
-    // 方向键能离开初始落点移动焦点。
-    final initial = FocusManager.instance.primaryFocus;
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+    for (final key in [
+      LogicalKeyboardKey.select,
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.numpadEnter,
+      LogicalKeyboardKey.gameButtonA,
+    ]) {
+      expect(await tester.sendKeyEvent(key), isTrue, reason: '$key');
+      await tester.pump();
+    }
+    expect(taps, 4);
+    // 方向键移到外部节点胶囊：焦点落在调用方节点上。
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pump();
-    expect(FocusManager.instance.primaryFocus, isNot(same(initial)));
-    // 焦点落到新剧胶囊后，遥控确认键切榜（不用鼠标点）。
-    // Focus 的 State 是私有的（没有公开 FocusState 类型）；
-    // 胶囊文字最近的 Focus 祖先是 InkWell 内部的可聚焦节点
-    // （FocusRing 的 canRequestFocus=false 在更外层），
-    // Focus.of 取到的正是它。
-    final chipFocus = Focus.of(tester.element(find.text('新剧').first));
-    chipFocus.requestFocus();
+    expect(external.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
     await tester.pump();
-    expect(chipFocus.hasPrimaryFocus, isTrue);
-    expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
+    expect(taps, 14);
+    // 点按仍可用（手机/PC 鼠标不回归）。
+    await tester.tap(find.text('歌曲'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 350));
-    await tester.pump();
-    expect(find.text('全部新剧第1名'), findsOneWidget);
-  },
+    expect(taps, 15);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  for (final (name, keyboard) in [('字母键盘', true), ('输入框', false)]) {
+    testWidgets('TV 搜索初始焦点落$name', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
+      addTearDown(store.dispose);
+      if (!keyboard) {
+        await tester.runAsync(() => store.setTelevisionKeyboard(false));
+      }
+      await tester.pumpWidget(
+        AppScope(
+          repository: FakeRepository(),
+          formFactor: FormFactor.television,
+          child: MaterialApp(
+            home: SearchPage(
+              store: store,
+              source: const SourceSite(
+                'hongguo',
+                '红果',
+                '',
+                pagedSearch: true,
+                searchSuggestions: true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      final focus = FocusManager.instance.primaryFocus;
+      expect(focus, isNotNull);
+      expect(focus, isNot(isA<FocusScopeNode>()));
+      final box = focus!.context!.findRenderObject()! as RenderBox;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (keyboard) {
+        // 左栏字母键盘首键 A。
+        expect(rect.left, lessThan(200));
+        expect(find.text('A'), findsOneWidget);
+      } else {
+        // 整宽输入框。
+        expect(rect.width, greaterThan(1000));
+        expect(rect.top, lessThan(100));
+      }
+      await tester.pump(const Duration(seconds: 2));
+    }, timeout: const Timeout(Duration(seconds: 90)));
+  }
+
+  testWidgets(
+    'TV 排行榜：初始焦点在返回键，方向键进胶囊、确认键切榜',
+    (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final repository = _RankingRepository();
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
+      addTearDown(store.dispose);
+      await tester.pumpWidget(
+        AppScope(
+          repository: repository,
+          formFactor: FormFactor.television,
+          // 与 app.dart 相同的遥控确认键映射：select/gameButtonA 触发激活。
+          child: Shortcuts(
+            shortcuts: const {
+              SingleActivator(LogicalKeyboardKey.select): ActivateIntent(),
+              SingleActivator(LogicalKeyboardKey.gameButtonA): ActivateIntent(),
+            },
+            child: MaterialApp(home: RankingsPage(store: store)),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(find.text('全部热播第1名'), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus, isNotNull);
+
+      // 方向键能离开初始落点移动焦点。
+      final initial = FocusManager.instance.primaryFocus;
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, isNot(same(initial)));
+      // 焦点落到新剧胶囊后，遥控确认键切榜（不用鼠标点）。
+      // Focus 的 State 是私有的（没有公开 FocusState 类型）；
+      // 胶囊文字最近的 Focus 祖先是 InkWell 内部的可聚焦节点
+      // （FocusRing 的 canRequestFocus=false 在更外层），
+      // Focus.of 取到的正是它。
+      final chipFocus = Focus.of(tester.element(find.text('新剧').first));
+      chipFocus.requestFocus();
+      await tester.pump();
+      expect(chipFocus.hasPrimaryFocus, isTrue);
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pump();
+      expect(find.text('全部新剧第1名'), findsOneWidget);
+    },
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
   );

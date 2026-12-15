@@ -631,6 +631,10 @@ class _SearchPageState extends State<SearchPage> {
             icon: Icons.cloud_off_rounded,
             action: tr('重试'),
             onAction: () => results.reload(),
+            // TV 带词进来搜索失败时焦点原本悬空（只有 scope），
+            // 落到重试键才有可见落点；已有键盘/输入框焦点时
+            // autofocus 不抢。
+            autofocus: television,
           ),
         );
       }
@@ -703,6 +707,7 @@ class _SearchPageState extends State<SearchPage> {
   /// 热搜区：真有热搜词才渲染，点击直接搜索。
   Widget _hotSection(BuildContext context) {
     final theme = Theme.of(context);
+    final television = AppScope.of(context).television;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -717,10 +722,14 @@ class _SearchPageState extends State<SearchPage> {
           spacing: 8,
           runSpacing: 8,
           children: [
-            for (final word in _hotWords)
+            for (final (index, word) in _hotWords.indexed)
               FocusRing(
                 radius: 8,
                 child: ActionChip(
+                  // TV 无结果时给首个热搜词一个可见落点；
+                  // 初始进搜索页时键盘/输入框已占焦点，
+                  // autofocus 不抢，不会把落点从键盘偷走。
+                  autofocus: television && index == 0,
                   avatar: const Icon(Icons.trending_up_rounded, size: 16),
                   label: Text(word),
                   onPressed: () => _submit(word),

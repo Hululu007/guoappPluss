@@ -171,6 +171,18 @@ class ShellTabBar extends InheritedNotifier<ValueNotifier<Set<Object>>> {
   static ValueNotifier<Set<Object>>? notifierOf(BuildContext context) =>
       context.getInheritedWidgetOfExactType<ShellTabBar>()?.notifier;
 
+  /// 根页列表底部留白要避开的系统底部安全区：壳内
+  /// viewPadding.bottom 已被壳层 Scaffold 剥成 0，必须用
+  /// 壳层下传的 [systemBottomInset]，否则虚拟键机型悬浮
+  /// 底栏压住最后一行；非根页（无壳层祖先）用自身
+  /// viewPadding。两者取大不叠加（同一安全区只算一次）。
+  static double bottomInsetOf(BuildContext context) {
+    final shell = context.dependOnInheritedWidgetOfExactType<ShellTabBar>();
+    final own = MediaQuery.viewPaddingOf(context).bottom;
+    final fromShell = shell?.systemBottomInset ?? 0;
+    return fromShell > own ? fromShell : own;
+  }
+
   @override
   bool updateShouldNotify(ShellTabBar oldWidget) =>
       super.updateShouldNotify(oldWidget) ||
@@ -288,9 +300,7 @@ class ShellActionBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final shell = context.dependOnInheritedWidgetOfExactType<ShellTabBar>();
-    final floor =
-        shell?.systemBottomInset ?? MediaQuery.viewPaddingOf(context).bottom;
+    final floor = ShellTabBar.bottomInsetOf(context);
     return SafeArea(
       minimum: EdgeInsets.only(bottom: floor),
       child: Padding(
@@ -322,7 +332,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
-  final _tabFocus = [for (final _ in AppTab.values) FocusNode()];
+  final _tabFocus = [
+    for (final tab in AppTab.values) FocusNode(debugLabel: 'nav-${tab.name}'),
+  ];
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
   final _followEntry = FocusNode();
   final _mineEntry = FocusNode();
@@ -333,6 +345,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   late final _visitedTabs = <AppTab>{_tab};
   var _headerFocused = false;
+  var _wasTelevision = false;
+  var _wasCovered = false;
+  AppTab? _wasTab;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
   Timer? _startupTimer;
@@ -507,6 +522,36 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
+  /// TV 初始焦点落顶栏当前 tab 胶囊。只靠 InkWell autofocus
+  /// 不够：内容区也有 autofocus 且各在不同 Navigator scope，
+  /// 实测启动后 primaryFocus 只剩整页 FocusScope、画面上
+  /// 没有任何可见落点，遥控第一键不知落哪。进入电视形态
+  /// （启动/自救切形态）、子页返回顶栏、或切 tab（新 tab
+  /// 的 Navigator 首次挂载时 route scope 会把顶栏焦点抢成
+  /// 悬空 scope，实测右移切追剧即中招）时，若焦点悬空
+  /// （null 或只有 scope），显式落到当前 tab；已有真实
+  /// 焦点（如设置页里切形态）不抢。
+  void _landTelevisionFocus() {
+    // 连查两帧：切 tab 时新 Navigator 的 route scope 是
+    // 下一帧才抢焦的，只查当帧会看到旧焦点还在、放行，
+    // 下一帧就悬空了（实测右移切追剧）。
+    void check() {
+      if (!mounted || !AppScope.of(context).television) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      final node = _tabFocus[_tab.index];
+      if (node.context != null) node.requestFocus();
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      check();
+      // 主动排一帧：没有动画时下一帧不会自己来，
+      // 第二查就一直等不到。
+      WidgetsBinding.instance.scheduleFrame();
+      WidgetsBinding.instance.addPostFrameCallback((_) => check());
+    });
+  }
+
   void _followFocus() {
     final previous = _lastFocus;
     final focused = _lastFocus = FocusManager.instance.primaryFocus;
@@ -628,6 +673,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       child: stack,
     );
     final covered = _navigator?.canPop() ?? false;
+    if (television &&
+        (!_wasTelevision || (_wasCovered && !covered) || _tab != _wasTab)) {
+      _landTelevisionFocus();
+    }
+    _wasTelevision = television;
+    _wasCovered = covered;
+    _wasTab = _tab;
     return PopScope(
       canPop:
           _exitWindow != null &&
@@ -1040,8 +1092,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                                       focusNode: television
                                           ? _tabFocus[tab.index]
                                           : null,
-                                      autofocus:
-                                          television && tab == _tabs.first,
+                                      autofocus: television && tab == _tab,
                                       focusColor: Colors.transparent,
                                       onTap: () => _tap(tab),
                                       child: Padding(

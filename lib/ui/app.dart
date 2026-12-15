@@ -33,12 +33,12 @@ import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
-/// 遥控确认键：DPAD_CENTER 映射为 select，手柄 A 为 gameButtonA。
-/// 键盘回车/空格不是遥控键，不触发自救，PC/平板键盘不受影响。
+/// 纯遥控确认键：DPAD_CENTER 映射为 select，手柄 A 为
+/// gameButtonA。键盘/触摸设备产生不了这两个键，任何安卓
+/// 设备上出现都证明是遥控环境。
 @visibleForTesting
 bool remoteConfirmKey(LogicalKeyboardKey key) =>
-    key == LogicalKeyboardKey.select ||
-    key == LogicalKeyboardKey.gameButtonA;
+    key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.gameButtonA;
 
 final _arrowKeys = {
   LogicalKeyboardKey.arrowUp,
@@ -47,21 +47,42 @@ final _arrowKeys = {
   LogicalKeyboardKey.arrowRight,
 };
 
+/// 部分盒子/蓝牙遥控的 OK 发的是 ENTER（66）或小键盘回车
+/// （160），不是 DPAD_CENTER——电视播放页的确认键集合一直
+/// 含 enter/numpadEnter，自救漏掉它们，这类盒子误判平板后
+/// 按 OK 永远切不回电视形态。但回车也是键盘键，必须加
+/// 环境门槛（见 [remoteRescueKey]），不能无条件算遥控。
+final _enterKeys = {LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter};
+
+/// 无触摸横屏大屏 = 盒子/投影的形态特征：手机/平板都有
+/// 触摸屏，外接键盘按回车/方向键不会满足。尺寸门槛取
+/// 640×360：720p 盒子密度 2 时逻辑尺寸只有 640×360，
+/// 旧门槛 900×500 把这类盒子挡在自救外。
+bool _remoteEnvironment({
+  required bool touchscreen,
+  required Size logicalSize,
+}) =>
+    !touchscreen &&
+    logicalSize.width > logicalSize.height &&
+    logicalSize.width >= 640 &&
+    logicalSize.height >= 360;
+
 /// 是否该键证明当前是遥控环境、需要从误判形态切回电视形态：
-/// 确认键在任何安卓设备上都算；方向键只在无触摸的大屏横屏
-/// （盒子）上算，平板/手机外接键盘按方向键不误切。
+/// 纯遥控确认键在任何安卓设备上都算；回车/方向键只在
+/// 无触摸横屏大屏（盒子）上算，且文本框聚焦时不算——
+/// 正在打字按回车是提交、按方向键是移光标，不能把
+/// 输入中的人切去电视形态。
 @visibleForTesting
 bool remoteRescueKey(
   LogicalKeyboardKey key, {
   required bool touchscreen,
   required Size logicalSize,
+  bool textFieldFocused = false,
 }) {
   if (remoteConfirmKey(key)) return true;
-  return !touchscreen &&
-      _arrowKeys.contains(key) &&
-      logicalSize.width > logicalSize.height &&
-      logicalSize.width >= 900 &&
-      logicalSize.height >= 500;
+  if (textFieldFocused) return false;
+  if (!_arrowKeys.contains(key) && !_enterKeys.contains(key)) return false;
+  return _remoteEnvironment(touchscreen: touchscreen, logicalSize: logicalSize);
 }
 
 final _focusKeys = {
@@ -79,7 +100,9 @@ final _focusKeys = {
 /// 非电视形态是否吞掉焦点键：手机（触摸）与 PC（鼠标键盘）
 /// 吞掉，避免焦点环乱跳、方向键抢滚动；安卓平板形态不吞——
 /// 盒子误判成平板时遥控方向键/确认键至少能走焦点，不至于
-/// 完全触发不了只能插鼠标。电视形态永不吞。
+/// 完全触发不了只能插鼠标。无触摸横屏大屏（盒子）即使
+/// 误判成手机形态也不吞，自救切形态前遥控键先能走焦点。
+/// 电视形态永不吞。
 @visibleForTesting
 bool shouldBlockFocusKey({
   required bool television,
@@ -89,11 +112,16 @@ bool shouldBlockFocusKey({
   required bool textFieldFocused,
   required bool keyboardControls,
   Size logicalSize = Size.zero,
+  bool touchscreen = true,
 }) {
   if (television) return false;
   if (key == LogicalKeyboardKey.tab) return true;
   if (!_focusKeys.contains(key)) return false;
   if (textFieldFocused || keyboardControls) return false;
+  if (!desktop &&
+      _remoteEnvironment(touchscreen: touchscreen, logicalSize: logicalSize)) {
+    return false;
+  }
   // 自动形态（formFactor 为 null）的大屏安卓实际是平板形态，
   // 同样放行，否则盒子自动判定下遥控还是被吞。
   final pad =
@@ -141,8 +169,8 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   var _phone = false;
 
   /// 遥控自救：盒子被误判成平板/手机形态时，用户按下遥控
-  /// 确认键（或无触摸大屏横屏上按方向键）即证明这是遥控
-  /// 环境，切回电视形态并持久化，不让他对着鼠标界面发呆。
+  /// 确认键（或无触摸横屏大屏上按回车/方向键）即证明这是
+  /// 遥控环境，切回电视形态并持久化，不让他对着鼠标界面发呆。
   var _remoteRescued = false;
   FormFactor? _formFactor;
   (Color, bool, bool, bool)? _themeKey;
@@ -226,6 +254,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
           logicalSize: view == null
               ? Size.zero
               : view.physicalSize / view.devicePixelRatio,
+          touchscreen: widget.touchscreen,
         )
         ? KeyEventResult.handled
         : KeyEventResult.ignored;
@@ -243,6 +272,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       key,
       touchscreen: widget.touchscreen,
       logicalSize: size,
+      textFieldFocused: focusedTextField() != null,
     )) {
       return false;
     }

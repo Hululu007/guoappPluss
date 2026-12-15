@@ -247,6 +247,7 @@ class _V3PressableState extends State<V3Pressable> {
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.select ||
+          key == LogicalKeyboardKey.gameButtonA ||
           key == LogicalKeyboardKey.space ||
           key == LogicalKeyboardKey.numpadEnter) {
         widget.onTap?.call();
