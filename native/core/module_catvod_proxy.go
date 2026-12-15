@@ -95,7 +95,7 @@ func (p *jsProvider) ensureCatvodProxyServer() (int, error) {
 	}
 	p.proxyServer = server
 	p.proxyPort = listener.Addr().(*net.TCPAddr).Port
-	go func() { _ = server.Serve(listener) }()
+	safeGo("catvod-proxy-serve", func() { _ = server.Serve(listener) })
 	return p.proxyPort, nil
 }
 
@@ -179,7 +179,7 @@ func (p *jsProvider) catvodProxyBase(local bool) (string, string, error) {
 	p.proxyToken = hex.EncodeToString(raw)
 	p.proxyLanBase = fmt.Sprintf("http://%s:%d/proxy",
 		ip.String(), listener.Addr().(*net.TCPAddr).Port)
-	go func() { _ = server.Serve(listener) }()
+	safeGo("catvod-proxy-lan-serve", func() { _ = server.Serve(listener) })
 	return p.proxyLanBase, p.proxyToken, nil
 }
 

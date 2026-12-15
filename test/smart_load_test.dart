@@ -233,6 +233,30 @@ void main() {
       scanSmartLoadDirectory(Directory('/nonexistent-smart-load')),
       isEmpty,
     );
+    expect(
+      scanSmartLoadDirectoryDetailed(
+        Directory('/nonexistent-smart-load'),
+      ).scanError,
+      isTrue,
+    );
+  });
+
+  test('scan depth is capped and truncation marks scanError', () async {
+    final root = await Directory.systemTemp.createTemp('smart-load-depth');
+    addTearDown(() => root.delete(recursive: true));
+    void write(String relative) {
+      final file = File('${root.path}/$relative');
+      file.parent.createSync(recursive: true);
+      file.writeAsStringSync(
+        'class Spider:\n    def homeContent(self, filter): return {}\n',
+      );
+    }
+
+    write('py/浅站.py');
+    write('py/${List.filled(smartLoadMaxDepth + 2, '深').join('/')}/深站.py');
+    final scan = scanSmartLoadDirectoryDetailed(root);
+    expect(scan.sites.map((site) => site.name), ['浅站']);
+    expect(scan.scanError, isTrue);
   });
 
   test('key/id collisions are renamed, never silently dropped', () async {

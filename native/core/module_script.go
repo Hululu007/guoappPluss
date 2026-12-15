@@ -54,6 +54,10 @@ type jsProvider struct {
 	proxyToken     string
 	// closed 热替换/卸载后置位：旧代理不再重启、旧实例 WS 全关。
 	closed bool
+	// 爬虫隔离：连续超时熔断 + 有界等待计数（guardMu 护）。
+	guardMu        sync.Mutex
+	circuitBreaker *spiderCircuitBreaker
+	waiters        int
 }
 
 type jsInstance struct {
@@ -402,14 +406,44 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 	return media.providerMedia(), nil
 }
 
-func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) error {
+func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) (err error) {
+	// 熔断按模块（站点）计；proxy 分片流量不参与：已解析出
+	// 的播放不能被目录面熔断连坐，proxy 超时也不熔断目录。
+	breaker := p.breaker()
+	guarded := function != "proxy"
+	if guarded && !breaker.tryAcquire() {
+		return errSpiderCircuitOpen
+	}
+	started := time.Now()
+	parent := ctx
+	defer func() {
+		if !guarded {
+			return
+		}
+		switch {
+		case err == nil:
+			breaker.recordSuccess()
+		case errors.Is(err, errSpiderBusy):
+			breaker.release()
+		case errors.Is(err, context.DeadlineExceeded) &&
+			parent.Err() == nil &&
+			time.Since(started) >= moduleCallTimeout-2*time.Second:
+			// 真等满单次上限才记超时账；调用方短 deadline
+			// （能力探测 5 秒等）不连坐熔断。
+			breaker.recordTimeout()
+		default:
+			breaker.recordFailure()
+		}
+	}()
 	ctx, cancel := context.WithTimeout(withProxySource(ctx, p.module.manifest.ID), moduleCallTimeout)
 	defer cancel()
-	encoded, err := json.Marshal(arguments)
+	var encoded []byte
+	encoded, err = json.Marshal(arguments)
 	if err != nil {
 		return err
 	}
-	instance, err := p.acquire(ctx)
+	var instance *jsInstance
+	instance, err = p.acquire(ctx)
 	if err != nil {
 		return err
 	}
@@ -431,16 +465,22 @@ func (p *jsProvider) call(ctx context.Context, function string, result any, argu
 		return p.callAsync(ctx, instance, function, result, arguments...)
 	}
 	interrupted := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(ctx, safeCallback("js-interrupt", func() {
+		defer close(interrupted)
 		instance.vm.Interrupt(ctx.Err())
-		close(interrupted)
-	})
-	value, err := instance.invoke(goja.Undefined(), instance.vm.ToValue(function), instance.vm.ToValue(string(encoded)))
+	}))
+	var value goja.Value
+	value, err = instance.invoke(goja.Undefined(), instance.vm.ToValue(function), instance.vm.ToValue(string(encoded)))
 	if !stop() {
 		<-interrupted
 		instance.vm.ClearInterrupt()
 	}
 	if err != nil {
+		if ctx.Err() != nil {
+			// 中断发生在执行中途，实例状态不可信，废弃不回池
+			// （此前回池复用，下一调用可能踩半成品状态）。
+			instance.broken = true
+		}
 		return moduleError(ctx, err)
 	}
 	return json.Unmarshal([]byte(value.String()), result)
@@ -484,6 +524,12 @@ func (p *jsProvider) acquire(ctx context.Context) (*jsInstance, error) {
 		return instance, nil
 	default:
 	}
+	// 等待队列有界：坏站占满实例时后续调用快速失败，
+	// 不无限排队等满 60 秒。
+	if !p.enterWaiter() {
+		return nil, errSpiderBusy
+	}
+	defer p.leaveWaiter()
 	select {
 	case instance := <-p.idle:
 		return instance, nil
@@ -519,10 +565,10 @@ func (p *jsProvider) newInstance() (*jsInstance, error) {
 	defer cancel()
 	instance.ctx = loadCtx
 	interrupted := make(chan struct{})
-	stop := context.AfterFunc(loadCtx, func() {
+	stop := context.AfterFunc(loadCtx, safeCallback("js-load-interrupt", func() {
+		defer close(interrupted)
 		vm.Interrupt(loadCtx.Err())
-		close(interrupted)
-	})
+	}))
 	wrapper, err := vm.RunProgram(program)
 	if err == nil {
 		load, _ := goja.AssertFunction(wrapper)
@@ -640,7 +686,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 					instance.fail(instance.ctx.Err(), false)
 				}
 				wait.Add(1)
-				go func(index int) {
+				safeGo("js-resolve-redirect", func() {
 					defer wait.Done()
 					defer func() { <-limit }()
 					reqCtx := instance.ctx
@@ -653,7 +699,7 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 							p.recordDiscoveredURL(list[index], final)
 						}
 					}
-				}(index)
+				})
 			}
 			wait.Wait()
 			return instance.vm.ToValue(resolved)

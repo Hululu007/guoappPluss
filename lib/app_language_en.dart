@@ -132,6 +132,9 @@ const englishTexts = <String, String>{
   'Python 运行时已退出，请重试': 'Python runtime exited; please retry',
   'Python 爬虫执行失败': 'Python spider execution failed',
   'Python 爬虫执行超时，已跳过该站点': 'Python spider timed out; site skipped',
+  'Python 爬虫排队超时，已跳过该站点': 'Python spider queue timed out; site skipped',
+  'Python 爬虫执行队列已满，请稍后重试': 'Python spider queue is full; please retry later',
+  '该站点连续超时已暂时熔断，约 {0} 秒后自动重试': 'Site temporarily disabled after repeated timeouts; retry in about {0}s',
   '本机未安装该 Python 模块': 'Python module not installed on this device',
   '成功': 'OK',
   '6 位配对码': '6-digit pairing code',
@@ -1792,6 +1795,8 @@ const englishTexts = <String, String>{
   '本地资源服务启动失败：{0}': 'Local resource service failed to start: {0}',
   '本地资源目录不可读（可能没有全部文件访问权限），已保留已装站点。':
       'The local resources folder is not readable (all-files access may be missing); installed sites were kept.',
+  '部分本地目录不可读，已保留未扫到的已装站点':
+      'Some local folders are not readable; installed sites that were not scanned were kept',
   '本地资源为空：还没有 Python/JS 爬虫文件。点「添加 Python 爬虫」或「添加 JS 爬虫」添加文件，或把文件放进 {0}/py 与 {0}/js 后点「本地资源」刷新载入。':
       'Local resources are empty: no Python/JS spider files yet. Tap Add Python spider or Add JS spider to add files, or put files in {0}/py and {0}/js, then tap Local resources to refresh and load.',
   '这里只扫描下面这一个目录里的 .zip 模块包，进这个页签会自动扫描。Python/JS 爬虫放进同目录的 py、js 文件夹，在「模块 › 影视配置」点「本地资源」载入。已安装的站点在应用内部目录里，不会出现在这里。':

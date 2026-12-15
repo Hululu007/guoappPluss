@@ -89,7 +89,7 @@ func prefetchBudgetForDistance(distance int) prefetchBudget {
 // 排队项直接跳过，不占串行槽位拖慢新窗口的近集；预取中
 // 会话释放（session.ctx 取消）即停，不留后台流量。
 func (stream *nativeStreamServer) startNativePrefetch(token, entry string, quality, distance int) {
-	go func() {
+	safeGo("native-prefetch", func() {
 		if !stream.hasSession(token) {
 			return
 		}
@@ -105,7 +105,7 @@ func (stream *nativeStreamServer) startNativePrefetch(token, entry string, quali
 		warming, cancel := context.WithTimeout(ctx, 15*time.Second)
 		defer cancel()
 		stream.nativePrefetch(warming, token, entry, quality, prefetchBudgetForDistance(distance))
-	}()
+	})
 }
 
 func (stream *nativeStreamServer) hasSession(token string) bool {

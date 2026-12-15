@@ -64,6 +64,10 @@ func TestNativeIncognitoPreventsDiskWritesAndClearsMemory(t *testing.T) {
 	if err := engine.saveCatalogCache("normal1", &normalCatalog); err != nil {
 		t.Fatalf("save normal catalog: %v", err)
 	}
+	// 目录落盘已防抖，立即 flush 后再断言文件内容。
+	if err := engine.flushCatalogDiskWrite(); err != nil {
+		t.Fatalf("flush catalog: %v", err)
+	}
 	body, err := os.ReadFile(filepath.Join(cache, "catalogs.json"))
 	if err != nil {
 		t.Fatalf("read catalogs.json: %v", err)

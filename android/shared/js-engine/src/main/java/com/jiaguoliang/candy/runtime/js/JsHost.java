@@ -8,6 +8,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.jiaguoliang.candy.runtime.api.SpiderDeadline;
 
 import java.io.IOException;
 import java.nio.charset.Charset;
@@ -483,6 +484,14 @@ public final class JsHost {
 
             OkHttpClient client = client();
             long timeout = (long) timeoutMs;
+            // 同步网络等待指令观察打不断：单请求超时按本次调用
+            // deadline 剩余封顶，过期后请求尽快失败释放线程，
+            // 不让废弃线程在 socket 上再挂 120 秒。
+            long remaining = SpiderDeadline.remainingMs();
+            if (remaining != Long.MAX_VALUE) {
+                long budget = Math.max(1L, remaining);
+                timeout = timeout > 0 ? Math.min(timeout, budget) : budget;
+            }
             if (timeout > 0 || !followRedirects) {
                 OkHttpClient.Builder derived = client.newBuilder()
                         .followRedirects(followRedirects)

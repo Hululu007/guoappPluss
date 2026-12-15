@@ -514,6 +514,19 @@ class NativeRepository extends AppRepository {
     return data['text'] as String? ?? '';
   }
 
+  /// scope 哈希：分类/查询/genre 可能是中文或超长文本，session 只允许
+  /// ASCII 且总长 ≤128（Go validNativeRead），拼哈希区分不同请求，
+  /// 同站不同页/分类/查询不再互相取消；完全相同的请求仍同 scope，
+  /// 后发取消先发（去重/超车语义不变）。FNV-1a 32 位 + 长度前缀。
+  static String _scopeHash(String value) {
+    var hash = 0x811c9dc5;
+    for (final unit in value.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return '${value.length}-${hash.toRadixString(16).padLeft(8, '0')}';
+  }
+
   Future<Map<String, dynamic>> _read(
     String scope,
     Map<String, dynamic> input,
@@ -674,13 +687,18 @@ class NativeRepository extends AppRepository {
     if (_androidSpiders.isAndroidSource(source)) {
       return _androidSpiders.recommendations(source, more: more, force: force);
     }
-    final result = await _read('recommendations-$source-$genre', {
-      'action': 'recommendations',
-      'source': source,
-      'category': genre,
-      'command': more ? 'more' : '',
-      'force': force,
-    });
+    // first/more 分开：刷一刷续批与首页推荐首批同站同 genre 并发时
+    // 不互相取消；同类重复请求仍同 scope 超车。
+    final result = await _read(
+      'recommendations-$source-${_scopeHash(genre)}-${more ? 'more' : 'first'}',
+      {
+        'action': 'recommendations',
+        'source': source,
+        'category': genre,
+        'command': more ? 'more' : '',
+        'force': force,
+      },
+    );
     _ingestCoverPaths(result['coverPaths']);
     return CatalogPage.fromJson(result);
   }
@@ -1688,12 +1706,12 @@ class NativeRepository extends AppRepository {
         category: category,
       );
     }
+    // scope 拼页码 + lane/分类/查询哈希：日历多页多分类、刷一刷
+    // 三分类续页、首页预取与搜索同站并发时互不取消；参数完全
+    // 相同的重复请求仍同 scope，后发超车先发。
     final result = await _read(
-      switch ((query.isEmpty, lane.isEmpty)) {
-        (false, _) => 'catalog-$source-search',
-        (true, true) => 'catalog-$source',
-        (true, false) => 'catalog-$source-$lane',
-      },
+      'catalog-$source-p$page-'
+      '${_scopeHash('$lane\u0000$category\u0000$query')}',
       {
         'action': 'catalog',
         'source': source,

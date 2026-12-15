@@ -22,6 +22,7 @@ detailContent[[id]]、searchContent[key,false,pg]、playerContent[flag,id,[]]。
 """
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import inspect
@@ -103,6 +104,20 @@ _guard = threading.Lock()
 _classes = {}
 _load_lock = threading.Lock()
 _create_lock = threading.Lock()
+# 锁等待上限：坏脚本在顶层/init/入口挂死时，等待同一把锁的
+# 其他站不能无限占住宿主线程池排队；等满即报超时释放线程，
+# 挂死的那次由宿主超时废弃线程/杀进程，熔断后快速失败。
+_LOCK_WAIT_SECONDS = 55.0
+
+
+@contextlib.contextmanager
+def _acquire(lock, what):
+    if not lock.acquire(timeout=_LOCK_WAIT_SECONDS):
+        raise SpiderError("Python 爬虫%s等待超时，已跳过该站点" % what)
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 class SpiderError(Exception):
@@ -135,7 +150,7 @@ def _load_class(script_path):
             cached = _classes.get(stamp)
         if cached is not None:
             return cached
-    with _load_lock:
+    with _acquire(_load_lock, "加载"):
         if stamp is not None:
             with _guard:
                 cached = _classes.get(stamp)
@@ -417,7 +432,7 @@ def _instance(script_path, ext, site_key=""):
             return key, _instances[key]
     # 同站并发首调（推荐+分类同时进）只 init 一次：设备注册类
     # 脚本 init 有副作用，并发双 init 会互相覆盖 token/缓存。
-    with _create_lock:
+    with _acquire(_create_lock, "初始化"):
         with _guard:
             if key in _instances:
                 return key, _instances[key]
@@ -747,7 +762,7 @@ def call(script_path, ext, method, args_json, site_key=""):
     with _guard:
         lock = _locks.setdefault(key, threading.Lock())
     # 同一实例串行执行：多数 .py 爬虫有内部状态，不是线程安全的。
-    with lock:
+    with _acquire(lock, "执行"):
         try:
             result = _invoke(instance, method, args)
         except SpiderError:

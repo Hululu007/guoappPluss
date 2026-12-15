@@ -86,11 +86,47 @@ class _Entry {
   }
 }
 
+/// 日历请求并发上限与总超时：多页多分类全量并发会打满站源与
+/// Go 读请求槽（16），慢站还会让刷新无限转圈。限 4 并发、
+/// 整轮 20 秒截止，未启动的请求直接放弃，已拿到的先展示。
+const _calendarMaxConcurrent = 4;
+const _calendarLoadTimeout = Duration(seconds: 20);
+
+/// 简单 FIFO 信号量：跨代次共享，切源/新一轮与旧一轮合计
+/// 也不超过上限；旧代次排队中的任务拿到槽后自查代次跳过。
+class _Semaphore {
+  _Semaphore(this.max);
+  final int max;
+  int _active = 0;
+  final _queue = <Completer<void>>[];
+
+  Future<void> acquire() {
+    if (_active < max) {
+      _active++;
+      return Future.value();
+    }
+    final completer = Completer<void>();
+    _queue.add(completer);
+    return completer.future;
+  }
+
+  void release() {
+    if (_queue.isNotEmpty) {
+      // 槽位直接转交队首，_active 不变。
+      _queue.removeAt(0).complete();
+    } else {
+      _active--;
+    }
+  }
+}
+
 class _CalendarPageState extends State<CalendarPage> {
   bool _started = false;
   bool _loading = true;
   bool _busy = false;
   int _generation = 0;
+  String? _loadedSource;
+  final _limiter = _Semaphore(_calendarMaxConcurrent);
   bool _hadKindCategories = false;
   bool _hadSubscribeBoard = false;
   String? _error;
@@ -102,6 +138,39 @@ class _CalendarPageState extends State<CalendarPage> {
     widget.store.preferences,
     profileId: widget.store.profile.id,
   );
+
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_storeChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_storeChanged);
+    // 在途结果代次失效，回来也不再 setState/合并。
+    _generation++;
+    super.dispose();
+  }
+
+  /// 切源弃旧：源变了就废弃在途一轮（排队任务自查跳过、
+  /// 在途目录/推荐请求取消），按新源重新加载，不把旧源
+  /// 条目混进新源日历。store 其他变更不触发。
+  void _storeChanged() {
+    if (!_started || !mounted) return;
+    if (widget.store.source == _loadedSource) return;
+    // store 通知可能落在 build 期，延到 microtask 再 setState/发请求；
+    // 连续通知只认最后一次源。
+    scheduleMicrotask(() {
+      if (!mounted || widget.store.source == _loadedSource) return;
+      _generation++;
+      _busy = false;
+      final repository = AppScope.of(context).repository;
+      unawaited(repository.cancelCatalog().catchError((Object _) {}));
+      unawaited(repository.cancelRecommendations().catchError((Object _) {}));
+      unawaited(_load(force: true));
+    });
+  }
 
   @override
   void didChangeDependencies() {
@@ -125,12 +194,27 @@ class _CalendarPageState extends State<CalendarPage> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  static Duration _remaining(DateTime deadline) {
+    final left = deadline.difference(DateTime.now());
+    return left.isNegative ? Duration.zero : left;
+  }
+
   Future<void> _load({bool force = false}) async {
-    // busy 守卫 + 代次：连点刷新不叠发，后到结果不覆盖先到；
+    // busy 守卫 + 代次：同源连点刷新不叠发，后到结果不覆盖先到；
     // 刷新中保留旧列表与分段胶囊，只显示刷新指示，不清屏。
-    if (_busy) return;
+    // 源已切换时不被 busy 挡住：旧一轮代次失效、结果弃掉。
+    if (_busy && widget.store.source == _loadedSource) return;
     _busy = true;
     final generation = ++_generation;
+    final source = widget.store.source;
+    _loadedSource = source;
+    final deadline = DateTime.now().add(_calendarLoadTimeout);
+    var closed = false;
+    bool alive() =>
+        mounted &&
+        !closed &&
+        generation == _generation &&
+        widget.store.source == source;
     final hadData = _segments.isNotEmpty;
     setState(() {
       _loading = !hadData;
@@ -138,9 +222,10 @@ class _CalendarPageState extends State<CalendarPage> {
     });
     try {
       final repository = AppScope.of(context).repository;
-      final source = widget.store.source;
       final byKey = <String, _Entry>{};
       void addAll(Iterable<Drama> dramas, {String? fetchKind}) {
+        // 超时截止/切源/新代次之后迟到的结果不再合并。
+        if (!alive()) return;
         for (final drama in dramas) {
           final key = '${drama.source}/${drama.id}';
           final kind =
@@ -161,103 +246,154 @@ class _CalendarPageState extends State<CalendarPage> {
       var partialFailure = false;
       if (source.isNotEmpty) {
         final site = SourceSite.byId(source);
-        Future<CatalogPage?> guard(Future<CatalogPage> request) =>
-            request.then<CatalogPage?>(
-              (p) {
-                // warning 是上游部分失败/陈旧兜底信号，同样算部分失败。
-                if (p.warning.isNotEmpty) {
-                  partialFailure = true;
-                  failure ??= p.warning;
-                }
-                return p;
-              },
-              onError: (Object error) {
-                partialFailure = true;
-                failure ??= '$error';
-                return null;
-              },
-            );
+        // 请求必须以闭包延迟创建：先建 Future 等于立即发出，
+        // 限流就形同虚设。guard 只负责把失败收敛成部分失败。
+        Future<void> guard(
+          Future<CatalogPage> Function() request, {
+          String? fetchKind,
+        }) async {
+          try {
+            final page = await request();
+            // warning 是上游部分失败/陈旧兜底信号，同样算部分失败。
+            if (page.warning.isNotEmpty) {
+              partialFailure = true;
+              failure ??= page.warning;
+            }
+            addAll(page.items, fetchKind: fetchKind);
+          } catch (error) {
+            partialFailure = true;
+            failure ??= '$error';
+          }
+        }
+
+        // 限并发 + 总截止：排队拿到槽时若已切源/换代次/超时，
+        // 直接放弃不再发出；超时放弃算部分失败，保留旧数据合并。
+        Future<void> limited(Future<void> Function() task) async {
+          await _limiter.acquire();
+          try {
+            if (!alive()) return;
+            if (!DateTime.now().isBefore(deadline)) {
+              partialFailure = true;
+              failure ??= tr('刷新超时，已显示先到的数据');
+              return;
+            }
+            await task();
+          } finally {
+            _limiter.release();
+          }
+        }
+
         // 先拿站源真实分类：真人/漫剧/短剧/AI 分类各拉两页，
         // 分类维度才有数据；拿不到分类不阻塞目录/推荐，
         // 但刷新时算部分失败，避免分类维度数据被整批刷掉。
+        // 分类请求同样占并发槽并受总截止约束。
         var kindCategories = const <CatalogCategory>[];
-        try {
-          final categories = await repository.categories(source, force: force);
-          kindCategories = [
-            for (final category in categories)
-              if (category.id.isNotEmpty && _kindOf(category.name) != null)
-                category,
-          ].take(6).toList();
-          if (kindCategories.isNotEmpty) _hadKindCategories = true;
-        } catch (_) {
-          // 以前拿得到分类、这次拿不到才算部分失败；站源本就不支持
-          // 分类时不误报。
-          if (_hadKindCategories) partialFailure = true;
-        }
+        await limited(() async {
+          try {
+            final categories = await repository
+                .categories(source, force: force)
+                .timeout(_remaining(deadline));
+            kindCategories = [
+              for (final category in categories)
+                if (category.id.isNotEmpty && _kindOf(category.name) != null)
+                  category,
+            ].take(6).toList();
+            if (kindCategories.isNotEmpty) _hadKindCategories = true;
+          } catch (_) {
+            // 以前拿得到分类、这次拿不到才算部分失败；站源本就不支持
+            // 分类时不误报。
+            if (_hadKindCategories) partialFailure = true;
+          }
+        });
+        if (!alive()) return;
+        // 任务顺序即排队顺序：目录第1页与预约榜优先，
+        // 其余页/推荐/分类页随后，慢站先有可用数据。
         final futures = <Future<void>>[
-          for (var page = 1; page <= 5; page++)
-            guard(repository.catalog(source, page: page, force: force)).then((
-              p,
-            ) {
-              if (p != null) addAll(p.items);
-            }),
-          if (site.recommends)
-            guard(
-              repository.recommendations(source, 'find_drama', force: force),
-            ).then((p) {
-              if (p != null) addAll(p.items);
-            }),
-          for (final category in kindCategories)
-            for (var page = 1; page <= 2; page++)
-              guard(
-                repository.catalog(
-                  source,
-                  page: page,
-                  category: category.id,
-                  force: force,
-                ),
-              ).then((p) {
-                if (p != null) {
-                  addAll(p.items, fetchKind: _kindOf(category.name));
-                }
-              }),
+          limited(
+            () => guard(
+              () => repository.catalog(source, page: 1, force: force),
+            ),
+          ),
         ];
         // 预约榜真数据（预计上线/预约人数）：与目录并行拉，
         // 目录合并完再叠加，预约榜的预计日期/指标优先，
         // 与推算条目同剧去重。拿不到不阻塞日历其余段；
         // 以前拿得到、这次失败算部分失败，保留旧预约条目。
         var subscribeItems = const <RankingItem>[];
-        final subscribeFuture = () async {
-          try {
-            final boards = await repository.rankingBoards();
-            final candidates = [
-              for (final board in boards)
-                if (board.source == source && board.isSubscribe) board,
-            ];
-            if (candidates.isEmpty) return;
-            _hadSubscribeBoard = true;
-            final board = candidates.firstWhere(
-              (b) => b.group == 'all',
-              orElse: () => candidates.first,
-            );
-            final first = await repository.rankings(board, force: force);
-            subscribeItems = first.items;
-            if (first.hasMore) {
-              final second = await repository.rankings(
-                board,
-                page: 2,
-                force: force,
+        futures.add(
+          limited(() async {
+            try {
+              final boards = await repository.rankingBoards();
+              final candidates = [
+                for (final board in boards)
+                  if (board.source == source && board.isSubscribe) board,
+              ];
+              if (candidates.isEmpty) return;
+              _hadSubscribeBoard = true;
+              final board = candidates.firstWhere(
+                (b) => b.group == 'all',
+                orElse: () => candidates.first,
               );
-              subscribeItems = [...first.items, ...second.items];
+              final first = await repository.rankings(board, force: force);
+              if (!alive()) return;
+              subscribeItems = first.items;
+              if (first.hasMore) {
+                final second = await repository.rankings(
+                  board,
+                  page: 2,
+                  force: force,
+                );
+                if (!alive()) return;
+                subscribeItems = [...first.items, ...second.items];
+              }
+            } catch (error) {
+              if (_hadSubscribeBoard) {
+                partialFailure = true;
+                failure ??= '$error';
+              }
             }
-          } catch (error) {
-            if (_hadSubscribeBoard) {
-              partialFailure = true;
-              failure ??= '$error';
-            }
-          }
-        }();
-        await Future.wait([...futures, subscribeFuture]);
+          }),
+        );
+        futures.addAll([
+          for (var page = 2; page <= 5; page++)
+            limited(
+              () => guard(
+                () => repository.catalog(source, page: page, force: force),
+              ),
+            ),
+          if (site.recommends)
+            limited(
+              () => guard(
+                () => repository.recommendations(
+                  source,
+                  'find_drama',
+                  force: force,
+                ),
+              ),
+            ),
+          for (final category in kindCategories)
+            for (var page = 1; page <= 2; page++)
+              limited(
+                () => guard(
+                  () => repository.catalog(
+                    source,
+                    page: page,
+                    category: category.id,
+                    force: force,
+                  ),
+                  fetchKind: _kindOf(category.name),
+                ),
+              ),
+        ]);
+        // 总截止：到点不再等慢请求，先到数据照常合并展示；
+        // 迟到结果被 closed 挡在 addAll 之外，排队任务自查放弃。
+        try {
+          await Future.wait(futures).timeout(_remaining(deadline));
+        } on TimeoutException {
+          partialFailure = true;
+          failure ??= tr('刷新超时，已显示先到的数据');
+        }
+        closed = true;
         for (final item in subscribeItems) {
           final drama = item.drama;
           final key = '${drama.source}/${drama.id}';

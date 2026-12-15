@@ -139,4 +139,193 @@ class Spider(BaseSpider):
       );
     });
   });
+
+  group('爬虫执行隔离', () {
+    test('熔断状态机：连续超时打开、冷却单探针、成功恢复', () {
+      var now = DateTime(2026, 12, 15);
+      final breaker = SpiderCircuitBreaker(
+        threshold: 3,
+        cooldown: const Duration(seconds: 60),
+        clock: () => now,
+      );
+      breaker.recordTimeout('a');
+      breaker.recordTimeout('a');
+      expect(breaker.tryAcquire('a'), isTrue);
+      breaker.recordSuccess('a');
+      breaker.recordTimeout('a');
+      breaker.recordTimeout('a');
+      expect(breaker.tryAcquire('a'), isTrue, reason: '成功应清零计数');
+      breaker.recordTimeout('a');
+      expect(breaker.tryAcquire('a'), isFalse, reason: '第三次超时打开熔断');
+      expect(breaker.cooldownRemaining('a'), const Duration(seconds: 60));
+      now = now.add(const Duration(seconds: 61));
+      expect(breaker.tryAcquire('a'), isTrue, reason: '冷却后放探针');
+      expect(breaker.tryAcquire('a'), isFalse, reason: '只放一个探针');
+      breaker.recordFailure('a');
+      expect(breaker.tryAcquire('a'), isFalse, reason: '探针失败重新打开');
+      now = now.add(const Duration(seconds: 61));
+      expect(breaker.tryAcquire('a'), isTrue);
+      breaker.release('a');
+      expect(breaker.tryAcquire('a'), isTrue, reason: '释放探针名额可再放');
+      breaker.recordSuccess('a');
+      expect(breaker.tryAcquire('a'), isTrue);
+      expect(breaker.tryAcquire('b'), isTrue);
+    });
+
+    test('有界队列门与亲和槽位', () {
+      final gate = SpiderQueueGate(2);
+      expect(gate.tryEnter(), isTrue);
+      expect(gate.tryEnter(), isTrue);
+      expect(gate.tryEnter(), isFalse, reason: '队列满快速失败');
+      gate.leave();
+      expect(gate.tryEnter(), isTrue);
+      for (var i = 0; i < 50; i++) {
+        final slot = spiderAffinitySlot('site-$i|/x.py', 3);
+        expect(slot, inInclusiveRange(0, 2));
+        expect(spiderAffinitySlot('site-$i|/x.py', 3), slot);
+      }
+    });
+
+    test('慢站超时只杀所在进程，快站不受连坐；熔断后快速失败', () async {
+      final hostScript = File(
+        'android/shared/python-spider/desktop_host.py',
+      ).absolute;
+      if (!hostScript.existsSync()) {
+        markTestSkipped('共享宿主源码不在工作目录');
+        return;
+      }
+      final temp = await Directory.systemTemp.createTemp('candy-iso-');
+      addTearDown(() => temp.delete(recursive: true));
+      final slow = File('${temp.path}/slow.py');
+      await slow.writeAsString(
+        'import time\n'
+        'from base.spider import Spider as BaseSpider\n'
+        'class Spider(BaseSpider):\n'
+        '    def homeContent(self, filter):\n'
+        '        time.sleep(30)\n'
+        '        return {"class": []}\n',
+      );
+      final fast = File('${temp.path}/fast.py');
+      await fast.writeAsString(
+        'from base.spider import Spider as BaseSpider\n'
+        'class Spider(BaseSpider):\n'
+        '    def homeContent(self, filter):\n'
+        '        return {"class": [{"type_id": "1", "type_name": "电影"}]}\n',
+      );
+      var slowKey = 'slow';
+      var fastKey = 'fast';
+      for (var i = 0; i < 100; i++) {
+        slowKey = 'slow-$i';
+        fastKey = 'fast-$i';
+        if (spiderAffinitySlot('$slowKey|${slow.path}', 2) !=
+            spiderAffinitySlot('$fastKey|${fast.path}', 2)) {
+          break;
+        }
+      }
+      final host = DesktopPythonSpiderHost(
+        location: PythonRuntimeLocation(
+          Platform.isWindows ? 'python' : 'python3',
+          hostScript.path,
+          false,
+        ),
+        workerCount: 2,
+        circuitBreaker: SpiderCircuitBreaker(
+          threshold: 2,
+          cooldown: const Duration(milliseconds: 400),
+        ),
+      );
+      addTearDown(host.dispose);
+
+      Future<Object?> slowCall() => host.request(
+        'call',
+        scriptPath: slow.path,
+        method: 'homeContent',
+        args: [true],
+        siteKey: slowKey,
+        timeout: const Duration(milliseconds: 700),
+      );
+
+      final watch = Stopwatch()..start();
+      final slowFuture = slowCall();
+      final fastResult = await host.call(
+        fast.path,
+        ext: '',
+        method: 'homeContent',
+        args: [true],
+        siteKey: fastKey,
+      );
+      expect(fastResult, contains('电影'));
+      expect(watch.elapsed, lessThan(const Duration(seconds: 5)));
+      await expectLater(slowFuture, throwsA(isA<PythonSpiderHostFailure>()));
+      await expectLater(slowCall(), throwsA(isA<PythonSpiderHostFailure>()));
+      final circuitWatch = Stopwatch()..start();
+      await expectLater(
+        slowCall(),
+        throwsA(predicate((e) => e.toString().contains('熔断'))),
+      );
+      expect(circuitWatch.elapsed, lessThan(const Duration(milliseconds: 500)));
+      expect(
+        await host.call(
+          fast.path,
+          ext: '',
+          method: 'homeContent',
+          args: [true],
+          siteKey: fastKey,
+        ),
+        contains('电影'),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      await expectLater(
+        slowCall(),
+        throwsA(predicate((e) => e.toString().contains('执行超时'))),
+      );
+    });
+
+    test('等待队列满快速失败', () async {
+      final hostScript = File(
+        'android/shared/python-spider/desktop_host.py',
+      ).absolute;
+      if (!hostScript.existsSync()) {
+        markTestSkipped('共享宿主源码不在工作目录');
+        return;
+      }
+      final temp = await Directory.systemTemp.createTemp('candy-q-');
+      addTearDown(() => temp.delete(recursive: true));
+      final slow = File('${temp.path}/slow.py');
+      await slow.writeAsString(
+        'import time\n'
+        'from base.spider import Spider as BaseSpider\n'
+        'class Spider(BaseSpider):\n'
+        '    def homeContent(self, filter):\n'
+        '        time.sleep(30)\n'
+        '        return {"class": []}\n',
+      );
+      final host = DesktopPythonSpiderHost(
+        location: PythonRuntimeLocation(
+          Platform.isWindows ? 'python' : 'python3',
+          hostScript.path,
+          false,
+        ),
+        workerCount: 1,
+        queueCapacity: 1,
+      );
+      addTearDown(host.dispose);
+      Future<Object?> call() => host.request(
+        'call',
+        scriptPath: slow.path,
+        method: 'homeContent',
+        args: [true],
+        siteKey: 'slow',
+        timeout: const Duration(milliseconds: 900),
+      );
+      final first = call();
+      final second = call();
+      await expectLater(
+        call(),
+        throwsA(predicate((e) => e.toString().contains('队列已满'))),
+      );
+      await expectLater(first, throwsA(isA<PythonSpiderHostFailure>()));
+      await expectLater(second, throwsA(isA<PythonSpiderHostFailure>()));
+    });
+  });
 }

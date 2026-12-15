@@ -163,7 +163,7 @@ func (engine *nativeEngine) nativeOpenPlayback(ctx context.Context, choice nativ
 		return nativePlan{}, err
 	}
 	if len(media.CENCKey) > 0 && ctx.Value(nativePreloadKey{}) == nil {
-		go stream.warmCENC(choice.streamSession)
+		safeGo("cenc-warm", func() { stream.warmCENC(choice.streamSession) })
 	}
 	return plan, nil
 }

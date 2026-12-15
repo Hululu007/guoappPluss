@@ -5,6 +5,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func nativeTreeSize(root string) int64 {
@@ -57,6 +58,26 @@ func (engine *nativeEngine) cacheBytes() int64 {
 	return nativeTreeSize(engine.cacheDirectory)
 }
 
+// clearCatalogMemoryLocked 清掉内存里的剧库缓存与保存错误标记：
+// 只删文件不清内存时，旧条目继续展示、保存错误继续挡刷新，
+// 清缓存无法自愈。providerStates 是设备/账号状态，不在此清。
+// 调用方须持有 engine.mu。
+func (engine *nativeEngine) clearCatalogMemoryLocked() {
+	engine.catalogs = map[string][]LibraryDrama{}
+	engine.catalogIndex = map[string]map[string]int{}
+	engine.catalogStates = map[string]nativeCatalogState{}
+	engine.categoryOptions = nil
+	engine.categoryVersions = nil
+	engine.recommendations = map[string]nativeRecommendationState{}
+	engine.catalogTouched = map[string]time.Time{}
+	engine.catalogSaveError = nil
+	engine.catalogSaveFailures = 0
+	engine.catalogSaveRetryAt = time.Time{}
+	engine.searchCacheMu.Lock()
+	engine.searchCache = nil
+	engine.searchCacheMu.Unlock()
+}
+
 func (engine *nativeEngine) clearCache() error {
 	engine.downloads.mu.Lock()
 	root := engine.downloads.root
@@ -68,6 +89,9 @@ func (engine *nativeEngine) clearCache() error {
 	engine.cancelPendingCatalogFlush()
 	engine.catalogDiskVersion++
 	catalogVersion := engine.catalogDiskVersion
+	// 内存与错误标记同步清：清完下一次拉取就是干净重建，
+	// 不再被旧条目/保存错误挡住（自愈）。
+	engine.clearCatalogMemoryLocked()
 	engine.mu.Unlock()
 	engine.catalogWriteMu.Lock()
 	defer engine.catalogWriteMu.Unlock()
@@ -79,6 +103,7 @@ func (engine *nativeEngine) clearCache() error {
 		rankings.mu.Lock()
 		rankings.version++
 		rankingVersion := rankings.version
+		rankings.pages = map[string]RankingPage{}
 		rankings.mu.Unlock()
 		rankings.writeMu.Lock()
 		defer rankings.writeMu.Unlock()
@@ -100,6 +125,7 @@ func (engine *nativeEngine) deleteAllData() ([]string, error) {
 	engine.cancelPendingCatalogFlush()
 	engine.catalogDiskVersion++
 	catalogVersion := engine.catalogDiskVersion
+	engine.clearCatalogMemoryLocked()
 	engine.catalogWriteMu.Lock()
 	defer engine.catalogWriteMu.Unlock()
 	if catalogVersion > engine.catalogWrittenVersion {

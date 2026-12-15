@@ -87,7 +87,7 @@ func (p *jsProvider) catvodWSHostMembers(instance *jsInstance) map[string]any {
 			}
 			runtime.wsSockets[socket.id] = socket
 			runtime.wsMu.Unlock()
-			go socket.run()
+			safeGo("catvod-ws-run", socket.run)
 			return socket.id
 		},
 		"__wsSend": func(id int64, text string, encoded string) bool {
@@ -421,7 +421,7 @@ func (socket *catvodWSSocket) heartbeat(conn *websocket.Conn) func() {
 		interval = 30 * time.Second
 	}
 	done := make(chan struct{})
-	go func() {
+	safeGo("catvod-ws-heartbeat", func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -443,6 +443,6 @@ func (socket *catvodWSSocket) heartbeat(conn *websocket.Conn) func() {
 				}
 			}
 		}
-	}()
+	})
 	return func() { close(done) }
 }

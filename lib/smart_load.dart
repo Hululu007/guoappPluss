@@ -301,22 +301,85 @@ List<SmartLoadSite> _uniquifySiteKeys(List<SmartLoadSite> sites) {
   return result;
 }
 
+/// 一次目录扫描的结果：站点 + 是否扫全。
+///
+/// [scanError] 为真表示有目录读不了/超限截断/候选文件读
+/// 失败，站点列表不完整——调用方据此禁止删空卸载与清理
+/// 未扫到的已装站（单目录不可读误卸全部本地站的根源：
+/// 旧实现整根递归一处抛错全表归零，又被当成删空）。
+class SmartLoadScan {
+  const SmartLoadScan(this.sites, {this.scanError = false});
+
+  final List<SmartLoadSite> sites;
+  final bool scanError;
+}
+
+/// 扫描限深/限量：Candy 里塞了整包模块/依赖时不无限递归
+/// 卡住界面；超限截断按 scanError 处理（不完整就不删站）。
+const smartLoadMaxDepth = 10;
+const smartLoadMaxEntries = 50000;
+const smartLoadMaxCandidates = 5000;
+
 /// 递归扫描包根目录，返回可生成的站点（py 在前、按相对路径排序）。
 /// 目录不存在/不可读返回空，不抛错（热加载页签无权限时同理）。
-List<SmartLoadSite> scanSmartLoadDirectory(Directory root) {
-  if (!root.existsSync()) return const [];
+List<SmartLoadSite> scanSmartLoadDirectory(Directory root) =>
+    scanSmartLoadDirectoryDetailed(root).sites;
+
+/// 同 [scanSmartLoadDirectory]，另报 [SmartLoadScan.scanError]：
+/// 逐目录迭代，单目录读不了只跳过该目录并标记，不连累
+/// 其余目录已扫到的站点；隐藏/依赖目录先剪枝不进入，
+/// 里面的不可读不算扫描失败。
+SmartLoadScan scanSmartLoadDirectoryDetailed(Directory root) {
+  if (!root.existsSync()) {
+    return const SmartLoadScan([], scanError: true);
+  }
   final rootPath = root.absolute.path;
   final candidates = <String>[];
-  try {
-    for (final entity in root.listSync(recursive: true, followLinks: false)) {
+  var scanError = false;
+  var entries = 0;
+  final stack = <(Directory, int)>[(root, 0)];
+  while (stack.isNotEmpty) {
+    final (current, depth) = stack.removeLast();
+    final List<FileSystemEntity> listed;
+    try {
+      listed = current.listSync(followLinks: false);
+    } catch (_) {
+      // 单目录失败跳过并标记，其余目录照常扫。
+      scanError = true;
+      continue;
+    }
+    for (final entity in listed) {
+      if (++entries > smartLoadMaxEntries) {
+        scanError = true;
+        stack.clear();
+        break;
+      }
+      final name = entity.path
+          .split(Platform.pathSeparator)
+          .where((part) => part.isNotEmpty)
+          .last;
+      if (entity is Directory) {
+        if (name.startsWith('.') ||
+            _skipDirectories.contains(name.toLowerCase())) {
+          continue;
+        }
+        if (depth >= smartLoadMaxDepth) {
+          scanError = true;
+          continue;
+        }
+        stack.add((entity, depth + 1));
+        continue;
+      }
       if (entity is! File) continue;
       final relative = _relative(rootPath, entity.absolute.path);
       if (!_isSpiderFileName(relative.split('/').last)) continue;
       if (_skippedRelative(relative)) continue;
+      if (candidates.length >= smartLoadMaxCandidates) {
+        scanError = true;
+        continue;
+      }
       candidates.add(entity.absolute.path);
     }
-  } catch (_) {
-    return const [];
   }
   candidates.sort();
   final usedNames = <String>{};
@@ -337,6 +400,9 @@ List<SmartLoadSite> scanSmartLoadDirectory(Directory root) {
         handle.closeSync();
       }
     } catch (_) {
+      // 候选文件读不了：站点可能漏扫，标记不完整，
+      // 上层不清未扫到的已装站。
+      scanError = true;
       continue;
     }
     if (!looksLikeSpiderScript(path.split('/').last, head)) continue;
@@ -347,7 +413,7 @@ List<SmartLoadSite> scanSmartLoadDirectory(Directory root) {
     if (a.isPython != b.isPython) return a.isPython ? -1 : 1;
     return a.relativePath.compareTo(b.relativePath);
   });
-  return unique;
+  return SmartLoadScan(unique, scanError: scanError);
 }
 
 /// 生成智能接口.json 内容（FongMi 配置形态，相对 api）。

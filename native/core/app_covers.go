@@ -615,7 +615,24 @@ func (cache *nativeCoverCache) loadAddress(ctx context.Context, drama LibraryDra
 		}
 		call = &nativeCoverCall{done: make(chan struct{})}
 		cache.pending[key] = call
-		go cache.fetch(key, source, drama, referer, fallback, call)
+		safeGo("cover-fetch", func() {
+			// panic 不清理 pending 会毒化同封面 singleflight：
+			// 后续请求全加入死 call 等满超时，pending 涨满
+			// 256 后所有封面都报“正在加载”。
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					cache.mu.Lock()
+					if cache.pending[key] == call {
+						delete(cache.pending, key)
+						call.err = fmt.Errorf("海报加载异常：%v", recovered)
+						close(call.done)
+					}
+					cache.mu.Unlock()
+					panic(recovered)
+				}
+			}()
+			cache.fetch(key, source, drama, referer, fallback, call)
+		})
 	}
 	cache.mu.Unlock()
 	select {
@@ -673,8 +690,11 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, source, drama.Cover, referer)
-		<-cache.slots
+		// defer 释放：download panic 时槽位不还，8 次后封面全堵死。
+		func() {
+			defer func() { <-cache.slots }()
+			data, err = cache.download(ctx, source, drama.Cover, referer)
+		}()
 	case <-ctx.Done():
 		err = ctx.Err()
 	}
@@ -692,30 +712,34 @@ func (cache *nativeCoverCache) fetch(key, source string, drama LibraryDrama, ref
 	}
 	var evicted []string
 	var oldAltPath string
-	cache.mu.Lock()
-	if err == nil && call.path == "" {
-		if prev, exists := cache.entries[key]; exists {
-			cache.size -= prev.size
-			if prev.heic != heic {
-				oldAltPath = cache.coverPath(key, prev.heic)
+	// defer Unlock：持锁段 panic 时先解锁，启动处 pending
+	// 清理包装才能加锁收尾，不自死锁。
+	func() {
+		cache.mu.Lock()
+		defer cache.mu.Unlock()
+		if err == nil && call.path == "" {
+			if prev, exists := cache.entries[key]; exists {
+				cache.size -= prev.size
+				if prev.heic != heic {
+					oldAltPath = cache.coverPath(key, prev.heic)
+				}
 			}
+			now := time.Now()
+			cache.entries[key] = nativeCoverEntry{
+				size:      int64(len(data)),
+				updatedAt: now,
+				usedAt:    now,
+				heic:      heic,
+				heicKnown: true,
+			}
+			cache.size += int64(len(data))
+			evicted = cache.collectPruneLocked(key)
+			call.path = filePath
 		}
-		now := time.Now()
-		cache.entries[key] = nativeCoverEntry{
-			size:      int64(len(data)),
-			updatedAt: now,
-			usedAt:    now,
-			heic:      heic,
-			heicKnown: true,
-		}
-		cache.size += int64(len(data))
-		evicted = cache.collectPruneLocked(key)
-		call.path = filePath
-	}
-	call.err = err
-	delete(cache.pending, key)
-	close(call.done)
-	cache.mu.Unlock()
+		call.err = err
+		delete(cache.pending, key)
+		close(call.done)
+	}()
 	if oldAltPath != "" {
 		_ = os.Remove(oldAltPath)
 	}
@@ -1123,7 +1147,21 @@ func (cache *nativeCoverCache) loadAddressMemory(ctx context.Context, drama Libr
 		}
 		call = &nativeMemoryCoverCall{done: make(chan struct{})}
 		cache.memoryPending[key] = call
-		go cache.fetchMemory(key, source, drama, referer, call)
+		safeGo("cover-fetch-memory", func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					cache.mu.Lock()
+					if cache.memoryPending[key] == call {
+						delete(cache.memoryPending, key)
+						call.err = fmt.Errorf("海报加载异常：%v", recovered)
+						close(call.done)
+					}
+					cache.mu.Unlock()
+					panic(recovered)
+				}
+			}()
+			cache.fetchMemory(key, source, drama, referer, call)
+		})
 	}
 	cache.mu.Unlock()
 	select {
@@ -1141,8 +1179,11 @@ func (cache *nativeCoverCache) fetchMemory(key, source string, drama LibraryDram
 	var err error
 	select {
 	case cache.slots <- struct{}{}:
-		data, err = cache.download(ctx, source, drama.Cover, referer)
-		<-cache.slots
+		// defer 释放：download panic 时槽位不还，8 次后封面全堵死。
+		func() {
+			defer func() { <-cache.slots }()
+			data, err = cache.download(ctx, source, drama.Cover, referer)
+		}()
 	case <-ctx.Done():
 		err = ctx.Err()
 	}

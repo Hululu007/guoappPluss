@@ -92,6 +92,9 @@ class PlaybackSession extends ChangeNotifier {
   }) : _engaged = autoplay,
        _index = index,
        _epoch = store.profileEpoch {
+    // 入口下标先钳进集数范围：恢复/历史给的下标可能超过
+    // 当前线路集数，不钳 episode getter 直接 RangeError 灰屏。
+    _index = _clampedIndex;
     final preferences = store.playbackPreferences;
     _speed = preferences.speed;
     _quality = preferences.quality;
@@ -536,8 +539,13 @@ class PlaybackSession extends ChangeNotifier {
       _standbyOpen && _standbySeasonId == detail.drama.id;
   Player? get standby => _standbyIsCurrentSeason ? _standby : null;
   int get standbyIndex => _standbyIsCurrentSeason ? _standbyIndex : -1;
-  int get index => _index;
-  Episode get episode => detail.episodes[_index];
+  /// 当前集下标钳制值：换线/换站/换季后新集表可能更短，
+  /// _index 定版前 UI 先读 getter 也不能越界灰屏。
+  int get _clampedIndex => detail.episodes.isEmpty
+      ? 0
+      : _index.clamp(0, detail.episodes.length - 1);
+  int get index => _clampedIndex;
+  Episode get episode => detail.episodes[_clampedIndex];
   bool get loading => _loading;
   String get loadingMessage => _loadingMessage;
   String? get error => _error;
@@ -629,8 +637,8 @@ class PlaybackSession extends ChangeNotifier {
   bool get usable => _usable;
   PlaybackPreferences get preferences => _preferences;
   DanmakuStyle get danmakuStyle => DanmakuStyle.of(store.playbackPreferences);
-  bool get hasPrevious => _index > 0;
-  bool get hasNext => _index + 1 < detail.episodes.length;
+  bool get hasPrevious => _clampedIndex > 0;
+  bool get hasNext => _clampedIndex + 1 < detail.episodes.length;
 
   /// 本季没下一集但有可连播的下一季时，下一集入口仍可用（跨季连播）。
   bool get hasNextOrSeason => hasNext || detail.nextSeason != null;
@@ -1576,10 +1584,10 @@ class PlaybackSession extends ChangeNotifier {
       _triedSources.clear();
     }
     _triedLines.add(lineId);
-    final number = detail.episodes[_index].number;
+    final number = episode.number;
     final position = currentPosition;
     var index = line.episodes.indexWhere((episode) => episode.number == number);
-    if (index < 0) index = _index.clamp(0, line.episodes.length - 1);
+    if (index < 0) index = _clampedIndex.clamp(0, line.episodes.length - 1);
     // 先按旧线路集号存进度再换表：play() 内的 saveProgress
     // 此时 detail 已是新线路、_openedIndex 还是旧下标，
     // 线路集号错位时会把进度存到错误集上。
@@ -1592,6 +1600,10 @@ class PlaybackSession extends ChangeNotifier {
       playLines: detail.playLines,
       lineId: line.id,
     );
+    // 换表后立刻把 _index 定到新线路的钳制下标再 notify：
+    // 新线路集数更少时旧 _index 越界，UI 读 episode 直接
+    // RangeError 灰屏（play() 异步定版救不回这一帧）。
+    _index = index;
     _openedIndex = -1;
     _dropStandby();
     // 队列里排的是旧线路的下一集，不丢会串到旧线路续播，
@@ -1660,7 +1672,7 @@ class PlaybackSession extends ChangeNotifier {
         throw AppFailure(tr('{0}暂时没有可播放的分集', [season.label]));
       }
       final watch = resume ? store.watched(season.drama.id) : null;
-      final index = resumeEpisodeIndex(next.episodes, watch);
+      var index = resumeEpisodeIndex(next.episodes, watch);
       final position =
           watch != null &&
               !watch.finished &&
@@ -1671,9 +1683,18 @@ class PlaybackSession extends ChangeNotifier {
       final line =
           next.playLines.where((item) => item.id == remembered).firstOrNull ??
           next.playLines.firstOrNull;
+      final episodes = line?.episodes ?? next.episodes;
+      if (line != null) {
+        // 续播下标是按默认集表算的，记住的线路集数可能更少/
+        // 集号错位：按集号对齐，对不上钳到末集，不越界灰屏。
+        final aligned = episodes.indexWhere(
+          (episode) => episode.number == next.episodes[index].number,
+        );
+        index = aligned >= 0 ? aligned : index.clamp(0, episodes.length - 1);
+      }
       detail = DramaDetail(
         repository.catalogUpdates.current(season.drama).merge(next.drama),
-        line?.episodes ?? next.episodes,
+        episodes,
         warning: next.warning,
         seasons: detail.seasons,
         playLines: next.playLines,
@@ -1896,7 +1917,7 @@ class PlaybackSession extends ChangeNotifier {
     try {
       _triedSources.add(detail.drama.source);
       final title = detail.drama.title;
-      final number = detail.episodes[_index].number;
+      final number = episode.number;
       final candidates = await _sourceCandidates(title);
       if (!_current(ticket) || !_foreground) return false;
       for (final candidate in candidates.take(5)) {
@@ -1936,6 +1957,9 @@ class PlaybackSession extends ChangeNotifier {
         _nextSeasonDetail = null;
         _nextSeasonLoading = false;
         _skipRange = store.dramaSkip(detail.drama.id);
+        // 换站集表可能更短：notify 前先把 _index 定到同集号
+        // 下标，旧下标越界会让 UI 读 episode 灰屏。
+        _index = index;
         _openedIndex = -1;
         _online = false;
         _triedLines.clear();
@@ -2707,7 +2731,11 @@ class PlaybackSession extends ChangeNotifier {
     _queuedSeasonDetail = null;
     if (seasonDetail != null) {
       // 跨季：整表换成新季，后续预载/选集/进度都按新季走。
+      // 换表即钳 _index 到新季范围，中间任何 getter 都不越界。
       detail = seasonDetail;
+      _index = seasonDetail.episodes.isEmpty
+          ? 0
+          : index.clamp(0, seasonDetail.episodes.length - 1);
       _skipRange = store.dramaSkip(detail.drama.id);
       _nextSeasonDetail = null;
       _nextSeasonLoading = false;
@@ -2731,8 +2759,10 @@ class PlaybackSession extends ChangeNotifier {
     _openedAt = 0;
     _resumePosition = introSeconds.toDouble();
     _seekAllowDropUntil = null;
-    _index = index;
-    _openedIndex = index;
+    _index = detail.episodes.isEmpty
+        ? 0
+        : index.clamp(0, detail.episodes.length - 1);
+    _openedIndex = _index;
     _audioDetected = false;
     _resetSkip();
     _error = null;
@@ -3806,6 +3836,7 @@ class PlaybackSession extends ChangeNotifier {
     if (preview ||
         !_engaged ||
         _openedIndex < 0 ||
+        _openedIndex >= detail.episodes.length ||
         incognito ||
         store.profileEpoch != _epoch) {
       return;

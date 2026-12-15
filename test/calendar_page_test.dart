@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/source_fixture.dart';
 
 enum _Mode { dated, empty, error, undated, partial }
 
@@ -31,6 +32,9 @@ Drama _dated(String id, String title) => Drama(
 class _CalendarRepository extends FakeRepository {
   _Mode mode = _Mode.dated;
   int catalogCalls = 0;
+  int activeCatalog = 0;
+  int maxActiveCatalog = 0;
+  bool kindCategories = false;
   Completer<void>? gate;
   List<RankingItem> subscribeItems = const [];
 
@@ -62,7 +66,16 @@ class _CalendarRepository extends FakeRepository {
   Future<List<CatalogCategory>> categories(
     String source, {
     bool force = false,
-  }) async => const [];
+  }) async => kindCategories
+      ? const [
+          CatalogCategory('c1', '真人剧'),
+          CatalogCategory('c2', '漫剧'),
+          CatalogCategory('c3', '短剧'),
+          CatalogCategory('c4', 'AI剧'),
+          CatalogCategory('c5', '真人短剧'),
+          CatalogCategory('c6', '漫剧精选'),
+        ]
+      : const [];
 
   @override
   Future<CatalogPage> recommendations(
@@ -85,11 +98,28 @@ class _CalendarRepository extends FakeRepository {
     bool force = false,
   }) async {
     catalogCalls++;
-    final gate = this.gate;
-    if (gate != null) await gate.future;
+    activeCatalog++;
+    if (activeCatalog > maxActiveCatalog) maxActiveCatalog = activeCatalog;
+    try {
+      final gate = this.gate;
+      if (gate != null) await gate.future;
+    } finally {
+      activeCatalog--;
+    }
     return switch (mode) {
       _Mode.dated => CatalogPage(
-        page == 1 ? [_dated('a', '今日新剧甲')] : const [],
+        page == 1
+            ? [
+                Drama(
+                  id: '$source:a',
+                  source: source,
+                  title: source == 'hongguo' ? '今日新剧甲' : '新源新剧',
+                  category: '真人剧',
+                  episodes: 80,
+                  onlineDate: _today(),
+                ),
+              ]
+            : const [],
         page: page,
       ),
       _Mode.empty => CatalogPage(const [], page: page),
@@ -289,5 +319,67 @@ void main() {
 
     expect(find.text('新剧日历加载失败'), findsOneWidget);
     expect(find.text('当前站源暂无带上线日期的新剧'), findsNothing);
+  });
+
+  testWidgets('日历请求限并发 4，多页多分类不全量齐发', (tester) async {
+    final repository = _CalendarRepository()
+      ..kindCategories = true
+      ..gate = Completer<void>();
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+
+    // 5 页目录 + 6 分类×2 页共 17 个目录请求，闸门未开时
+    // 同时在途的目录请求不超过 4，其余排队未发出。
+    expect(repository.maxActiveCatalog, lessThanOrEqualTo(4));
+    expect(repository.catalogCalls, lessThanOrEqualTo(4));
+
+    repository.gate!.complete();
+    repository.gate = null;
+    await _settle(tester);
+    await _settle(tester);
+    expect(repository.catalogCalls, 17);
+    expect(repository.maxActiveCatalog, lessThanOrEqualTo(4));
+    expect(find.text('今日新剧甲'), findsOneWidget);
+  });
+
+  testWidgets('日历总超时 20 秒截止，保留旧数据不无限转圈', (tester) async {
+    final repository = _CalendarRepository();
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('今日新剧甲'), findsOneWidget);
+
+    repository.mode = _Mode.empty;
+    repository.gate = Completer<void>();
+    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 21));
+    await tester.pump();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+    expect(find.text('今日新剧甲'), findsOneWidget);
+    expect(find.text('刷新失败，显示上次数据'), findsOneWidget);
+    repository.gate!.complete();
+    repository.gate = null;
+    await _settle(tester);
+  });
+
+  testWidgets('切源后日历弃旧源数据按新源重载', (tester) async {
+    if (!allSourcesEnabled) return;
+    final repository = _CalendarRepository();
+    final store = await openStore({'transformed': true, 'configLoaded': true});
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('今日新剧甲'), findsOneWidget);
+
+    await store.setSource('hanxiaoquan');
+    await _settle(tester);
+    await _settle(tester);
+    expect(find.text('新源新剧'), findsOneWidget);
+    expect(find.text('今日新剧甲'), findsNothing);
   });
 }

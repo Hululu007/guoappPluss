@@ -95,28 +95,173 @@ PythonRuntimeLocation? locatePythonRuntime({List<String>? candidates}) {
   return null;
 }
 
-/// PC 子进程宿主客户端：单进程复用、请求 id 配对、崩溃自动重启
-/// 一次、单次调用超时杀进程（爬虫死循环不能拖住 App）。
+/// 同站连续超时熔断状态机（与安卓 SpiderCircuitBreaker 同口径）：
+/// 连续 [threshold] 次超时后打开 [cooldown]，期间快速失败；
+/// 冷却到期只放一个探针，探针成功关闭、超时/失败重新打开。
+/// 非超时失败不计数；成功清零。clock 可注入便于测试。
+class SpiderCircuitBreaker {
+  SpiderCircuitBreaker({
+    this.threshold = 3,
+    this.cooldown = const Duration(seconds: 60),
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
+
+  final int threshold;
+  final Duration cooldown;
+  final DateTime Function() _clock;
+  final _states = <String, _BreakerState>{};
+
+  bool tryAcquire(String key) {
+    final state = _states[key];
+    if (state == null) return true;
+    final now = _clock();
+    if (state.openUntil != null && state.openUntil!.isAfter(now)) {
+      return false;
+    }
+    if (state.openUntil != null) {
+      if (state.probeInFlight) return false;
+      state.probeInFlight = true;
+    }
+    return true;
+  }
+
+  void recordSuccess(String key) => _states.remove(key);
+
+  void recordTimeout(String key) {
+    final state = _states.putIfAbsent(key, _BreakerState.new);
+    state.probeInFlight = false;
+    state.consecutiveTimeouts++;
+    if (state.consecutiveTimeouts >= threshold) {
+      state.openUntil = _clock().add(cooldown);
+    }
+  }
+
+  /// 非超时失败：普通状态不计数；探针失败重新打开熔断。
+  void recordFailure(String key) {
+    final state = _states[key];
+    if (state != null && state.probeInFlight) {
+      state.probeInFlight = false;
+      state.openUntil = _clock().add(cooldown);
+    }
+  }
+
+  /// 已放行但未真正执行（队列满/排队过期）时释放探针名额。
+  void release(String key) {
+    _states[key]?.probeInFlight = false;
+  }
+
+  Duration cooldownRemaining(String key) {
+    final openUntil = _states[key]?.openUntil;
+    if (openUntil == null) return Duration.zero;
+    final remaining = openUntil.difference(_clock());
+    return remaining.isNegative ? Duration.zero : remaining;
+  }
+}
+
+class _BreakerState {
+  var consecutiveTimeouts = 0;
+  DateTime? openUntil;
+  var probeInFlight = false;
+}
+
+/// 有界等待队列门：等待数到顶后新请求快速失败，不无限排队
+/// 等满超时。leave 与成功的 tryEnter 一一对应。
+class SpiderQueueGate {
+  SpiderQueueGate(this.capacity);
+
+  final int capacity;
+  var _waiting = 0;
+
+  int get waiting => _waiting;
+
+  bool tryEnter() {
+    if (_waiting >= capacity) return false;
+    _waiting++;
+    return true;
+  }
+
+  void leave() {
+    if (_waiting > 0) _waiting--;
+  }
+}
+
+/// 站点亲和槽位：同一站点恒定落同一 worker 进程，保住进程内
+/// 实例状态（登录 token/缓存）；FNV-1a 稳定哈希，不依赖
+/// String.hashCode 的运行期实现。
+int spiderAffinitySlot(String key, int workerCount) {
+  var hash = 0x811c9dc5;
+  for (final unit in key.codeUnits) {
+    hash ^= unit;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  return hash % workerCount;
+}
+
+class _PendingRequest {
+  _PendingRequest({
+    required this.id,
+    required this.slot,
+    required this.breakerKey,
+    required this.payload,
+  });
+
+  final int id;
+  final int slot;
+  final String breakerKey;
+  final Map<String, Object?> payload;
+  final completer = Completer<Object?>();
+  Timer? timer;
+  var dispatched = false;
+}
+
+class _PythonWorker {
+  Process? process;
+  StreamSubscription<String>? stdoutSub;
+  Completer<void>? ready;
+  Future<void>? starting;
+  _PendingRequest? current;
+
+  bool get busy => current != null;
+}
+
+/// PC 子进程宿主客户端：多进程池隔离（默认 3 个 worker），
+/// 同站亲和同一进程保实例状态；单次调用超时只杀所在进程，
+/// 其他站的在飞/排队请求不受连坐（此前单进程串行：一站
+/// 死循环，排队请求全部等满 60 秒后随杀进程一起失败）。
+/// 等待队列有界快速失败，同站连续超时熔断。
 class DesktopPythonSpiderHost {
-  DesktopPythonSpiderHost({PythonRuntimeLocation? location})
-    : _location = location;
+  DesktopPythonSpiderHost({
+    PythonRuntimeLocation? location,
+    int workerCount = 3,
+    int queueCapacity = 32,
+    SpiderCircuitBreaker? circuitBreaker,
+  }) : _location = location,
+       _workers = List.generate(
+         workerCount < 1 ? 1 : workerCount,
+         (_) => _PythonWorker(),
+       ),
+       _gate = SpiderQueueGate(queueCapacity),
+       _breaker = circuitBreaker ?? SpiderCircuitBreaker();
 
   PythonRuntimeLocation? _location;
-  Process? _process;
-  StreamSubscription<String>? _stdoutSub;
-  final _pending = <int, Completer<Object?>>{};
+  final List<_PythonWorker> _workers;
+  final SpiderQueueGate _gate;
+  final SpiderCircuitBreaker _breaker;
+  final _queue = <_PendingRequest>[];
   var _nextId = 1;
-  Future<void>? _starting;
+  var _disposed = false;
 
   bool get available => (_location ??= locatePythonRuntime()) != null;
   bool get bundled => _location?.bundled ?? false;
 
-  Future<void> _ensureStarted() {
-    if (_process != null) return Future.value();
-    return _starting ??= _start().whenComplete(() => _starting = null);
+  Future<void> _ensureStarted(_PythonWorker worker) {
+    if (worker.process != null) return Future.value();
+    return worker.starting ??= _start(worker).whenComplete(
+      () => worker.starting = null,
+    );
   }
 
-  Future<void> _start() async {
+  Future<void> _start(_PythonWorker worker) async {
     final location = _location ??= locatePythonRuntime();
     if (location == null) {
       throw PythonSpiderHostFailure(
@@ -137,9 +282,10 @@ class DesktopPythonSpiderHost {
     } catch (_) {
       throw PythonSpiderHostFailure(tr('内置 Python 运行时启动失败，请重装应用后重试'));
     }
-    _process = process;
+    worker.process = process;
     final ready = Completer<void>();
-    _stdoutSub = process.stdout
+    worker.ready = ready;
+    worker.stdoutSub = process.stdout
         .transform(utf8.decoder)
         .transform(const LineSplitter())
         .listen(
@@ -151,54 +297,164 @@ class DesktopPythonSpiderHost {
               if (!ready.isCompleted) ready.complete();
               return;
             }
-            final completer = _pending.remove(id);
-            if (completer == null || completer.isCompleted) return;
+            final pending = worker.current;
+            if (pending == null || pending.id != id) return;
+            worker.current = null;
+            pending.timer?.cancel();
             if (decoded['ok'] == true) {
-              completer.complete(decoded['result']);
+              _breaker.recordSuccess(pending.breakerKey);
+              if (!pending.completer.isCompleted) {
+                pending.completer.complete(decoded['result']);
+              }
             } else {
-              completer.completeError(
-                PythonSpiderHostFailure(
-                  decoded['error']?.toString() ?? tr('Python 爬虫执行失败'),
-                ),
-              );
+              _breaker.recordFailure(pending.breakerKey);
+              if (!pending.completer.isCompleted) {
+                pending.completer.completeError(
+                  PythonSpiderHostFailure(
+                    decoded['error']?.toString() ?? tr('Python 爬虫执行失败'),
+                  ),
+                );
+              }
             }
+            _pump(worker);
           },
-          onDone: () => _onProcessGone(process),
-          onError: (_) => _onProcessGone(process),
+          onDone: () => _onProcessGone(worker, process),
+          onError: (_) => _onProcessGone(worker, process),
         );
     // 爬虫 print 与堆栈走 stderr，只留最近输出供排查，不进 UI。
     process.stderr.transform(utf8.decoder).listen((_) {}, onError: (_) {});
-    unawaited(process.exitCode.then((_) => _onProcessGone(process)));
+    unawaited(process.exitCode.then((_) => _onProcessGone(worker, process)));
     await ready.future.timeout(
       const Duration(seconds: 20),
       onTimeout: () {
-        _kill(process);
+        _kill(worker, process);
         throw PythonSpiderHostFailure(tr('内置 Python 运行时启动超时，请重装应用后重试'));
       },
     );
   }
 
-  void _onProcessGone(Process process) {
-    if (!identical(_process, process)) return;
-    _process = null;
-    unawaited(_stdoutSub?.cancel());
-    _stdoutSub = null;
-    final pending = _pending.values.toList();
-    _pending.clear();
-    for (final completer in pending) {
-      if (!completer.isCompleted) {
-        completer.completeError(
-          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
-        );
-      }
+  void _onProcessGone(_PythonWorker worker, Process process) {
+    if (!identical(worker.process, process)) return;
+    worker.process = null;
+    unawaited(worker.stdoutSub?.cancel());
+    worker.stdoutSub = null;
+    final ready = worker.ready;
+    worker.ready = null;
+    if (ready != null && !ready.isCompleted) {
+      ready.completeError(
+        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+      );
     }
+    final pending = worker.current;
+    worker.current = null;
+    if (pending != null && !pending.completer.isCompleted) {
+      pending.timer?.cancel();
+      _breaker.recordFailure(pending.breakerKey);
+      pending.completer.completeError(
+        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+      );
+    }
+    _pump(worker);
   }
 
-  void _kill(Process process) {
+  void _kill(_PythonWorker worker, Process process) {
     try {
       process.kill(ProcessSignal.sigkill);
     } catch (_) {}
-    _onProcessGone(process);
+    _onProcessGone(worker, process);
+  }
+
+  /// 把本槽位队列头派给空闲 worker；其他槽位的请求不抢占，
+  /// 保同站实例亲和。worker 忙或队列无本槽请求时无操作。
+  void _pump(_PythonWorker worker) {
+    if (_disposed || worker.busy) return;
+    final slot = _workers.indexOf(worker);
+    final index = _queue.indexWhere((pending) => pending.slot == slot);
+    if (index < 0) return;
+    final pending = _queue.removeAt(index);
+    _gate.leave();
+    pending.dispatched = true;
+    worker.current = pending;
+    unawaited(_dispatch(worker, pending));
+  }
+
+  Future<void> _dispatch(_PythonWorker worker, _PendingRequest pending) async {
+    try {
+      await _ensureStarted(worker);
+    } catch (failure) {
+      if (identical(worker.current, pending)) worker.current = null;
+      pending.timer?.cancel();
+      _breaker.recordFailure(pending.breakerKey);
+      if (!pending.completer.isCompleted) {
+        pending.completer.completeError(
+          failure is PythonSpiderHostFailure
+              ? failure
+              : PythonSpiderHostFailure(tr('内置 Python 运行时启动失败，请重装应用后重试')),
+        );
+      }
+      _pump(worker);
+      return;
+    }
+    // 启动期间已超时被摘除/杀进程：不再往死进程写请求。
+    if (!identical(worker.current, pending) ||
+        pending.completer.isCompleted) {
+      return;
+    }
+    final process = worker.process;
+    if (process == null) {
+      worker.current = null;
+      pending.timer?.cancel();
+      _breaker.recordFailure(pending.breakerKey);
+      if (!pending.completer.isCompleted) {
+        pending.completer.completeError(
+          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        );
+      }
+      _pump(worker);
+      return;
+    }
+    try {
+      process.stdin.writeln(jsonEncode(pending.payload));
+      await process.stdin.flush();
+    } catch (_) {
+      if (identical(worker.current, pending)) worker.current = null;
+      pending.timer?.cancel();
+      _breaker.recordFailure(pending.breakerKey);
+      if (!pending.completer.isCompleted) {
+        pending.completer.completeError(
+          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        );
+      }
+      _kill(worker, process);
+    }
+  }
+
+  void _onTimeout(_PendingRequest pending) {
+    if (pending.completer.isCompleted) return;
+    if (!pending.dispatched) {
+      // 还在排队就过期是池子忙，不记站点的超时账。
+      _queue.remove(pending);
+      _gate.leave();
+      _breaker.release(pending.breakerKey);
+      pending.completer.completeError(
+        PythonSpiderHostFailure(tr('Python 爬虫排队超时，已跳过该站点')),
+      );
+      return;
+    }
+    final worker = _workers[pending.slot];
+    if (identical(worker.current, pending)) worker.current = null;
+    _breaker.recordTimeout(pending.breakerKey);
+    pending.completer.completeError(
+      PythonSpiderHostFailure(tr('Python 爬虫执行超时，已跳过该站点')),
+    );
+    // 超时多半是爬虫死循环/长网络等待：只杀所在进程，
+    // 同槽后续请求在新进程继续，其他槽完全不受影响。
+    final process = worker.process;
+    if (process != null) {
+      _kill(worker, process);
+    } else {
+      _pump(worker);
+    }
   }
 
   Future<Object?> request(
@@ -209,17 +465,39 @@ class DesktopPythonSpiderHost {
     List<Object?> args = const [],
     String siteKey = '',
     Duration timeout = const Duration(seconds: 60),
-  }) async {
-    await _ensureStarted();
-    final process = _process;
-    if (process == null) {
-      throw PythonSpiderHostFailure(tr('Python 运行时已退出，请重试'));
+  }) {
+    if (_disposed) {
+      return Future.error(
+        PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+      );
+    }
+    // validate 与正式调用分开熔断计数，同安卓口径。
+    final affinityKey = siteKey.isEmpty ? scriptPath : '$siteKey|$scriptPath';
+    final breakerKey = op == 'validate'
+        ? 'validate|$scriptPath'
+        : 'call|$affinityKey';
+    if (!_breaker.tryAcquire(breakerKey)) {
+      final waitSeconds =
+          (_breaker.cooldownRemaining(breakerKey).inMilliseconds + 999) ~/
+          1000;
+      return Future.error(
+        PythonSpiderHostFailure(
+          tr('该站点连续超时已暂时熔断，约 {0} 秒后自动重试', [waitSeconds]),
+        ),
+      );
+    }
+    if (!_gate.tryEnter()) {
+      _breaker.release(breakerKey);
+      return Future.error(
+        PythonSpiderHostFailure(tr('Python 爬虫执行队列已满，请稍后重试')),
+      );
     }
     final id = _nextId++;
-    final completer = Completer<Object?>();
-    _pending[id] = completer;
-    process.stdin.writeln(
-      jsonEncode({
+    final pending = _PendingRequest(
+      id: id,
+      slot: spiderAffinitySlot(affinityKey, _workers.length),
+      breakerKey: breakerKey,
+      payload: {
         'id': id,
         'op': op,
         'scriptPath': scriptPath,
@@ -227,25 +505,14 @@ class DesktopPythonSpiderHost {
         'method': method,
         'args': args,
         'siteKey': siteKey,
-      }),
-    );
-    try {
-      await process.stdin.flush();
-    } catch (_) {
-      _pending.remove(id);
-      _kill(process);
-      throw PythonSpiderHostFailure(tr('Python 运行时已退出，请重试'));
-    }
-    return completer.future.timeout(
-      timeout,
-      onTimeout: () {
-        _pending.remove(id);
-        // 超时多半是爬虫死循环/长网络等待：杀进程，下次调用重启，
-        // 不让一个站拖死整个 Python 通道。
-        _kill(process);
-        throw PythonSpiderHostFailure(tr('Python 爬虫执行超时，已跳过该站点'));
       },
     );
+    // 超时从入队起算（含排队）：排队过期快速失败不执行，
+    // 执行超时只杀所在 worker 进程。
+    pending.timer = Timer(timeout, () => _onTimeout(pending));
+    _queue.add(pending);
+    _pump(_workers[pending.slot]);
+    return pending.completer.future;
   }
 
   Future<void> validate(String scriptPath) async {
@@ -272,12 +539,28 @@ class DesktopPythonSpiderHost {
   }
 
   Future<void> dispose() async {
-    final process = _process;
-    if (process == null) return;
-    try {
-      await request('dispose', timeout: const Duration(seconds: 5));
-    } catch (_) {}
-    _kill(process);
+    _disposed = true;
+    for (final pending in _queue) {
+      pending.timer?.cancel();
+      if (!pending.completer.isCompleted) {
+        pending.completer.completeError(
+          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        );
+      }
+    }
+    _queue.clear();
+    for (final worker in _workers) {
+      final pending = worker.current;
+      worker.current = null;
+      pending?.timer?.cancel();
+      if (pending != null && !pending.completer.isCompleted) {
+        pending.completer.completeError(
+          PythonSpiderHostFailure(tr('Python 运行时已退出，请重试')),
+        );
+      }
+      final process = worker.process;
+      if (process != null) _kill(worker, process);
+    }
   }
 }
 

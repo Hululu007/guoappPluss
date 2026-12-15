@@ -154,7 +154,7 @@ func (d *Downloader) loadRankingPage(ctx context.Context, board RankingBoard, pa
 	close(pending.done)
 	cache.mu.Unlock()
 	if snapshot.pages != nil {
-		go d.writeRankingCacheSnapshot(snapshot)
+		safeGo("ranking-cache-snapshot", func() { d.writeRankingCacheSnapshot(snapshot) })
 	}
 	return result, err
 }

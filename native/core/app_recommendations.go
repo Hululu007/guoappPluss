@@ -87,12 +87,8 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 		return nativeCatalogResult{}, err
 	}
 	defer unlock()
-	if retried, err := engine.retryCatalogSave(); retried {
-		cached := engine.cachedRecommendationsRaw(source, genre, true)
-		if err != nil || len(cached.Items) > 0 {
-			return cached, nil
-		}
-	}
+	// 同目录：保存失败退避重试，不拿旧推荐挡住 force/more 拉取。
+	_, _ = engine.retryCatalogSave()
 	cached := engine.cachedRecommendationsRaw(source, genre, false)
 	engine.mu.Lock()
 	state, found := engine.recommendations[key]
@@ -163,17 +159,17 @@ func (engine *nativeEngine) nativeRecommendations(ctx context.Context, input nat
 	engine.invalidateCatalogIndexLocked(source)
 	engine.commitProviderStateLocked(source)
 	engine.catalogStates[key] = nativeCatalogState{UpdatedAt: time.Now(), Page: state.Page, HasMore: state.HasMore}
+	engine.touchCatalogSourceLocked(source)
 	result := nativeCatalogResult{Items: append([]LibraryDrama{}, items...), Page: state.Page, HasMore: state.HasMore, Fresh: true}
 	if engine.downloader.isIncognito(source) {
 		engine.markIncognitoSourceLocked(source)
 		engine.mu.Unlock()
 		return result, nil
 	}
-	snapshot := engine.snapshotCatalogDiskLocked()
 	engine.mu.Unlock()
-	if err := engine.writeCatalogSnapshot(snapshot); err != nil {
-		result.Fresh, result.Warning, result.saveError = false, err.Error(), err
-	}
+	// 落盘防抖：刷一刷连批推荐不再每批全量 marshal+写盘；
+	// 写失败由 catalogSaveError 在缓存读/下次重试时透出。
+	engine.scheduleCatalogDiskWrite()
 	result.CoverPaths = engine.covers.cachedPaths(result.Items)
 	return result, nil
 }

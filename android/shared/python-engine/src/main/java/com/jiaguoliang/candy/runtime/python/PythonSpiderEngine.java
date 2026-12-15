@@ -269,6 +269,7 @@ public class PythonSpiderEngine implements PythonSpiderRuntime {
     }
 
     private static String codeFor(String detail) {
+        if (detail.contains("等待超时")) return "spider_timeout";
         if (detail.contains("脚本不存在")) return "spider_not_found";
         if (detail.contains("语法错误") || detail.contains("未找到 Spider")
                 || detail.contains("未实现入口")) {

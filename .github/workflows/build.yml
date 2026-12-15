@@ -149,11 +149,11 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
+    # 测试阻塞出包：release needs checks，任一测试步失败即拦发版。
     # 步骤各自有超时兜底（见下），job 超时只作最后防线，且必须大于
-    # 各步骤超时之和加 setup/pub get 的耗时，否则 job 被超时取消。
-    # release 不再因 checks 失败/取消被连带跳过（见 release 的 if），
-    # 这里的超时只是避免 checks 无限拖住 release 的等待。
-    timeout-minutes: 50
+    # 各步骤超时之和加 setup/pub get 的耗时，否则 job 被超时取消
+    # （取消同样拦发版，但分不清是测试红还是超时，故留足余量）。
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -179,18 +179,71 @@ jobs:
           restore-keys: pub-${{ runner.os }}-
       - run: flutter pub get
         timeout-minutes: 5
+      # format 只报告不阻塞：存量代码未全量格式化，阻塞会误杀发版；
+      # 待单独格式化批完成后去掉 continue-on-error。
       - run: dart format --output=none --set-exit-if-changed lib test
         timeout-minutes: 3
         continue-on-error: true
-      # 测试当前不阻塞出包（开发优先、集中验证暂缓），结果仍会显示在运行详情里。
-      # --timeout 把单个挂死测试的默认 10 分钟压到 90 秒，步骤超时再兜底，
-      # 避免 checks job 被超时取消后 release 被跳过（2.3.0 首跑即因此未发布）。
-      - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true
+      # flaky 隔离名单口径见 flaky-tests.txt 头注释：格式不对直接红，
+      # 隔离超 30 天 warning 催修。名单为空时下面主集即全集。
+      - name: 校验 flaky 隔离名单
+        timeout-minutes: 2
+        run: |
+          python3 - <<'PYEOF'
+          import datetime, re, sys
+          bad = []
+          for lineno, line in enumerate(open('.github/workflows/flaky-tests.txt', encoding='utf-8'), 1):
+              line = line.strip()
+              if not line or line.startswith('#'):
+                  continue
+              m = re.match(r'^(flutter|go)\s+\S+\s+(\d{4}-\d{2}-\d{2})\s+\S.*$', line)
+              if not m:
+                  bad.append(f'第 {lineno} 行格式不对（须为 flutter|go 名称 日期 原因）：{line}')
+                  continue
+              age = (datetime.date.today() - datetime.date.fromisoformat(m.group(2))).days
+              if age > 30:
+                  print(f'::warning::flaky 隔离已 {age} 天未修（第 {lineno} 行）：{line}')
+          if bad:
+              print('\n'.join(bad), file=sys.stderr)
+              sys.exit(1)
+          print('flaky 隔离名单校验通过。')
+          PYEOF
+      # --timeout 把单个挂死测试的默认 10 分钟压到 90 秒，步骤超时再兜底。
+      # 名单非空时主集用负向预查正则排除隔离测试；为空不加过滤参数，
+      # 避免正则本身成为新的失败源。
+      - name: flutter test（阻塞出包）
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
+          if [ -n "$names" ]; then
+            echo "隔离名单 flutter 测试（主集排除）：$names"
+            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --name "^((?!($names)).)*$"
+          else
+            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true
+          fi
+      - name: flutter test ONLY_HONGGUO（阻塞出包）
+        timeout-minutes: 12
+        run: |
+          set -euo pipefail
+          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
+          if [ -n "$names" ]; then
+            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true --name "^((?!($names)).)*$"
+          else
+            flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
+          fi
+      # 隔离测试单独跑、只报告不阻塞：隔离不是删除，红了要看得见。
+      - name: flutter 隔离测试（不阻塞，仅报告）
         timeout-minutes: 12
         continue-on-error: true
-      - run: flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --dart-define=ONLY_HONGGUO=true
-        timeout-minutes: 12
-        continue-on-error: true
+        run: |
+          set -euo pipefail
+          names=$(grep -E '^flutter[[:space:]]' .github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
+          if [ -z "$names" ]; then
+            echo "隔离名单为空，无隔离测试。"
+            exit 0
+          fi
+          flutter test --timeout=90s --dart-define=DISABLE_REMOTE_IMAGES=true --name "($names)"
 
   analyze:
     # 阻塞出包：Dart 编译/分析错误必须在发版前拦住（此前 analyze
@@ -212,19 +265,41 @@ jobs:
         timeout-minutes: 8
 
   checks-go:
+    # 与 checks 同口径：go test 阻塞出包，release needs 本 job。
+    # flaky 隔离名单见 flaky-tests.txt；为空时主集即全集。
     needs: prepare
     if: needs.prepare.outputs.should_build == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.prepare.outputs.sha }}
       - *setup-go
-      - run: go test -race ./...
+      - name: go test（阻塞出包）
+        working-directory: native
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          names=$(grep -E '^go[[:space:]]' ../.github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
+          if [ -n "$names" ]; then
+            echo "隔离名单 go 测试（主集排除）：$names"
+            go test -race -skip "^($names)$" ./...
+          else
+            go test -race ./...
+          fi
+      - name: go 隔离测试（不阻塞，仅报告）
         working-directory: native
         timeout-minutes: 8
         continue-on-error: true
+        run: |
+          set -euo pipefail
+          names=$(grep -E '^go[[:space:]]' ../.github/workflows/flaky-tests.txt | awk '{print $2}' | paste -sd'|' - || true)
+          if [ -z "$names" ]; then
+            echo "隔离名单为空，无隔离测试。"
+            exit 0
+          fi
+          go test -race -run "^($names)$" ./...
 
   android:
     needs: prepare
@@ -525,19 +600,101 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  smoke-android:
+    # 启动冒烟（真检查，非假冒烟）：把本次构建的 x86_64 发布包
+    # 装进模拟器，验证安装成功、MainActivity 前台、进程存活、
+    # logcat 无 FATAL 崩溃，截图与 logcat 留档 1 天供排查。
+    # 抓的是原生 .so 加载失败、清单/Activity 损坏、首启崩溃这类
+    # 单元测试测不到的问题。
+    #
+    # 详情/播放冒烟当前做不了，不假冒，卡点：
+    # 1. 无 integration_test 依赖与目录，UI 无稳定 semantics 定位，
+    #    adb 坐标点击随布局/分辨率漂移，红绿都不可信。
+    # 2. 详情/播放依赖红果真实数据与 CDN，CI 海外出口大概率被
+    #    地域/风控拒绝，失败分不清代码坏还是网络坏。
+    # 3. 模拟器无硬件解码，Exo/mpv 起播行为与真机不一致。
+    # 正路（后续批次）：integration_test + 本地假站源 fixture
+    # （固定目录/详情/m3u8 分片）做详情+起播冒烟。
+    #
+    # 首版不进 release needs：模拟器启动本身 flaky（KVM/镜像），
+    # 先跑稳若干轮再决定是否阻塞发版；job 失败在运行详情可见，
+    # 不静默、不 continue-on-error 掩盖。
+    needs: [prepare, android]
+    if: needs.prepare.outputs.should_build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: android
+          path: smoke-apk
+      - name: 启用 KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: 模拟器安装并启动
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            apk=$(ls smoke-apk/*-x86_64.apk | head -n1)
+            echo "安装 $apk"
+            adb install -r "$apk"
+            pkg="${PACKAGE_NAME:-com.guoapp.app}"
+            # 预授权通知权限，避免首启权限弹窗抢前台 Activity 误判。
+            adb shell pm grant "$pkg" android.permission.POST_NOTIFICATIONS || true
+            echo "启动 $pkg/com.guoapp.MainActivity"
+            adb shell am start -W -n "$pkg/com.guoapp.MainActivity"
+            sleep 20
+            adb exec-out screencap -p > smoke.png || true
+            adb logcat -d > smoke-logcat.txt || true
+            pid=$(adb shell pidof "$pkg" | tr -d '\r' || true)
+            if [ -z "$pid" ]; then
+              echo "::error::启动后进程不存活，见 smoke-logcat.txt"
+              exit 1
+            fi
+            echo "进程存活 pid=$pid"
+            resumed=$(adb shell dumpsys activity activities | grep -E 'mResumedActivity|topResumedActivity' | head -n1 || true)
+            echo "前台 Activity：$resumed"
+            case "$resumed" in
+              *"$pkg"*) ;;
+              *) echo "::error::前台 Activity 不是本应用：$resumed"; exit 1 ;;
+            esac
+            if grep -E 'FATAL EXCEPTION|Process: '"$pkg"'.*has died' smoke-logcat.txt >/dev/null; then
+              echo "::error::logcat 出现崩溃记录，见 smoke-logcat.txt"
+              grep -E 'FATAL EXCEPTION|AndroidRuntime' smoke-logcat.txt | head -n 30 || true
+              exit 1
+            fi
+            echo "启动冒烟通过。"
+      - name: 留档截图与 logcat
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-android
+          path: |
+            smoke.png
+            smoke-logcat.txt
+          if-no-files-found: ignore
+          retention-days: 1
+
   release:
-    # checks/checks-go 按设计不阻塞出包，故不进 needs：此前 release
-    # 要等 checks 串行跑完（最长 50 分钟）才开始，五平台早已构建完
-    # 也发不出去。checks 仍并行跑，结果在运行详情里可见。
-    needs: [prepare, analyze, android, windows, ios, macos, linux]
-    # checks 按设计不阻塞出包（各步 continue-on-error），所以只要求
-    # 五个平台 job 成功；checks 失败或被超时取消不连带跳过 release。
-    # !cancelled() 保证整轮被手动/并发取消时不误发布。
+    # checks/checks-go 阻塞出包（测试红不发版）：与五平台并行跑，
+    # 平台构建通常更慢，release 等测试一般不额外拉长总时长。
+    needs: [prepare, checks, checks-go, analyze, android, windows, ios, macos, linux]
+    # !cancelled() 保证整轮被手动/并发取消时不误发布；其余 needs
+    # 逐个要求 success，测试/分析/任一平台失败或取消都拦发版。
     # 平台 job 被 runner 抢不到取消时 release 仍跳过，由
     # rerun-runner-cancel.yml 自动重跑恢复，不发缺平台的半套包。
     if: >-
       ${{ !cancelled()
       && needs.prepare.outputs.should_build == 'true'
+      && needs.checks.result == 'success'
+      && needs.checks-go.result == 'success'
       && needs.analyze.result == 'success'
       && needs.android.result == 'success'
       && (needs.prepare.outputs.platforms == 'android-mobile'

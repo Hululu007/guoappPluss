@@ -296,7 +296,23 @@ func (m *mihomoManager) proxyURL(ctx context.Context) (*url.URL, error) {
 		}
 		attempt = &mihomoLazyStart{done: make(chan struct{})}
 		m.lazyStart = attempt
-		go func() {
+		safeGo("mihomo-lazy-start", func() {
+			// panic 不补齐 attempt 会毒化 singleflight：之后每次
+			// 请求都等满 12 秒超时且永不重试。
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					m.mu.Lock()
+					if m.lazyStart == attempt {
+						m.lazyStart = nil
+					}
+					m.lazyTried = time.Now()
+					m.lazyErr = fmt.Errorf("内核启动异常：%v", recovered)
+					attempt.err = m.lazyErr
+					m.mu.Unlock()
+					close(attempt.done)
+					panic(recovered)
+				}
+			}()
 			err := m.start(context.Background())
 			m.mu.Lock()
 			if m.lazyStart == attempt {
@@ -311,7 +327,7 @@ func (m *mihomoManager) proxyURL(ctx context.Context) (*url.URL, error) {
 			attempt.err = err
 			m.mu.Unlock()
 			close(attempt.done)
-		}()
+		})
 	}
 	m.mu.Unlock()
 	timer := time.NewTimer(12 * time.Second)
@@ -556,7 +572,13 @@ func mihomoRankMirrors(ctx context.Context, client *http.Client, address string)
 	}
 	results := make(chan result, len(mihomoDownloadMirrors))
 	for _, mirror := range mihomoDownloadMirrors {
-		go func(mirror string) {
+		safeGo("mihomo-mirror-probe", func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results <- result{mirror: mirror}
+					panic(recovered)
+				}
+			}()
 			probeCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 			defer cancel()
 			start := time.Now()
@@ -577,7 +599,7 @@ func mihomoRankMirrors(ctx context.Context, client *http.Client, address string)
 			ok := readErr == nil &&
 				(response.StatusCode == http.StatusOK || response.StatusCode == http.StatusPartialContent)
 			results <- result{mirror: mirror, elapsed: time.Since(start), ok: ok}
-		}(mirror)
+		})
 	}
 	ranked := make([]result, 0, len(mihomoDownloadMirrors))
 	for range mihomoDownloadMirrors {
@@ -1406,10 +1428,12 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 	m.done = done
 	m.mu.Unlock()
 	// 广播关闭：探活/退出监听/stop 都能收到，不抢单值。
-	go func() {
+	safeGo("mihomo-kernel-wait", func() {
+		// defer 关闭：Wait panic 时 done 不关，start 的
+		// Kill 后 <-done 会永久挂死。
+		defer close(done)
 		waitErr = command.Wait()
-		close(done)
-	}()
+	})
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
@@ -1435,7 +1459,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 			m.ready = true
 			m.logLocked(fmt.Sprintf("内核已开启，代理端口 %d", mixedPort))
 			m.mu.Unlock()
-			go func() {
+			safeGo("mihomo-kernel-exit-watch", func() {
 				<-done
 				err := waitErr
 				m.mu.Lock()
@@ -1451,7 +1475,7 @@ func (m *mihomoManager) launch(ctx context.Context, args []string, dir string, m
 					}
 				}
 				m.mu.Unlock()
-			}()
+			})
 			m.engine.resetNetwork()
 			return nil
 		}
@@ -1696,10 +1720,10 @@ func (engine *nativeEngine) mihomoAutoStart() {
 		manager.configReadyLocked()
 	manager.mu.Unlock()
 	if enabled && mihomoSupported() {
-		go func() {
+		safeGo("mihomo-autostart", func() {
 			if err := manager.start(context.Background()); err != nil {
 				manager.logf("自启失败：%v", err)
 			}
-		}()
+		})
 	}
 }

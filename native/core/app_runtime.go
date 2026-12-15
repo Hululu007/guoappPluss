@@ -189,6 +189,9 @@ type nativeEngine struct {
 	incognitoSources      map[string]bool
 	catalogSaveError      error
 	catalogSaveErrVersion uint64
+	catalogSaveFailures   int
+	catalogSaveRetryAt    time.Time
+	catalogTouched        map[string]time.Time
 	catalogDiskVersion    uint64
 	catalogWrittenVersion uint64
 	catalogWriteMu        sync.Mutex
@@ -309,6 +312,9 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	d := &Downloader{cfg: cfg, providerHosts: map[string]string{}, proxyRouter: router,
 		limiter: newRequestLimiter(3, 0), diagnostics: newDiagnosticLog(directory)}
 	router.record = d.recordDiagnostic
+	// 初始化期后台 goroutine panic 时 engine 尚未注册，先把落盘
+	// 目录与诊断日志交给 safeGo 上报路径（见 safego.go）。
+	registerBackgroundPanicSink(directory, d)
 	transport := newCoreTransport(router.proxy, cfg.InsecureTLS)
 	cdn := newCDNTransport(transport, newDNSResolver(transport))
 	d.client = &http.Client{Transport: newHuangguoBrowserTransport(cdn, d), Timeout: 45 * time.Second,
@@ -332,34 +338,50 @@ func newNativeEngine(directory, cache, downloads string) (*nativeEngine, error) 
 	engine.covers = newNativeCoverCache(cache, d)
 	var initGroup sync.WaitGroup
 	initGroup.Add(3)
-	go func() {
+	safeGo("init-ranking-cache", func() {
 		defer initGroup.Done()
 		d.loadRankingCache()
-	}()
-	go func() {
+	})
+	safeGo("init-catalog-cache", func() {
 		defer initGroup.Done()
 		engine.loadCatalogCache()
-	}()
-	go func() {
+	})
+	safeGo("init-downloads", func() {
 		defer initGroup.Done()
 		engine.downloads = newNativeDownloads(engine)
-	}()
+	})
 	initGroup.Wait()
-	go engine.covers.scan()
+	safeGo("cover-scan", engine.covers.scan)
 	return engine, nil
 }
 
 // saveNativeCrash 把 Go 核心 panic 按与 Dart 层相同的格式落盘到
 // <数据目录>/crash/，由 Dart 层下次启动统一静默上报。失败静默。
-func saveNativeCrash(recovered any) {
+// context 为后台任务名（safeGo），进 fingerprint 与 payload，
+// 避免不同站点的 panic 因栈头相同被去重吞掉；初始化期 engine
+// 未注册时用 safeGo sink 的目录兜底。
+func saveNativeCrash(recovered any, context ...string) {
 	defer func() { _ = recover() }()
 	nativeState.Lock()
 	engine := nativeState.engine
 	nativeState.Unlock()
-	if engine == nil || engine.directory == "" {
+	directory := ""
+	if engine != nil {
+		directory = engine.directory
+	}
+	if directory == "" {
+		if sink := backgroundPanicSink.Load(); sink != nil {
+			directory = sink.directory
+		}
+	}
+	if directory == "" {
 		return
 	}
-	dir := filepath.Join(engine.directory, "crash")
+	crashContext := ""
+	if len(context) > 0 {
+		crashContext = context[0]
+	}
+	dir := filepath.Join(directory, "crash")
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return
 	}
@@ -372,7 +394,7 @@ func saveNativeCrash(recovered any) {
 	if len(lines) > 5 {
 		head = strings.Join(lines[:5], "\n")
 	}
-	sum := sha256.Sum256([]byte("go-panic\n" + head))
+	sum := sha256.Sum256([]byte("go-panic\n" + crashContext + "\n" + head))
 	fingerprint := hex.EncodeToString(sum[:])
 	name := fmt.Sprintf("pending-%d-%s.json", time.Now().UnixMilli(), fingerprint[:12])
 	if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
@@ -384,6 +406,7 @@ func saveNativeCrash(recovered any) {
 		"osVersion":   runtime.GOARCH,
 		"source":      "go-core",
 		"type":        "panic",
+		"context":     crashContext,
 		"message":     fmt.Sprint(recovered),
 		"stack":       stack,
 		"fingerprint": fingerprint,
@@ -791,12 +814,11 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
 	page := max(1, input.Page)
 	query := strings.TrimSpace(input.Query)
 	if query == "" && !engine.downloader.isIncognito(source) {
-		if retried, err := engine.retryCatalogSave(); retried {
-			cached := engine.nativeCached(cacheKey)
-			if err != nil || len(cached.Items) > 0 {
-				return cached, nil
-			}
-		}
+		// 保存失败只做退避重试，不再拿旧缓存挡住本次拉取：
+		// 以前重试无论成败都返回旧数据，force 刷新也永远旧，
+		// 超限后首页再也更新不了。重试成功后下面的 Fresh
+		// 判断自然会命中缓存，不必在这里提前返回。
+		_, _ = engine.retryCatalogSave()
 	}
 	if query == "" && page == 1 && !input.Force {
 		if cached := engine.nativeCached(cacheKey); cached.Fresh {

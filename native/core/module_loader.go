@@ -636,11 +636,17 @@ func (d *Downloader) loadModules() {
 	var wg sync.WaitGroup
 	wg.Add(len(names))
 	for index, name := range names {
-		go func(index int, name string) {
+		safeGo("module-manifest-load", func() {
 			defer wg.Done()
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results[index] = loadedModule{err: fmt.Errorf("模块清单读取异常：%v", recovered)}
+					panic(recovered)
+				}
+			}()
 			module, err := readModuleManifest(filepath.Join(root, name))
 			results[index] = loadedModule{module: module, err: err}
-		}(index, name)
+		})
 	}
 	wg.Wait()
 	for index, name := range names {

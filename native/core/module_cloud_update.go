@@ -149,8 +149,11 @@ func parseManagedModuleRelease(raw []byte) (managedModuleRelease, int, bool, err
 	var release managedModuleRelease
 	selectedAPI := 0
 	for key, candidate := range manifest.APIs {
+		// API 封顶：只接受本壳子支持的槽位（api <= moduleAPIVersion），
+		// 超限槽位是给新版壳子的，装进来模块调不到新接口会坏；
+		// 有低槽位时回退选最高的受支持槽位，全超限则无更新保留旧版。
 		if api, err := strconv.Atoi(strings.TrimSpace(key)); err == nil &&
-			api >= moduleMinAPIVersion && api > selectedAPI {
+			api >= moduleMinAPIVersion && api <= moduleAPIVersion && api > selectedAPI {
 			release = candidate
 			selectedAPI = api
 		}
@@ -292,6 +295,11 @@ func (engine *nativeEngine) updateManagedModule(
 		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包接口版本与槽位不一致：%d != %d", module.manifest.API, selectedAPI))
 		return "", false
 	}
+	if module.manifest.API > moduleAPIVersion {
+		// 清单选槽已封顶，这里再兜底：超限包拒绝安装保留旧版。
+		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包接口版本超限：%d > %d，保留旧版", module.manifest.API, moduleAPIVersion))
+		return "", false
+	}
 	if module.manifest.Version != release.Version {
 		engine.recordManagedModuleUpdate("error", id, fmt.Sprintf("云更新包版本与清单不一致：%s != %s", module.manifest.Version, release.Version))
 		return "", false
@@ -340,7 +348,13 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 	results := make(chan releaseResult, count)
 	launch := func(idx int) {
 		address := fmt.Sprintf("%s/v1/modules/%s/latest.json", servers[idx], id)
-		go func() {
+		safeGo("module-cloud-race", func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results <- releaseResult{index: idx, err: fmt.Errorf("云更新检查异常：%v", recovered)}
+					panic(recovered)
+				}
+			}()
 			raw, err := engine.fetchManagedModuleResource(raceCtx, address, managedModuleMetaBytes)
 			if err == nil {
 				release, selectedAPI, found, parseErr := parseManagedModuleRelease(raw)
@@ -351,7 +365,7 @@ func (engine *nativeEngine) fetchManagedModuleRelease(
 				err = parseErr
 			}
 			results <- releaseResult{index: idx, err: err}
-		}()
+		})
 	}
 	failures := make([]string, count)
 	launched, completed := 0, 0

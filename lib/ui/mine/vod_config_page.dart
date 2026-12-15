@@ -342,21 +342,25 @@ class _VodConfigPageState extends State<VodConfigPage> {
         return;
       }
       // 换接口旧站消失：不在新接口可运行集合里的爬虫站点全部移除。
+      // 本地扫描不完整（scanError）时例外：未扫到的站可能
+      // 只是目录暂时读不了，禁止当删掉的站清理。
       var removed = 0;
       final removeFailures = <String>[];
       if (!cancelled) {
-        final keepIds = {
-          for (final site in selected) androidSpiderSiteId(site.key),
-        };
-        for (final stale in replacedCatvodSites(
-          installed: installedBefore,
-          currentSiteIds: keepIds,
-        )) {
-          try {
-            await _repository.uninstallModule(stale.id);
-            removed++;
-          } catch (failure) {
-            removeFailures.add('${stale.name}：$failure');
+        if (!(local?.scanError ?? false)) {
+          final keepIds = {
+            for (final site in selected) androidSpiderSiteId(site.key),
+          };
+          for (final stale in replacedCatvodSites(
+            installed: installedBefore,
+            currentSiteIds: keepIds,
+          )) {
+            try {
+              await _repository.uninstallModule(stale.id);
+              removed++;
+            } catch (failure) {
+              removeFailures.add('${stale.name}：$failure');
+            }
           }
         }
         // 本地资源地址落盘只存无令牌基地址：带令牌的地址
@@ -397,6 +401,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
               local.jsCount,
             ]),
           tr('已载入 {0} 个站点', [succeeded]),
+          if (local?.scanError ?? false)
+            tr('部分本地目录不可读，已保留未扫到的已装站点'),
           if (removed > 0) tr('旧接口 {0} 个站点已消失', [removed]),
           if (cancelled)
             tr('已取消，当前接口未切换，剩余 {0} 个未安装', [selected.length - _done]),
@@ -471,13 +477,15 @@ class _VodConfigPageState extends State<VodConfigPage> {
       _localScan = scan;
     });
     if (scan.sites.isEmpty) {
-      if (!scan.readable) {
-        // 扫不到不等于删空：没权限时保留已装站，明确提示。
+      if (!scan.readable || scan.scanError) {
+        // 扫不到不等于删空：没权限/部分目录不可读时保留
+        // 已装站，明确提示，不标记失效更不卸载。
         _show(tr('本地资源目录不可读（可能没有全部文件访问权限），已保留已装站点。'));
         return;
       }
-      // 确认删空：卸载残留本地站，与启动热加载同口径。
-      await uninstallConfirmedEmptyLocalSites(_repository, scan);
+      // 确认删空：标记残留本地站失效（不删数据），与启动
+      // 热加载同口径。
+      await markConfirmedEmptyLocalSitesInvalid(_repository, scan, _store);
       await _reload();
       _show(
         tr(
@@ -491,7 +499,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
   }
 
   /// 本地资源列表管理：删掉爬虫文件后重新扫描；当前接口是
-  /// 本地资源时同步站点（删掉的站消失），删空则卸载对应站点。
+  /// 本地资源时同步站点（删掉的站消失），删空则标记对应站点失效。
   Future<void> _deleteLocalSite(SmartLoadSite site) async {
     if (!_canManage) return;
     final accepted = await showDialog<bool>(
@@ -529,15 +537,21 @@ class _VodConfigPageState extends State<VodConfigPage> {
       await _loadLocalResources();
       return;
     }
-    // 删空走与启动/点本地资源相同的卸载口径；helper 没认出
-    // 本地站（旧记录 configUrl 缺失等）时兜底卸掉刚删的这一站。
+    // 删空走与启动/点本地资源相同的标记失效口径（不删
+    // 数据）；helper 没认出本地站（旧记录 configUrl 缺失
+    // 等）时兜底标记刚删的这一站失效。scanError 时 helper
+    // 不动其他站，但用户刚亲手删的这一站照常标记。
     var removed = 0;
     if (scan != null) {
-      removed = await uninstallConfirmedEmptyLocalSites(_repository, scan);
+      removed = await markConfirmedEmptyLocalSitesInvalid(
+        _repository,
+        scan,
+        _store,
+      );
     }
     if (removed == 0) {
       try {
-        await _repository.uninstallModule(androidSpiderSiteId(site.key));
+        await _store.setSourceEnabled(androidSpiderSiteId(site.key), false);
       } catch (_) {}
     }
     await _reload();

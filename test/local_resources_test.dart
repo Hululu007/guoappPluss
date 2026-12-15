@@ -374,7 +374,7 @@ void main() {
   });
 
   test(
-    'readable empty uninstalls local sites, unreadable keeps them',
+    'confirmed empty marks local sites invalid, unreadable/scanError keeps them',
     () async {
       final root = await Directory.systemTemp.createTemp('local-empty');
       addTearDown(() => root.delete(recursive: true));
@@ -409,30 +409,93 @@ void main() {
         module('catvod-remote', 'catvod-js', 'https://example.com/config.json'),
         module('hongguo', '', ''),
       ]);
-      // 不可读：一个都不卸。
+      final store = await openStore();
+      // 不可读：一个都不动。
       expect(
-        await uninstallConfirmedEmptyLocalSites(
+        await markConfirmedEmptyLocalSitesInvalid(
           repository,
           LocalResourceScan(
             rootPath: root.path,
             sites: const [],
             readable: false,
           ),
+          store,
         ),
         0,
       );
-      expect(repository.uninstalled, isEmpty);
-      // 可读删空：只卸本地站，远程站与普通模块保留。
+      // scanError（部分目录不可读/扫描不完整）：禁止删空标记，
+      // 扫空可能只是没扫到，不能误卸/误标全部本地站。
       expect(
-        await uninstallConfirmedEmptyLocalSites(
+        await markConfirmedEmptyLocalSitesInvalid(
+          repository,
+          LocalResourceScan(
+            rootPath: root.path,
+            sites: const [],
+            scanError: true,
+          ),
+          store,
+        ),
+        0,
+      );
+      expect(store.sourceEnabled('catvod-local-py'), isTrue);
+      expect(store.sourceEnabled('catvod-local-js'), isTrue);
+      // 可读且扫描完整删空：只标记本地站失效（关开关），
+      // 不卸载删数据，远程站与普通模块保留。
+      expect(
+        await markConfirmedEmptyLocalSitesInvalid(
           repository,
           LocalResourceScan(rootPath: root.path, sites: const []),
+          store,
         ),
         2,
       );
-      expect(repository.uninstalled, ['catvod-local-py', 'catvod-local-js']);
+      expect(repository.uninstalled, isEmpty);
+      expect(store.sourceEnabled('catvod-local-py'), isFalse);
+      expect(store.sourceEnabled('catvod-local-js'), isFalse);
+      expect(store.sourceEnabled('catvod-remote'), isTrue);
+      expect(store.sourceEnabled('hongguo'), isTrue);
     },
   );
+
+  test('one unreadable subdir skips only itself and marks scanError', () async {
+    final root = await Directory.systemTemp.createTemp('local-scan-error');
+    addTearDown(() => root.delete(recursive: true));
+    final py = File('${root.path}/py/甲站.py');
+    py.parent.createSync(recursive: true);
+    py.writeAsStringSync('class Spider: pass');
+    // modules 子目录不可读（旧实现整根递归一处抛错全表归零，
+    // 又被 readable 判定放行当删空误卸全部本地站）。
+    final blocked = Directory('${root.path}/modules/坏目录');
+    blocked.createSync(recursive: true);
+    File('${blocked.path}/x.py').writeAsStringSync('class Spider: pass');
+    if (!Platform.isWindows) {
+      await Process.run('chmod', ['000', blocked.path]);
+      addTearDown(() => Process.run('chmod', ['755', blocked.path]));
+    }
+    final scan = scanLocalResourceSitesDetailed(root);
+    var actuallyBlocked = false;
+    try {
+      blocked.listSync();
+    } catch (_) {
+      actuallyBlocked = true;
+    }
+    if (!actuallyBlocked) {
+      // Windows chmod 不生效/root 无视权限时无法模拟不可读目录。
+      expect(scan.sites.map((site) => site.name), ['甲站']);
+      return;
+    }
+    // 其余目录照常扫到，失败目录只标记 scanError。
+    expect(scan.sites.map((site) => site.name), ['甲站']);
+    expect(scan.scanError, isTrue);
+    expect(
+      LocalResourceScan(
+        rootPath: root.path,
+        sites: const [],
+        scanError: scan.scanError,
+      ).confirmedEmpty,
+      isFalse,
+    );
+  });
 
   test('hidden and shadow configs are not listed', () async {
     final root = await Directory.systemTemp.createTemp('local-hidden-config');

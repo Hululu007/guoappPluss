@@ -423,9 +423,9 @@ func (d *Downloader) Reserve(ctx context.Context, address, lane string) (uint64,
 	d.reservations[ticket] = reservation{release: release}
 	d.reserveMu.Unlock()
 
-	expire := func() {
+	expire := safeCallback("reservation-expire", func() {
 		d.ReleaseReservation(ticket)
-	}
+	})
 	timer := time.AfterFunc(reservationLifetime, expire)
 	stop := context.AfterFunc(ctx, expire)
 

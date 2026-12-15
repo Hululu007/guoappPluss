@@ -241,10 +241,10 @@ func (engine *nativeEngine) lxLoad(script string) (*lxInstance, error) {
 	defer cancel()
 	instance.ctx = loadCtx
 	interrupted := make(chan struct{})
-	stop := context.AfterFunc(loadCtx, func() {
+	stop := context.AfterFunc(loadCtx, safeCallback("lx-load-interrupt", func() {
+		defer close(interrupted)
 		vm.Interrupt(loadCtx.Err())
-		close(interrupted)
-	})
+	}))
 	wrapper, err := vm.RunProgram(program)
 	var exports goja.Value
 	if err == nil {
@@ -419,8 +419,21 @@ func (engine *nativeEngine) lxFetch(inst *lxInstance, request goja.Value, resolv
 	case <-ctx.Done():
 		return
 	}
-	go func() {
+	safeGo("lx-fetch", func() {
 		defer func() { <-runtime.semaphore }()
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				select {
+				case runtime.completions <- catvodCompletion{deliver: func() {
+					_, _ = resolve(goja.Undefined(), instance.vm.ToValue(map[string]any{
+						"error": fmt.Sprintf("音源请求异常：%v", recovered),
+					}))
+				}}:
+				default:
+				}
+				panic(recovered)
+			}
+		}()
 		payload := map[string]any{}
 		var responseBody []byte
 		if _, err := catvodAddress(address); err != nil {
@@ -456,7 +469,7 @@ func (engine *nativeEngine) lxFetch(inst *lxInstance, request goja.Value, resolv
 			payload["body"] = instance.bytesValue(responseBody)
 			_, _ = resolve(goja.Undefined(), instance.vm.ToValue(payload))
 		}}
-	}()
+	})
 }
 
 // lxAesEncrypt 对齐落雪 utils.crypto.aesEncrypt：mode 如 aes-128-ecb/cbc，

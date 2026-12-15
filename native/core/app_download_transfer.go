@@ -177,8 +177,15 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 		}
 		for range workers {
 			wg.Add(1)
-			go func() {
+			safeGo("download-segment-worker", func() {
 				defer wg.Done()
+				// panic 不转 firstErr 会被当成分片下完、整包假成功。
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						setErr(fmt.Errorf("下载分片异常：%v", recovered))
+						panic(recovered)
+					}
+				}()
 				for index := range tasks {
 					if workCtx.Err() != nil {
 						return
@@ -205,7 +212,7 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 						manager.progress(job.ID, curBytes, 0, float64(curCount)/float64(totalAssets))
 					}
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		if firstErr != nil {

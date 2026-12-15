@@ -634,7 +634,7 @@ func (manager *nativeDownloads) scheduleLocked() {
 	for _, item := range started {
 		copyJob := item.record.nativeDownloadJob
 		manager.workers.Add(1)
-		go manager.run(item.ctx, copyJob)
+		safeGo("download-run", func() { manager.run(item.ctx, copyJob) })
 	}
 }
 
@@ -654,6 +654,26 @@ func (manager *nativeDownloads) progress(id string, downloaded, total int64, pro
 
 func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) {
 	defer manager.workers.Done()
+	// panic 被 safeGo 恢复后任务不能停在 downloading 假活：
+	// 清 active、标 failed、落盘并调度下一任务，再交回上报。
+	// 本 defer 先于下方 mu 的 defer Unlock 注册，LIFO 保证
+	// 持锁段 panic 时先解锁、这里再加锁，不自死锁。
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			manager.mu.Lock()
+			if cancel := manager.active[job.ID]; cancel != nil {
+				cancel()
+			}
+			delete(manager.active, job.ID)
+			if record := manager.jobs[job.ID]; record != nil && record.State == "downloading" {
+				record.State, record.Error = "failed", "下载异常中断，点击重试可继续"
+				_ = manager.saveLocked()
+			}
+			manager.scheduleLocked()
+			manager.mu.Unlock()
+			panic(recovered)
+		}
+	}()
 	result, err := manager.transfer(ctx, job)
 	interrupted := ctx.Err() != nil
 	manager.mu.Lock()

@@ -3,6 +3,7 @@ package com.jiaguoliang.candy.runtime.js;
 import android.content.Context;
 
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime;
+import com.jiaguoliang.candy.runtime.api.SpiderDeadline;
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException;
 
 import org.mozilla.javascript.ClassShutter;
@@ -39,8 +40,10 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * 同步模型：req 同步阻塞、async/await 已在变换层降级；入口若
  * 返回真 Promise，pump 微任务与 setTimeout 队列等它落定
- * （上限 30s）。无限循环脚本无法被宿主超时打断（同 Python
- * 引擎，靠上层线程超时兜底呈现）。
+ * （上限 30s）。死循环由 Rhino 指令级观察打断：每执行
+ * 一段指令检查宿主桥设置的 SpiderDeadline/线程中断，
+ * 过期抛 DeadlineExceeded（Error，脚本 try/catch 吞不掉），
+ * 不再占满爬虫线程池。
  *
  * 安全提示：.js 是任意代码，与 App 同进程同权限运行，无沙箱
  * 隔离；ClassShutter 只放行 JsHost 原语、防脚本摸 Java 类库，
@@ -57,6 +60,63 @@ public class JsSpiderEngine implements JsSpiderRuntime {
 
     private static final String SHIM_ASSET = "js/catvod_shim.js";
     private static final long PUMP_TIMEOUT_MS = 30_000L;
+    /** 指令观察粒度：约每 8192 条指令查一次 deadline。 */
+    private static final int INSTRUCTION_THRESHOLD = 8192;
+
+    /**
+     * deadline 到期时从指令观察抛出的 Error。用 Error 而非
+     * Exception：Rhino 不会把它转成脚本可 catch 的 JS 异常，
+     * 死循环脚本无法用 try/catch 吞掉中断继续跑。
+     */
+    static final class DeadlineExceeded extends Error {
+        DeadlineExceeded() {
+            super("JS 爬虫执行超时（deadline）");
+        }
+    }
+
+    private static volatile boolean contextFactoryInstalled;
+
+    private static final class DeadlineContextFactory
+            extends org.mozilla.javascript.ContextFactory {
+        @Override
+        protected org.mozilla.javascript.Context makeContext() {
+            return new DeadlineContext(this);
+        }
+    }
+
+    private static final class DeadlineContext
+            extends org.mozilla.javascript.Context {
+        DeadlineContext(org.mozilla.javascript.ContextFactory factory) {
+            super(factory);
+        }
+
+        @Override
+        protected void observeInstructionCount(int instructionCount) {
+            if (SpiderDeadline.expired()
+                    || Thread.currentThread().isInterrupted()) {
+                throw new DeadlineExceeded();
+            }
+        }
+    }
+
+    /**
+     * 安装带指令观察的 ContextFactory（进程级一次）。若已被
+     * 其他库占用全局工厂则放弃：pump/锁等待的 deadline 检查
+     * 与宿主线程废弃仍兜底，只是死循环不能指令级打断。
+     */
+    private static void installContextFactory() {
+        if (contextFactoryInstalled) return;
+        synchronized (JsSpiderEngine.class) {
+            if (contextFactoryInstalled) return;
+            try {
+                org.mozilla.javascript.ContextFactory.initGlobal(
+                        new DeadlineContextFactory());
+            } catch (IllegalStateException ignored) {
+                // 全局工厂已被占用，见方法注释的兜底说明。
+            }
+            contextFactoryInstalled = true;
+        }
+    }
 
     /** shim 编译缓存：Script 可跨作用域复用执行。 */
     private static volatile Script shimScript;
@@ -108,6 +168,9 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                 shimScript(cx);
             }
             cx.compileString(wrap(transformed), scriptPath, 1, null);
+        } catch (DeadlineExceeded failure) {
+            throw new SpiderRuntimeException("spider_timeout",
+                    "JS 爬虫校验超时，已跳过该站点");
         } catch (EvaluatorException failure) {
             throw new SpiderRuntimeException("spider_invalid",
                     "JS 脚本语法错误（第 " + failure.lineNumber() + " 行）："
@@ -141,6 +204,9 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                         instance.scope, new Object[]{marker});
                 String text = json == null ? "" : json.toString().trim();
                 return text.isEmpty() ? "{}" : text;
+            } catch (DeadlineExceeded failure) {
+                throw new SpiderRuntimeException("spider_timeout",
+                        "JS 爬虫执行超时，已跳过该站点");
             } catch (RhinoException failure) {
                 throw mapFailure(failure);
             } finally {
@@ -245,6 +311,9 @@ public class JsSpiderEngine implements JsSpiderRuntime {
             }
             instance.spider = (Scriptable) spider;
             return instance;
+        } catch (DeadlineExceeded failure) {
+            throw new SpiderRuntimeException("spider_timeout",
+                    "JS 爬虫初始化超时，已跳过该站点");
         } catch (RhinoException failure) {
             throw mapFailure(failure);
         } finally {
@@ -465,6 +534,9 @@ public class JsSpiderEngine implements JsSpiderRuntime {
             }
             args.add(paramJson);
             String resultJson;
+            // 代理分发自带 30s deadline：proxy 入口死循环同样
+            // 被指令观察打断，不占住代理工作线程。
+            SpiderDeadline.set(System.currentTimeMillis() + 30_000L);
             try {
                 resultJson = call(siteId, scriptPath, ext, "proxy",
                         args.toString());
@@ -474,6 +546,8 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                                 .getBytes(StandardCharsets.UTF_8),
                         null, method, null);
                 return;
+            } finally {
+                SpiderDeadline.clear();
             }
             com.google.gson.JsonObject result =
                     com.google.gson.JsonParser.parseString(resultJson)
@@ -666,8 +740,10 @@ public class JsSpiderEngine implements JsSpiderRuntime {
     // ---- Rhino 上下文与 Promise pump ----
 
     private org.mozilla.javascript.Context enterContext() {
+        installContextFactory();
         org.mozilla.javascript.Context cx =
                 org.mozilla.javascript.Context.enter();
+        cx.setInstructionObserverThreshold(INSTRUCTION_THRESHOLD);
         // 解释模式：安卓不能生成 JVM 字节码；ES6 语言版本开
         // let/const、箭头、模板字符串、Promise 等已支持语法。
         cx.setOptimizationLevel(-1);
@@ -717,7 +793,15 @@ public class JsSpiderEngine implements JsSpiderRuntime {
     private void pump(org.mozilla.javascript.Context cx, Scriptable scope,
                       Scriptable marker) throws SpiderRuntimeException {
         long deadline = System.currentTimeMillis() + PUMP_TIMEOUT_MS;
+        long spiderDeadline = SpiderDeadline.deadlineMs();
+        if (spiderDeadline > 0L) {
+            deadline = Math.min(deadline, spiderDeadline);
+        }
         while (isPending(marker)) {
+            if (Thread.currentThread().isInterrupted()) {
+                throw new SpiderRuntimeException("spider_timeout",
+                        "JS 爬虫调用已中断（超时）");
+            }
             cx.processMicrotasks();
             if (!isPending(marker)) break;
             long remaining = deadline - System.currentTimeMillis();

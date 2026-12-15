@@ -177,10 +177,16 @@ func (resolver *dnsResolver) query(ctx context.Context, host, subnet string) (dn
 	results := make(chan dohOutcome, count)
 	launch := func(idx int) {
 		endpoint := endpoints[idx]
-		go func() {
+		safeGo("doh-query", func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results <- dohOutcome{idx: idx, err: fmt.Errorf("DoH 查询异常：%v", recovered)}
+					panic(recovered)
+				}
+			}()
 			entry, err := resolver.queryEndpoint(raceCtx, endpoint, host, subnet)
 			results <- dohOutcome{idx: idx, entry: entry, err: err}
-		}()
+		})
 	}
 	launched := 0
 	completed := 0

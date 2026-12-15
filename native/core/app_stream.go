@@ -312,7 +312,8 @@ func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
 		}
 		stream.lan = &http.Server{Handler: http.HandlerFunc(stream.nativeServe), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 		stream.lanPort = listener.Addr().(*net.TCPAddr).Port
-		go func(server *http.Server) { _ = server.Serve(listener) }(stream.lan)
+		server := stream.lan
+		safeGo("stream-lan-serve", func() { _ = server.Serve(listener) })
 	}
 	return "http://" + net.JoinHostPort(host, strconv.Itoa(stream.lanPort)), nil
 }
@@ -376,9 +377,9 @@ func (stream *nativeStreamServer) startLoopback() error {
 	stream.address = "http://" + listener.Addr().String()
 	port := listener.Addr().(*net.TCPAddr).Port
 	recordStreamListener(stream.downloader, "listen_started", port, nil)
-	go func() {
+	safeGo("stream-serve", func() {
 		recordStreamListener(stream.downloader, "listen_exited", port, server.Serve(listener))
-	}()
+	})
 	if previous != nil {
 		_ = previous.Close()
 	}

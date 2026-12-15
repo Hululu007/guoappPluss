@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path_lib;
@@ -50,6 +51,7 @@ class LocalResourceScan {
     required this.sites,
     this.configs = const [],
     this.readable = true,
+    this.scanError = false,
     this._configUrl,
   });
 
@@ -58,12 +60,20 @@ class LocalResourceScan {
 
   /// Candy 根与 py/js 目录（大小写变体都算）是否确实可读。
   /// 扫描为空有两种：文件真删空了（可读）与没权限/目录
-  /// 不可读（扫不到）。前者要卸载残留本地站，后者不清站，
-  /// 靠这个字段区分，见 [confirmedEmpty]。
+  /// 不可读（扫不到）。前者标记残留本地站失效，后者不清
+  /// 站，靠这个字段区分，见 [confirmedEmpty]。
   final bool readable;
 
-  /// 目录可读且一个站点都没有：确认删空，可以卸载本地站。
-  bool get confirmedEmpty => readable && sites.isEmpty;
+  /// 扫描不完整：有子目录读不了/超限截断/候选文件读失败
+  /// （见 SmartLoadScan.scanError）。此时 sites 可能漏站，
+  /// 禁止删空标记失效、禁止清理未扫到的已装站、禁止用
+  /// 不完整列表覆盖落盘 config——单目录不可读不能误卸
+  /// 全部本地站。
+  final bool scanError;
+
+  /// 目录可读、扫描完整且一个站点都没有：确认删空，
+  /// 可以把残留本地站标记失效。
+  bool get confirmedEmpty => readable && !scanError && sites.isEmpty;
 
   /// 热加载扫描到的用户 config（带 sites 的 JSON），
   /// 相对引用以各自所在目录为基准。
@@ -145,21 +155,32 @@ void migrateLegacyLocalResourceDirs(String rootPath) {
 /// 脚本不算本地资源，避免模块包解压残留被误扫成站点。
 /// 目录名大小写不敏感：用户建的 Py/JS 目录同样认，相对
 /// 路径保留原大小写（回环服务/落盘 config 按原名找文件）。
-List<SmartLoadSite> scanLocalResourceSites(Directory root) => [
-  for (final site in scanSmartLoadDirectory(root))
-    if ((site.isPython &&
-            site.relativePath.split('/').first.toLowerCase() == 'py') ||
-        (!site.isPython &&
-            site.relativePath.split('/').first.toLowerCase() == 'js'))
-      site,
-];
+List<SmartLoadSite> scanLocalResourceSites(Directory root) =>
+    scanLocalResourceSitesDetailed(root).sites;
+
+/// 同 [scanLocalResourceSites]，另带 scanError（扫描是否完整）。
+SmartLoadScan scanLocalResourceSitesDetailed(Directory root) {
+  final scan = scanSmartLoadDirectoryDetailed(root);
+  return SmartLoadScan(
+    [
+      for (final site in scan.sites)
+        if ((site.isPython &&
+                site.relativePath.split('/').first.toLowerCase() == 'py') ||
+            (!site.isPython &&
+                site.relativePath.split('/').first.toLowerCase() == 'js'))
+          site,
+    ],
+    scanError: scan.scanError,
+  );
+}
 
 /// Candy 根与 py/js 目录是否确实可读：根目录能列、存在的
-/// py/js（大小写变体）能递归列，才算可读。根不存在/列不
-/// 出来、py/js 是文件或链接、子目录无权限，一律不可读——
-/// 扫描为空时据此不清站（没给全部文件访问时扫不到文件，
-/// 不能把已装本地站误卸）。py/js 目录不存在但根可读，
-/// 说明目录被整体删掉，同样是确认删空。
+/// py/js（大小写变体）是目录且能列，才算可读。根不存在/
+/// 列不出来、py/js 是文件或链接，一律不可读——扫描为空
+/// 时据此不清站（没给全部文件访问时扫不到文件，不能把
+/// 已装本地站误卸）。py/js 目录不存在但根可读，说明目录
+/// 被整体删掉，同样是确认删空。深层子目录不可读由扫描
+/// 的 scanError 兜底，这里不再整树递归列一遍。
 bool localResourceDirectoriesReadable(Directory root) {
   final List<FileSystemEntity> entries;
   try {
@@ -177,7 +198,7 @@ bool localResourceDirectoriesReadable(Directory root) {
     if (name != 'py' && name != 'js') continue;
     if (entity is! Directory) return false;
     try {
-      entity.listSync(recursive: true, followLinks: false);
+      entity.listSync(followLinks: false);
     } catch (_) {
       return false;
     }
@@ -198,27 +219,31 @@ bool isLocalResourceModule(SourceModule module, String rootPath) {
   return path_lib.isWithin(root, target);
 }
 
-/// 确认删空（目录可读且无站点）时卸载全部已装本地站，
-/// 返回卸载个数；不可读或还有站点时什么都不做返回 0。
-/// 启动热加载与点「本地资源」两入口共用同一口径，文件在
-/// 外部全删后残留站随之消失，没权限时不清站。
-Future<int> uninstallConfirmedEmptyLocalSites(
+/// 确认删空（目录可读、扫描完整且无站点）时把全部已装
+/// 本地站标记失效，返回标记个数；不可读、scanError 或
+/// 还有站点时什么都不做返回 0。只关站源开关（列表隐藏、
+/// 不可用），不卸载、不删模块记录与历史/收藏数据：文件
+/// 放回来热加载重装时开关自动重新打开（applyModuleInstall），
+/// 误判删空也能自愈。启动热加载与点「本地资源」两入口
+/// 共用同一口径。
+Future<int> markConfirmedEmptyLocalSitesInvalid(
   AppRepository repository,
   LocalResourceScan scan,
+  LocalStore store,
 ) async {
   if (!scan.confirmedEmpty) return 0;
-  var removed = 0;
+  var marked = 0;
   for (final module in await repository.modules()) {
     if (!isLocalResourceModule(module, scan.rootPath)) continue;
     try {
-      await repository.uninstallModule(module.id);
-      removed++;
+      await store.setSourceEnabled(module.id, false);
+      marked++;
     } catch (_) {}
   }
-  if (removed > 0) {
-    DiaryService.add('[Local] 本地资源已删空，卸载残留本地站 $removed 个');
+  if (marked > 0) {
+    DiaryService.add('[Local] 本地资源已删空，标记失效残留本地站 $marked 个（记录保留）');
   }
-  return removed;
+  return marked;
 }
 
 /// 生成 config 内容：api 相对路径（`./py/甲.py`/`./js/乙.js`，
@@ -426,18 +451,50 @@ Future<File> writeLocalResourceFile({
   return file;
 }
 
+typedef _CandyRootScan = ({
+  List<SmartLoadSite> sites,
+  List<CandyConfigFile> configs,
+  bool readable,
+  bool scanError,
+});
+
+/// Candy 根一次全扫（站点+config+可读性），纯文件 IO，
+/// 放 isolate 里跑不卡界面；结果都是普通字段可跨 isolate。
+_CandyRootScan _scanCandyRoot(String rootPath) {
+  final root = Directory(rootPath);
+  final scan = scanLocalResourceSitesDetailed(root);
+  return (
+    sites: scan.sites,
+    configs: scanCandyConfigFiles(root),
+    readable: localResourceDirectoriesReadable(root),
+    scanError: scan.scanError,
+  );
+}
+
+Future<_CandyRootScan> _scanCandyRootInIsolate(String rootPath) async {
+  try {
+    return await Isolate.run(() => _scanCandyRoot(rootPath));
+  } catch (_) {
+    // isolate 起不来（极端环境）退回本 isolate 同步扫，
+    // 扫描口径不变，只是可能短暂卡界面。
+    return _scanCandyRoot(rootPath);
+  }
+}
+
 /// 只扫描不生成：影视配置页本地资源列表展示用。
 Future<LocalResourceScan> scanLocalResources() async {
   _registerLoopbackEnsure();
   final rootPath = await localResourceRootPath();
   // 进影视配置页就把三文件夹建好，不等点「本地资源」。
   await ensureCandyDirectories(rootPath);
+  final scanned = await _scanCandyRootInIsolate(rootPath);
   return LocalResourceScan(
     configUrl: localConfigUrlForPort(LocalResourceServer.port),
     rootPath: rootPath,
-    sites: scanLocalResourceSites(Directory(rootPath)),
-    configs: scanCandyConfigFiles(Directory(rootPath)),
-    readable: localResourceDirectoriesReadable(Directory(rootPath)),
+    sites: scanned.sites,
+    configs: scanned.configs,
+    readable: scanned.readable,
+    scanError: scanned.scanError,
   );
 }
 
@@ -491,19 +548,23 @@ Future<LocalResourceScan> refreshLocalResources() async {
   final rootPath = await localResourceRootPath();
   await ensureCandyDirectories(rootPath);
   migrateLegacyLocalResourceDirs(rootPath);
-  final sites = scanLocalResourceSites(Directory(rootPath));
-  final readable = localResourceDirectoriesReadable(Directory(rootPath));
-  // 不可读扫空时不把落盘 config 覆盖成空站点：没权限扫不到
-  // 不等于删空，旧 config 与已装站都保留。
-  if (sites.isNotEmpty || readable) {
+  final scanned = await _scanCandyRootInIsolate(rootPath);
+  final sites = scanned.sites;
+  // 不可读/scanError 时不把落盘 config 覆盖成空/不完整
+  // 站点：没权限扫不到不等于删空，旧 config 与已装站都保留。
+  if (!scanned.scanError && (sites.isNotEmpty || scanned.readable)) {
     await writeLocalResourceConfigFile(rootPath, sites);
+  }
+  if (scanned.scanError) {
+    DiaryService.add('[Local] 本地资源扫描不完整（部分目录不可读或超限），已保留未扫到的已装站');
   }
   final port = await LocalResourceServer.ensureStarted(rootPath);
   return LocalResourceScan(
     rootPath: rootPath,
     sites: sites,
-    configs: scanCandyConfigFiles(Directory(rootPath)),
-    readable: readable,
+    configs: scanned.configs,
+    readable: scanned.readable,
+    scanError: scanned.scanError,
     configUrl: localConfigUrlForPort(port),
   );
 }
@@ -612,7 +673,18 @@ class LocalResourceServer {
       if (segments.length == 2 &&
           segments[0] == 'local' &&
           segments[1] == 'config.json') {
-        final sites = scanLocalResourceSites(Directory(_rootPath));
+        // 现扫现生成放 isolate，不在请求处理里同步整树扫描；
+        // scanError 时只下发扫到的站点，删站保护在载入侧
+        // （scanError 禁止清理未扫到的已装站）。
+        final rootPath = _rootPath;
+        List<SmartLoadSite> sites;
+        try {
+          sites = await Isolate.run(
+            () => scanLocalResourceSites(Directory(rootPath)),
+          );
+        } catch (_) {
+          sites = scanLocalResourceSites(Directory(rootPath));
+        }
         // 相对 api 带令牌：按 config 地址解析出的
         // /local/py/甲.py 不继承 config 的 ?token=，
         // 不带令牌脚本下载会被下面的令牌校验 403。
@@ -717,12 +789,13 @@ Future<void> refreshLocalResourcesOnStartup(
       } catch (_) {}
     }
     if (scan.sites.isEmpty) {
-      // 文件在外部全删：目录可读确认删空才卸载残留本地站，
-      // 不可读（没权限）不清站。不论当前接口是不是本地
-      // 资源都清（残留站与当前接口无关），与点「本地资源」
-      // 同口径；仍限管理员且未锁定。
+      // 文件在外部全删：目录可读且扫描完整确认删空才标记
+      // 残留本地站失效（不卸载删数据），不可读/scanError
+      // （没权限/部分目录读不了）不清站。不论当前接口是
+      // 不是本地资源都标记（残留站与当前接口无关），与点
+      // 「本地资源」同口径；仍限管理员且未锁定。
       if (store.profile.admin && !store.locked) {
-        await uninstallConfirmedEmptyLocalSites(repository, scan);
+        await markConfirmedEmptyLocalSitesInvalid(repository, scan, store);
       }
       return;
     }
@@ -763,16 +836,20 @@ Future<void> refreshLocalResourcesOnStartup(
       for (var i = 0; i < 6 && i < supported.length; i++) worker(),
     ]);
     if (succeeded == 0) return;
-    final keepIds = {
-      for (final site in supported) androidSpiderSiteId(site.key),
-    };
-    for (final stale in replacedCatvodSites(
-      installed: installedBefore,
-      currentSiteIds: keepIds,
-    )) {
-      try {
-        await repository.uninstallModule(stale.id);
-      } catch (_) {}
+    // scanError 时扫描不完整：未扫到的已装站可能只是目录
+    // 暂时读不了，禁止当删掉的站清理，扫到的照常热加载。
+    if (!scan.scanError) {
+      final keepIds = {
+        for (final site in supported) androidSpiderSiteId(site.key),
+      };
+      for (final stale in replacedCatvodSites(
+        installed: installedBefore,
+        currentSiteIds: keepIds,
+      )) {
+        try {
+          await repository.uninstallModule(stale.id);
+        } catch (_) {}
+      }
     }
     try {
       await store.setSourceOrder([

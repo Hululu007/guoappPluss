@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"strings"
+	"time"
 )
 
 const nativeCatalogMaxBytes = 32 << 20
@@ -44,9 +45,32 @@ func joinNativeWarnings(warnings ...string) string {
 	return strings.Join(values, "；")
 }
 
+// catalogSaveBackoff 保存连续失败的重试间隔：5s 起翻倍，封顶 5 分钟。
+// 磁盘满/权限坏时每次目录请求都全量 marshal 重写只会更卡，
+// 退避期间直接跳过重试、照常拉新数据，内存结果不受影响。
+func catalogSaveBackoff(failures int) time.Duration {
+	delay := 5 * time.Second
+	for i := 1; i < failures && delay < 5*time.Minute; i++ {
+		delay *= 2
+	}
+	return min(delay, 5*time.Minute)
+}
+
+// noteCatalogSaveResultLocked 记录一次落盘成败并更新退避窗口。
+// 调用方须持有 engine.mu。
+func (engine *nativeEngine) noteCatalogSaveResultLocked(err error) {
+	if err == nil {
+		engine.catalogSaveFailures = 0
+		engine.catalogSaveRetryAt = time.Time{}
+		return
+	}
+	engine.catalogSaveFailures++
+	engine.catalogSaveRetryAt = time.Now().Add(catalogSaveBackoff(engine.catalogSaveFailures))
+}
+
 func (engine *nativeEngine) retryCatalogSave() (bool, error) {
 	engine.mu.Lock()
-	if engine.catalogSaveError == nil {
+	if engine.catalogSaveError == nil || time.Now().Before(engine.catalogSaveRetryAt) {
 		engine.mu.Unlock()
 		return false, nil
 	}

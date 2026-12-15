@@ -10,6 +10,7 @@ import android.webkit.WebViewClient
 import com.google.gson.Gson
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
+import com.jiaguoliang.candy.runtime.api.SpiderDeadline
 import com.jiaguoliang.candy.runtime.api.SpiderRuntimeException
 import com.jiaguoliang.candy.runtime.js.JsSpiderEngine
 import com.jiaguoliang.candy.runtime.python.PythonSpiderEngine
@@ -20,7 +21,6 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * 安卓爬虫桥：Python（.py）与 JS（.js）两套引擎写死内置进壳子，
@@ -49,12 +49,17 @@ class SpiderBridge(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val gson = Gson()
 
-    private val threadIds = AtomicInteger()
-    private val executor = Executors.newFixedThreadPool(4, ThreadFactory { runnable ->
-        Thread(runnable, "guoapp-spider-${threadIds.incrementAndGet()}").apply {
-            isDaemon = true
-        }
-    })
+    // 可废弃线程池：坏脚本超时后线程废弃补新、队列有界快速
+    // 失败，不再 4 条线程被占满后全站排队等满 60 秒。
+    private val executor = AbandonableWorkerPool(
+        workerCount = 4,
+        queueCapacity = 64,
+        maxThreads = 12,
+    )
+    private val circuitBreaker = SpiderCircuitBreaker(
+        threshold = 3,
+        cooldownMs = 60_000L,
+    )
     private val scheduler = Executors.newSingleThreadScheduledExecutor(ThreadFactory { runnable ->
         Thread(runnable, "guoapp-spider-timeout").apply { isDaemon = true }
     })
@@ -104,38 +109,102 @@ class SpiderBridge(
             result.error(e.code, e.message, null)
             return
         }
+        val isValidate = call.method == "validate"
+        // 熔断按站计：validate 与正式调用分开计数，安装期校验
+        // 挂死不连坐正式调用，反之亦然。
+        val breakerKey = "${request.kind}|" +
+            request.siteKey.ifBlank { request.siteId } +
+            "|${request.scriptPath}|" + if (isValidate) "validate" else "call"
+        if (!circuitBreaker.tryAcquire(breakerKey)) {
+            val waitSeconds =
+                (circuitBreaker.cooldownRemainingMs(breakerKey) + 999) / 1000
+            result.error(
+                "spider_circuit_open",
+                "该站点连续超时已暂时熔断，约 ${waitSeconds} 秒后自动重试",
+                null,
+            )
+            return
+        }
         val completed = AtomicBoolean(false)
         fun complete(block: () -> Unit) {
             if (completed.compareAndSet(false, true)) {
                 mainHandler.post(block)
             }
         }
-        val future = executor.submit(Runnable {
+        val deadlineMs = System.currentTimeMillis() + TIMEOUT_SECONDS * 1000
+        val handle = executor.submit {
+            // 排队已过期：不执行、不计数（池子忙不是站点的错），
+            // 直接按超时回，释放熔断探针名额。
+            if (System.currentTimeMillis() >= deadlineMs) {
+                circuitBreaker.release(breakerKey)
+                complete {
+                    result.error(
+                        "spider_timeout",
+                        "爬虫调用排队超时（${TIMEOUT_SECONDS}秒）：${request.method}",
+                        null,
+                    )
+                }
+                return@submit
+            }
+            SpiderDeadline.set(deadlineMs)
             try {
-                val value: Any = if (call.method == "validate") {
+                val value: Any = if (isValidate) {
                     validate(request)
                     true
                 } else {
                     callSpider(request)
                 }
-                complete { result.success(value) }
+                // 只有赢得完成权的一方记熔断账：已超时被废弃的
+                // 任务迟到成功不能清掉超时计数。
+                if (completed.compareAndSet(false, true)) {
+                    circuitBreaker.recordSuccess(breakerKey)
+                    mainHandler.post { result.success(value) }
+                }
             } catch (e: Throwable) {
-                val error = SpiderException.wrap(e)
-                complete { result.error(error.code, error.message, null) }
+                if (completed.compareAndSet(false, true)) {
+                    val error = SpiderException.wrap(e)
+                    if (error.code == "spider_timeout") {
+                        circuitBreaker.recordTimeout(breakerKey)
+                    } else {
+                        circuitBreaker.recordFailure(breakerKey)
+                    }
+                    mainHandler.post {
+                        result.error(error.code, error.message, null)
+                    }
+                }
+            } finally {
+                SpiderDeadline.clear()
             }
-        })
-        // 单次调用 60s 超时：先把错误回给 UI，再尝试中断后台线程。
-        // 注意：爬虫若卡在不可中断的网络/原生调用里，线程可能滞留，
-        // 但结果只回一次，后续调用不受影响（线程池 4 条）。
+        }
+        if (handle == null) {
+            circuitBreaker.release(breakerKey)
+            result.error(
+                "spider_busy",
+                "爬虫执行队列已满，请稍后重试",
+                null,
+            )
+            return
+        }
+        // 单次调用 60s 超时（含排队）：先把错误回给 UI，再废弃
+        // 运行线程并补新线程，坏脚本不再占满池子拖死后续站。
         scheduler.schedule({
             if (!completed.get()) {
-                future.cancel(true)
-                complete {
-                    result.error(
-                        "spider_timeout",
-                        "爬虫调用超时（${TIMEOUT_SECONDS}秒）：${request.method}",
-                        null,
-                    )
+                // 还在排队就过期是池子忙，不记站点的超时账；
+                // 真正在跑超时才计数熔断。
+                val wasRunning = executor.abandon(handle)
+                if (completed.compareAndSet(false, true)) {
+                    if (wasRunning) {
+                        circuitBreaker.recordTimeout(breakerKey)
+                    } else {
+                        circuitBreaker.release(breakerKey)
+                    }
+                    mainHandler.post {
+                        result.error(
+                            "spider_timeout",
+                            "爬虫调用超时（${TIMEOUT_SECONDS}秒）：${request.method}",
+                            null,
+                        )
+                    }
                 }
             }
         }, TIMEOUT_SECONDS, TimeUnit.SECONDS)

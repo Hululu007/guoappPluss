@@ -260,4 +260,48 @@ void main() {
       expect(commands, ['', 'register', 'login']);
     },
   );
+
+  test('catalog scopes distinguish page/category/query/lane', () async {
+    final sessions = <String>[];
+    final repository = NativeRepository(
+      nativeRequest: (body) async {
+        final req = jsonDecode(body) as Map<String, dynamic>;
+        sessions.add(req['session'] as String);
+        return {
+          'ok': true,
+          'data': {'items': <Object?>[], 'page': req['page'] ?? 1},
+        };
+      },
+    );
+    // 日历多页多分类、刷一刷三分类续页、搜索不同词：同站并发
+    // 必须不同 scope，否则 Go beginRead 会互相取消。
+    await repository.catalog('hongguo', page: 1);
+    await repository.catalog('hongguo', page: 2);
+    await repository.catalog('hongguo', page: 1, category: '真人剧分类');
+    await repository.catalog('hongguo', page: 1, category: '漫剧分类');
+    await repository.catalog('hongguo', page: 2, category: '真人剧分类');
+    await repository.catalog('hongguo', page: 1, query: '总裁');
+    await repository.catalog('hongguo', page: 1, query: '重生');
+    await repository.catalog('hongguo', page: 1, lane: 'ahead');
+    await repository.catalog('hongguo', page: 1, lane: 'behind');
+    expect(sessions.toSet(), hasLength(sessions.length));
+    // 参数完全相同的重复请求仍同 scope，后发超车先发。
+    await repository.catalog('hongguo', page: 1);
+    expect(sessions.last, sessions.first);
+    // session 必须满足 Go validNativeRead：ASCII 且 ≤128。
+    final valid = RegExp(r'^[0-9a-zA-Z\-_: .]{1,128}$');
+    for (final session in sessions) {
+      expect(valid.hasMatch(session), isTrue, reason: session);
+      expect(session, contains(':catalog-hongguo-'));
+    }
+    // 推荐首批与续批分开，中文 genre 也不进 session 原文。
+    sessions.clear();
+    await repository.recommendations('hongguo', 'find_drama');
+    await repository.recommendations('hongguo', 'find_drama', more: true);
+    await repository.recommendations('hongguo', '中文分类');
+    expect(sessions.toSet(), hasLength(3));
+    for (final session in sessions) {
+      expect(valid.hasMatch(session), isTrue, reason: session);
+    }
+  });
 }

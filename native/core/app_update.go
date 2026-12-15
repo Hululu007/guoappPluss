@@ -333,10 +333,18 @@ func (engine *nativeEngine) resolveUpdateDownload(ctx context.Context, directURL
 	results := make(chan probeResult, len(releaseMirrorPrefixes))
 	for _, mirror := range releaseMirrorPrefixes {
 		candidate := strings.TrimRight(mirror, "/") + "/" + directURL
-		go func(target string) {
-			err := engine.probeReleaseMirror(probeCtx, target)
-			results <- probeResult{url: target, err: err}
-		}(candidate)
+		safeGo("update-mirror-probe", func() {
+			// 接收方等齐全部结果且无 ctx 逃逸：panic 被 safeGo
+			// 吞掉前先补发错误结果，否则检查更新永久挂死。
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results <- probeResult{url: candidate, err: fmt.Errorf("镜像探测异常：%v", recovered)}
+					panic(recovered)
+				}
+			}()
+			err := engine.probeReleaseMirror(probeCtx, candidate)
+			results <- probeResult{url: candidate, err: err}
+		})
 	}
 
 	var lastErr error

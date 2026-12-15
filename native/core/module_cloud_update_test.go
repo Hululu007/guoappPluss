@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -255,6 +256,48 @@ func TestUnsignedOfficialModuleUpdate(t *testing.T) {
 	defer func() { nativeModuleUpdateServer, nativeUpdateServer = previousServer, previousUpdate }()
 	if servers := nativeModuleUpdateServers(); len(servers) == 0 {
 		t.Fatal("default module update servers empty")
+	}
+}
+
+func TestManagedModuleReleaseAPICappedAtShellVersion(t *testing.T) {
+	sum := sha256.Sum256([]byte("pkg"))
+	release := func(version string) managedModuleRelease {
+		return managedModuleRelease{
+			Version: version,
+			SHA256:  hex.EncodeToString(sum[:]),
+			Path:    "hongguo-" + version + ".zip",
+		}
+	}
+	supported := strconv.Itoa(moduleAPIVersion)
+	future := strconv.Itoa(moduleAPIVersion + 1)
+
+	// 清单同时有受支持槽位与未来槽位：只选受支持的最高槽位，
+	// 超限包是给新版壳子的，装进来会坏。
+	raw, err := json.Marshal(managedModuleManifest{
+		Format: managedModuleFormat,
+		APIs: map[string]managedModuleRelease{
+			supported: release("1.0.14"),
+			future:    release("2.0.0"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, api, found, err := parseManagedModuleRelease(raw)
+	if err != nil || !found || api != moduleAPIVersion || parsed.Version != "1.0.14" {
+		t.Fatalf("future API slot selected: %+v api=%d found=%v err=%v", parsed, api, found, err)
+	}
+
+	// 只有超限槽位：无可用更新，保留旧版。
+	raw, err = json.Marshal(managedModuleManifest{
+		Format: managedModuleFormat,
+		APIs:   map[string]managedModuleRelease{future: release("2.0.0")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, found, err := parseManagedModuleRelease(raw); err != nil || found {
+		t.Fatalf("future-only manifest accepted: found=%v err=%v", found, err)
 	}
 }
 

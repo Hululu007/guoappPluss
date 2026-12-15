@@ -116,8 +116,10 @@ func (engine *nativeEngine) loadCatalogCache() {
 		return
 	}
 	defer file.Close()
-	body, err := io.ReadAll(io.LimitReader(file, nativeCatalogMaxBytes+1))
-	if err != nil || len(body) > nativeCatalogMaxBytes {
+	// 超过保存上限的旧文件不再整份丢弃（那会让剧库直接变空）：
+	// 读入后按源 LRU 淘汰到上限内；读入本身封顶防异常大文件。
+	body, err := io.ReadAll(io.LimitReader(file, 4*nativeCatalogMaxBytes+1))
+	if err != nil || len(body) > 4*nativeCatalogMaxBytes {
 		return
 	}
 	var disk nativeCatalogDisk
@@ -147,6 +149,7 @@ func (engine *nativeEngine) loadCatalogCache() {
 			}
 		}
 		legacyStates = nativeCatalogDisk{HongguoApp: disk.HongguoApp, ProviderStates: disk.ProviderStates}
+		engine.evictCatalogsLocked()
 		return
 	}
 	var legacy map[string][]LibraryDrama
@@ -158,6 +161,7 @@ func (engine *nativeEngine) loadCatalogCache() {
 				items[index] = migrateNativeDrama(items[index])
 			}
 		}
+		engine.evictCatalogsLocked()
 	}
 }
 
@@ -238,6 +242,173 @@ func trimNativeCatalogs(catalogs map[string][]LibraryDrama) {
 	}
 }
 
+// touchCatalogSourceLocked 记录源的最近使用时间（LRU 淘汰依据）。
+// 调用方须持有 engine.mu（初始化加载期除外）。
+func (engine *nativeEngine) touchCatalogSourceLocked(source string) {
+	base := nativeBaseSource(source)
+	if base == "" {
+		return
+	}
+	if engine.catalogTouched == nil {
+		engine.catalogTouched = map[string]time.Time{}
+	}
+	engine.catalogTouched[base] = time.Now()
+}
+
+func estimateCatalogItemsBytes(items []LibraryDrama) int64 {
+	var total int64
+	for _, item := range items {
+		total += 256 + int64(len(item.ID)+len(item.Source)+len(item.SourceID)+
+			len(item.Title)+len(item.Description)+len(item.Cover)+
+			len(item.Category)+len(item.Heat)+len(item.Views)+
+			len(item.OnlineDate)+len(item.Score)+len(item.ReleaseStatus)+
+			len(item.Badge)+len(item.Remark))
+		for _, tag := range item.Tags {
+			total += int64(len(tag)) + 4
+		}
+	}
+	return total
+}
+
+// evictCatalogsLocked 剧库超保存上限时按源 LRU 淘汰：
+// 最久未用的源整组（目录/分类目录/推荐/状态）先走，
+// 只剩一个源仍超限时裁该源最旧条目（推荐裁头部、目录裁尾部）。
+// 以前超限直接写盘失败、错误标记常驻，首页永远旧数据；
+// 现在淘汰后照常落盘，新数据能进来。无痕源不落盘、不参与。
+// 调用方须持有 engine.mu（初始化加载期除外）。
+func (engine *nativeEngine) evictCatalogsLocked() {
+	type group struct {
+		base   string
+		keys   []string
+		bytes  int64
+		recent time.Time
+	}
+	groups := map[string]*group{}
+	var rough int64
+	for key, items := range engine.catalogs {
+		if engine.skipDiskSourceLocked(key) {
+			continue
+		}
+		base := nativeBaseSource(key)
+		g := groups[base]
+		if g == nil {
+			g = &group{base: base, recent: engine.catalogTouched[base]}
+			groups[base] = g
+		}
+		g.keys = append(g.keys, key)
+		if state, ok := engine.catalogStates[key]; ok && state.UpdatedAt.After(g.recent) {
+			g.recent = state.UpdatedAt
+		}
+		rough += estimateCatalogItemsBytes(items) + int64(len(key)) + 64
+	}
+	// 粗估明显未超限时不做精确 marshal，常规快照零额外成本。
+	if rough <= nativeCatalogMaxBytes*85/100 {
+		return
+	}
+	keyBytes := map[string]int64{}
+	var total int64
+	for _, g := range groups {
+		for _, key := range g.keys {
+			body, _ := json.Marshal(engine.catalogs[key])
+			size := int64(len(body)) + int64(len(key)) + 8
+			if state, ok := engine.catalogStates[key]; ok {
+				stateBody, _ := json.Marshal(state)
+				size += int64(len(stateBody)) + int64(len(key)) + 8
+			}
+			if rec, ok := engine.recommendations[key]; ok {
+				recBody, _ := json.Marshal(rec)
+				size += int64(len(recBody)) + int64(len(key)) + 8
+			}
+			keyBytes[key] = size
+			g.bytes += size
+			total += size
+		}
+	}
+	// 分类/版本等固定开销精确计入，留少量余量给 JSON 结构本身。
+	if body, err := json.Marshal(engine.categoryOptions); err == nil {
+		total += int64(len(body))
+	}
+	if body, err := json.Marshal(engine.categoryVersions); err == nil {
+		total += int64(len(body))
+	}
+	total += 4096
+	if total <= nativeCatalogMaxBytes {
+		return
+	}
+	ordered := make([]*group, 0, len(groups))
+	for _, g := range groups {
+		ordered = append(ordered, g)
+	}
+	slices.SortFunc(ordered, func(a, b *group) int {
+		if !a.recent.Equal(b.recent) {
+			if a.recent.Before(b.recent) {
+				return -1
+			}
+			return 1
+		}
+		return int(b.bytes - a.bytes)
+	})
+	remaining := len(ordered)
+	for _, g := range ordered {
+		if total <= nativeCatalogMaxBytes || remaining <= 1 {
+			break
+		}
+		for _, key := range g.keys {
+			delete(engine.catalogs, key)
+			delete(engine.catalogStates, key)
+			delete(engine.recommendations, key)
+			engine.invalidateCatalogIndexLocked(key)
+			delete(keyBytes, key)
+		}
+		delete(engine.catalogTouched, g.base)
+		total -= g.bytes
+		remaining--
+	}
+	// 单源仍超限：反复把最大的一组条目砍半（最旧一端）直到装得下。
+	for total > nativeCatalogMaxBytes {
+		largest := ""
+		for key, size := range keyBytes {
+			if len(engine.catalogs[key]) > 0 && (largest == "" || size > keyBytes[largest]) {
+				largest = key
+			}
+		}
+		if largest == "" {
+			return
+		}
+		items := engine.catalogs[largest]
+		cut := max(1, len(items)/2)
+		if strings.Contains(largest, "|recommendation:") {
+			items = items[cut:]
+		} else {
+			items = items[:len(items)-cut]
+		}
+		engine.catalogs[largest] = append([]LibraryDrama(nil), items...)
+		engine.invalidateCatalogIndexLocked(largest)
+		body, _ := json.Marshal(engine.catalogs[largest])
+		size := int64(len(body)) + int64(len(largest)) + 8
+		if state, ok := engine.catalogStates[largest]; ok {
+			stateBody, _ := json.Marshal(state)
+			size += int64(len(stateBody)) + int64(len(largest)) + 8
+		}
+		if rec, ok := engine.recommendations[largest]; ok {
+			recBody, _ := json.Marshal(rec)
+			size += int64(len(recBody)) + int64(len(largest)) + 8
+		}
+		total -= keyBytes[largest] - size
+		keyBytes[largest] = size
+	}
+}
+
+// flushCatalogDiskWrite 立即落盘并取消待执行的防抖写，
+// 供测试与需要确定落盘时机的路径使用。
+func (engine *nativeEngine) flushCatalogDiskWrite() error {
+	engine.cancelPendingCatalogFlush()
+	engine.mu.Lock()
+	snapshot := engine.snapshotCatalogDiskLocked()
+	engine.mu.Unlock()
+	return engine.writeCatalogSnapshot(snapshot)
+}
+
 func migrateNativeDrama(drama LibraryDrama) LibraryDrama {
 	if drama.MetadataSchema == 0 && drama.Source == "huangdou" && drama.VIP != nil && !*drama.VIP {
 		drama.VIP = nil
@@ -252,6 +423,9 @@ func (engine *nativeEngine) nativeCached(source string) nativeCatalogResult {
 	items := append([]LibraryDrama{}, engine.catalogs[source]...)
 	state, found := engine.catalogStates[source]
 	saveErr := engine.catalogSaveError
+	if len(items) > 0 {
+		engine.touchCatalogSourceLocked(source)
+	}
 	engine.mu.Unlock()
 	for index := range items {
 		items[index].Cover = engine.downloader.repairCover(items[index])
@@ -408,20 +582,18 @@ func (engine *nativeEngine) saveCatalogCache(source string, result *nativeCatalo
 		engine.catalogs[base] = mergeNativeCatalog(engine.catalogs[base], pageItems)
 		engine.invalidateCatalogIndexLocked(base)
 	}
+	engine.touchCatalogSourceLocked(source)
 	if engine.downloader.isIncognito(source) {
 		engine.markIncognitoSourceLocked(source)
 		engine.mu.Unlock()
 		return nil
 	}
-	snapshot := engine.snapshotCatalogDiskLocked()
 	engine.mu.Unlock()
-	err := engine.writeCatalogSnapshot(snapshot)
-	result.saveError = err
-	if err != nil {
-		result.Warning = joinNativeWarnings(result.Warning, err.Error())
-		result.Fresh, result.HasMore = false, true
-	}
-	return err
+	// 落盘防抖：日历/刷一刷一轮十几页不再每页全量 marshal+写盘，
+	// 400ms 内合并成一次。写失败记入 catalogSaveError，
+	// 由缓存读透出 warning、目录入口退避重试，不挡本次新数据。
+	engine.scheduleCatalogDiskWrite()
+	return nil
 }
 
 type nativeCatalogSnapshot struct {
@@ -438,6 +610,8 @@ func (engine *nativeEngine) snapshotCatalogDiskLocked() nativeCatalogSnapshot {
 			engine.invalidateCatalogIndexLocked(key)
 		}
 	}
+	// 超限先按源 LRU 淘汰再快照，写盘不再因超 32MiB 永久失败。
+	engine.evictCatalogsLocked()
 	catalogs := make(map[string][]LibraryDrama, len(engine.catalogs))
 	for key, items := range engine.catalogs {
 		if !engine.skipDiskSourceLocked(key) {
@@ -531,6 +705,7 @@ func (engine *nativeEngine) writeCatalogSnapshot(snapshot nativeCatalogSnapshot)
 	if snapshot.version >= engine.catalogSaveErrVersion {
 		engine.catalogSaveError = saveErr
 		engine.catalogSaveErrVersion = snapshot.version
+		engine.noteCatalogSaveResultLocked(err)
 	}
 	engine.mu.Unlock()
 	return saveErr
@@ -544,20 +719,27 @@ func (engine *nativeEngine) scheduleCatalogDiskWrite() {
 	if engine.catalogFlushTimer != nil {
 		engine.catalogFlushTimer.Stop()
 	}
-	engine.catalogFlushTimer = time.AfterFunc(400*time.Millisecond, func() {
-		engine.mu.Lock()
-		engine.catalogFlushMu.Lock()
-		if engine.catalogFlushToken != token {
+	engine.catalogFlushTimer = time.AfterFunc(400*time.Millisecond, safeCallback("catalog-disk-flush", func() {
+		// defer 解锁：持锁段 panic 被 safeCallback 恢复后
+		// engine.mu 不能留在锁定状态毒化全核心。
+		var snapshot nativeCatalogSnapshot
+		matched := func() bool {
+			engine.mu.Lock()
+			defer engine.mu.Unlock()
+			engine.catalogFlushMu.Lock()
+			if engine.catalogFlushToken != token {
+				engine.catalogFlushMu.Unlock()
+				return false
+			}
+			engine.catalogFlushTimer = nil
 			engine.catalogFlushMu.Unlock()
-			engine.mu.Unlock()
-			return
+			snapshot = engine.snapshotCatalogDiskLocked()
+			return true
+		}()
+		if matched {
+			_ = engine.writeCatalogSnapshot(snapshot)
 		}
-		engine.catalogFlushTimer = nil
-		engine.catalogFlushMu.Unlock()
-		snapshot := engine.snapshotCatalogDiskLocked()
-		engine.mu.Unlock()
-		_ = engine.writeCatalogSnapshot(snapshot)
-	})
+	}))
 }
 
 func (engine *nativeEngine) cancelPendingCatalogFlush() {
@@ -582,6 +764,7 @@ func (engine *nativeEngine) writeCatalogDiskLocked() error {
 	if snapshot.version >= engine.catalogSaveErrVersion {
 		engine.catalogSaveError = saveErr
 		engine.catalogSaveErrVersion = snapshot.version
+		engine.noteCatalogSaveResultLocked(err)
 	}
 	return saveErr
 }

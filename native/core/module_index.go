@@ -208,7 +208,13 @@ func (engine *nativeEngine) moduleIndexFrom(ctx context.Context, selected string
 	results := make(chan mirrorResult, count)
 	launch := func(idx int) {
 		address := addresses[idx]
-		go func() {
+		safeGo("module-index-race", func() {
+			defer func() {
+				if recovered := recover(); recovered != nil {
+					results <- mirrorResult{mirror: idx, err: fmt.Errorf("模块索引读取异常：%v", recovered)}
+					panic(recovered)
+				}
+			}()
 			raw, err := engine.fetchModuleResource(raceCtx, address, moduleIndexBytes)
 			if err == nil {
 				var entries []moduleIndexEntry
@@ -219,7 +225,7 @@ func (engine *nativeEngine) moduleIndexFrom(ctx context.Context, selected string
 				}
 			}
 			results <- mirrorResult{mirror: idx, err: err}
-		}()
+		})
 	}
 	failures := make([]string, count)
 	launched, completed := 0, 0

@@ -440,10 +440,10 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 		_ = instance.vm.Set("__catvodNoop", noopValue)
 	}
 	interrupted := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
+	stop := context.AfterFunc(ctx, safeCallback("catvod-interrupt", func() {
+		defer close(interrupted)
 		instance.vm.Interrupt(ctx.Err())
-		close(interrupted)
-	})
+	}))
 	defer func() {
 		if !stop() {
 			<-interrupted
@@ -453,6 +453,10 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 	if _, err := instance.invokeAsync(goja.Undefined(),
 		instance.vm.ToValue(function), instance.vm.ToValue(string(encoded)),
 		instance.vm.ToValue(done)); err != nil {
+		if ctx.Err() != nil {
+			// 同步段被中断，实例状态不可信，废弃不回池。
+			instance.broken = true
+		}
 		return moduleError(ctx, err)
 	}
 	for !settled {
@@ -595,8 +599,21 @@ func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
 			case <-ctx.Done():
 				return
 			}
-			go func() {
+			safeGo("catvod-async-fetch", func() {
 				defer func() { <-runtime.semaphore }()
+				defer func() {
+					if recovered := recover(); recovered != nil {
+						select {
+						case runtime.completions <- catvodCompletion{deliver: func() {
+							_, _ = resolve(goja.Undefined(), instance.vm.ToValue(map[string]any{
+								"error": fmt.Sprintf("爬虫请求异常：%v", recovered),
+							}))
+						}}:
+						default:
+						}
+						panic(recovered)
+					}
+				}()
 				response, err := p.fetch(ctx, request, body)
 				result := jsFetchResponse{Status: response.Status,
 					Headers: response.Header, URL: response.URL,
@@ -614,7 +631,7 @@ func (p *jsProvider) catvodHostMembers(instance *jsInstance) map[string]any {
 					payload["body"] = instance.bytesValue(body)
 					_, _ = resolve(goja.Undefined(), instance.vm.ToValue(payload))
 				}}
-			}()
+			})
 		},
 		"__setTimer": func(delayMS int64, interval bool, fire goja.Callable) int64 {
 			if instance.catvod == nil {

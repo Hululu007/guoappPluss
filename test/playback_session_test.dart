@@ -208,6 +208,46 @@ void main() {
     expect(session.danmaku.blockedWords, ['剧透']);
   });
 
+  test('switching to a shorter line clamps index before notify', () async {
+    final store = await openStore();
+    List<Episode> episodes(int count) => [
+      for (var number = 1; number <= count; number++)
+        Episode({'currentEpisode': number}, number),
+    ];
+    final session = PlaybackSession(
+      repository: _PlaybackRepository(),
+      store: store,
+      detail: DramaDetail(
+        _show,
+        episodes(5),
+        playLines: [
+          PlayLine(id: 'a', name: '线路A', episodes: episodes(5)),
+          PlayLine(id: 'b', name: '线路B', episodes: episodes(2)),
+        ],
+        lineId: 'a',
+      ),
+      player: FakePlayer(),
+      index: 4,
+    );
+    addTearDown(() {
+      if (_closed.add(session)) session.dispose();
+    });
+    await pumpEventQueue();
+    expect(session.episode.number, 5);
+    // notify 当帧 UI 就读 episode/index：新线路只有 2 集，
+    // 旧下标 4 不钳制直接 RangeError 灰屏。
+    final seen = <int>[];
+    session.addListener(() => seen.add(session.episode.number));
+    session.switchLine('b');
+    expect(session.index, 1);
+    expect(session.episode.number, 2);
+    expect(session.hasNext, isFalse);
+    expect(seen, isNotEmpty);
+    expect(seen.every((number) => number >= 1 && number <= 2), isTrue);
+    await pumpEventQueue();
+    expect(session.episode.number, 2);
+  });
+
   test('opens the episode at the resume position and saves progress', () async {
     final repository = _PlaybackRepository();
     final store = await openStore();

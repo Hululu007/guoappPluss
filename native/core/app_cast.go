@@ -108,7 +108,7 @@ func castSearchLocations(ctx context.Context) []string {
 			continue
 		}
 		group.Add(1)
-		go func() {
+		safeGo("cast-ssdp-listen", func() {
 			defer group.Done()
 			defer conn.Close()
 			stop := context.AfterFunc(ctx, func() { _ = conn.SetReadDeadline(time.Now()) })
@@ -121,7 +121,7 @@ func castSearchLocations(ctx context.Context) []string {
 			}
 			burst()
 			// 错峰再发一轮：刚唤醒或组播丢包的设备靠第二轮补上。
-			time.AfterFunc(900*time.Millisecond, burst)
+			time.AfterFunc(900*time.Millisecond, safeCallback("cast-ssdp-burst", burst))
 			buffer := make([]byte, 4096)
 			for {
 				size, _, err := conn.ReadFromUDP(buffer)
@@ -134,7 +134,7 @@ func castSearchLocations(ctx context.Context) []string {
 					mu.Unlock()
 				}
 			}
-		}()
+		})
 	}
 	group.Wait()
 	locations := make([]string, 0, len(found))
@@ -214,10 +214,10 @@ func (engine *nativeEngine) castDiscover(ctx context.Context) []castDevice {
 	var group sync.WaitGroup
 	for index, location := range locations {
 		group.Add(1)
-		go func() {
+		safeGo("cast-describe", func() {
 			defer group.Done()
 			devices[index], _ = castDescribe(ctx, location)
-		}()
+		})
 	}
 	group.Wait()
 	known := map[string]castDevice{}
