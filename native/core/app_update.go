@@ -20,9 +20,31 @@ import (
 	"time"
 )
 
+// 构建时由 -ldflags -X 注入（CI 的 vars.UPDATE_SERVER_URL /
+// vars.PROJECT_URL，见 scripts/app_build.py）。vars 未配置时注入
+// 为空，历史上 checkUpdate 直接报「没有配置更新服务器」、新版
+// 校验报「没有配置项目地址」，整条在线更新链路断裂；而发版
+// 流水线本就把清单生成到仓库 docs/ 并经 GitHub Pages 发布
+// （scripts/build_pages.py），所以未配置时兜底到官方清单与
+// 官方仓库，与 module_cloud_update.go 的默认模块源同一口径。
 var nativeUpdateServer = ""
 
 var nativeProjectURL = ""
+
+const defaultNativeProjectURL = "https://github.com/jiaguoliang2022/guoapp"
+
+// 未配置更新服务器时的清单兜底：Pages 优先，仓库 docs 原始
+// 文件次之。只作 checkUpdate 的清单来源，不作使用统计目标——
+// 静态托管没有 /v1/ping，POST 过去必然失败（见 nativeUsageServers）。
+// 镜像不作清单信任源，理由同 defaultModuleUpdateServers。
+var defaultNativeUpdateManifestServers = []string{
+	"https://jiaguoliang2022.github.io/guoapp",
+	"https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs",
+}
+
+// 单个清单源的请求上限：兜底多源串行尝试时不让某个挂死的
+// 源把手动检查更新拖到客户端 45 秒超时才轮到下一个。
+var nativeUpdateFetchTimeout = 15 * time.Second
 
 var releaseMirrorPrefixes = []string{
 	"https://gh-proxy.org/",
@@ -55,7 +77,9 @@ type nativeUpdate struct {
 	PublishedAt string   `json:"publishedAt,omitempty"`
 }
 
-func nativeUpdateServers() []string {
+// nativeConfiguredUpdateServers 只解析构建注入的更新服务器，
+// 未配置时为空。
+func nativeConfiguredUpdateServers() []string {
 	servers := []string{}
 	for _, server := range strings.Split(nativeUpdateServer, ",") {
 		if server = strings.TrimRight(strings.TrimSpace(server), "/"); server != "" {
@@ -65,12 +89,42 @@ func nativeUpdateServers() []string {
 	return servers
 }
 
-func nativeReleasePrefix() string {
-	project := strings.TrimRight(strings.TrimSpace(nativeProjectURL), "/")
-	if project == "" {
-		return ""
+// nativeUpdateManifestServers 是 checkUpdate 的清单来源：配置了
+// 就只用配置的（不混入官方兜底，避免掩盖配置错误或串到别家
+// 清单），未配置才兜底官方 Pages / 仓库 docs。
+func nativeUpdateManifestServers() []string {
+	if servers := nativeConfiguredUpdateServers(); len(servers) > 0 {
+		return servers
 	}
-	return project + "/releases/"
+	return append([]string{}, defaultNativeUpdateManifestServers...)
+}
+
+// nativeUsageServers 是 reportUsage 的统计目标：只认构建注入的
+// 服务器，清单兜底的静态托管不收 POST /v1/ping，绝不误报。
+// 即使把 UPDATE_SERVER_URL 显式配成官方 Pages / docs 静态源
+// （清单本就这样发布），也跳过统计——那里没有统计接口，
+// 发过去只会失败。未配置时返回空，reportUsage 静默跳过。
+func nativeUsageServers() []string {
+	servers := []string{}
+	for _, server := range nativeConfiguredUpdateServers() {
+		if !moduleUpdateServerTrusted(server) {
+			servers = append(servers, server)
+		}
+	}
+	return servers
+}
+
+// nativeEffectiveProjectURL 未配置 PROJECT_URL 时兜底官方仓库，
+// 保证发布页归属校验与下载链接生成不断裂。
+func nativeEffectiveProjectURL() string {
+	if project := strings.TrimRight(strings.TrimSpace(nativeProjectURL), "/"); project != "" {
+		return project
+	}
+	return defaultNativeProjectURL
+}
+
+func nativeReleasePrefix() string {
+	return nativeEffectiveProjectURL() + "/releases/"
 }
 
 var nativeAppSlug = "guoapp"
@@ -108,7 +162,7 @@ func (engine *nativeEngine) reportUsage(ctx context.Context, version string) err
 	if _, valid := nativeAppBuildNumber(version); !valid {
 		return errors.New("应用版本号无效")
 	}
-	servers := nativeUpdateServers()
+	servers := nativeUsageServers()
 	if len(servers) == 0 {
 		return nil
 	}
@@ -150,7 +204,7 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 	if !valid {
 		return nativeUpdate{}, errors.New("应用版本号无效")
 	}
-	servers := nativeUpdateServers()
+	servers := nativeUpdateManifestServers()
 	if len(servers) == 0 {
 		return nativeUpdate{}, errors.New("这个安装包没有配置更新服务器，无法检查更新")
 	}
@@ -171,11 +225,7 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 	if number <= current {
 		return nativeUpdate{}, nil
 	}
-	prefix := nativeReleasePrefix()
-	if prefix == "" {
-		return nativeUpdate{}, errors.New("这个安装包没有配置项目地址，无法确认新版本的发布页")
-	}
-	if !strings.HasPrefix(latest.URL, prefix) {
+	if !strings.HasPrefix(latest.URL, nativeReleasePrefix()) {
 		return nativeUpdate{}, errors.New("更新服务器返回的发布页不属于本项目，已忽略")
 	}
 	downloadURL := nativeReleaseDownloadURL(
@@ -300,9 +350,6 @@ func nativeReleaseTag(version, releaseURL string) string {
 
 func nativeReleaseDownloadURL(version, releaseURL, goos, goarch string, portable bool) string {
 	prefix := nativeReleasePrefix()
-	if prefix == "" {
-		return ""
-	}
 	asset := nativeReleaseAssetName(version, goos, goarch, portable)
 	if asset == "" {
 		return ""
@@ -314,9 +361,6 @@ func nativeReleaseDownloadURL(version, releaseURL, goos, goarch string, portable
 
 func (engine *nativeEngine) resolveUpdateDownload(ctx context.Context, directURL string) (string, error) {
 	prefix := nativeReleasePrefix()
-	if prefix == "" {
-		return "", errors.New("这个安装包没有配置项目地址，无法生成镜像下载链接")
-	}
 	if !strings.HasPrefix(directURL, prefix+"download/") {
 		return "", errors.New("下载链接不属于本项目，已忽略")
 	}
@@ -384,6 +428,8 @@ func (engine *nativeEngine) probeReleaseMirror(ctx context.Context, target strin
 }
 
 func (engine *nativeEngine) fetchLatest(ctx context.Context, server string) (nativeUpdate, error) {
+	ctx, cancel := context.WithTimeout(ctx, nativeUpdateFetchTimeout)
+	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, server+"/v1/latest", nil)
 	if err != nil {
 		return nativeUpdate{}, err

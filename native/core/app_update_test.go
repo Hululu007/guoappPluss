@@ -200,3 +200,191 @@ func TestNativeUpdateManifestCompatibility(t *testing.T) {
 		t.Fatalf("empty fields must be omitted: %s", encoded)
 	}
 }
+
+// saveUpdateConfig 保存并在测试后恢复更新链路的包级配置，
+// 避免兜底默认值被某个用例改掉后污染其他用例。
+func saveUpdateConfig(t *testing.T) {
+	t.Helper()
+	originalServer, originalProject := nativeUpdateServer, nativeProjectURL
+	originalDefaults, originalTimeout := defaultNativeUpdateManifestServers, nativeUpdateFetchTimeout
+	t.Cleanup(func() {
+		nativeUpdateServer, nativeProjectURL = originalServer, originalProject
+		defaultNativeUpdateManifestServers, nativeUpdateFetchTimeout = originalDefaults, originalTimeout
+	})
+}
+
+func TestNativeUpdateManifestServersFallbackAndPrecedence(t *testing.T) {
+	saveUpdateConfig(t)
+
+	// vars 未配置（注入为空/只有空白与逗号）：兜底官方清单源。
+	for _, configured := range []string{"", "  ", " , ,"} {
+		nativeUpdateServer = configured
+		got := nativeUpdateManifestServers()
+		if len(got) != len(defaultNativeUpdateManifestServers) {
+			t.Fatalf("configured %q: manifest servers = %v, want defaults %v", configured, got, defaultNativeUpdateManifestServers)
+		}
+		for i := range got {
+			if got[i] != defaultNativeUpdateManifestServers[i] {
+				t.Fatalf("configured %q: manifest servers = %v, want defaults %v", configured, got, defaultNativeUpdateManifestServers)
+			}
+		}
+	}
+	// 兜底清单源必须是官方静态源（Pages / 仓库 docs），
+	// 且路径下确有 build_pages 生成的 v1/latest。
+	for _, server := range defaultNativeUpdateManifestServers {
+		if !moduleUpdateServerTrusted(server) {
+			t.Fatalf("default manifest server %q is not an official static source", server)
+		}
+	}
+
+	// 配置了就只用配置的，不混入官方兜底。
+	nativeUpdateServer = " https://updates.example.com/ , https://backup.example.com "
+	got := nativeUpdateManifestServers()
+	want := []string{"https://updates.example.com", "https://backup.example.com"}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("configured manifest servers = %v, want %v", got, want)
+	}
+}
+
+func TestNativeUsageServersNeverStaticManifest(t *testing.T) {
+	saveUpdateConfig(t)
+
+	// 未配置：统计目标为空，绝不拿清单兜底的静态源当统计服务器。
+	nativeUpdateServer = ""
+	if got := nativeUsageServers(); len(got) != 0 {
+		t.Fatalf("unconfigured usage servers = %v, want empty", got)
+	}
+
+	// 显式把 UPDATE_SERVER_URL 配成官方 Pages / docs 静态源时，
+	// 清单照读，但统计跳过——静态托管没有 /v1/ping。
+	nativeUpdateServer = "https://jiaguoliang2022.github.io/guoapp,https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs"
+	if got := nativeUsageServers(); len(got) != 0 {
+		t.Fatalf("static usage servers = %v, want empty", got)
+	}
+	if got := nativeUpdateManifestServers(); len(got) != 2 {
+		t.Fatalf("static manifest servers = %v, want both configured", got)
+	}
+
+	// 真正的统计服务器保留，混排时只剔除静态源。
+	nativeUpdateServer = "https://jiaguoliang2022.github.io/guoapp,https://stats.example.com/"
+	got := nativeUsageServers()
+	if len(got) != 1 || got[0] != "https://stats.example.com" {
+		t.Fatalf("mixed usage servers = %v, want only stats server", got)
+	}
+}
+
+func TestNativeEffectiveProjectURLDefault(t *testing.T) {
+	saveUpdateConfig(t)
+
+	nativeProjectURL = ""
+	if got := nativeEffectiveProjectURL(); got != defaultNativeProjectURL {
+		t.Fatalf("unconfigured project = %q, want %q", got, defaultNativeProjectURL)
+	}
+	if got, want := nativeReleasePrefix(), defaultNativeProjectURL+"/releases/"; got != want {
+		t.Fatalf("unconfigured release prefix = %q, want %q", got, want)
+	}
+	// 未配置时下载链接也按官方仓库生成，不再返回空。
+	download := nativeReleaseDownloadURL(
+		"2.5.60+254",
+		defaultNativeProjectURL+"/releases/tag/app-v2.5.60-254",
+		"android", "arm64", false,
+	)
+	wantDownload := defaultNativeProjectURL + "/releases/download/app-v2.5.60-254/guoapp-2.5.60%2B254-arm64-v8a.apk"
+	if download != wantDownload {
+		t.Fatalf("unconfigured download URL = %q, want %q", download, wantDownload)
+	}
+
+	// 配置优先，尾斜杠归一。
+	nativeProjectURL = "https://github.com/Xanerix/guoapp/"
+	if got := nativeEffectiveProjectURL(); got != "https://github.com/Xanerix/guoapp" {
+		t.Fatalf("configured project = %q", got)
+	}
+}
+
+// vars 全未配置时 checkUpdate 必须走通：清单兜底源（此处用
+// 本地服务冒充）+ 项目地址兜底做发布页归属校验与下载链接。
+func TestCheckUpdateUnconfiguredUsesDefaultManifest(t *testing.T) {
+	saveUpdateConfig(t)
+	nativeUpdateServer, nativeProjectURL = "", ""
+
+	manifest := `{"available":true,"version":"2.5.60+254",` +
+		`"url":"https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.5.60-254",` +
+		`"notes":["修复更新"],"publishedAt":"2026-12-15T08:40:12Z"}`
+	broken := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer broken.Close()
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/latest" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(manifest))
+	}))
+	defer healthy.Close()
+	// 第一个兜底源失败时轮到第二个。
+	defaultNativeUpdateManifestServers = []string{broken.URL, healthy.URL}
+
+	engine := &nativeEngine{downloader: &Downloader{client: healthy.Client()}}
+	latest, err := engine.checkUpdate(context.Background(), "2.5.59+253")
+	if err != nil {
+		t.Fatalf("checkUpdate unconfigured failed: %v", err)
+	}
+	if !latest.Available || latest.Version != "2.5.60+254" {
+		t.Fatalf("checkUpdate unconfigured = %+v", latest)
+	}
+	if !strings.HasPrefix(latest.DownloadURL, defaultNativeProjectURL+"/releases/download/app-v2.5.60-254/") {
+		t.Fatalf("download URL = %q, want under default project releases", latest.DownloadURL)
+	}
+
+	// 已是最新时不误报有更新。
+	latest, err = engine.checkUpdate(context.Background(), "2.5.60+254")
+	if err != nil || latest.Available {
+		t.Fatalf("checkUpdate current = %+v, err = %v", latest, err)
+	}
+}
+
+// 兜底源挂死时单源超时后轮到下一个，不拖满客户端超时。
+func TestCheckUpdateDefaultManifestSourceTimeout(t *testing.T) {
+	saveUpdateConfig(t)
+	nativeUpdateServer, nativeProjectURL = "", ""
+	nativeUpdateFetchTimeout = 100 * time.Millisecond
+
+	hanging := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer hanging.Close()
+	healthy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"available":true,"version":"2.5.60+254",` +
+			`"url":"https://github.com/jiaguoliang2022/guoapp/releases/tag/app-v2.5.60-254"}`))
+	}))
+	defer healthy.Close()
+	defaultNativeUpdateManifestServers = []string{hanging.URL, healthy.URL}
+
+	engine := &nativeEngine{downloader: &Downloader{client: healthy.Client()}}
+	start := time.Now()
+	latest, err := engine.checkUpdate(context.Background(), "2.5.59+253")
+	if err != nil || !latest.Available {
+		t.Fatalf("checkUpdate with hanging source = %+v, err = %v", latest, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("checkUpdate took %v, hanging source was not cut off", elapsed)
+	}
+}
+
+// 未配置统计服务器时 reportUsage 静默跳过：不发请求、
+// 也不为统计生成 install-id。
+func TestReportUsageUnconfiguredSkipsPing(t *testing.T) {
+	saveUpdateConfig(t)
+	nativeUpdateServer = ""
+
+	dir := t.TempDir()
+	engine := &nativeEngine{directory: dir}
+	if err := engine.reportUsage(context.Background(), "2.5.59+253"); err != nil {
+		t.Fatalf("reportUsage unconfigured failed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "install-id")); !os.IsNotExist(err) {
+		t.Fatalf("install-id must not be created when usage reporting is unconfigured, stat err = %v", err)
+	}
+}
