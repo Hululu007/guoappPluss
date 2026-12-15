@@ -208,7 +208,10 @@ void main() {
       expect(clipboard, contains('代理出口：开（手动代理）'));
       expect(clipboard, isNot(contains('api.example.com')));
       expect(clipboard, isNot(contains('secret9')));
-    });
+    },
+      // 封顶 90 秒防挂死拖整步（此前无封顶挂满 10 分钟）。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('日记复制全部同样脱敏', (tester) async {
       await DiaryService.clear();
@@ -223,6 +226,8 @@ void main() {
       expect(clipboard, isNot(contains('sub.example.net')));
       expect(clipboard, isNot(contains('SECRET99')));
       expect(clipboard, contains('[地址已隐藏]'));
-    });
+    },
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 }

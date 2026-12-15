@@ -290,7 +290,7 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
 
   @override
   Widget build(BuildContext context) {
-    _television = AppScope.of(context).television;
+    _television = AppScope.televisionOf(context);
     return Stack(
       alignment: Alignment.topLeft,
       fit: StackFit.passthrough,
@@ -453,7 +453,7 @@ class _FocusOutlineState extends State<FocusOutline> {
 
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.of(context).television;
+    final television = AppScope.televisionOf(context);
     if (!television && !widget.visible && _outline == null) {
       return widget.child;
     }
@@ -504,7 +504,7 @@ class _FocusRingState extends State<FocusRing> {
 
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.of(context).television;
+    final television = AppScope.televisionOf(context);
     final visible = focusVisible(_focused);
     Widget child = FocusOutline(
       visible: visible,
@@ -548,7 +548,7 @@ class FocusPill extends StatelessWidget {
     const duration = Duration(milliseconds: 120);
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final television = AppScope.of(context).television;
+    final television = AppScope.televisionOf(context);
     return ListenableBuilder(
       listenable: focusNode,
       builder: (context, child) {
@@ -629,7 +629,7 @@ class _TileFocusState extends State<TileFocus> {
   @override
   Widget build(BuildContext context) {
     final tile = widget.builder(_focusNode);
-    if (!AppScope.of(context).television) return tile;
+    if (!AppScope.televisionOf(context)) return tile;
     return Theme(
       data: Theme.of(context).copyWith(focusColor: Colors.transparent),
       child: FocusOutline(

@@ -333,3 +333,26 @@ func TestPrefetchFarEpisodeOnlyFirstSegment(t *testing.T) {
 		t.Fatalf("远集不应取后续分片，hits=%d/%d", segHits[2].Load(), segHits[3].Load())
 	}
 }
+
+func TestProxyStreamPrefetchDistance(t *testing.T) {
+	// 当前集 resolve（distance<=0）不叠同集预取双路拉流；
+	// 预载目标按距离预取，异常大距离封顶窗口深度。
+	for _, tc := range []struct {
+		in       int
+		distance int
+		ok       bool
+	}{
+		{-1, 0, false},
+		{0, 0, false},
+		{1, 1, true},
+		{5, 5, true},
+		{6, 6, true},
+		{99, 6, true},
+	} {
+		distance, ok := proxyStreamPrefetchDistance(tc.in)
+		if distance != tc.distance || ok != tc.ok {
+			t.Fatalf("distance=%d: got (%d,%v), want (%d,%v)",
+				tc.in, distance, ok, tc.distance, tc.ok)
+		}
+	}
+}

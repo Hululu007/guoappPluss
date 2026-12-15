@@ -345,6 +345,9 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // 原生崩溃证据（未捕获异常落盘 + 上次退出原因）：
+        // 闪退回桌面后下次启动能区分 native 崩溃/低内存杀/ANR。
+        CrashEvidence.install(this)
         televisionMode = if (savedInstanceState?.containsKey("duanju.televisionMode") == true) {
             savedInstanceState.getBoolean("duanju.televisionMode")
         } else isTelevisionDevice()

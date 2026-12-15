@@ -1335,9 +1335,17 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
-  Future<void> setDisplayMode(String value) => _displayModes.contains(value)
-      ? _setting('displayMode', value)
-      : Future.value();
+  Future<void> setDisplayMode(String value) {
+    if (!_displayModes.contains(value)) return Future.value();
+    // 同步先改内存再排队落盘：遥控自救切电视形态靠它持久化，
+    // 写队列被慢写堵住时形态切了存档没切，下次启动又误判成
+    // 平板、遥控再次失效。队列里的保存按执行时最新 _settings
+    // 捕获，不会把这次改动冲掉。
+    _settings = {..._settings, 'displayMode': value};
+    _notify();
+    return _setting('displayMode', value);
+  }
+
   Future<void> setThemeMode(String value) => _themeModes.contains(value)
       ? _setting('themeMode', value)
       : Future.value();

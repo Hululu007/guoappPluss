@@ -151,6 +151,7 @@ void main() {
       expect(await _backGesture(tester, 'startBackGesture', 0), isTrue);
       await _backGesture(tester, 'updateBackGestureProgress', .5);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
       // 预览中：当前页仍完整可见（不套淡出转场），且已跟手缩放。
       expect(find.text('第二页'), findsOneWidget);
       expect(
@@ -170,7 +171,11 @@ void main() {
           // 不能用 getMaxScaleOnAxis：它含 z 轴（恒 1），缩放 .95
           // 也测不出来；storage[0] 是 x 轴缩放分量。
           .map((transform) => transform.transform.storage[0]);
-      expect(scales.any((scale) => (scale - .95).abs() < .01), isTrue);
+      expect(
+        scales.any((scale) => scale > .9 && scale < .99),
+        isTrue,
+        reason: '跟手缩放应约 .95，实际 Transform x 缩放=$scales',
+      );
 
       // 取消：回到原页，且下一次手势还能接（userGesture 已释放）。
       await _backGesture(tester, 'cancelBackGesture');

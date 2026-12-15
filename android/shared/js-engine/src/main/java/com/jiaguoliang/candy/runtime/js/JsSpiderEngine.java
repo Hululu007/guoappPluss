@@ -64,6 +64,16 @@ public class JsSpiderEngine implements JsSpiderRuntime {
     private static final int INSTRUCTION_THRESHOLD = 8192;
 
     /**
+     * 本地代理并发上限：此前 accept 一条连接开一条线程无上限，
+     * 分发又在实例锁上串行，慢上游时排队线程无界累积（每条
+     * 带栈与 socket），叠播放内存被系统杀进程。超限直接关
+     * 连接让播放器重试，与 Python 代理同口径封顶。
+     */
+    private static final int PROXY_MAX_CONCURRENT = 24;
+    private final java.util.concurrent.Semaphore proxyPermits =
+            new java.util.concurrent.Semaphore(PROXY_MAX_CONCURRENT);
+
+    /**
      * deadline 到期时从指令观察抛出的 Error。用 Error 而非
      * Exception：Rhino 不会把它转成脚本可 catch 的 JS 异常，
      * 死循环脚本无法用 try/catch 吞掉中断继续跑。
@@ -367,8 +377,21 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                     while (!socket.isClosed()) {
                         try {
                             java.net.Socket client = socket.accept();
-                            Thread worker = new Thread(() -> serveProxy(instance,
-                                    client, siteId, scriptPath, ext));
+                            if (!proxyPermits.tryAcquire()) {
+                                try {
+                                    client.close();
+                                } catch (IOException ignored) {
+                                }
+                                continue;
+                            }
+                            Thread worker = new Thread(() -> {
+                                try {
+                                    serveProxy(instance, client,
+                                            siteId, scriptPath, ext);
+                                } finally {
+                                    proxyPermits.release();
+                                }
+                            });
                             worker.setDaemon(true);
                             worker.start();
                         } catch (IOException failure) {
@@ -430,8 +453,21 @@ public class JsSpiderEngine implements JsSpiderRuntime {
                     while (!socket.isClosed()) {
                         try {
                             java.net.Socket client = socket.accept();
-                            Thread worker = new Thread(() -> serveProxy(instance,
-                                    client, siteId, scriptPath, ext));
+                            if (!proxyPermits.tryAcquire()) {
+                                try {
+                                    client.close();
+                                } catch (IOException ignored) {
+                                }
+                                continue;
+                            }
+                            Thread worker = new Thread(() -> {
+                                try {
+                                    serveProxy(instance, client,
+                                            siteId, scriptPath, ext);
+                                } finally {
+                                    proxyPermits.release();
+                                }
+                            });
                             worker.setDaemon(true);
                             worker.start();
                         } catch (IOException failure) {

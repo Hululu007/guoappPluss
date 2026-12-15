@@ -60,6 +60,21 @@ type prefetchBudget struct {
 	seconds  float64
 }
 
+// proxyStreamPrefetchDistance 外部解析地址（Python 爬虫等）
+// 经流代理注册时的预取判定：只有预载目标（distance>=1）才
+// 后台预取首段；当前集（distance<=0）播放器自己在拉流，不叠
+// 同集预取双路拉流。距离封顶到窗口深度，防异常入参把远集
+// 按近集深预取预算拉满。
+func proxyStreamPrefetchDistance(distance int) (int, bool) {
+	if distance < 1 {
+		return 0, false
+	}
+	if distance > 6 {
+		distance = 6
+	}
+	return distance, true
+}
+
 // prefetchBudgetForDistance 滚动窗口按距当前集的距离分预算：
 // 下一集深预取保无缝衔接（既有口径 16MB/10 片/45 秒），
 // 下下集只取开头几片，第 3-5 集与下一季首集只取起播所需

@@ -91,6 +91,23 @@ class MemoryFiles extends LocalFiles {
   @override
   Future<void> quarantine(String name) async => contents.remove(name);
 
+  // 必须覆写：基类走真实 File IO，widget test 的 FakeAsync 区
+  // await IO 完成永不达，openStore 整段挂死（calendar/diagnostics
+  // CI 实证各挂满超时）。内存版只动 contents。
+  @override
+  Future<void> removeFile(String name) async {
+    contents.remove(name);
+    contents.remove('$name.bak');
+  }
+
+  @override
+  Future<void> scrubBackup(String name, List<String> needles) async {
+    final backup = contents['$name.bak'];
+    if (backup != null && needles.any(backup.contains)) {
+      contents.remove('$name.bak');
+    }
+  }
+
   @override
   Future<Map<String, String>> dump() async => Map.of(contents);
 }

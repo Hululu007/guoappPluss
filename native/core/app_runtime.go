@@ -767,15 +767,20 @@ func nativeDispatch(input nativeInput) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		// 提前预取首段，切集即播（无缝衔接）。与 nativePreload
-		// 同口径：plan 先返回入槽，预取后台跑并给当前取流
-		// 让路，不让切集陪等整段预取收尾。
-		engine.mu.Lock()
-		opened, exists := engine.playbacks[plan.Session]
-		stream := engine.stream
-		engine.mu.Unlock()
-		if exists && stream != nil && opened.streamSession != "" {
-			stream.startNativePrefetch(opened.streamSession, plan.URL, 0, 1)
+		// 预载目标（distance>=1）提前预取首段，切集即播（无缝
+		// 衔接），预算按距离分档与 nativePreload 同口径：plan
+		// 先返回入槽，预取后台跑并给当前取流让路。当前集
+		// resolve（distance=0）不预取：播放器自己正在拉同一集，
+		// 再叠一路同会话预取是双路拉流抢带宽/内存，且预取让路
+		// 判定按「其他会话」算，同会话永远不让路。
+		if distance, ok := proxyStreamPrefetchDistance(input.Distance); ok {
+			engine.mu.Lock()
+			opened, exists := engine.playbacks[plan.Session]
+			stream := engine.stream
+			engine.mu.Unlock()
+			if exists && stream != nil && opened.streamSession != "" {
+				stream.startNativePrefetch(opened.streamSession, plan.URL, 0, distance)
+			}
 		}
 		return plan, nil
 	case "release":

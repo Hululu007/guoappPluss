@@ -236,7 +236,12 @@ void main() {
 
   group('sources', () {
     test('available sources start switched on', () async {
-      final store = await openStore();
+      // 未变身/未载入配置只露红果（门控）；全站源预期须在
+      // 已变身+已载入配置下验。
+      final store = await openStore({
+        'transformed': true,
+        'configLoaded': true,
+      });
       expect(
         store.sources.map((site) => site.id),
         SourceSite.values.map((site) => site.id),
@@ -244,7 +249,11 @@ void main() {
     });
 
     test('switches persist and follow the build edition', () async {
-      final store = await openStore();
+      // 关红果只在变身后允许（未变身只剩红果不能关成死路）。
+      final store = await openStore({
+        'transformed': true,
+        'configLoaded': true,
+      });
       await store.setSourceEnabled('hongguo', false);
       if (allSourcesEnabled) {
         await store.setSourceEnabled('dsd', true);
@@ -264,6 +273,8 @@ void main() {
     for (final source in ['huangdou', 'dsd']) {
       test('a restored $source user keeps identity across editions', () async {
         final store = await openStore({
+          'transformed': true,
+          'configLoaded': true,
           ..._viewer([source]),
           'sourceSwitches': jsonEncode({source: true}),
           'profile.viewer.source': source,

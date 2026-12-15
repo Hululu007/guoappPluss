@@ -899,6 +899,23 @@ class _Js:
 class Spider:
     """爬虫基类：默认入口返回空结果，子类按需覆写。"""
 
+    # 本地代理并发上限：ThreadingHTTPServer 每请求一线程且
+    # 无上限，播放器分片请求+Go 预取+封面并发打进来时，
+    # 慢上游会让代理线程（每条带 Chaquopy 线程状态与栈）
+    # 无界累积，叠播放内存被系统杀进程。超限排队等待，
+    # 等满回 503 让播放器重试，不再无限开线程。
+    _PROXY_MAX_CONCURRENT = 16
+    _PROXY_WAIT_SECONDS = 10.0
+
+    def _proxy_semaphore(self):
+        sem = self.__dict__.get("_proxy_sem")
+        if sem is None:
+            limit = max(1, int(getattr(
+                self, "_PROXY_MAX_CONCURRENT", 16) or 16))
+            sem = self.__dict__.setdefault(
+                "_proxy_sem", threading.BoundedSemaphore(limit))
+        return sem
+
     def __init__(self):
         self.extend = ""
         self._session = None
@@ -1499,6 +1516,23 @@ class Spider:
                 pass
 
             def _handle(self):
+                semaphore = spider._proxy_semaphore()
+                wait = float(getattr(
+                    spider, "_PROXY_WAIT_SECONDS", 10.0) or 10.0)
+                if not semaphore.acquire(timeout=wait):
+                    try:
+                        self.send_response(503)
+                        self.send_header("Content-Length", "0")
+                        self.end_headers()
+                    except Exception:
+                        pass
+                    return
+                try:
+                    self._handle_inner()
+                finally:
+                    semaphore.release()
+
+            def _handle_inner(self):
                 parsed = urlparse(self.path)
                 params = dict(parse_qsl(parsed.query, keep_blank_values=True))
                 remote = self.client_address[0] if self.client_address else ""

@@ -32,6 +32,7 @@ import sys
 import tempfile
 import threading
 import traceback
+from collections import OrderedDict
 
 from base.spider import Spider as _BaseSpider
 
@@ -94,14 +95,21 @@ _EXTRA_METHODS = (
     "manualVideoCheck",
 )
 
-_instances = {}
+# 实例/类缓存有界 LRU：此前每用一个站就永久驻留一个已 init
+# 实例（session/缓存/代理服务线程全留着），接口里 20 个
+# Python 站轮着点开后 Chaquopy 堆只涨不落，播放时再叠
+# Exo 缓冲+Go 预取，低内存机被系统杀进程闪退。超限淘汰
+# 最久未用且当前空闲的实例并 destroy 释放。
+_MAX_INSTANCES = 8
+_MAX_CLASSES = 16
+_instances = OrderedDict()
 _locks = {}
 _guard = threading.Lock()
 # 脚本类缓存：首次 call exec 顶层后缓存类，后续 call 复用。
 # 加载器形态脚本顶层会联网下载主脚本，每次 exec 都重下是导入
 # 超时/识别失败的主因之一；按路径+mtime+大小缓存，文件变了重载。
 # validate 不进此缓存：它不 exec，只做静态检查。
-_classes = {}
+_classes = OrderedDict()
 _load_lock = threading.Lock()
 _create_lock = threading.Lock()
 # 锁等待上限：坏脚本在顶层/init/入口挂死时，等待同一把锁的
@@ -148,18 +156,24 @@ def _load_class(script_path):
     if stamp is not None:
         with _guard:
             cached = _classes.get(stamp)
+            if cached is not None:
+                _classes.move_to_end(stamp)
         if cached is not None:
             return cached
     with _acquire(_load_lock, "加载"):
         if stamp is not None:
             with _guard:
                 cached = _classes.get(stamp)
+                if cached is not None:
+                    _classes.move_to_end(stamp)
             if cached is not None:
                 return cached
         clazz = _load_class_locked(script_path)
         if stamp is not None:
             with _guard:
                 _classes[stamp] = clazz
+                while len(_classes) > _MAX_CLASSES:
+                    _classes.popitem(last=False)
         return clazz
 
 
@@ -429,14 +443,22 @@ def _instance(script_path, ext, site_key=""):
     key = "%s|%s|%s|%s" % (script_path, stamp, site_key or "", ext or "")
     with _guard:
         if key in _instances:
+            _instances.move_to_end(key)
             return key, _instances[key]
     # 同站并发首调（推荐+分类同时进）只 init 一次：设备注册类
     # 脚本 init 有副作用，并发双 init 会互相覆盖 token/缓存。
+    evicted = []
     with _acquire(_create_lock, "初始化"):
         with _guard:
             if key in _instances:
+                _instances.move_to_end(key)
                 return key, _instances[key]
-        return _create_instance(key, script_path, ext, site_key)
+        key, instance, evicted = _create_instance(
+            key, script_path, ext, site_key)
+    # 淘汰实例的 destroy 可能关 session/代理服务甚至联网，
+    # 放到创建锁外执行，不堵其他站首调。
+    _destroy_evicted(evicted)
+    return key, instance
 
 
 def _create_instance(key, script_path, ext, site_key):
@@ -470,10 +492,65 @@ def _create_instance(key, script_path, ext, site_key):
         # 并发下以先放入的为准，避免同一站点 init 两次。
         existing = _instances.get(key)
         if existing is not None:
-            return key, existing
+            _instances.move_to_end(key)
+            return key, existing, []
         _instances[key] = instance
-        _locks[key] = threading.Lock()
-        return key, instance
+        _locks.setdefault(key, threading.Lock())
+        evicted = _collect_evicted_locked(keep=key)
+        return key, instance, evicted
+
+
+def _collect_evicted_locked(keep):
+    """超限时挑最久未用且空闲的实例淘汰（调用方持 _guard）。
+
+    只摘除 _instances 登记、保留 _locks 条目：已拿到旧实例
+    的并发 call 靠同一把锁与 destroy 串行，并在进锁后复查
+    登记、发现已被淘汰就重试取新实例，不会在已 destroy 的
+    实例上执行。正在执行的实例跳过（软上限，宁可暂时超限
+    也不杀在途调用）。返回 [(instance, lock)]，lock 已持有，
+    调用方 destroy 后释放。
+    """
+    evicted = []
+    while len(_instances) > _MAX_INSTANCES:
+        victim = None
+        for candidate in list(_instances.keys()):
+            if candidate == keep:
+                continue
+            lock = _locks.setdefault(candidate, threading.Lock())
+            if lock.acquire(blocking=False):
+                victim = (candidate, lock)
+                break
+        if victim is None:
+            break
+        candidate, lock = victim
+        evicted.append((_instances.pop(candidate), lock))
+    return evicted
+
+
+def _destroy_evicted(evicted):
+    for instance, lock in evicted:
+        try:
+            _destroy_instance(instance)
+        finally:
+            lock.release()
+
+
+def _destroy_instance(instance):
+    destroy = getattr(instance, "destroy", None)
+    if destroy is not None:
+        try:
+            params = _positional_params(destroy)
+            destroy() if params in (0, None) else destroy(None)
+        except Exception:
+            pass
+        # 子类覆写 destroy 没调 super() 时，基类清理
+        # （代理服务/session/WS）仍要执行。
+        if getattr(type(instance), "destroy", None) is not getattr(
+                _BaseSpider, "destroy", None):
+            try:
+                _BaseSpider.destroy(instance)
+            except Exception:
+                pass
 
 
 def _ensure_writable_env(cache_dir):
@@ -758,19 +835,26 @@ def call(script_path, ext, method, args_json, site_key=""):
         args = json.loads(args_json) if args_json else []
     except (TypeError, ValueError):
         args = []
-    key, instance = _instance(script_path, ext, site_key or "")
-    with _guard:
-        lock = _locks.setdefault(key, threading.Lock())
-    # 同一实例串行执行：多数 .py 爬虫有内部状态，不是线程安全的。
-    with _acquire(lock, "执行"):
-        try:
-            result = _invoke(instance, method, args)
-        except SpiderError:
-            raise
-        except Exception as exc:
-            traceback.print_exc()
-            _fail("Python 爬虫执行", exc)
-    return _result_json(result, method)
+    # 实例可能在取到后、进锁前被 LRU 淘汰 destroy：进锁后
+    # 复查登记，不一致就重试取新实例，不在已释放实例上执行。
+    for _attempt in range(3):
+        key, instance = _instance(script_path, ext, site_key or "")
+        with _guard:
+            lock = _locks.setdefault(key, threading.Lock())
+        # 同一实例串行执行：多数 .py 爬虫有内部状态，不是线程安全的。
+        with _acquire(lock, "执行"):
+            with _guard:
+                if _instances.get(key) is not instance:
+                    continue
+            try:
+                result = _invoke(instance, method, args)
+            except SpiderError:
+                raise
+            except Exception as exc:
+                traceback.print_exc()
+                _fail("Python 爬虫执行", exc)
+        return _result_json(result, method)
+    raise SpiderError("Python 爬虫实例反复被淘汰，请重试")
 
 
 def _result_json(result, method=""):
@@ -851,27 +935,26 @@ def _normalize_result(result, method):
 
 
 def dispose():
-    """释放已 init 实例缓存并逐个 destroy()（解释器本身不关）。"""
+    """释放已 init 实例缓存并逐个 destroy()（解释器本身不关）。
+
+    destroy 与在途 call 串行：引擎重建（configureFlutterEngine
+    再次调用）时 dispose 若直接 destroy，正在 playerContent
+    的实例 session/代理服务会被并发关掉。等锁最多 2 秒，
+    等不到就放弃 destroy（登记已清，新调用走新实例，旧实例
+    随引用释放回收），不堵宿主重建。
+    """
     with _guard:
-        instances = list(_instances.values())
+        entries = [(key, instance, _locks.get(key))
+                   for key, instance in _instances.items()]
         _instances.clear()
         _locks.clear()
         _classes.clear()
-    for instance in instances:
-        destroy = getattr(instance, "destroy", None)
-        if destroy is None:
-            continue
-        try:
-            params = _positional_params(destroy)
-            destroy() if params in (0, None) else destroy(None)
-        except Exception:
-            pass
-        # 子类覆写 destroy 没调 super() 时，基类清理
-        # （代理服务/session/WS）仍要执行。
-        if getattr(type(instance), "destroy", None) is not getattr(
-                _BaseSpider, "destroy", None):
+    for _key, instance, lock in entries:
+        if lock is None:
+            _destroy_instance(instance)
+        elif lock.acquire(timeout=2.0):
             try:
-                _BaseSpider.destroy(instance)
-            except Exception:
-                pass
+                _destroy_instance(instance)
+            finally:
+                lock.release()
     return True

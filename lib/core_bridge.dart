@@ -580,6 +580,7 @@ class NativeRepository extends AppRepository {
       return _proxySpiderPlan(
         drama,
         await _androidSpiders.resolve(drama, episode),
+        distance: distance,
       );
     }
     return PlaybackPlan.fromJson(
@@ -1982,7 +1983,19 @@ class NativeRepository extends AppRepository {
   /// 播放头与提前预取统一生效。注册失败时：用户显式设了
   /// 手动/mihomo 代理的必须抛错，绝不静默直连绕过代理；
   /// auto/direct 才回退直链不挡播放（direct 本就是直连）。
-  Future<PlaybackPlan> _proxySpiderPlan(Drama drama, PlaybackPlan plan) async {
+  ///
+  /// [distance] 为预载目标距当前集的集数（>=1 才后台预取首段）；
+  /// 当前集 resolve 传 0：播放器自己在拉流，再叠一路同集预取
+  /// 是双路拉流抢带宽/内存。resolve 与 preload 必须同走代理：
+  /// 此前只有 preload 经代理、当前集直链给 ExoPlayer，短剧
+  /// 开播数秒后 Exo 整集预缓存与播放共用同一 SimpleCache
+  /// 双路拉同一直链，真机播放数秒闪退回桌面（Go 源/红果走
+  /// 回环代理地址、预缓存被跳过，故只 Python 站中招）。
+  Future<PlaybackPlan> _proxySpiderPlan(
+    Drama drama,
+    PlaybackPlan plan, {
+    int distance = 0,
+  }) async {
     if (plan.local || plan.url.isEmpty || plan.session.isNotEmpty) return plan;
     final uri = Uri.tryParse(plan.url);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
@@ -1997,6 +2010,7 @@ class NativeRepository extends AppRepository {
           'url': plan.url,
           'headers': plan.headers,
           'key': plan.decryptionKey,
+          'distance': distance,
         }),
       );
       if (proxied.url.isNotEmpty) return proxied;
@@ -2049,7 +2063,13 @@ class NativeRepository extends AppRepository {
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         _authorize(drama.source);
-        return await _androidSpiders.resolve(drama, episode);
+        // 与 preload 同走 Go 流代理（distance=0 不叠同集预取）：
+        // 直链给播放器会绕过模块代理/mihomo 与播放头统一处理，
+        // 且触发 Exo 整集预缓存双路拉流闪退，见 _proxySpiderPlan。
+        return _proxySpiderPlan(
+          drama,
+          await _androidSpiders.resolve(drama, episode),
+        );
       }
       return PlaybackPlan.fromJson(
         await _call({
@@ -2310,7 +2330,11 @@ class NativeRepository extends AppRepository {
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         _authorize(drama.source);
-        return await _androidSpiders.resolve(drama, episode);
+        // 同 resolve：经 Go 流代理，不直链给播放器。
+        return _proxySpiderPlan(
+          drama,
+          await _androidSpiders.resolve(drama, episode),
+        );
       }
       return PlaybackPlan.fromJson(
         await _call({

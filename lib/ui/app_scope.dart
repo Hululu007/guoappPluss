@@ -153,6 +153,12 @@ class AppScope extends InheritedWidget {
   static AppScope of(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<AppScope>()!;
 
+  /// 焦点环等通用控件在无 AppScope 的子树（如独立日记页）里
+  /// 也要能渲染：拿不到作用域按非电视处理，不崩。
+  static bool televisionOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()?.television ??
+      false;
+
   static FormFactor formFactorOf(BuildContext context) {
     if (of(context).formFactor case final form?) return form;
     if (_WindowBreakpointsModel.maybeOf(context, _Breakpoint.formFactor)

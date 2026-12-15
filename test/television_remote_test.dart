@@ -194,7 +194,7 @@ void main() {
       // 平板形态是 PC 式左侧栏，不是 TV 顶胶囊。
       expect(find.byKey(const ValueKey('side-bar')), findsOneWidget);
 
-      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
@@ -290,21 +290,22 @@ void main() {
     await tester.pump();
     expect(FocusManager.instance.primaryFocus, isNot(same(initial)));
     // 焦点落到新剧胶囊后，遥控确认键切榜（不用鼠标点）。
-    // 胶囊外可能套 FocusRing（canRequestFocus=false），向上找
-    // 真正可聚焦的节点再请求焦点。
-    FocusNode? chipFocus;
-    tester.element(find.text('新剧')).visitAncestorElements((element) {
-      final widget = element.widget;
-      if (widget is Focus && widget.canRequestFocus) {
-        chipFocus = Focus.of(element);
-        return false;
-      }
-      return true;
-    });
-    expect(chipFocus, isNotNull);
-    chipFocus!.requestFocus();
+    // 胶囊外套 FocusRing（canRequestFocus=false），取最近的
+    // 可聚焦 Focus 祖先；节点必须从该 Focus 的 State 取，
+    // Focus.of(该元素) 拿到的是父级节点、焦点落错地方。
+    final chipFocusFinder = find.ancestor(
+      of: find.text('新剧'),
+      matching: find.byWidgetPredicate(
+        (widget) => widget is Focus && widget.canRequestFocus,
+      ),
+    );
+    expect(chipFocusFinder, findsWidgets);
+    final chipFocus =
+        tester.state<FocusState>(chipFocusFinder.first).focusNode;
+    chipFocus.requestFocus();
     await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    expect(chipFocus.hasPrimaryFocus, isTrue);
+    expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();

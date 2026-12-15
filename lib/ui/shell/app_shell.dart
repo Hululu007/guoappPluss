@@ -272,6 +272,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _header.dispose();
     _exitWindow?.cancel();
     _startupTimer?.cancel();
+    stopBackgroundStartupTasks();
     _converter?.dispose();
     _merges?.dispose();
     _downloads?.dispose();

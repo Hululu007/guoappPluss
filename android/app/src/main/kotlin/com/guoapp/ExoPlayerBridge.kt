@@ -41,7 +41,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.mediacodec.MediaCodecInfo
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
-import androidx.media3.exoplayer.source.preload.PreCacheHelper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -57,11 +56,6 @@ private const val DEFAULT_PROGRESS_INTERVAL_MS = 500L
 private const val MIN_PROGRESS_INTERVAL_MS = 100L
 private const val MAX_PROGRESS_INTERVAL_MS = 5_000L
 
-/** 短剧整集缓存阈值：只有 15 分钟以内的单集才在开播后立刻整集落盘。 */
-private const val WHOLE_EPISODE_MAX_MS = 15 * 60 * 1000L
-
-/** 参考 FongMi 磁盘预载：只预取前 120 秒，不整集不限速下载与播放抢带宽/IO。 */
-private const val PRE_CACHE_MAX_MS = 60_000L
 private const val EPISODE_CACHE_BYTES = 512L * 1024 * 1024
 
 /**
@@ -395,9 +389,6 @@ private class ExoPlayerInstance(
     private var nextUrl: String? = null
     private var nextCacheKey: String? = null
     private var nextHeaders: Map<String, String> = emptyMap()
-    private var preCacheEnabled = true
-    private var preCacheHelper: PreCacheHelper? = null
-    private var preCacheStarted = false
     private var hasPlayableVideoTrack = false
     private var unsupportedVideoReported = false
     private var videoFrameObserved = false
@@ -426,10 +417,6 @@ private class ExoPlayerInstance(
     private val progressPoller = object : Runnable {
         override fun run() {
             if (disposed) return
-            // 预缓存闸门（5% + 缓冲领先 10 秒）在 STATE_READY 那一刻
-            // 几乎必不过，只在那里检查等于永远不启动；进度轮询里
-            // 重试，闸门一满足就启动，started 标记保证只启动一次。
-            maybeCacheWholeEpisode()
             emitProgress(force = false)
             if (shouldPollProgress()) {
                 handler.postDelayed(this, progressIntervalMs)
@@ -474,6 +461,11 @@ private class ExoPlayerInstance(
         player.addListener(this)
     }
 
+    // preCache 参数保留通道兼容但不再启动 PreCacheHelper：
+    // 它与播放共用同一 SimpleCache+cacheKey 双路拉同一集，
+    // 真机多次出现播放数秒闪退回桌面（先是回环代理源、后是
+    // Python 爬虫直链源）。提前量由 Go 流代理预取（下一集
+    // 首段）+ ExoPlayer 自身缓冲承担，不再叠第二路拉流。
     fun open(
         url: String,
         headers: Map<String, String>,
@@ -481,7 +473,7 @@ private class ExoPlayerInstance(
         play: Boolean,
         tag: String?,
         cacheKey: String? = null,
-        preCache: Boolean = true,
+        @Suppress("UNUSED_PARAMETER") preCache: Boolean = true,
         subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed) return
@@ -503,8 +495,6 @@ private class ExoPlayerInstance(
         nextCacheKey = null
         nextTag = null
         nextStartMs = 0L
-        preCacheEnabled = preCache
-        releasePreCache()
         val item = buildMediaItem(url, tag, cacheKey, subtitles)
         player.setMediaItem(item, startMs)
         player.playWhenReady = play
@@ -530,7 +520,7 @@ private class ExoPlayerInstance(
         tag: String?,
         startMs: Long = 0L,
         cacheKey: String? = null,
-        preCache: Boolean = true,
+        @Suppress("UNUSED_PARAMETER") preCache: Boolean = true,
         subtitles: List<ExternalSubtitle> = emptyList(),
     ) {
         if (disposed || player.mediaItemCount == 0) return
@@ -543,7 +533,6 @@ private class ExoPlayerInstance(
         nextCacheKey = cacheKey
         nextTag = tag
         nextStartMs = startMs.coerceAtLeast(0L)
-        preCacheEnabled = preCache
         val currentIndex = player.currentMediaItemIndex
         val nextIndex = currentIndex + 1
         while (player.mediaItemCount > nextIndex) {
@@ -617,7 +606,6 @@ private class ExoPlayerInstance(
         if (disposed) return
         handler.removeCallbacks(progressPoller)
         resetVideoTrackState()
-        releasePreCache()
         player.stop()
         player.clearMediaItems()
         currentTag = null
@@ -650,7 +638,6 @@ private class ExoPlayerInstance(
     fun seek(positionMs: Long) {
         if (disposed) return
         player.seekTo(positionMs)
-        maybeCacheWholeEpisode()
         emitProgress(force = true)
         updateProgressPolling()
     }
@@ -822,12 +809,6 @@ private class ExoPlayerInstance(
         return builder.build()
     }
 
-    private fun releasePreCache() {
-        preCacheHelper?.release(/* removeCachedContent= */ false)
-        preCacheHelper = null
-        preCacheStarted = false
-    }
-
     private fun shouldPollProgress(): Boolean {
         return !disposed && (player.isPlaying || player.playbackState == Player.STATE_BUFFERING)
     }
@@ -907,7 +888,6 @@ private class ExoPlayerInstance(
         val bufferedMs = player.bufferedPosition.coerceAtLeast(positionMs)
         val rawDuration = player.duration
         val durationMs = if (rawDuration != C.TIME_UNSET && rawDuration >= 0L) rawDuration else 0L
-        maybeCacheWholeEpisode()
         if (!force &&
             positionMs == lastPositionMs &&
             bufferedMs == lastBufferedMs &&
@@ -999,59 +979,7 @@ private class ExoPlayerInstance(
             if (pendingGainMb > 0 && loudnessEnhancer == null) {
                 applyLoudnessGain(pendingGainMb)
             }
-            maybeCacheWholeEpisode()
-        }
-    }
-
-    /**
-     * 单集 15 分钟以内、进度达到 5%（与 Dart 预载闸门一致）且缓冲
-     * 领先 10 秒以上（播放健康）时，把前 120 秒下载进播放缓存：
-     * 不建下载任务、不进下载列表，纯后台补全。旧版整集不限速下载，
-     * 几集就把 1.5GB 缓存填满触发 LRU 淘汰，与播放抢带宽/磁盘 IO，
-     * 表现为看 4-5 集卡一下。preload 偏好关闭时不启动。
-     * 下载与播放共用稳定 cache key，回看/续播直接命中本地。
-     */
-    private fun maybeCacheWholeEpisode() {
-        if (disposed) return
-        if (preCacheStarted) {
-            // 已启动的预缓存也要让路：缓冲领先跌破 5 秒说明
-            // 当前播放正在抢带宽，继续整段下载只会把卡顿拖长。
-            // 释放不删已缓存分片，缓冲恢复到 20 秒领先后会
-            // 重新启动并从缓存续上，不重复下载。
-            if (player.isPlaying &&
-                player.bufferedPosition - player.currentPosition < 5_000L
-            ) {
-                releasePreCache()
             }
-            return
-        }
-        // 只在真正播放时启动：暂停拖动 seek 也会走到这里，
-        // 暂停状态下后台下载 120 秒纯耗流量。
-        if (!preCacheEnabled || !player.isPlaying) return
-        val url = currentUrl ?: return
-        if (url.startsWith("/")) return
-        // 在线仓库源走本机 Stream 代理（127.0.0.1 随机端口）：
-        // PreCacheHelper 再经代理整集预缓存会与播放共用同一
-        // SimpleCache+同一会话双路拉流，真机出现播放数秒闪退；
-        // 红果直链不走代理故不闪。代理源只靠播放器自身缓冲。
-        if (url.contains("://127.0.0.1") || url.contains("://localhost")) return
-        val duration = player.duration
-        if (duration <= 0 || duration > WHOLE_EPISODE_MAX_MS) return
-        if (player.currentPosition.coerceAtLeast(0L) * 20 < duration) return
-        if (player.bufferedPosition - player.currentPosition < 20_000L) return
-        preCacheStarted = true
-        runCatching {
-            val helper =
-                PreCacheHelper.Factory(
-                    context,
-                    EpisodeCache.get(context),
-                    httpFactory,
-                    Looper.getMainLooper(),
-                )
-                    .create(buildMediaItem(url, currentTag, currentCacheKey))
-            preCacheHelper = helper
-            helper.preCache(0, min(duration, PRE_CACHE_MAX_MS))
-        }.onFailure { preCacheStarted = false }
     }
 
     override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -1173,8 +1101,7 @@ private class ExoPlayerInstance(
                 nextTag = null
                 nextStartMs = 0L
             }
-            releasePreCache()
-            currentTag = nextItemTag
+                currentTag = nextItemTag
             currentUrl = nextUrl ?: mediaItem.localConfiguration?.uri?.toString()
             currentCacheKey = nextCacheKey ?: mediaItem.localConfiguration?.customCacheKey
             currentHeaders = nextHeaders
@@ -1256,7 +1183,6 @@ private class ExoPlayerInstance(
     fun dispose() {
         if (disposed) return
         disposed = true
-        releasePreCache()
         handler.removeCallbacks(progressPoller)
         cancelFirstFrameWatchdog()
         player.removeListener(this)
