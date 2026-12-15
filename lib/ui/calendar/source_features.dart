@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 
 import '../../local_store.dart';
 import '../../models.dart';
-import '../../ranking_models.dart';
 import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 
