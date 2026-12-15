@@ -108,6 +108,7 @@ Flutter 界面 + Go 原生核心。站源请求、解析、签名、缓存、下
   | `suggestions` | `suggestions(query)`，返回字符串数组 |
   | `recommendations` | `validRecommendation(genre, cursor)`（参数无效时抛错）、`recommendations(genre, cursor, seen)`，返回 `{ items, cursor, hasMore }` |
   | `danmaku` | `danmakuIds(task)`，返回 `{ series, video }` 或 `null`；`danmaku(series, video, startMs, durationMs)` |
+  | `reviews` | `reviews(sourceId, cursor)`，整剧剧评游标分页（首屏 `cursor` 为空字符串），返回 `{ items, cursor, hasMore, total }`；`items` 每项含 `id`、`text`，可选 `author`、`avatar`、`score`、`scoreText`、`likeCount`、`replyCount`、`createdAt`（Unix 秒），字段须取站源接口原文，无数据留空/0；声明后详情页才显示剧评入口，未声明的旧模块不受影响 |
   | `devices` | `devices(register)`，返回是否就绪 |
   | `seasons` | `seasons(sourceId)`，返回 `[{ number, drama }]` |
   | `cover` | `coverAddress(drama, sourceId)`，返回封面地址 |

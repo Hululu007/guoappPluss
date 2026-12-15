@@ -48,6 +48,7 @@ class SourceSite {
     this.searchSuggestions = false,
     this.recommends = false,
     this.danmaku = false,
+    this.reviews = false,
     this.devices = false,
     this.account = false,
     this.metadata = false,
@@ -68,6 +69,7 @@ class SourceSite {
     searchSuggestions: _flexFlag(json['suggestions']),
     recommends: _flexFlag(json['recommendations']),
     danmaku: _flexFlag(json['danmaku']),
+    reviews: _flexFlag(json['reviews']),
     devices: _flexFlag(json['devices']),
     account: _flexFlag(json['account']),
     metadata: _flexFlag(json['metadata']),
@@ -93,6 +95,9 @@ class SourceSite {
   final bool searchSuggestions;
   final bool recommends;
   final bool danmaku;
+
+  /// 整剧剧评能力（模块 reviews 导出）；无此能力的站源不显示剧评入口。
+  final bool reviews;
   final bool devices;
   final bool account;
   final bool metadata;

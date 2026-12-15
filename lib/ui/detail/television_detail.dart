@@ -87,6 +87,7 @@ class TelevisionDetail extends StatefulWidget {
     required this.onLine,
     required this.onDescription,
     this.onOtherFollows,
+    this.onReviews,
   });
   final DramaDetails details;
   final LocalStore store;
@@ -97,6 +98,9 @@ class TelevisionDetail extends StatefulWidget {
   final ValueChanged<String> onLine;
   final VoidCallback onDescription;
   final VoidCallback? onOtherFollows;
+
+  /// 剧评入口（仅有真实评论数据的站源传入，null 时不显示）。
+  final VoidCallback? onReviews;
 
   @override
   State<TelevisionDetail> createState() => TelevisionDetailState();
@@ -922,6 +926,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           20.0,
           false,
           onOtherFollows,
+        ),
+      if (widget.onReviews case final onReviews?)
+        (
+          Icons.mode_comment_outlined,
+          tr('剧评'),
+          FontWeight.w500,
+          20.0,
+          false,
+          onReviews,
         ),
       if (_details.drama.description.isNotEmpty)
         (

@@ -181,6 +181,34 @@ type DanmakuProvider interface {
 	Danmaku(ctx context.Context, series, video string, startMS, durationMS int64) (DanmakuPage, error)
 }
 
+// Review 整剧剧评一条：字段全部来自站源接口原文（作者/评分/
+// 点赞/回复数/时间），无数据时为空/0，应用侧不编造。
+type Review struct {
+	ID         string `json:"id"`
+	Text       string `json:"text"`
+	Author     string `json:"author"`
+	Avatar     string `json:"avatar"`
+	Score      string `json:"score"`
+	ScoreText  string `json:"scoreText"`
+	LikeCount  int64  `json:"likeCount"`
+	ReplyCount int64  `json:"replyCount"`
+	CreatedAt  int64  `json:"createdAt"`
+}
+
+type ReviewPage struct {
+	Items   []Review `json:"items"`
+	Cursor  string   `json:"cursor"`
+	HasMore bool     `json:"hasMore"`
+	Total   int64    `json:"total"`
+}
+
+// ReviewsProvider 剧评能力（模块 manifest capabilities 含
+// "reviews" 并导出 reviews(sourceId, cursor)）；旧模块无此
+// 能力时应用隐藏剧评入口，向后兼容。
+type ReviewsProvider interface {
+	Reviews(ctx context.Context, sourceID, cursor string) (ReviewPage, error)
+}
+
 type DeviceProvider interface {
 	Devices(ctx context.Context, register bool) (bool, error)
 }

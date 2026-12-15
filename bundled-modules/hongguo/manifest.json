@@ -1,7 +1,7 @@
 {
   "id": "hongguo",
   "name": "红果",
-  "version": "1.0.14",
+  "version": "1.0.15",
   "description": "短剧 · 漫剧 · AI 剧 · 听书",
   "runtime": "js",
   "api": 1,
@@ -25,7 +25,8 @@
     "cover",
     "metadata",
     "catalogState",
-    "account"
+    "account",
+    "reviews"
   ],
   "aliases": [
     "hongguoduanju.com",

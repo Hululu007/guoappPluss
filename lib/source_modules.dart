@@ -420,6 +420,7 @@ Map<String, String> get moduleCapabilityNames => {
   'suggestions': tr('搜索联想'),
   'recommendations': tr('推荐'),
   'danmaku': tr('弹幕'),
+  'reviews': tr('剧评'),
   'devices': tr('设备注册'),
   'rankings': tr('榜单'),
   'seasons': tr('分季'),

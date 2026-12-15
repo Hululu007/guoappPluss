@@ -12,6 +12,7 @@ import 'package:path_provider/path_provider.dart';
 import 'app_language.dart';
 import 'models.dart';
 import 'danmaku_models.dart';
+import 'review_models.dart';
 import 'background_downloads.dart';
 import 'local_loopback.dart';
 import 'local_store.dart';
@@ -292,6 +293,11 @@ abstract class AppRepository {
     required int startMs,
     required int durationMs,
   }) async => throw AppFailure(tr('当前环境不支持弹幕'));
+
+  /// 整剧剧评（游标分页）；无评论能力的站源如实报错，
+  /// 详情页据 SourceSite.reviews 隐藏入口，不挂空白页。
+  Future<DramaReviewPage> reviews(Drama drama, {String cursor = ''}) async =>
+      throw AppFailure(tr('当前片源没有提供评论数据'));
   Future<void> cancelCatalog() async {}
   Future<void> cancelSuggestions() async {}
   Future<void> cancelRecommendations() async {}
@@ -611,7 +617,12 @@ class NativeRepository extends AppRepository {
       _androidSpiders.isAndroidSource(source);
 
   @override
-  Future<void> cancelPreload() => _cancelReads('preload');
+  Future<void> cancelPreload() async {
+    // Python 站排队中的预载取链一并取消：切集时旧集预载
+    // 不占同实例串行队列堵新集解析（正在跑的不强杀）。
+    _androidSpiders.cancelQueuedPreload();
+    await _cancelReads('preload');
+  }
 
   @override
   Future<PlaybackPlan?> preload(
@@ -630,7 +641,7 @@ class NativeRepository extends AppRepository {
       _authorize(drama.source);
       return _proxySpiderPlan(
         drama,
-        await _androidSpiders.resolve(drama, episode),
+        await _androidSpiders.resolve(drama, episode, preload: true),
         distance: distance,
       );
     }
@@ -668,6 +679,20 @@ class NativeRepository extends AppRepository {
       startMs: startMs,
       durationMs: durationMs,
     );
+  }
+
+  @override
+  Future<DramaReviewPage> reviews(Drama drama, {String cursor = ''}) async {
+    _authorize(drama.source, browse: true);
+    if (_androidSpiders.isAndroidSource(drama.source)) {
+      throw AppFailure(tr('当前片源没有提供评论数据'));
+    }
+    final result = await _read('reviews-${_scopeHash(drama.id)}', {
+      'action': 'reviews',
+      'drama': drama.toJson(),
+      'cursor': cursor,
+    });
+    return DramaReviewPage.fromJson(result);
   }
 
   @override
@@ -1196,6 +1221,7 @@ class NativeRepository extends AppRepository {
     'prepareCover',
     'detail',
     'seasons',
+    'reviews',
     'metadata',
     'resolve',
     'preload',
@@ -1220,6 +1246,7 @@ class NativeRepository extends AppRepository {
     'recommendations',
     'metadata',
     'danmaku',
+    'reviews',
     'preload',
   };
   static const _sourceTimeoutActions = {
@@ -1234,6 +1261,7 @@ class NativeRepository extends AppRepository {
     'preload',
     'detail',
     'seasons',
+    'reviews',
     'followCheck',
     'followSeasons',
     'resolve',

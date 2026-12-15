@@ -14,6 +14,10 @@ sync_hongguo_module.py 从上游 APK 切出 main.js 后调用 apply()；
 - 官方榜单：scripts/hongguo_ranking_patch.js 整段注入 main.js，
   上游网页抓取版 rankingPage 改名为 rankingPageLegacyWeb 作热播
   回退，manifest rankings 声明官方榜单（apply_manifest）。
+- 剧评：scripts/hongguo_reviews_patch.js 整段注入 main.js 并导出
+  reviews 命令（官方评论接口整剧剧评，游标分页），appRequest 评论
+  请求头改为按 options 取 comment_source/server_channel（弹幕默认
+  不变），manifest 补 reviews 能力（apply_manifest）。
 """
 
 from __future__ import annotations
@@ -179,6 +183,52 @@ def _apply_ranking(code: str) -> str:
     return code.replace(anchor, patch + "\n\n" + anchor)
 
 
+REVIEWS_MARKER = "红果剧评（本地补丁"
+
+
+def _apply_reviews(code: str) -> str:
+    if REVIEWS_MARKER in code:
+        return code
+    # 评论请求头按 options 区分弹幕/剧评（默认弹幕 601/1000 不变）；
+    # 两个锚点都必须恰好出现一次，否则上游结构已变、中止同步。
+    header_anchor = (
+        '      headers["Comment-Source"] = "601";\n'
+        '      headers["Server-Channel"] = "1000";'
+    )
+    if code.count(header_anchor) != 1:
+        raise SystemExit(
+            "剧评补丁请求头锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    code = code.replace(
+        header_anchor,
+        '      headers["Comment-Source"] = String(options.commentSource || 601);\n'
+        '      headers["Server-Channel"] = String(options.serverChannel || 1000);\n'
+        '      if (options.commentSource) {\n'
+        '        headers["lc"] = "101";\n'
+        "      }",
+    )
+    patch = (
+        Path(__file__).with_name("hongguo_reviews_patch.js")
+        .read_text(encoding="utf-8")
+        .rstrip()
+    )
+    anchor = "module.exports = {"
+    if code.count(anchor) != 1:
+        raise SystemExit(
+            "剧评补丁注入锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    code = code.replace(anchor, patch + "\n\n" + anchor)
+    export_anchor = "  account,\n};"
+    if code.count(export_anchor) != 1:
+        raise SystemExit(
+            "剧评补丁导出锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    return code.replace(export_anchor, "  account,\n  reviews,\n};")
+
+
 def apply(code: str) -> str:
     """对上游切出的 main.js 重放本地补丁；已含补丁则原样返回。"""
     if MARKER not in code:
@@ -189,7 +239,7 @@ def apply(code: str) -> str:
                     "请更新 scripts/hongguo_local_patches.py 后再同步：\n" + old[:120]
                 )
             code = code.replace(old, new)
-    return _apply_ranking(_apply_account(code))
+    return _apply_reviews(_apply_ranking(_apply_account(code)))
 
 
 # 官方榜单声明：内容组（全部/真人/漫剧/AI）× 各组真实可得的榜单，
@@ -276,7 +326,7 @@ def apply_manifest(manifest: str) -> str:
     if not isinstance(capabilities, list):
         raise SystemExit("上游 manifest capabilities 结构已变，请更新本地补丁后再同步")
     changed = False
-    for capability in ("account", "rankings"):
+    for capability in ("account", "rankings", "reviews"):
         if capability not in capabilities:
             capabilities.append(capability)
             changed = True

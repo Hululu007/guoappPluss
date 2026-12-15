@@ -13,6 +13,7 @@ type nativeSourceInfo struct {
 	Suggestions     bool   `json:"suggestions"`
 	Recommendations bool   `json:"recommendations"`
 	Danmaku         bool   `json:"danmaku"`
+	Reviews         bool   `json:"reviews"`
 	Devices         bool   `json:"devices"`
 	Account         bool   `json:"account"`
 	Metadata        bool   `json:"metadata"`
@@ -42,6 +43,7 @@ func (engine *nativeEngine) sourceList() []nativeSourceInfo {
 		_, info.Suggestions = providerAs[Suggester](p)
 		_, info.Recommendations = providerAs[Recommender](p)
 		_, info.Danmaku = providerAs[DanmakuProvider](p)
+		_, info.Reviews = providerAs[ReviewsProvider](p)
 		_, info.Devices = providerAs[DeviceProvider](p)
 		_, info.Account = providerAs[AccountProvider](p)
 		_, info.Metadata = providerAs[MetadataEnricher](p)

@@ -47,6 +47,7 @@ var moduleCapabilityTypes = map[string][]reflect.Type{
 	"suggestions":     {reflect.TypeFor[Suggester]()},
 	"recommendations": {reflect.TypeFor[Recommender]()},
 	"danmaku":         {reflect.TypeFor[DanmakuProvider]()},
+	"reviews":         {reflect.TypeFor[ReviewsProvider]()},
 	"devices":         {reflect.TypeFor[DeviceProvider]()},
 	"rankings":        {reflect.TypeFor[Ranker]()},
 	"seasons":         {reflect.TypeFor[SeasonProvider]()},

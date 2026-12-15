@@ -11,6 +11,7 @@ import '../../follow_notifications.dart';
 import '../../local_profiles.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../review_models.dart';
 import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 import '../search/search_page.dart';
@@ -36,6 +37,7 @@ import '../widgets/status_view.dart';
 import '../v3/squircle.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/translated_text.dart';
+import 'reviews_sheet.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
 import 'update_read_chip.dart';
@@ -1324,6 +1326,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           context: context,
           builder: (_) => _DescriptionDialog(drama: details.drama),
         ),
+        onReviews: dramaHasReviews(details.drama)
+            ? () => unawaited(_openReviewsSheet(details))
+            : null,
         onOtherFollows: widget.store.canManageOtherFollows
             ? () => _manageOtherFollows(details.drama)
             : null,
@@ -2121,11 +2126,13 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 圆入口行：追剧 / 查全季 / 评分 / 相关，等分整行，圆钮约 44、
-  /// 下标签 12sp。追剧一点切换，查全季仅多季或有待上线季时出现
-  /// （单季无待上线季时点开只有自己一季，属无效入口，故隐藏，
-  /// 其余三圆仍等分整行），评分展示真实评分/热度/播放，
-  /// 相关拉同站同题材真实目录。
+  /// 圆入口行：追剧 / 查全季 / 剧评（或评分）/ 相关，等分整行，
+  /// 圆钮约 44、下标签 12sp。追剧一点切换，查全季仅多季或有
+  /// 待上线季时出现（单季无待上线季时点开只有自己一季，属无效
+  /// 入口，故隐藏，其余三圆仍等分整行）。有真实评论数据的站源
+  /// （红果）入口为剧评，面板内合并评分/热度/播放；无评论能力
+  /// 的站源隐藏剧评、保留评分入口，不挂空白评论页。相关拉同站
+  /// 同题材真实目录。
   Widget _circleEntries(DramaDetails details) {
     final seasons = details.seasons;
     final showSeasons =
@@ -2156,11 +2163,18 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             ),
           ),
         Expanded(
-          child: _circleEntry(
-            icon: Icons.star_outline_rounded,
-            label: tr('评分'),
-            onTap: () => unawaited(_openRatingSheet(details)),
-          ),
+          child: dramaHasReviews(details.drama)
+              ? _circleEntry(
+                  key: const ValueKey('reviews-entry'),
+                  icon: Icons.mode_comment_outlined,
+                  label: tr('剧评'),
+                  onTap: () => unawaited(_openReviewsSheet(details)),
+                )
+              : _circleEntry(
+                  icon: Icons.star_outline_rounded,
+                  label: tr('评分'),
+                  onTap: () => unawaited(_openRatingSheet(details)),
+                ),
         ),
         Expanded(
           child: _circleEntry(
@@ -2252,8 +2266,50 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
   }
 
-  /// 评分面板：源站没有评论数据，不再挂「剧评」空面板；
-  /// 只展示真实评分/热度/播放，无数据时如实说明。
+  /// 评分/热度/播放 pills（真实数据，无数据返回 null）：
+  /// 评分面板与剧评面板共用，合并展示不重复控件。
+  Widget? _ratingPills(Drama drama) {
+    if (drama.score.isEmpty &&
+        drama.heat.isEmpty &&
+        (drama.views.isEmpty || drama.views == '0')) {
+      return null;
+    }
+    return Wrap(
+      spacing: 9,
+      runSpacing: 9,
+      children: [
+        if (drama.score.isNotEmpty)
+          _infoPill(Icons.star_rounded, tr('评分 {0}', [drama.score])),
+        if (drama.heat.isNotEmpty)
+          _infoPill(
+            Icons.local_fire_department_rounded,
+            tr('热度 {0}', [drama.heat]),
+          ),
+        if (drama.views.isNotEmpty && drama.views != '0')
+          _infoPill(
+            Icons.play_arrow_rounded,
+            tr('播放 {0}', [_formatViews(drama.views)]),
+          ),
+      ],
+    );
+  }
+
+  /// 剧评面板：真实评论列表（游标分页）+ 评分 pills 合并；
+  /// 仅有评论能力的站源（红果）有入口，空态/失败如实展示。
+  Future<void> _openReviewsSheet(DramaDetails details) async {
+    final drama = details.drama;
+    final repository = AppScope.of(context).repository;
+    await _sheet<void>(
+      (sheet) => ReviewsSheet(
+        drama: drama,
+        summary: _ratingPills(drama),
+        load: (cursor) => repository.reviews(drama, cursor: cursor),
+      ),
+    );
+  }
+
+  /// 评分面板：无评论能力的站源只展示真实评分/热度/播放，
+  /// 无数据时如实说明，不挂「剧评」空面板。
   Future<void> _openRatingSheet(DramaDetails details) async {
     final drama = details.drama;
     await _sheet<void>(
@@ -2280,30 +2336,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 14, color: V3.textSecondary),
               ),
-              if (drama.score.isNotEmpty ||
-                  drama.heat.isNotEmpty ||
-                  (drama.views.isNotEmpty && drama.views != '0'))
-                Wrap(
-                  spacing: 9,
-                  runSpacing: 9,
-                  children: [
-                    if (drama.score.isNotEmpty)
-                      _infoPill(
-                        Icons.star_rounded,
-                        tr('评分 {0}', [drama.score]),
-                      ),
-                    if (drama.heat.isNotEmpty)
-                      _infoPill(
-                        Icons.local_fire_department_rounded,
-                        tr('热度 {0}', [drama.heat]),
-                      ),
-                    if (drama.views.isNotEmpty && drama.views != '0')
-                      _infoPill(
-                        Icons.play_arrow_rounded,
-                        tr('播放 {0}', [_formatViews(drama.views)]),
-                      ),
-                  ],
-                ),
+              ?_ratingPills(drama),
               if (drama.score.isEmpty &&
                   drama.heat.isEmpty &&
                   (drama.views.isEmpty || drama.views == '0')) ...[
