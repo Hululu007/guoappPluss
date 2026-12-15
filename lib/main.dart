@@ -24,6 +24,7 @@ import 'mini_edge_snap.dart';
 import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
+import 'remote_switch.dart';
 import 'source_modules.dart';
 import 'sync/sync_service.dart';
 import 'ui/app.dart';
@@ -168,15 +169,24 @@ class _AppBootstrapState extends State<AppBootstrap>
   Object? error;
   late AppDevice device = widget.device;
 
+  /// 远程服务开关结论：null = 还没拉到（首屏先行不等结论，
+  /// 明确停用结论到达后才切停用页；超时/失败放行）。
+  RemoteSwitchVerdict? _remoteSwitch;
+  bool _remoteSwitchChecking = false;
+  Timer? _remoteSwitchTimer;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    // 服务开关检查与初始化并行，首屏不等结论。
+    unawaited(_checkRemoteSwitch());
     _initialize();
   }
 
   @override
   void dispose() {
+    _remoteSwitchTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     store?.dispose();
     super.dispose();
@@ -260,6 +270,36 @@ class _AppBootstrapState extends State<AppBootstrap>
     return approved ?? false;
   }
 
+  Future<void> _checkRemoteSwitch() async {
+    if (_remoteSwitchChecking) return;
+    _remoteSwitchChecking = true;
+    if (mounted && _remoteSwitch?.blocked == true) setState(() {});
+    try {
+      final verdict = await RemoteSwitch.check(
+        currentVersion: device.version,
+      );
+      if (!mounted) return;
+      setState(() => _remoteSwitch = verdict);
+      _remoteSwitchTimer?.cancel();
+      if (verdict.blocked) {
+        DiaryService.add('[App] 远程服务开关停用${verdict.fromCache ? '（缓存）' : ''}');
+        // 停用期间每分钟自动复查，恢复开关后不用重启也能进。
+        _remoteSwitchTimer = Timer.periodic(
+          const Duration(seconds: 60),
+          (_) => unawaited(_checkRemoteSwitch()),
+        );
+      }
+    } catch (_) {
+      // 服务开关检查自身异常绝不挡启动：放行。
+      if (mounted && _remoteSwitch == null) {
+        setState(() => _remoteSwitch = RemoteSwitchVerdict.allowed);
+      }
+    } finally {
+      _remoteSwitchChecking = false;
+      if (mounted && _remoteSwitch?.blocked == true) setState(() {});
+    }
+  }
+
   Future<void> _refreshDevice() async {
     final detected = await AppDevice.detect(fallback: device);
     if (!mounted ||
@@ -337,13 +377,26 @@ class _AppBootstrapState extends State<AppBootstrap>
   }
 
   @override
-  Widget build(BuildContext context) => DuanjuApp(
-    repository: repository,
-    store: store,
-    bootstrapError: error?.toString(),
-    onRetry: _initialize,
-    television: device.television,
-    touchscreen: device.touchscreen,
-    version: device.version,
-  );
+  Widget build(BuildContext context) {
+    // 首屏先行：结论未到先正常进主界面，明确停用结论
+    // 到达后再切停用页，不为检查拖慢启动。
+    final verdict = _remoteSwitch;
+    if (verdict != null && verdict.blocked) {
+      return RemoteSwitchBlockedApp(
+        message: verdict.message,
+        version: device.version,
+        checking: _remoteSwitchChecking,
+        onRetry: () => unawaited(_checkRemoteSwitch()),
+      );
+    }
+    return DuanjuApp(
+      repository: repository,
+      store: store,
+      bootstrapError: error?.toString(),
+      onRetry: _initialize,
+      television: device.television,
+      touchscreen: device.touchscreen,
+      version: device.version,
+    );
+  }
 }
