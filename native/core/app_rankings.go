@@ -90,6 +90,16 @@ func (d *Downloader) writeRankingCacheLocked() {
 	d.writeRankingCacheSnapshot(d.snapshotRankingCacheLocked())
 }
 
+// rankingResponseItem 原生榜单响应条目：metric 与 metricType 必须
+// 一起透传，Dart 侧靠 metricType 做指标分色与预约行判定
+// （isUpcoming），漏传会让分色全死、预约行误进详情。
+type rankingResponseItem struct {
+	Rank       int          `json:"rank"`
+	Drama      LibraryDrama `json:"drama"`
+	Metric     string       `json:"metric,omitempty"`
+	MetricType string       `json:"metricType,omitempty"`
+}
+
 func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput) (any, error) {
 	board, found := findRankingBoard(input.Board)
 	if !found || !nativeSourceAvailable(board.Source) {
@@ -102,12 +112,7 @@ func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput
 	if err != nil {
 		return nil, err
 	}
-	type item struct {
-		Rank   int          `json:"rank"`
-		Drama  LibraryDrama `json:"drama"`
-		Metric string       `json:"metric,omitempty"`
-	}
-	items := make([]item, 0, len(page.Items))
+	items := make([]rankingResponseItem, 0, len(page.Items))
 	dramas := make([]LibraryDrama, 0, len(page.Items))
 	normalized := make([]LibraryDrama, len(page.Items))
 	for i, row := range page.Items {
@@ -122,7 +127,7 @@ func (engine *nativeEngine) nativeRanking(ctx context.Context, input nativeInput
 	engine.mu.Unlock()
 	for i, row := range page.Items {
 		drama := normalized[i]
-		items = append(items, item{Rank: row.Rank, Drama: drama, Metric: row.Metric})
+		items = append(items, rankingResponseItem{Rank: row.Rank, Drama: drama, Metric: row.Metric, MetricType: row.MetricType})
 		dramas = append(dramas, drama)
 	}
 	response := map[string]any{"boardId": page.BoardID, "page": page.Page, "items": items,

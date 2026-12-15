@@ -62,9 +62,12 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
   Future<void> _loadGroups() async {
     try {
       final groups = await _repository.mihomoGroups();
-      if (mounted) setState(() => _groups = groups);
+      if (mounted && (groups.isNotEmpty || _groups.isEmpty)) {
+        setState(() => _groups = groups);
+      }
     } catch (_) {
-      if (mounted) setState(() => _groups = const []);
+      // 拉节点组失败保留旧列表，不清零。
+      return;
     }
   }
 

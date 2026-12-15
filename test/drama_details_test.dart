@@ -152,4 +152,17 @@ void main() {
       expect(store.following(s1.id)?.seasonsSeeded, isFalse);
     },
   );
+  test('空成功刷新保留已有集数不覆盖', () async {
+    final repository = FakeRepository()
+      ..details[first.id] = dramaDetail(first, count: 10);
+    final details = _open(repository, await openStore(), first);
+    await pumpEventQueue();
+    expect(details.episodes, hasLength(10));
+
+    repository.details[first.id] = dramaDetail(first, count: 0);
+    await details.load();
+    await pumpEventQueue();
+    expect(details.episodes, hasLength(10));
+    expect(details.error, isNull);
+  });
 }

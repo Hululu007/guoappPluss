@@ -99,6 +99,7 @@ class _ModulesPageState extends State<ModulesPage>
   List<SourceModule>? _modules;
   String? _error;
   ModuleStore? _index;
+  String? _indexLoadedUrl;
   String? _indexError;
   bool _busy = false;
   List<ModuleArchiveFile>? _archives;
@@ -402,18 +403,29 @@ class _ModulesPageState extends State<ModulesPage>
     final generation = ++_indexGeneration;
     final url = _indexUrl;
     if (url == null) return;
+    // 同一仓库刷新保留旧列表展示，不先清后拉；切仓库才清。
+    final keepOld = _indexLoadedUrl == url && _index != null;
     setState(() {
-      _index = null;
+      if (!keepOld) _index = null;
       _indexError = null;
     });
     try {
       final index = await _repository.moduleIndex(url: url);
       // 快速切仓库时旧请求后返回不能覆盖新仓库列表。
       if (mounted && generation == _indexGeneration) {
-        setState(() => _index = index);
+        setState(() {
+          _index = keepModuleIndexOnRefresh(
+            _index,
+            _indexLoadedUrl,
+            url,
+            index,
+          );
+          _indexLoadedUrl = url;
+        });
       }
     } catch (failure) {
       if (mounted && generation == _indexGeneration) {
+        // 刷新失败旧列表继续显示，只在上方提示错误。
         setState(() => _indexError = '$failure');
       }
     }
@@ -1354,6 +1366,7 @@ class _ModulesPageState extends State<ModulesPage>
       } else if (mounted) {
         setState(() {
           _index = null;
+          _indexLoadedUrl = null;
           _indexError = null;
         });
       }
@@ -1389,6 +1402,7 @@ class _ModulesPageState extends State<ModulesPage>
     if (mounted) {
       setState(() {
         _index = null;
+        _indexLoadedUrl = null;
         _indexError = null;
       });
     }
@@ -1469,9 +1483,8 @@ class _ModulesPageState extends State<ModulesPage>
             ),
           ],
         ),
-      if (_indexError ?? _error case final error?)
-        _Note(error)
-      else if (_index == null || _modules == null)
+      if (_indexError ?? _error case final error?) _Note(error),
+      if (_index == null || _modules == null)
         const _Loading()
       else if (listed.isEmpty)
         _Note(tr('仓库里还没有站点。'))

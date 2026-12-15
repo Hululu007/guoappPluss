@@ -134,8 +134,8 @@ class V3HomeState extends State<V3Home> {
     await _explore.refresh();
   }
 
-  /// key 变化/下拉刷新时拉趋势；失败或无 key 清空板块，
-  /// 首页只剩现有榜单（今日热门）降级呈现。
+  /// key 变化/下拉刷新时拉趋势；无 key 清空板块，失败/空成功
+  /// 保留旧趋势整排不消失（与刷新保留旧数据同口径）。
   Future<void> _loadTmdb(String key, {bool force = false}) async {
     _tmdbKeyLoaded = key;
     if (key.isEmpty) {
@@ -147,10 +147,12 @@ class V3HomeState extends State<V3Home> {
     try {
       final trends = await _tmdbService.trendingWeek(key, force: force);
       if (!mounted || _tmdbKeyLoaded != key) return;
-      setState(() => _tmdbTrends = trends);
+      if (trends.isNotEmpty || _tmdbTrends.isEmpty) {
+        setState(() => _tmdbTrends = trends);
+      }
     } catch (_) {
-      if (!mounted || _tmdbKeyLoaded != key) return;
-      setState(() => _tmdbTrends = const []);
+      // 失败保留旧趋势，不整排消失。
+      return;
     }
   }
 

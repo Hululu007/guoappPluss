@@ -15,7 +15,17 @@ class _ProbeEntry {
   _ProbeEntry(this.value, this.at);
   final Future<bool> value;
   final DateTime at;
+
+  /// 真无数据缓存 10 分钟；探测失败（网络瞬时错误）只缓存
+  /// 15 秒就可重试，入口不因一次失败消失 10 分钟。
+  Duration ttl = const Duration(minutes: 10);
 }
+
+const probeFailureTtl = Duration(seconds: 15);
+const probeSuccessTtl = Duration(minutes: 10);
+
+Duration probeTtlFor({required bool failed}) =>
+    failed ? probeFailureTtl : probeSuccessTtl;
 
 final _probeCache = <String, _ProbeEntry>{};
 
@@ -52,7 +62,7 @@ Future<bool> probeSourceFeature(
   final key = '${feature.name}/$source';
   final cached = _probeCache[key];
   if (cached != null &&
-      DateTime.now().difference(cached.at) < const Duration(minutes: 10)) {
+      DateTime.now().difference(cached.at) < cached.ttl) {
     return cached.value;
   }
   final repository = AppScope.of(context).repository;
@@ -88,14 +98,26 @@ Future<bool> probeSourceFeature(
               return page.items.isNotEmpty;
             }),
           ];
+          var anyError = false;
           final results = await Future.wait(
             requests.map(
-              (request) => request.then((v) => v, onError: (_) => false),
+              (request) => request.then(
+                (v) => v,
+                onError: (_) {
+                  anyError = true;
+                  return false;
+                },
+              ),
             ),
           );
+          if (!results.any((v) => v) && anyError) {
+            throw StateError('probe failed');
+          }
           return results.any((v) => v);
       }
     } catch (_) {
+      // 标记失败：短缓存，15 秒后重新探测。
+      _probeCache[key]?.ttl = probeTtlFor(failed: true);
       return false;
     }
   }();

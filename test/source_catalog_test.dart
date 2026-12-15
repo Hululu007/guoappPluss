@@ -137,4 +137,21 @@ void main() {
       expect(caught, isA<StateError>());
     },
   );
+  test('空成功刷新保留旧分类与榜单胶囊', () async {
+    final repository = FakeRepository()
+      ..categoryList = const [CatalogCategory('short_play', '真人剧')]
+      ..boardList = const [
+        RankingBoard(id: 'b1', source: 'hongguo', name: '热播榜'),
+      ];
+    final catalog = SourceCatalog(repository, SourceSite.byId('hongguo'));
+    await catalog.loadCategories();
+    expect(catalog.categories.map((c) => c.id), contains('short_play'));
+    expect(catalog.boards.single.id, 'b1');
+
+    repository.categoryList = const [];
+    repository.boardList = const [];
+    await catalog.loadCategories(force: true);
+    expect(catalog.categories.map((c) => c.id), contains('short_play'));
+    expect(catalog.boards.single.id, 'b1');
+  });
 }

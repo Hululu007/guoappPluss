@@ -93,14 +93,19 @@ class DramaDetails extends ChangeNotifier {
       final detail = await repository.detail(_drama);
       if (!_current(generation)) return;
       _drama = repository.catalogUpdates.current(_drama).merge(detail.drama);
-      _playLines = detail.playLines;
-      final remembered = store.playLineOf(_drama.id);
-      final line =
-          _playLines.where((item) => item.id == remembered).firstOrNull ??
-          _playLines.firstOrNull;
-      _lineId = line?.id ?? '';
-      _episodes = line?.episodes ?? detail.episodes;
-      _warning = detail.warning;
+      // 空成功不覆盖已有选集：上游瞬时空详情不能把集数清零，
+      // 与日历/排行榜刷新保留旧数据同口径。
+      final detailEmpty = detail.playLines.isEmpty && detail.episodes.isEmpty;
+      if (!(detailEmpty && (_playLines.isNotEmpty || _episodes.isNotEmpty))) {
+        _playLines = detail.playLines;
+        final remembered = store.playLineOf(_drama.id);
+        final line =
+            _playLines.where((item) => item.id == remembered).firstOrNull ??
+            _playLines.firstOrNull;
+        _lineId = line?.id ?? '';
+        _episodes = line?.episodes ?? detail.episodes;
+      }
+      _warning = detail.warning.isNotEmpty ? detail.warning : _warning;
       _group = groupCount == 0 ? 0 : resumeIndex ~/ episodeGroupSize;
       _loading = false;
       _notify();
@@ -121,7 +126,8 @@ class DramaDetails extends ChangeNotifier {
     try {
       final seasons = await repository.seasons(_drama);
       if (!_current(generation)) return;
-      _seasons = seasons;
+      // 空成功保留已有季列表，不清零。
+      if (seasons.isNotEmpty || _seasons.isEmpty) _seasons = seasons;
       _seasonsLoaded = true;
       _notify();
       _seedFollowSeasons();

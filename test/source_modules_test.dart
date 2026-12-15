@@ -174,4 +174,34 @@ void main() {
     expect(isNewerModuleVersion('1.2', '1.2.0'), isFalse);
     expect(isNewerModuleVersion('1.2.0-beta', '1.2.0'), isFalse);
   });
+
+  test('在线仓库同仓刷新空索引保留旧列表，切仓不保留', () {
+    const entry = ModuleIndexEntry(
+      id: 'a',
+      name: 'A',
+      version: '1.0.0',
+      description: '',
+      repo: '',
+    );
+    const current = ModuleStore([entry]);
+    const empty = ModuleStore([]);
+    expect(
+      keepModuleIndexOnRefresh(current, 'https://x/index.json',
+              'https://x/index.json', empty)
+          .entries
+          .length,
+      1,
+    );
+    expect(
+      keepModuleIndexOnRefresh(current, 'https://x/index.json',
+              'https://y/index.json', empty)
+          .entries,
+      isEmpty,
+    );
+    expect(
+      keepModuleIndexOnRefresh(null, null, 'https://x/index.json', empty)
+          .entries,
+      isEmpty,
+    );
+  });
 }

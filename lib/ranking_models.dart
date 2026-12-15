@@ -143,3 +143,33 @@ double heatValue(Drama drama) {
   }
   return 0;
 }
+
+/// 榜单刷新合并口径（与日历同规）：成功但空页不覆盖已有内容，
+/// 上游瞬时空结果不能把旧榜清零；翻页空页保留已加载并停翻。
+RankingPage mergeRankingPage(
+  RankingPage? current,
+  RankingPage page, {
+  required bool more,
+}) {
+  if (page.items.isEmpty && current != null && current.items.isNotEmpty) {
+    return RankingPage(
+      items: current.items,
+      page: current.page,
+      hasMore: more ? false : current.hasMore,
+      warning: current.warning,
+      updatedText: current.updatedText,
+      stale: true,
+    );
+  }
+  if (more && current != null) {
+    return RankingPage(
+      items: [...current.items, ...page.items],
+      page: page.page,
+      hasMore: page.hasMore,
+      warning: page.warning,
+      updatedText: page.updatedText,
+      stale: page.stale,
+    );
+  }
+  return page;
+}

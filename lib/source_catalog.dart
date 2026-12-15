@@ -83,18 +83,25 @@ class SourceCatalog {
     if (cachedPage != null) remember(cachedPage.items);
     final boardList = await boards;
     if (boardList != null) {
-      _boards = [
+      final next = [
         for (final board in boardList)
           if (board.source == source.id) board,
       ];
-      _revision++;
+      // 空成功保留旧榜单胶囊，不清零。
+      if (next.isNotEmpty || _boards.isEmpty) {
+        _boards = next;
+        _revision++;
+      }
     }
     final remoteResult = await remote;
     if (remoteResult.error != null) {
       Error.throwWithStackTrace(remoteResult.error!, remoteResult.stack!);
     }
-    _remote = remoteResult.value!;
-    _revision++;
+    // 空成功保留旧分类胶囊，不清零。
+    if (remoteResult.value!.isNotEmpty || _remote.isEmpty) {
+      _remote = remoteResult.value!;
+      _revision++;
+    }
   }
 
   Future<RankingPage> ranking(

@@ -61,4 +61,25 @@ void main() {
     expect(heatValue(drama('2', heat: '1.2亿')), 120000000);
     expect(heatValue(drama('3')), 0);
   });
+
+  test('空成功不覆盖旧榜，翻页空页停翻保留', () {
+    final current = RankingPage(
+      items: [RankingItem(1, drama('1'), metricType: 'expect')],
+      page: 1,
+      hasMore: true,
+    );
+    const empty = RankingPage(items: [], page: 1);
+    final kept = mergeRankingPage(current, empty, more: false);
+    expect(kept.items.length, 1);
+    expect(kept.items.single.isUpcoming, isTrue);
+    expect(kept.stale, isTrue);
+    final stopped = mergeRankingPage(current, empty, more: true);
+    expect(stopped.items.length, 1);
+    expect(stopped.hasMore, isFalse);
+    // 无旧数据时空页如实空；有新数据正常替换/追加。
+    expect(mergeRankingPage(null, empty, more: false).items, isEmpty);
+    final next = RankingPage(items: [RankingItem(2, drama('2'))], page: 2);
+    expect(mergeRankingPage(current, next, more: true).items.length, 2);
+    expect(mergeRankingPage(current, next, more: false).items.single.rank, 2);
+  });
 }

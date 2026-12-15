@@ -368,6 +368,23 @@ class ModuleStore {
   final String indexSignature;
 }
 
+/// 在线仓库刷新保留口径：同一仓库刷新拿到空索引时保留旧列表，
+/// 不先清后拉把整表刷没；切仓库（地址不同）不保留旧仓列表。
+ModuleStore keepModuleIndexOnRefresh(
+  ModuleStore? current,
+  String? loadedUrl,
+  String url,
+  ModuleStore fresh,
+) {
+  if (fresh.entries.isEmpty &&
+      current != null &&
+      current.entries.isNotEmpty &&
+      loadedUrl == url) {
+    return current;
+  }
+  return fresh;
+}
+
 bool isNewerModuleVersion(String latest, String installed) {
   // 版本写法宽松：v 前缀、少段（1.2）、-beta/+build 后缀
   // 都可比，与 Go 核心 parseModuleVersionParts 同口径。
