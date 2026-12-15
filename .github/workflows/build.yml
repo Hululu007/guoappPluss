@@ -727,8 +727,9 @@ jobs:
     needs: [prepare, checks, checks-go, analyze, android, windows, ios, macos, linux]
     # !cancelled() 保证整轮被手动/并发取消时不误发布；其余 needs
     # 逐个要求 success，测试/分析/任一平台失败或取消都拦发版。
-    # 平台 job 被 runner 抢不到取消时 release 仍跳过，由
-    # rerun-runner-cancel.yml 自动重跑恢复，不发缺平台的半套包。
+    # macos 尽力而为（Jordan 2026-12-15 22:17 拍板）：仍在
+    # needs 里等它出结果（成功带 dmg），但取消/失败不拦发版，
+    # 缺 dmg 时其余平台照常发、下载页与说明标注待补。
     if: >-
       ${{ !cancelled()
       && needs.prepare.outputs.should_build == 'true'
@@ -739,7 +740,6 @@ jobs:
       && (needs.prepare.outputs.platforms == 'android-mobile'
         || (needs.windows.result == 'success'
           && needs.ios.result == 'success'
-          && needs.macos.result == 'success'
           && needs.linux.result == 'success')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -775,7 +775,10 @@ jobs:
               missing=1
             fi
           else
-            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-ios-unsigned.ipa' '*-macos-universal.dmg' '*-linux-x86_64.AppImage')
+            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-ios-unsigned.ipa' '*-linux-x86_64.AppImage')
+            if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+              echo "::warning::本版缺 macOS dmg（尽力而为），其余平台照常发布，下载页标注待补。"
+            fi
           fi
           for pattern in "${patterns[@]}"; do
             if ! compgen -G "release/$pattern" >/dev/null; then
@@ -855,6 +858,9 @@ jobs:
               --repository "$GITHUB_REPOSITORY" \
               --output release/altstore.json \
               --notes-file changes.md
+          fi
+          if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+            sed -i -E 's|^([[:space:]]*)- \*-macos-universal\.dmg.*|\1- 本版 macOS dmg 待补，其余平台不受影响|' notes.md
           fi
           gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
       - name: 同步下载页与更新清单
@@ -980,6 +986,9 @@ jobs:
             --output release/altstore.json \
             --description "每夜测试版，版本基线 ${VERSION}，日期 ${BUILD_DATE}，提交 ${SHORT_SHA}。"
 
+          if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+            sed -i -E 's|^([[:space:]]*)- \*-macos-universal\.dmg.*|\1- 本版 macOS dmg 待补，其余平台不受影响|' notes.md
+          fi
           git tag -f app-pre-release "$SHA"
           git push origin refs/tags/app-pre-release --force
 

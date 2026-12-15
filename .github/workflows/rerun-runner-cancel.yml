@@ -61,6 +61,12 @@ jobs:
           # smoke-android 是非阻塞冒烟（不进 release needs），它的
           # 失败不该挡住 runner 抢不到的自动重跑，否则冒烟一红、
           # macos 被取消就永远恢复不了。冒烟红仍在运行详情可见。
+          # macos 尽力而为：release 已成功发布（缺 dmg 也发）时
+          # 不再重跑，避免已发版后又抢 runner 空转。
+          if any(j.get("name") == "release"
+                 and j.get("conclusion") == "success" for j in jobs):
+              print("release 已成功，不自动重跑")
+              sys.exit(0)
           real_failures = [j for j in jobs
                            if j.get("conclusion") == "failure"
                            and j.get("name") != "smoke-android"]

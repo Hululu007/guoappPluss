@@ -240,6 +240,12 @@ def render_download(release: dict) -> str:
         for needle, label in DESKTOP_LABELS
         if (asset := pick(assets, needle))
     )
+    # macos 尽力而为（Jordan 2026-12-15 拍板）：缺 dmg 时
+    # 下载页如实标注待补，不留死链接。
+    if not pick(assets, "macos-universal.dmg"):
+        desktop_cards += (
+            '<span class="chip chip-missing">macOS 通用 DMG · 本版待补</span>'
+        )
     note_html = "".join(f"<li>{html.escape(line)}</li>" for line in data["notes"])
     return f"""
 <section class="section" id="download">
