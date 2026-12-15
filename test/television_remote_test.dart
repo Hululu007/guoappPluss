@@ -276,12 +276,10 @@ void main() {
     // 真正可聚焦的节点再请求焦点。
     FocusNode? chipFocus;
     tester.element(find.text('新剧')).visitAncestorElements((element) {
-      if (element.widget is Focus) {
-        final node = (element as StatefulElement).state;
-        if (node is FocusState && node.widget.canRequestFocus) {
-          chipFocus = node.focusNode;
-          return false;
-        }
+      final widget = element.widget;
+      if (widget is Focus && widget.canRequestFocus) {
+        chipFocus = Focus.of(element);
+        return false;
       }
       return true;
     });

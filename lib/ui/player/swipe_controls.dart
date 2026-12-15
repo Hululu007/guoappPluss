@@ -92,7 +92,7 @@ class SeekDragGestureRecognizer extends HorizontalDragGestureRecognizer {
   final bool Function(Offset localPosition) isEdgeStart;
 
   @override
-  bool isPointerAllowed(PointerDownEvent event) =>
+  bool isPointerAllowed(PointerEvent event) =>
       !isEdgeStart(event.localPosition) && super.isPointerAllowed(event);
 }
 
