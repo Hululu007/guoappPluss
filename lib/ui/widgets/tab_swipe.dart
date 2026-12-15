@@ -112,10 +112,10 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   // 根本不在命中路径上，起手点丢失、整次滑切被误判忽略。
   void _dragDown(DragDownDetails details) {
     _downGlobal = details.globalPosition;
-    _kind = details.kind;
   }
 
-  void _dragStart(DragStartDetails _) {
+  void _dragStart(DragStartDetails details) {
+    _kind = details.kind;
     _feedbackTimer?.cancel();
     _dx = 0;
     _dy = 0;
