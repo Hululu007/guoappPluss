@@ -266,8 +266,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   void _doubleTapSurface() {
-    if (_menu != null) _closeMenu();
-    if (_panel) _closePanel();
+    // 菜单/选集面板开着时点面板外只关面板，不暂停、不翻转显隐；
+    // 无面板时双击暂停/继续（单击只显隐，遥控 OK 不走这里）。
+    if (_menu != null) return _closeMenu();
+    if (_panel) return _closePanel();
     _session.togglePlayback();
   }
 

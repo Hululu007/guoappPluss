@@ -593,7 +593,7 @@ void main() {
 
     player.state = player.state.copyWith(buffer: _seconds(90));
     player.progress(_seconds(10), duration: _seconds(100));
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
     await pumpEventQueue();
 
     // 满窗 5 集逐集串行入槽，距离依次 1-5（Go 按距离分预算）。
@@ -661,7 +661,7 @@ void main() {
     // 缓冲健康后窗口扩到满窗。
     player.state = player.state.copyWith(buffer: _seconds(90));
     player.progress(_seconds(20), duration: _seconds(100));
-    await Future<void>.delayed(const Duration(milliseconds: 1200));
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
     await pumpEventQueue();
     expect(repository.preloaded, [2, 3, 4, 5, 6]);
 

@@ -76,6 +76,13 @@ func (instance *jsInstance) closeCatvodSockets() {
 	}
 }
 
+// probeCatvodListener 探活本地代理监听：挂起回收等场景下
+// listener 失效但端口缓存还在，只返回缓存端口会让后续
+// proxyUrl 恒连不上（与流代理 ensureLoopback 同口径）。
+func probeCatvodListener(address string) bool {
+	return probeHTTPListener(address, 300*time.Millisecond) == nil
+}
+
 func (p *jsProvider) ensureCatvodProxyServer() (int, error) {
 	p.proxyMu.Lock()
 	defer p.proxyMu.Unlock()
@@ -83,7 +90,16 @@ func (p *jsProvider) ensureCatvodProxyServer() (int, error) {
 		return 0, fmt.Errorf("模块已更新，旧代理已关闭")
 	}
 	if p.proxyPort != 0 {
-		return p.proxyPort, nil
+		if probeCatvodListener(net.JoinHostPort("127.0.0.1", strconv.Itoa(p.proxyPort))) {
+			return p.proxyPort, nil
+		}
+		// 监听已失效：关旧服务重启自愈，新端口随下一次
+		// proxyUrl 生成下发；旧地址已死不复用。
+		if p.proxyServer != nil {
+			_ = p.proxyServer.Close()
+			p.proxyServer = nil
+		}
+		p.proxyPort = 0
 	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -156,7 +172,18 @@ func (p *jsProvider) catvodProxyBase(local bool) (string, string, error) {
 		return "", "", fmt.Errorf("模块已更新，旧代理已关闭")
 	}
 	if p.proxyLanBase != "" {
-		return p.proxyLanBase, p.proxyToken, nil
+		if parsed, parseErr := parseCatvodLanBase(p.proxyLanBase); parseErr == nil &&
+			probeCatvodListener(parsed) {
+			return p.proxyLanBase, p.proxyToken, nil
+		}
+		// 局域网监听失效（挂起回收/切网 IP 变化）：关旧服务
+		// 按当前私网 IP 重启，令牌保留（已下发地址端口已变
+		// 本就失效，新基址随下一次 proxyUrl 生成下发）。
+		if p.proxyLanServer != nil {
+			_ = p.proxyLanServer.Close()
+			p.proxyLanServer = nil
+		}
+		p.proxyLanBase = ""
 	}
 	ip, err := catvodLanIPv4()
 	if err != nil {
@@ -166,21 +193,37 @@ func (p *jsProvider) catvodProxyBase(local bool) (string, string, error) {
 	if err != nil {
 		return "", "", err
 	}
-	raw := make([]byte, 16)
-	if _, err := rand.Read(raw); err != nil {
-		_ = listener.Close()
-		return "", "", err
+	if p.proxyToken == "" {
+		raw := make([]byte, 16)
+		if _, err := rand.Read(raw); err != nil {
+			_ = listener.Close()
+			return "", "", err
+		}
+		p.proxyToken = hex.EncodeToString(raw)
 	}
 	server := &http.Server{
 		Handler:           http.HandlerFunc(p.serveCatvodProxy),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	p.proxyLanServer = server
-	p.proxyToken = hex.EncodeToString(raw)
 	p.proxyLanBase = fmt.Sprintf("http://%s:%d/proxy",
 		ip.String(), listener.Addr().(*net.TCPAddr).Port)
 	safeGo("catvod-proxy-lan-serve", func() { _ = server.Serve(listener) })
 	return p.proxyLanBase, p.proxyToken, nil
+}
+
+// parseCatvodLanBase 从局域网基址 http://ip:port/proxy 取
+// host:port 供探活。
+func parseCatvodLanBase(base string) (string, error) {
+	trimmed := strings.TrimPrefix(base, "http://")
+	hostPort, _, found := strings.Cut(trimmed, "/")
+	if !found || hostPort == "" {
+		return "", fmt.Errorf("invalid lan base")
+	}
+	if _, _, err := net.SplitHostPort(hostPort); err != nil {
+		return "", err
+	}
+	return hostPort, nil
 }
 
 func (p *jsProvider) serveCatvodProxy(
@@ -193,6 +236,12 @@ func (p *jsProvider) serveCatvodProxy(
 			http.Error(writer, "模块代理异常，请重试", http.StatusBadGateway)
 		}
 	}()
+	// 本地探活短路：不进爬虫 dispatch（GET / 会等 JS 响应，
+	// 探活误判死亡反复重启）。仅回环可探。
+	if request.URL.Path == "/__health__" && isLoopbackRemote(request.RemoteAddr) {
+		writer.WriteHeader(http.StatusNoContent)
+		return
+	}
 	// 非回环（局域网投屏）请求：只接受私网来源 + 令牌 + 本站
 	// siteKey，三者缺一拒绝，防局域网内其他设备滥用爬虫代理。
 	if !isLoopbackRemote(request.RemoteAddr) {

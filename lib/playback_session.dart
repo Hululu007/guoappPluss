@@ -24,6 +24,7 @@ import 'playback_preferences.dart';
 import 'playback_preloader.dart';
 import 'playback_recovery.dart';
 import 'playback_skip.dart';
+import 'playback_stagger.dart';
 
 final _mpvHardwareLog = RegExp(
   r'hwdec|videotoolbox|hardware decod|software decoding|CVOpenGLESTexture',
@@ -132,10 +133,16 @@ class PlaybackSession extends ChangeNotifier {
       }
     }
     _bind();
-    _saveTimer = Timer.periodic(
-      const Duration(seconds: 30),
-      (_) => saveProgress(quiet: true),
-    );
+    _saveTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      // 周期保存是后台任务：经错峰调度延后启动，避开与
+      // 预载/预热同 tick 的启动尖峰；退出/切集的主动保存
+      // 仍走 saveProgress() 立即执行，不受影响。
+      _stagger.schedule(
+        'save-progress',
+        () => saveProgress(quiet: true),
+        minDelay: const Duration(milliseconds: 900),
+      );
+    });
     if (Platform.isMacOS || Platform.isLinux) _exitTrackedSessions.add(this);
     unawaited(play(index, position: position, playWhenReady: autoplay));
   }
@@ -383,6 +390,11 @@ class PlaybackSession extends ChangeNotifier {
   late final PlaybackLoader _loader;
   late final PlaybackPreloader _preloader;
   final _recovery = PlaybackRecovery();
+
+  /// 开播后台任务错峰：下一季预热/周期进度保存经它启动，
+  /// 与开播 5 秒预载启动闸门错开（启动间隔预算 400ms），
+  /// 不在同一 tick 扎堆抢带宽/IO。用户主动操作不经它。
+  final _stagger = StaggerScheduler();
 
   /// 本集已自动试过的线路 id：失败自动换线防死循环，换集/手动
   /// 换线时清空。
@@ -1337,7 +1349,14 @@ class PlaybackSession extends ChangeNotifier {
     if (season != null &&
         remaining <= depth &&
         (!_pythonSpider || remaining == 0)) {
-      unawaited(_warmNextSeason(season));
+      // 下一季预热与本 tick 的 prepareMany 错峰：预载先行
+      // （无缝衔接优先），预热延后 1.2 秒经预算槽启动，
+      // 不与预载解析同 tick 抢同一爬虫实例/带宽。
+      _stagger.schedule(
+        'warm-next-season',
+        () => _warmNextSeason(season),
+        minDelay: const Duration(milliseconds: 1200),
+      );
       final cached = _nextSeasonDetail;
       final primedSeason =
           (_queuedPlan != null &&
@@ -3939,6 +3958,7 @@ class PlaybackSession extends ChangeNotifier {
     MediaControls.instance.release(this);
     _saveTimer?.cancel();
     _saveTimer = null;
+    _stagger.dispose();
     _healthTimer?.cancel();
     _healthTimer = null;
     _errorTimer?.cancel();

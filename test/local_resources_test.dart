@@ -525,4 +525,30 @@ void main() {
       'config.json',
     ]);
   });
+
+  test('loopback server heals after listener dies', () async {
+    final root = await Directory.systemTemp.createTemp('local-heal');
+    addTearDown(() => root.delete(recursive: true));
+    final file = File('${root.path}/py/demo.py');
+    file.parent.createSync(recursive: true);
+    file.writeAsStringSync('class Spider: pass');
+    final firstPort = await LocalResourceServer.ensureStarted(root.path);
+
+    // 模拟监听被系统回收：底层服务已关、引用还在。此前
+    // ensureStarted 永久返回死端口，热加载恒连不上。
+    await LocalResourceServer.debugDefunctServer();
+    final healedPort = await LocalResourceServer.ensureStarted(root.path);
+    final client = HttpClient();
+    addTearDown(() => client.close(force: true));
+    final response = await (await client.getUrl(
+      Uri.parse(localConfigUrlForPort(healedPort)),
+    )).close();
+    expect(response.statusCode, HttpStatus.ok);
+    final body = await response.transform(utf8.decoder).join();
+    expect((jsonDecode(body) as Map)['sites'], isList);
+    // 旧地址（旧端口/旧令牌形态）改写后指向活端口。
+    final stale =
+        'http://127.0.0.1:$firstPort/local/py/demo.py?token=<redacted>';
+    expect(Uri.parse(freshLocalResourceUrl(stale)).port, healedPort);
+  });
 }

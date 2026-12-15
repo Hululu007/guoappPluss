@@ -408,6 +408,11 @@ func (engine *nativeEngine) castPlay(ctx context.Context, input nativeInput) (an
 	if err != nil {
 		return nil, err
 	}
+	// 投屏同样先探活回环监听：失效时重启自愈再开会话，
+	// 不把死端口的会话地址换成局域网地址发给电视。
+	if err := stream.ensureLoopback(ctx); err != nil {
+		return nil, err
+	}
 	local, token := stream.nativeOpen(SourceFromDramaID(input.Drama.ID), *media)
 	localURL, err := url.Parse(local)
 	if err != nil {

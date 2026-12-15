@@ -151,9 +151,16 @@ void main() {
     );
     await _flush();
     _update(controller, position: 5000);
-    expect(repository.calls.last.startMs, 12000);
+    // 预取下一页错峰延后：当前页有数据时不立即发请求，
+    // 避开开播预载启动尖峰；到期才按游标加载下一页。
+    expect(repository.calls, hasLength(1));
     _update(controller, position: 5100);
+    expect(repository.calls, hasLength(1));
+    await Future<void>.delayed(
+      DanmakuController.prefetchStagger + const Duration(milliseconds: 200),
+    );
     expect(repository.calls, hasLength(2));
+    expect(repository.calls.last.startMs, 12000);
   });
 
   test('short windows catch up to a seek without repeating', () async {

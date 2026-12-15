@@ -68,6 +68,16 @@ class PlaybackPreloader extends ChangeNotifier {
   int _generation = 0;
   bool _closed = false, loading = false;
 
+  /// 上一集预载解析的启动时刻：滚动窗口逐集启动间隔预算
+  /// （见 _pump），开播 5 秒闸门打开后 5 集解析不在同一
+  /// tick 连环启动叠加负载尖峰。
+  DateTime? _lastStartAt;
+
+  /// 相邻两集预载解析的最小启动间隔。下一集（distance=1）
+  /// 首启仍是固定 120ms 让路当前取流，不受预算推迟——
+  /// 无缝衔接优先；远集逐集错开启动。
+  static const startInterval = Duration(milliseconds: 300);
+
   /// 在途（含延迟期）：闸门抖动时不能取消，否则预载永远备不好。
   bool get busy => loading || _delay != null;
   String error = '';
@@ -284,7 +294,14 @@ class PlaybackPreloader extends ChangeNotifier {
     );
     _activeKey = targetKey;
     final ticket = _generation;
-    _delay = Timer(const Duration(milliseconds: 120), () async {
+    var delay = const Duration(milliseconds: 120);
+    final lastStart = _lastStartAt;
+    if (lastStart != null && target.distance > 1) {
+      final budgetDelay = lastStart.add(startInterval).difference(_now());
+      if (budgetDelay > delay) delay = budgetDelay;
+    }
+    _delay = Timer(delay, () async {
+      _lastStartAt = _now();
       _delay = null;
       loading = true;
       _record(

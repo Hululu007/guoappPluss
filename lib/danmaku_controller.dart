@@ -20,6 +20,13 @@ class DanmakuController extends ChangeNotifier {
   PlaybackPlan? _plan;
   int _generation = 0;
   int? _pendingStart;
+
+  /// 预取下一页的错峰定时器：首屏页立即加载（用户可见），
+  /// 后续预取页延后启动，避开开播 5 秒预载启动尖峰同 tick
+  /// 抢带宽。到期重走 _ensureWindow 按当时位置判定，不
+  /// 盲目加载过期窗口。
+  Timer? _prefetchTimer;
+  static const prefetchStagger = Duration(milliseconds: 600);
   bool _closed = false;
   bool _enabled = true;
   bool _available = false;
@@ -265,6 +272,8 @@ class DanmakuController extends ChangeNotifier {
   }
 
   void _cancel() {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
     _generation++;
     if (_pendingStart != null) {
       _pendingStart = null;
@@ -284,7 +293,7 @@ class DanmakuController extends ChangeNotifier {
     return found;
   }
 
-  void _ensureWindow() {
+  void _ensureWindow({bool staggerPrefetch = true}) {
     if (!visible || _buffering || _pendingStart != null) return;
     final page = _covering(positionMs);
     var start = positionMs ~/ danmakuWindowMs * danmakuWindowMs;
@@ -300,10 +309,22 @@ class DanmakuController extends ChangeNotifier {
     }
     final retryAt = _failures[start];
     if (retryAt != null && _now().isBefore(retryAt)) return;
+    // 已有覆盖当前页、只是预取下一页时错峰延后；当前页
+    // 无数据（首屏/seek 后）立即加载不等。到期按当时位置
+    // 重新判定（staggerPrefetch=false），不盲目加载过期窗口。
+    if (page != null && staggerPrefetch) {
+      _prefetchTimer ??= Timer(prefetchStagger, () {
+        _prefetchTimer = null;
+        _ensureWindow(staggerPrefetch: false);
+      });
+      return;
+    }
     unawaited(_load(start));
   }
 
   Future<void> _load(int start) async {
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
     final ticket = _generation;
     final plan = _plan!;
     final duration = durationMs;

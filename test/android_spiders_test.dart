@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -687,6 +688,88 @@ void main() {
       await Future.wait([service.detail(drama), service.detail(drama2)]);
       expect(peakTotal, 2);
       expect(peakBySite[id2], 1);
+    });
+
+    test('切集优先于排队预载：预载取消让路、同集共享在途', () async {
+      final playerOrder = <String>[];
+      final gates = <String, Completer<void>>{};
+      const channel = MethodChannel(androidSpiderChannelName);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            if (call.method == 'validate') return true;
+            final args = Map<Object?, Object?>.from(call.arguments as Map);
+            if (args['method'] == 'detailContent') {
+              return jsonEncode({
+                'list': [
+                  {
+                    'vod_id': 'c1',
+                    'vod_name': '分类剧',
+                    'vod_play_from': '线1',
+                    'vod_play_url': r'第1集$play/1#第2集$play/2#第3集$play/3',
+                  },
+                ],
+              });
+            }
+            final playId = '${(args['args'] as List)[1]}';
+            playerOrder.add(playId);
+            final gate = gates[playId];
+            if (gate != null) await gate.future;
+            return jsonEncode({
+              'parse': 0,
+              'url': 'https://x.com/$playId.m3u8',
+            });
+          });
+      final module = await service.prepare(pythonRaw());
+      final id = await service.install(module.token);
+      final drama = Drama(id: 'x', source: id, sourceId: 'c1', title: '分类剧');
+      final detail = await service.detail(drama);
+
+      // 当前集解析占着实例，下一集预载排队；用户切到第 3 集：
+      // 排队预载被取消让路，第 3 集紧随当前集跑，不等预载。
+      gates['play/1'] = Completer<void>();
+      final current = service.resolve(detail.drama, detail.episodes[0]);
+      await pumpEventQueue();
+      final preload = service.resolve(
+        detail.drama,
+        detail.episodes[1],
+        preload: true,
+      );
+      final preloadExpectation = expectLater(
+        preload,
+        throwsA(
+          isA<AndroidSpiderFailure>().having(
+            (failure) => failure.message,
+            'message',
+            contains('让路'),
+          ),
+        ),
+      );
+      final switched = service.resolve(detail.drama, detail.episodes[2]);
+      await pumpEventQueue();
+      expect(playerOrder, ['play/1']);
+      gates['play/1']!.complete();
+      await Future.wait([current, switched]);
+      await preloadExpectation;
+      // 预载的第 2 集从未进实例。
+      expect(playerOrder, ['play/1', 'play/3']);
+
+      // 切到正在预载的同一集：共享在途结果，只进实例一次，
+      // 不取消后重跑。
+      playerOrder.clear();
+      gates['play/2'] = Completer<void>();
+      final warming = service.resolve(
+        detail.drama,
+        detail.episodes[1],
+        preload: true,
+      );
+      await pumpEventQueue();
+      final sameEpisode = service.resolve(detail.drama, detail.episodes[1]);
+      await pumpEventQueue();
+      expect(playerOrder, ['play/2']);
+      gates['play/2']!.complete();
+      final plans = await Future.wait([warming, sameEpisode]);
+      expect(plans[0].url, plans[1].url);
+      expect(playerOrder, ['play/2']);
     });
 
     test('回环旧令牌地址 prepare/刷新自愈，落盘不带令牌', () async {

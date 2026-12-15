@@ -46,6 +46,13 @@ class AndroidSpiderFailure implements Exception {
   String toString() => message;
 }
 
+/// 爬虫调用优先级：用户主动操作（切集 resolve、详情、搜索）
+/// 为 foreground，预载取链为 background。同站串行队列里
+/// foreground 插到排队中的 background 之前，排队中（尚未
+/// 进实例）的 background 可被取消让路；已进实例的调用不
+/// 强杀（FongMi 同实例串行口径，强杀会丢实例状态）。
+enum SpiderCallPriority { background, foreground }
+
 const androidSpiderChannelName = 'com.guoapp/spider';
 const androidSpiderTokenPrefix = 'android-spider:';
 const androidSpiderPythonRuntime = 'catvod-python';
@@ -1620,7 +1627,14 @@ class AndroidSpiderService {
   /// 解析与下一集预载取链）全部经 _call 进同一队列逐个跑，
   /// 不同站互不阻塞。此前并发调用会同时涌入安卓爬虫线程
   /// 池与 Python 解释器，预载连跑多集时与当前集解析叠加。
-  final _callChains = <String, Future<void>>{};
+  ///
+  /// 优先级：切集 resolve（foreground）不排在预载取链
+  /// （background）后面干等——foreground 到达时取消同站
+  /// 排队中的 background 并插到其位置；已进实例正在跑的
+  /// 预载不强杀（同集时靠下方去重直接共享结果，不同集
+  /// 等它跑完这一次，后续预载已被取消/插队不再叠加）。
+  final _callQueues = <String, List<_QueuedSpiderCall>>{};
+  final _runningSites = <String>{};
 
   /// 在途同参调用去重：预载在途时切集 resolve 同一集、
   /// 进度 tick 重复排预载等场景只进实例一次，后来者共享
@@ -1631,31 +1645,108 @@ class AndroidSpiderService {
   Future<Map<String, dynamic>> _call(
     AndroidSpiderSite site,
     String method,
-    List<Object?> args,
-  ) {
+    List<Object?> args, {
+    SpiderCallPriority priority = SpiderCallPriority.foreground,
+    bool cancelQueuedBackground = false,
+  }) {
     final dedupKey = '${site.id}\u0000$method\u0000${jsonEncode(args)}';
     final inflight = _inflightCalls[dedupKey];
     if (inflight != null) return inflight;
-    final previous = _callChains[site.id] ?? Future<void>.value();
-    final result = previous.then((_) => _callSerialized(site, method, args));
-    // 队列尾吞错续跑：一次失败不能堵死该站后续调用。
-    final tail = result.then<void>((_) {}, onError: (_) {});
-    _callChains[site.id] = tail;
-    unawaited(
-      tail.whenComplete(() {
-        if (identical(_callChains[site.id], tail)) {
-          _callChains.remove(site.id);
-        }
-      }),
+    if (cancelQueuedBackground) _cancelQueuedBackground(site.id);
+    final queued = _QueuedSpiderCall(
+      dedupKey: dedupKey,
+      priority: priority,
+      run: () => _callSerialized(site, method, args),
     );
+    final queue = _callQueues.putIfAbsent(site.id, () => []);
+    if (priority == SpiderCallPriority.foreground) {
+      // 插到第一个排队中的 background 之前，foreground
+      // 之间保持先来后到。
+      final index = queue.indexWhere(
+        (item) => item.priority == SpiderCallPriority.background,
+      );
+      if (index < 0) {
+        queue.add(queued);
+      } else {
+        queue.insert(index, queued);
+      }
+    } else {
+      queue.add(queued);
+    }
+    final result = queued.completer.future;
+    // 调用方可能先等别的请求再 await 本次结果：取消/失败
+    // 若在挂监听前完成不能报未处理异步错误，后挂 await
+    // 仍照常收到同一个错误。
+    result.ignore();
     _inflightCalls[dedupKey] = result;
     unawaited(
       result.then<void>(
-        (_) => _inflightCalls.remove(dedupKey),
-        onError: (_) => _inflightCalls.remove(dedupKey),
+        (_) => _forgetInflight(dedupKey, result),
+        onError: (_) => _forgetInflight(dedupKey, result),
       ),
     );
+    _pumpCallQueue(site.id);
     return result;
+  }
+
+  void _forgetInflight(String dedupKey, Future<Map<String, dynamic>> result) {
+    if (identical(_inflightCalls[dedupKey], result)) {
+      _inflightCalls.remove(dedupKey);
+    }
+  }
+
+  void _pumpCallQueue(String siteId) {
+    if (_runningSites.contains(siteId)) return;
+    final queue = _callQueues[siteId];
+    if (queue == null || queue.isEmpty) return;
+    final next = queue.removeAt(0);
+    if (queue.isEmpty) _callQueues.remove(siteId);
+    _runningSites.add(siteId);
+    unawaited(() async {
+      try {
+        final result = await next.run();
+        if (!next.completer.isCompleted) next.completer.complete(result);
+      } catch (error, stackTrace) {
+        if (!next.completer.isCompleted) {
+          next.completer.completeError(error, stackTrace);
+        }
+      } finally {
+        // 一次失败不能堵死该站后续调用。
+        _runningSites.remove(siteId);
+        _pumpCallQueue(siteId);
+      }
+    }());
+  }
+
+  /// 取消排队中（尚未进实例）的预载取链，给用户主动操作
+  /// 让路。正在跑的不动。被取消的预载以失败返回，预载器
+  /// 走既有冷却/重排口径，之后进度 tick 会重新备下一集。
+  void _cancelQueuedBackground(String siteId) {
+    final queue = _callQueues[siteId];
+    if (queue == null) return;
+    final cancelled = [
+      for (final item in queue)
+        if (item.priority == SpiderCallPriority.background) item,
+    ];
+    if (cancelled.isEmpty) return;
+    queue.removeWhere((item) => item.priority == SpiderCallPriority.background);
+    if (queue.isEmpty) _callQueues.remove(siteId);
+    for (final item in cancelled) {
+      if (!item.completer.isCompleted) {
+        item.completer.completeError(
+          AndroidSpiderFailure(tr('预载已让路切集，稍后自动重试')),
+        );
+      }
+    }
+  }
+
+  /// 取消全部站点排队中的预载取链（会话切集/暂停预载时
+  /// 经 repository.cancelPreload 调用）：旧集预载不占串行
+  /// 队列堵新集解析。正在跑的预载不强杀。
+  void cancelQueuedPreload() {
+    for (final siteId in _callQueues.keys.toList()) {
+      _cancelQueuedBackground(siteId);
+    }
   }
 
   /// 经通道调用爬虫五入口，返回解析后的 JSON 对象。
@@ -1887,7 +1978,14 @@ class AndroidSpiderService {
     return spiderDetail(drama.source, drama.sourceId, result);
   }
 
-  Future<PlaybackPlan> resolve(Drama drama, Episode episode) async {
+  /// [preload] 为真时是下一集预载取链（background 优先级，
+  /// 可被切集取消/插队）；为假是用户切集/当前集解析
+  /// （foreground，到达即取消同站排队中的预载并优先跑）。
+  Future<PlaybackPlan> resolve(
+    Drama drama,
+    Episode episode, {
+    bool preload = false,
+  }) async {
     final site = siteForSource(drama.source);
     var flag = '';
     var playId = _text(episode.raw['videoUrl']);
@@ -1898,11 +1996,15 @@ class AndroidSpiderService {
         playId = _text(parsed['id']);
       }
     } catch (_) {}
-    final result = await _call(site, 'playerContent', [
-      flag,
-      playId,
-      const <String>[],
-    ]);
+    final result = await _call(
+      site,
+      'playerContent',
+      [flag, playId, const <String>[]],
+      priority: preload
+          ? SpiderCallPriority.background
+          : SpiderCallPriority.foreground,
+      cancelQueuedBackground: !preload,
+    );
     final target = spiderPlaybackTarget(result);
     if (!target.needsSniff) {
       return PlaybackPlan(
@@ -2146,4 +2248,17 @@ class AndroidSpiderService {
     await _pruneFiles();
     return changed;
   }
+}
+
+class _QueuedSpiderCall {
+  _QueuedSpiderCall({
+    required this.dedupKey,
+    required this.priority,
+    required this.run,
+  });
+
+  final String dedupKey;
+  final SpiderCallPriority priority;
+  final Future<Map<String, dynamic>> Function() run;
+  final completer = Completer<Map<String, dynamic>>();
 }

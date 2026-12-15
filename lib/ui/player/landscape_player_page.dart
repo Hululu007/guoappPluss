@@ -32,6 +32,7 @@ import 'player_season_strip.dart';
 import 'player_status.dart';
 import 'fade_presence.dart';
 import 'player_surface.dart';
+import 'player_tap_gesture.dart';
 import 'player_video.dart';
 import 'skip_settings.dart';
 import 'swipe_controls.dart';
@@ -85,13 +86,13 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   };
   Player? _bound;
   Timer? _hideTimer;
-  Timer? _tapTimer;
   Timer? _streakTimer;
   Timer? _seekTimer;
   Timer? _hintTimer;
   String _hint = '';
   bool? _full;
   bool _visible = true;
+  bool _dismissed = false;
   bool _holding = false;
   bool _dragging = false;
   // 拖动只动指示器：局部刷新，不整页 setState（见竖屏同口径）。
@@ -166,7 +167,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       unawaited(subscription.cancel());
     }
     _hideTimer?.cancel();
-    _tapTimer?.cancel();
     _streakTimer?.cancel();
     _seekTimer?.cancel();
     _seekValue.dispose();
@@ -212,7 +212,14 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     );
     _subscriptions.add(
       stream.playing.listen((playing) {
-        if (playing) _scheduleHide();
+        if (playing) {
+          _scheduleHide();
+        } else if (_session.paused) {
+          // 暂停（中心/底栏/空格）呼出菜单且不自动藏；
+          // 手动单击藏掉后不被这条顶回来（无状态变化不触发）。
+          _dismissed = false;
+          _visible = true;
+        }
         _refresh();
       }),
     );
@@ -239,6 +246,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _panel != null ||
       _sheets > 0;
 
+  /// 控制层实际可见：暂停/未就绪默认常显（不自动藏），但单击
+  /// 手动藏掉（[_dismissed]）后尊重手动状态；面板/拖动/弹层
+  /// 强制可见，不受手动藏影响。
+  bool get _controlsVisible =>
+      _visible ||
+      _dragging ||
+      _panel != null ||
+      _sheets > 0 ||
+      ((_session.paused || !_session.ready) && !_dismissed);
+
   void _scheduleHide() {
     _hideTimer?.cancel();
     _hideTimer = Timer(const Duration(seconds: 3), () {
@@ -248,14 +265,21 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _show() {
+    _dismissed = false;
     if (!_visible) setState(() => _visible = true);
     _scheduleHide();
   }
 
+  /// 单击只显隐控制层：播放/暂停状态都不动播放；暂停时
+  /// 菜单不自动藏，但单击可手动藏、再单击呼出。面板开着时
+  /// 点面板外由遮罩关面板，不走这里翻转。
   void _toggleControls() {
-    if (_visible && !_pinned) {
+    if (_controlsVisible && _panel == null && _sheets == 0 && !_dragging) {
       _hideTimer?.cancel();
-      setState(() => _visible = false);
+      setState(() {
+        _visible = false;
+        _dismissed = true;
+      });
     } else {
       _show();
     }
@@ -272,7 +296,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   void _lock() {
     if (_holding) _pressEnd();
     _hideTimer?.cancel();
-    _tapTimer?.cancel();
     _streakTimer?.cancel();
     _streak = 0;
     unawaited(HapticFeedback.selectionClick());
@@ -288,42 +311,46 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _say(tr('已解锁'));
   }
 
-  void _tapUp(TapUpDetails details, double width, bool full) {
-    if (_session.locked) {
-      _say(tr('已锁定，点屏幕显示锁图标'));
-      return;
-    }
-    final x = details.localPosition.dx;
-    // 小屏（竖屏小窗）双击任意位置进横屏全屏，与全屏按钮同路；
-    // 全屏里双击仍是中间暂停、两侧快进/快退，不抢。
-    final side = !full || !_session.store.playbackPreferences.doubleTapSeek
-        ? 0
-        : x < width / 4
-        ? -1
-        : x > width * 3 / 4
-        ? 1
-        : 0;
-    if (_streak != 0) {
-      if (side == _streak.sign) return _streakTap(side);
+  int _tapSide(double x, double width, bool full) =>
+      !full || !_session.store.playbackPreferences.doubleTapSeek
+      ? 0
+      : x < width / 4
+      ? -1
+      : x > width * 3 / 4
+      ? 1
+      : 0;
+
+  /// 双击快进 streak 续点拦截：streak 进行中同侧点按立即续步，
+  /// 不进单击/双击判定（不翻转菜单）。
+  bool _streakIntercept(TapUpDetails details, double width, bool full) {
+    if (_streak == 0) return false;
+    final side = _tapSide(details.localPosition.dx, width, full);
+    if (side == _streak.sign) {
+      _streakTap(side);
+    } else {
       setState(_commitStreak);
     }
-    if (_tapTimer?.isActive ?? false) {
-      _tapTimer!.cancel();
-      if (!full) {
-        final onFullscreen = widget.onFullscreen;
-        if (onFullscreen != null) {
-          onFullscreen();
-        } else {
-          _rotate(false);
-        }
-      } else if (side == 0) {
-        _session.togglePlayback();
+    return true;
+  }
+
+  /// 双击保留既有分工：小窗任意位置进横屏全屏；全屏中间
+  /// 暂停/继续、两侧快进/快退。单击已由判定器延迟确认，
+  /// 双击不会先触发单击显隐。
+  void _doubleTap(TapUpDetails details, double width, bool full) {
+    if (_session.locked) return;
+    final side = _tapSide(details.localPosition.dx, width, full);
+    if (!full) {
+      final onFullscreen = widget.onFullscreen;
+      if (onFullscreen != null) {
+        onFullscreen();
       } else {
-        _startStreak(side);
+        _rotate(false);
       }
-      return;
+    } else if (side == 0) {
+      _session.togglePlayback();
+    } else {
+      _startStreak(side);
     }
-    _tapTimer = Timer(const Duration(milliseconds: 300), _toggleControls);
   }
 
   void _startStreak(int side) {
@@ -569,7 +596,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   Widget _videoBody(BuildContext context, bool full) {
     final session = _session;
     final locked = session.locked;
-    final visible = !locked && (_visible || _pinned);
+    final visible = !locked && _controlsVisible;
     final sidePanel = switch (_panel) {
       final panel? when full && _sidePanel(panel) => _panelBody(context, panel),
       _ => null,
@@ -599,16 +626,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           enabled: full && !locked,
           levels: session.store.playbackPreferences.swipeLevels,
           episodes: session.store.playbackPreferences.swipeEpisodes,
-          child: LayoutBuilder(
-            builder: (context, constraints) => GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTapUp: locked
-                  ? null
-                  : (details) => _tapUp(details, constraints.maxWidth, full),
-              onLongPressStart: locked ? null : (_) => _pressStart(),
-              onLongPressEnd: locked ? null : (_) => _pressEnd(),
-              onLongPressCancel: locked ? null : _pressEnd,
-            ),
+          child: PlayerTapGestureDetector(
+            enabled: !locked,
+            isHolding: () => _holding,
+            onSingleTap: _toggleControls,
+            onDoubleTap: (details, width) => _doubleTap(details, width, full),
+            onTapIntercept: (details, width) =>
+                _streakIntercept(details, width, full),
+            onLongPressStart: (_) => _pressStart(),
+            onLongPressEnd: (_) => _pressEnd(),
+            onLongPressCancel: _pressEnd,
           ),
         ),
         FadePresence(
@@ -659,6 +686,25 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               child: IgnorePointer(child: _thinProgress(context)),
             ),
           ),
+        // 中心播放/暂停按钮：菜单呼出时出现，点它才暂停/继续；
+        // 面板遮罩在更上层，面板开时点不到也不会穿透。
+        Center(
+          child: FadePresence(
+            scaleFrom: .8,
+            child: visible && session.ready && _panel == null && _sheets == 0
+                ? PlayerCenterPlayButton(
+                    key: const ValueKey('center-play'),
+                    paused: session.paused,
+                    size: full ? 72 : 56,
+                    light: _v3,
+                    onPressed: () {
+                      _show();
+                      session.togglePlayback();
+                    },
+                  )
+                : null,
+          ),
+        ),
         Positioned(
           left: 0,
           right: 0,

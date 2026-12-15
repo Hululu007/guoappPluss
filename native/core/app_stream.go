@@ -293,6 +293,31 @@ func evictBefore(aServed, aKeep bool, aAt time.Time, bServed, bKeep bool, bAt ti
 	return aAt.Before(bAt)
 }
 
+// probeHTTPListener 探活本地 HTTP 监听：只 dial 成功不算活——
+// 监听刚被 Close/挂起回收时 backlog 还能接住连接，dial 成功
+// 却无人应答（自愈测试实证 flaky）。发一个最小 HTTP 请求，
+// 收到 HTTP 响应头才算活。
+func probeHTTPListener(address string, timeout time.Duration) error {
+	dialer := net.Dialer{Timeout: timeout}
+	conn, err := dialer.Dial("tcp4", address)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	_ = conn.SetDeadline(time.Now().Add(timeout))
+	if _, err := io.WriteString(conn, "GET /__health__ HTTP/1.0\r\n\r\n"); err != nil {
+		return err
+	}
+	buf := make([]byte, 5)
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		return err
+	}
+	if string(buf) != "HTTP/" {
+		return fmt.Errorf("探活响应异常: %q", buf)
+	}
+	return nil
+}
+
 func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
 	if _, _, err := net.SplitHostPort(device); err != nil {
 		device = net.JoinHostPort(device, "80")
@@ -305,6 +330,17 @@ func (stream *nativeStreamServer) lanOrigin(device string) (string, error) {
 	_ = probe.Close()
 	stream.mu.Lock()
 	defer stream.mu.Unlock()
+	if stream.lan != nil {
+		// 局域网监听同样可能被挂起回收失效：探活失败关旧
+		// 重启，不把死端口拼进投屏地址（回环 ensureLoopback
+		// 同口径）。探本机局域网地址的 lanPort。
+		dialErr := probeHTTPListener(net.JoinHostPort(host, strconv.Itoa(stream.lanPort)), 300*time.Millisecond)
+		if dialErr != nil {
+			_ = stream.lan.Close()
+			stream.lan = nil
+			stream.lanPort = 0
+		}
+	}
 	if stream.lan == nil {
 		listener, err := net.Listen("tcp4", stream.lanListen)
 		if err != nil {
@@ -375,6 +411,15 @@ func (stream *nativeStreamServer) startLoopback() error {
 	previous := stream.server
 	stream.server = server
 	stream.address = "http://" + listener.Addr().String()
+	// 监听重启换端口后，已有会话的 origin 还指向死端口：
+	// 播放列表里后续生成的分片地址会拼死端口。统一刷新
+	// 到新地址（播放器手里的旧播放列表地址本身已死，靠
+	// 恢复重解析；新生成的地址不能再带死端口）。
+	stream.mu.Lock()
+	for _, session := range stream.sessions {
+		session.origin = stream.address
+	}
+	stream.mu.Unlock()
 	port := listener.Addr().(*net.TCPAddr).Port
 	recordStreamListener(stream.downloader, "listen_started", port, nil)
 	safeGo("stream-serve", func() {
@@ -390,11 +435,7 @@ func (stream *nativeStreamServer) ensureLoopback(ctx context.Context) error {
 	stream.listenerMu.Lock()
 	defer stream.listenerMu.Unlock()
 	// iOS can defunct a suspended app's listener without closing its descriptor.
-	dialer := net.Dialer{Timeout: 500 * time.Millisecond}
-	conn, err := dialer.DialContext(ctx, "tcp4", strings.TrimPrefix(stream.address, "http://"))
-	if conn != nil {
-		_ = conn.Close()
-	}
+	err := probeHTTPListener(strings.TrimPrefix(stream.address, "http://"), 500*time.Millisecond)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

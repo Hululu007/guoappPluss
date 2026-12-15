@@ -14,6 +14,7 @@ import '../../swipe_feed.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../player/mini_player.dart';
+import '../player/player_tap_gesture.dart';
 import '../player/playback_handle.dart';
 import '../player/player_video.dart';
 import '../shell/app_shell.dart';
@@ -151,6 +152,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   Timer? _skipTimer;
   Object? _skipFor;
   bool _covered = false;
+  bool _chromeVisible = true;
 
   AppRepository get _repository => AppScope.of(context).repository;
   _SwipePool get _pool => _pools[_tab]!;
@@ -662,6 +664,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    // 遥控/键盘操作先呼出菜单：藏菜单时顶栏胶囊不在树上，
+    // 焦点送不过去；呼出后方向/确认照旧。
+    if (!_chromeVisible) setState(() => _chromeVisible = true);
     final key = event.logicalKey;
     // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
     final focusedTab = _SwipeTab.values
@@ -681,7 +686,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           _feedFocus.requestFocus();
           return KeyEventResult.handled;
         case LogicalKeyboardKey.enter:
+        case LogicalKeyboardKey.numpadEnter:
         case LogicalKeyboardKey.select:
+        case LogicalKeyboardKey.gameButtonA:
         case LogicalKeyboardKey.space:
           _switchTab(focusedTab);
           return KeyEventResult.handled;
@@ -719,7 +726,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         return KeyEventResult.handled;
       case LogicalKeyboardKey.space:
       case LogicalKeyboardKey.enter:
+      case LogicalKeyboardKey.numpadEnter:
       case LogicalKeyboardKey.select:
+      case LogicalKeyboardKey.gameButtonA:
         final pool = _pool;
         if (pool.items.isEmpty && !pool.loading) {
           _retryPool(pool);
@@ -799,7 +808,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           onPageChanged: (index) => _onPageChanged(_tab, index),
           itemBuilder: (context, index) => _page(pool.items[index], index),
         ),
-        _topBar(),
+        if (_chromeVisible) _topBar(),
       ],
     );
   }
@@ -863,17 +872,19 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   /// 分类胶囊：选中白底黑字；遥控焦点停留时白描边+放大（V3Chip 口径）。
   Widget _tabCapsule(_SwipeTab tab, {required bool television}) {
     final node = _tabFocus[tab]!;
-    return Focus(
-      focusNode: node,
-      child: ListenableBuilder(
-        listenable: node,
-        builder: (context, _) => V3Chip(
-          label: tr(tab.label),
-          selected: _tab == tab,
-          focused: focusVisible(node.hasPrimaryFocus),
-          television: television,
-          onTap: () => _switchTab(tab),
-        ),
+    // 焦点节点交给 V3Chip 本体：再叠一层 Focus 的话真实
+    // 焦点落在内层节点，_onKey 按 _tabFocus 判左右移动
+    // 就架空了。确认键由 V3Chip 触发 _switchTab，方向键
+    // 不消费、冒泡回喂流区的 _onKey。
+    return ListenableBuilder(
+      listenable: node,
+      builder: (context, _) => V3Chip(
+        label: tr(tab.label),
+        selected: _tab == tab,
+        focused: focusVisible(node.hasPrimaryFocus),
+        television: television,
+        focusNode: node,
+        onTap: () => _switchTab(tab),
       ),
     );
   }
@@ -884,9 +895,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         ? _handle
         : null;
     final session = handle?.session;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: current ? () => session?.togglePlayback() : null,
+    // 单击只显隐菜单（顶栏/信息/右侧栏），不暂停；暂停/继续
+    // 点中心按钮（遥控 OK/空格不变）。无双击动作，单击立即生效。
+    return PlayerTapGestureDetector(
+      enabled: current,
+      doubleTapEnabled: false,
+      onSingleTap: () => setState(() => _chromeVisible = !_chromeVisible),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -918,18 +932,23 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           ),
           if (current && (_loadingDetail || (session?.loading ?? false)))
             const Center(child: CircularProgressIndicator(color: Colors.white)),
-          if (current && session != null && session.paused && !session.loading)
-            const Center(
-              child: Icon(
-                Icons.play_arrow_rounded,
-                color: Colors.white70,
+          if (current &&
+              _chromeVisible &&
+              session != null &&
+              session.ready &&
+              !session.loading)
+            Center(
+              child: PlayerCenterPlayButton(
+                key: const ValueKey('center-play'),
+                paused: session.paused,
                 size: 84,
+                onPressed: session.togglePlayback,
               ),
             ),
           if (current && (_error != null || session?.error != null))
             _errorOverlay(session?.error ?? _error!),
-          if (current) _info(drama, session?.episode.number),
-          if (current) _rail(drama),
+          if (current && _chromeVisible) _info(drama, session?.episode.number),
+          if (current && _chromeVisible) _rail(drama),
           if (current && session != null) _progress(session.player),
         ],
       ),

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path_lib;
 import 'package:path_provider/path_provider.dart';
@@ -579,6 +580,19 @@ class LocalResourceServer {
   static Future<int>? _starting;
   static String _rootPath = '';
 
+  /// 服务已确认死亡（监听流结束/报错，或探活失败）：下次
+  /// ensureStarted 直接重启，不再把死端口发给调用方。此前
+  /// _server 非空就永久返回旧端口，服务被系统回收/挂起
+  /// 失效后热加载恒连不上、只能杀进程自愈。
+  static bool _dead = false;
+  static DateTime? _lastProbeOk;
+  static HttpServer? _ignoreDoneFor;
+
+  /// 探活节流：ensureStarted 在每次回环地址改写时都会走，
+  /// 5 秒内探活成功过就不再探，避免热加载批量下载时
+  /// 每个脚本都多一次回环往返。
+  static const _probeFreshFor = Duration(seconds: 5);
+
   /// 实际监听端口（9979 被占顺延后为顺延端口），与
   /// local_loopback 的改写口径共用同一份状态。
   static int get port => localLoopbackPort;
@@ -588,8 +602,79 @@ class LocalResourceServer {
   /// 此前两边同时 bind 9979，后到的一边直接报端口占用。
   static Future<int> ensureStarted(String rootPath) {
     _rootPath = rootPath;
-    if (_server != null) return Future.value(port);
-    return _starting ??= _start().whenComplete(() => _starting = null);
+    return _starting ??= _ensure().whenComplete(() => _starting = null);
+  }
+
+  static Future<int> _ensure() async {
+    final server = _server;
+    if (server != null && !_dead) {
+      final lastOk = _lastProbeOk;
+      if (lastOk != null &&
+          DateTime.now().difference(lastOk) < _probeFreshFor) {
+        return port;
+      }
+      if (await _probeHealth(port)) {
+        _lastProbeOk = DateTime.now();
+        return port;
+      }
+      // 探活失败：监听已失效（挂起回收/被关），关掉旧服务
+      // 重启，端口可能顺延，调用方拿到的永远是活端口；
+      // 已发出的旧地址靠 freshLocalResourceUrl 改写自愈。
+      DiaryService.add('[Local] 本地资源服务探活失败，重启自愈');
+      _ignoreDoneFor = server;
+      _server = null;
+      _dead = false;
+      _lastProbeOk = null;
+      try {
+        await server.close(force: true);
+      } catch (_) {}
+    } else if (server != null && _dead) {
+      _ignoreDoneFor = server;
+      _server = null;
+      _dead = false;
+      _lastProbeOk = null;
+      try {
+        await server.close(force: true);
+      } catch (_) {}
+    }
+    return _start();
+  }
+
+  /// 健康探活：带本进程令牌打 /local/health，只回 ok 不扫
+  /// 目录。连不上/超时/非 200 都算死。
+  static Future<bool> _probeHealth(int candidate) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(milliseconds: 800);
+    try {
+      final request = await client
+          .getUrl(
+            Uri.parse(
+              'http://127.0.0.1:$candidate/local/health'
+              '?token=$localLoopbackToken',
+            ),
+          )
+          .timeout(const Duration(milliseconds: 800));
+      final response = await request.close().timeout(
+        const Duration(milliseconds: 800),
+      );
+      await response.drain<void>().timeout(const Duration(milliseconds: 800));
+      return response.statusCode == HttpStatus.ok;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// 测试用：模拟监听被系统回收（关掉底层服务但保留引用、
+  /// 不标死亡），验证 ensureStarted 探活重启自愈。
+  @visibleForTesting
+  static Future<void> debugDefunctServer() async {
+    final server = _server;
+    if (server == null) return;
+    _ignoreDoneFor = server;
+    _lastProbeOk = null;
+    await server.close(force: true);
   }
 
   static Future<int> _start() async {
@@ -607,7 +692,9 @@ class LocalResourceServer {
         );
         _server = server;
         port = candidate;
-        server.listen(_handle, onError: (_) {});
+        _watch(server);
+        _dead = false;
+        _lastProbeOk = DateTime.now();
         if (candidate != localLoopbackDefaultPort) {
           DiaryService.add('[Local] 9979 被占用，本地资源服务改用 $candidate');
         }
@@ -616,6 +703,7 @@ class LocalResourceServer {
         if (candidate == localLoopbackDefaultPort &&
             await _probeOwnServer(candidate)) {
           port = candidate;
+          _lastProbeOk = DateTime.now();
           return port;
         }
       }
@@ -623,36 +711,32 @@ class LocalResourceServer {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     _server = server;
     port = server.port;
-    server.listen(_handle, onError: (_) {});
+    _watch(server);
+    _dead = false;
+    _lastProbeOk = DateTime.now();
     DiaryService.add('[Local] 本地资源服务改用随机端口 $port');
     return port;
   }
 
-  /// 探 9979 上是不是自家本地资源服务（带本进程令牌回配置
-  /// JSON）。上个进程残留的服务令牌不同、探不通，按被占顺延
-  /// 端口另起，不复用无令牌校验口径的旧服务。
-  static Future<bool> _probeOwnServer(int candidate) async {
-    final client = HttpClient()..connectionTimeout = const Duration(seconds: 2);
-    try {
-      final request = await client.getUrl(
-        Uri.parse(localConfigUrlForPort(candidate)),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 2),
-      );
-      if (response.statusCode != HttpStatus.ok) return false;
-      final body = await response
-          .transform(utf8.decoder)
-          .join()
-          .timeout(const Duration(seconds: 2));
-      final decoded = jsonDecode(body);
-      return decoded is Map && decoded['sites'] is List;
-    } catch (_) {
-      return false;
-    } finally {
-      client.close(force: true);
-    }
+  static void _watch(HttpServer server) {
+    server.listen(
+      _handle,
+      onError: (_) {
+        if (identical(_server, server) && !identical(_ignoreDoneFor, server)) {
+          _dead = true;
+        }
+      },
+      onDone: () {
+        if (identical(_server, server) && !identical(_ignoreDoneFor, server)) {
+          _dead = true;
+        }
+      },
+    );
   }
+
+  /// 探 9979 上是不是自家本地资源服务（带本进程令牌打健康端点）。上个进程残留的服务令牌不同、探不通，按被占顺延
+  /// 端口另起，不复用无令牌校验口径的旧服务。
+  static Future<bool> _probeOwnServer(int candidate) => _probeHealth(candidate);
 
   static Future<void> _handle(HttpRequest request) async {
     final response = request.response;
@@ -670,6 +754,15 @@ class LocalResourceServer {
         return;
       }
       final segments = request.uri.pathSegments;
+      if (segments.length == 2 &&
+          segments[0] == 'local' &&
+          segments[1] == 'health') {
+        // 探活端点：只回 ok 不扫目录，ensureStarted 自愈用。
+        response.statusCode = HttpStatus.ok;
+        if (request.method == 'GET') response.write('ok');
+        await response.close();
+        return;
+      }
       if (segments.length == 2 &&
           segments[0] == 'local' &&
           segments[1] == 'config.json') {

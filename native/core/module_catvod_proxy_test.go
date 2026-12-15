@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -150,4 +151,32 @@ func TestCatvodProxyOldJs2Proxy(t *testing.T) {
 	if string(body) != "old:https://cdn.example.invalid/old.m3u8" {
 		t.Fatalf("old proxy body = %q", body)
 	}
+}
+
+// 监听被挂起回收失效后，ensure 不再返回缓存的死端口：
+// 探活失败重启自愈，新端口可达。
+func TestCatvodProxyServerHealsAfterListenerDies(t *testing.T) {
+	p, _ := catvodProxyProvider(t, catvodProxySpider)
+	port, err := p.ensureCatvodProxyServer()
+	if err != nil || port == 0 {
+		t.Fatalf("ensure = %d, %v", port, err)
+	}
+	// 模拟监听死亡：关底层服务，缓存端口保留。
+	p.proxyMu.Lock()
+	_ = p.proxyServer.Close()
+	p.proxyMu.Unlock()
+
+	healed, err := p.ensureCatvodProxyServer()
+	if err != nil || healed == 0 {
+		t.Fatalf("healed ensure = %d, %v", healed, err)
+	}
+	if !probeCatvodListener("127.0.0.1:" + strconv.Itoa(healed)) {
+		t.Fatalf("healed port %d not reachable", healed)
+	}
+	// 新基址经 catvodProxyBase 下发且可达。
+	base, _, err := p.catvodProxyBase(true)
+	if err != nil || !strings.Contains(base, strconv.Itoa(healed)) {
+		t.Fatalf("base = %q, %v", base, err)
+	}
+	defer p.shutdown()
 }
