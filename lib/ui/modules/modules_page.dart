@@ -102,6 +102,8 @@ class _ModulesPageState extends State<ModulesPage>
   String? _indexLoadedUrl;
   String? _indexError;
   bool _busy = false;
+  bool _exportCancelled = false;
+  final _exportProgress = ValueNotifier<String>('');
   List<ModuleArchiveFile>? _archives;
   String? _archiveError;
   String _archiveAccess = 'media';
@@ -332,6 +334,7 @@ class _ModulesPageState extends State<ModulesPage>
   @override
   void dispose() {
     _tabs.dispose();
+    _exportProgress.dispose();
     _groupsScope.dispose();
     _detailScope.dispose();
     for (final node in _groupFocus) {
@@ -892,6 +895,49 @@ class _ModulesPageState extends State<ModulesPage>
     );
   }
 
+  /// 导出/打包进度弹窗：可取消。取消只停后续模块，已完成的
+  /// 仍打成整包并在结果里列失败/未处理清单，不白忙。
+  void _showExportProgress(String title) {
+    _exportCancelled = false;
+    _exportProgress.value = tr('准备中…');
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialog) => AlertDialog(
+        title: Text(title),
+        content: ValueListenableBuilder<String>(
+          valueListenable: _exportProgress,
+          builder: (_, value, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const LinearProgressIndicator(),
+              const SizedBox(height: 12),
+              Text(value),
+            ],
+          ),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () {
+                _exportCancelled = true;
+                _exportProgress.value = tr('正在取消，已完成的部分会保留…');
+              },
+              child: Text(tr('取消导出')),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _closeExportProgress() {
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+  }
+
   /// 在线仓库一键下载打包：整仓模块打成一个整包 zip 落热加载目录，
   /// 热加载页签/启动恢复自动拆包安装，换机拷一个文件即可。
   Future<void> _packRepo(List<ModuleIndexEntry> entries) async {
@@ -899,10 +945,17 @@ class _ModulesPageState extends State<ModulesPage>
       _show(tr('仓库里还没有站点。'));
       return;
     }
+    _showExportProgress(tr('打包仓库模块'));
     await _run(() async {
       final packages = <String, Uint8List>{};
       final failures = <String>[];
+      var done = 0;
       for (final entry in entries) {
+        if (_exportCancelled) {
+          failures.add(tr('{0}：已取消，未处理', [entry.name]));
+          continue;
+        }
+        _exportProgress.value = tr('正在打包 {0}/{1}：{2}', [++done, entries.length, entry.name]);
         try {
           final prepared = await _repository.prepareModule(
             url: _indexUrl ?? '',
@@ -917,6 +970,7 @@ class _ModulesPageState extends State<ModulesPage>
           failures.add('${entry.name}：$failure');
         }
       }
+      _closeExportProgress();
       if (packages.isEmpty) throw AppFailure(failures.join('；'));
       final stamp = DateTime.now();
       String two(int v) => v.toString().padLeft(2, '0');
@@ -945,10 +999,17 @@ class _ModulesPageState extends State<ModulesPage>
       _show(tr('还没有已安装的站源模块，在仓库与接口输入地址载入，或去热加载里装。'));
       return;
     }
+    _showExportProgress(tr('导出已安装模块'));
     await _run(() async {
       final packages = <String, Uint8List>{};
       final failures = <String>[];
+      var done = 0;
       for (final module in modules) {
+        if (_exportCancelled) {
+          failures.add(tr('{0}：已取消，未处理', [module.name]));
+          continue;
+        }
+        _exportProgress.value = tr('正在导出 {0}/{1}：{2}', [++done, modules.length, module.name]);
         try {
           final code = await _repository.moduleCode(module.id);
           packages['${module.id}-${module.version.isEmpty ? 'unknown' : module.version}.zip'] =
@@ -960,6 +1021,7 @@ class _ModulesPageState extends State<ModulesPage>
           failures.add('${module.name}：$failure');
         }
       }
+      _closeExportProgress();
       if (packages.isEmpty) throw AppFailure(failures.join('；'));
       final stamp = DateTime.now();
       String two(int v) => v.toString().padLeft(2, '0');
