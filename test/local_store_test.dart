@@ -468,7 +468,8 @@ void main() {
 
     test('source switches survive a round trip', () async {
       installSourceFixture();
-      final store = await _open();
+      // 关红果只在变身后允许（零配置只红果不能关）。
+      final store = await _open({'transformed': true});
       await store.setSourceEnabled('hongguo', false);
       final backup = jsonDecode(await store.exportBackup()) as Map;
       expect(backup['sourceSwitches'], {'hongguo': false});
@@ -485,10 +486,12 @@ void main() {
       () async {
         installSourceFixture();
         final store = await _open();
-        final original = [for (final site in SourceSite.values) site.id];
+        // 排序作用于全部站源（含本版本不可用的），用 allValues
+        // 断言，ONLY_HONGGUO 版 values 只剩红果也不能假红。
+        final original = [for (final site in SourceSite.allValues) site.id];
         await store.setSourceOrder(['guipian', 'hongguo']);
         expect(
-          [for (final site in SourceSite.values) site.id],
+          [for (final site in SourceSite.allValues) site.id],
           [
             'guipian',
             'hongguo',
@@ -505,7 +508,7 @@ void main() {
 
         final restarted = await restartStore(store);
         expect(restarted.sourceOrder, ['hongguo', 'guipian']);
-        expect(SourceSite.values.take(2).map((site) => site.id), [
+        expect(SourceSite.allValues.take(2).map((site) => site.id), [
           'hongguo',
           'guipian',
         ]);
@@ -736,7 +739,7 @@ void main() {
     });
 
     test('unfollowing skips switched-off sources and keeps them', () async {
-      final store = await _open();
+      final store = await _open({'transformed': true});
       final third = drama('3', title: '第三部');
       for (final item in [first, second, third]) {
         await store.toggleFavorite(item);
@@ -759,7 +762,7 @@ void main() {
     test(
       'removing entries skips switched-off sources and keeps them',
       () async {
-        final store = await _open();
+        final store = await _open({'transformed': true});
         final third = drama('3', title: '第三部');
         for (final item in [first, second, third]) {
           await store.saveWatch(watching(item));

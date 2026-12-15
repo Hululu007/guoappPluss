@@ -28,6 +28,14 @@ class _ExploreTestRepository extends FakeRepository {
     return completer.future;
   }
 
+  /// 推荐请求不止 feed 一路：日历入口探活也会拉同一接口，
+  /// 全部完成才不漏（用 .single 会因探活多一路直接抛错）。
+  void completeRecommendations(CatalogPage page) {
+    for (final pending in pendingRecommendations) {
+      if (!pending.isCompleted) pending.complete(page);
+    }
+  }
+
   @override
   Future<CatalogPage> catalog(
     String source, {
@@ -95,7 +103,7 @@ void main() {
       expect(find.byKey(const ValueKey('grid')), findsNothing);
       final skeletonState = tester.state(find.byType(DramaGridSkeleton));
 
-      repository.pendingRecommendations.single.complete(
+      repository.completeRecommendations(
         CatalogPage([drama('e1', title: '剧一'), drama('e2', title: '剧二')]),
       );
       await tester.pump();
@@ -160,7 +168,7 @@ void main() {
       await tester.pump();
       expect(find.byType(DramaGridSkeleton), findsOneWidget);
 
-      repository.pendingRecommendations.single.complete(
+      repository.completeRecommendations(
         CatalogPage([drama('e1', title: '剧一')]),
       );
       await tester.pump();
@@ -200,7 +208,7 @@ void main() {
       );
       await tester.pump();
 
-      repository.pendingRecommendations.single.complete(
+      repository.completeRecommendations(
         CatalogPage([drama('e1', title: '推荐剧一')]),
       );
       await tester.pump();

@@ -510,17 +510,24 @@ abstract final class AppTheme {
 
   static ThemeData _television(ThemeData theme) {
     final colors = theme.colorScheme;
-    final button = ButtonStyle(
+    final overlay = ButtonStyle(
       overlayColor: WidgetStateProperty.resolveWith<Color?>(
         (states) => states.contains(WidgetState.focused)
             ? colors.onSurface.withValues(alpha: 0.12)
             : null,
       ),
-      minimumSize: const WidgetStatePropertyAll(Size(48, 44)),
+    );
+    final button = overlay.copyWith(
+      minimumSize: const WidgetStatePropertyAll(Size(52, 48)),
     );
     // TV 只叠加焦点反馈与最小尺寸，合并而非覆盖按钮毛玻璃主题。
-    ButtonStyle merged(ButtonStyle? base) =>
-        base == null ? button : base.merge(button);
+    // ButtonStyle.merge 以 this 的非空属性优先：必须 TV 样式
+    // 在前 merge 基础样式，否则基础 minimumSize(0,40) 反盖
+    // TV 的 52x48。图标按钮只叠焦点反馈，不放大最小尺寸。
+    ButtonStyle merged(ButtonStyle? base, {bool sized = true}) {
+      final tv = sized ? button : overlay;
+      return base == null ? tv : tv.merge(base);
+    }
     return theme.copyWith(
       chipTheme: theme.chipTheme.copyWith(
         labelStyle: theme.chipTheme.labelStyle?.copyWith(
@@ -537,7 +544,7 @@ abstract final class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       focusColor: colors.primary.withValues(alpha: 0.16),
       iconButtonTheme: IconButtonThemeData(
-        style: merged(theme.iconButtonTheme.style),
+        style: merged(theme.iconButtonTheme.style, sized: false),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: merged(theme.filledButtonTheme.style),

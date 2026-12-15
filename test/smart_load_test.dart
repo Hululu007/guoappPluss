@@ -80,7 +80,11 @@ void main() {
     expect(site.type, 3);
     expect(site.api, startsWith('file://'));
     expect(site.api, contains('%E4%B9%99%E7%AB%99.py'));
-    expect(site.raw['configUrl'], contains(smartLoadConfigName));
+    // file:// URI 里中文名是百分号编码的，按路径段解码后比对。
+    expect(
+      Uri.parse(site.raw['configUrl'] as String).pathSegments.last,
+      smartLoadConfigName,
+    );
     expect(site.raw['searchable'], 1);
     expect(site.raw['filterable'], 1);
   });

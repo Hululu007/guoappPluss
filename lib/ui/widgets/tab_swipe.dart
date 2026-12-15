@@ -76,7 +76,6 @@ class HorizontalTabSwipe extends StatefulWidget {
 }
 
 class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
-  int? _pointer;
   Offset? _downGlobal;
   PointerDeviceKind? _kind;
   bool _ignored = false;
@@ -107,18 +106,13 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
     super.dispose();
   }
 
-  void _pointerDown(PointerDownEvent event) {
-    if (_pointer != null) return;
-    _pointer = event.pointer;
-    _downGlobal = event.position;
-    _kind = event.kind;
-  }
-
-  void _pointerDone(PointerEvent event) {
-    if (event.pointer != _pointer) return;
-    _pointer = null;
-    _downGlobal = null;
-    _kind = null;
+  // 起手点经拖拽识别器的 DragDown 捕获，不能靠外层 Listener：
+  // 子组件不命中时（空白区/ColoredBox）GestureDetector 的
+  // translucent 命中不回传 hitTarget，deferToChild 的 Listener
+  // 根本不在命中路径上，起手点丢失、整次滑切被误判忽略。
+  void _dragDown(DragDownDetails details) {
+    _downGlobal = details.globalPosition;
+    _kind = details.kind;
   }
 
   void _dragStart(DragStartDetails _) {
@@ -171,6 +165,8 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   }
 
   void _resetDrag() {
+    _downGlobal = null;
+    _kind = null;
     if (_dx == 0 && _dy == 0) return;
     setState(() {
       _dx = 0;
@@ -187,17 +183,14 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
     final shownDelta = dragPreview != null ? delta : _feedbackDelta;
     final progress = (_dx.abs() / tabSwipeThreshold).clamp(0.0, 1.0);
     final colors = Theme.of(context).colorScheme;
-    return Listener(
-      onPointerDown: _pointerDown,
-      onPointerUp: _pointerDone,
-      onPointerCancel: _pointerDone,
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onHorizontalDragStart: widget.enabled ? _dragStart : null,
-        onHorizontalDragUpdate: widget.enabled ? _dragUpdate : null,
-        onHorizontalDragEnd: widget.enabled ? _dragEnd : null,
-        onHorizontalDragCancel: widget.enabled ? _resetDrag : null,
-        child: Stack(
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragDown: widget.enabled ? _dragDown : null,
+      onHorizontalDragStart: widget.enabled ? _dragStart : null,
+      onHorizontalDragUpdate: widget.enabled ? _dragUpdate : null,
+      onHorizontalDragEnd: widget.enabled ? _dragEnd : null,
+      onHorizontalDragCancel: widget.enabled ? _resetDrag : null,
+      child: Stack(
           fit: StackFit.expand,
           children: [
             widget.child,
@@ -264,7 +257,6 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
               ),
           ],
         ),
-      ),
     );
   }
 }

@@ -896,10 +896,13 @@ class _CalendarPageState extends State<CalendarPage> {
     final page = pager.page;
     if (page == null || (page - index).abs() < .01) return;
     final from = page.round();
+    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
+    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
+    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
+    _pagerTarget = index;
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);
     }
-    _pagerTarget = index;
     unawaited(
       pager
           .animateToPage(
@@ -964,10 +967,13 @@ class _CalendarPageState extends State<CalendarPage> {
     if (page == null || _pagerTarget == index) return;
     if ((page - index).abs() < .01) return;
     final from = page.round().clamp(0, count - 1);
+    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
+    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
+    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
+    _pagerTarget = index;
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);
     }
-    _pagerTarget = index;
     unawaited(
       pager
           .animateToPage(

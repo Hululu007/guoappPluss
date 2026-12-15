@@ -9,8 +9,9 @@ import 'support/source_fixture.dart';
 Future<ExploreFeed> _open(
   FakeRepository repository, [
   Future<void> Function(LocalStore store)? prepare,
+  Map<String, Object> initial = const {},
 ]) async {
-  final store = await openStore();
+  final store = await openStore(initial);
   await prepare?.call(store);
   final explore = ExploreFeed(repository, store);
   addTearDown(explore.dispose);
@@ -34,7 +35,13 @@ void main() {
     );
     expect(explore.recommending, isTrue);
     expect(explore.featured?.title, '推荐剧一');
-    expect(_titles(explore), ['推荐剧二', '推荐剧三']);
+    // 顶部轮播最多 5 张：fake 只有 3 条，全进轮播，
+    // 下方网格不再重复展示（items 已扣除轮播位）。
+    expect(
+      [for (final item in explore.featureds) item.title],
+      ['推荐剧一', '推荐剧二', '推荐剧三'],
+    );
+    expect(_titles(explore), isEmpty);
   });
 
   test('recent watching takes the lead on the first tab only', () async {
@@ -66,7 +73,7 @@ void main() {
 
     await explore.store.clearHistory();
     expect(explore.featured?.title, '推荐剧一');
-    expect(_titles(explore), ['推荐剧二', '推荐剧三']);
+    expect(_titles(explore), isEmpty);
 
     await explore.store.setExploreBanner(false);
     expect(explore.featured, isNull);
@@ -87,7 +94,8 @@ void main() {
 
       explore.select(recommendTab.id);
       expect(explore.feed, same(picks));
-      expect(_titles(explore), ['推荐剧二', '推荐剧三']);
+      expect(explore.featured?.title, '推荐剧一');
+      expect(_titles(explore), isEmpty);
       await pumpEventQueue();
       expect(repository.recommendRequests.length, requests);
     },
@@ -113,12 +121,17 @@ void main() {
     () async {
       final repository = FakeRepository();
       final explore = await _open(repository);
-      expect(repository.catalogRequests, ['hongguo|||1']);
+      // 预取左右各 2 个邻 tab：全部与真人剧都已提前拉好。
+      expect(repository.catalogRequests, [
+        'hongguo|||1',
+        'hongguo|short_play||1',
+      ]);
 
       explore.select('');
       expect(explore.feed!.loading, isFalse);
       expect(_titles(explore), ['分类']);
       await pumpEventQueue();
+      // 切到全部后邻 tab 都已预取过，不再重复请求。
       expect(repository.catalogRequests, [
         'hongguo|||1',
         'hongguo|short_play||1',
@@ -164,9 +177,15 @@ void main() {
 
   test('turning the source off moves on, then back when it returns', () async {
     late LocalStore store;
-    final explore = await _open(FakeRepository(), (value) async {
-      store = value;
-    });
+    // 关红果只在变身+载入配置后允许（零配置默认只红果、
+    // 不能关成无站源死路）。
+    final explore = await _open(
+      FakeRepository(),
+      (value) async {
+        store = value;
+      },
+      {'transformed': true, 'configLoaded': true},
+    );
     await store.setSourceEnabled('hongguo', false);
     await pumpEventQueue();
     expect(explore.source?.id, allSourcesEnabled ? 'hanxiaoquan' : null);
@@ -189,7 +208,10 @@ void main() {
 
     repository.catalogUpdates.publish(drama('r2', title: '新名'));
     await pumpEventQueue();
-    expect(_titles(explore), ['新名', '推荐剧三']);
+    expect(
+      [for (final item in explore.featureds) item.title],
+      ['推荐剧一', '新名', '推荐剧三'],
+    );
   });
 
   test(
@@ -197,13 +219,18 @@ void main() {
     () async {
       if (!allSourcesEnabled) return;
       late LocalStore store;
-      final explore = await _open(FakeRepository(), (value) async {
-        store = value;
-        await store.setSource('hanxiaoquan');
-        await store.saveWatch(
-          watching(drama('h1', source: 'hanxiaoquan'), episode: 3),
-        );
-      });
+      // 非红果站源须变身+载入配置后才可切换（零配置只红果）。
+      final explore = await _open(
+        FakeRepository(),
+        (value) async {
+          store = value;
+          await store.setSource('hanxiaoquan');
+          await store.saveWatch(
+            watching(drama('h1', source: 'hanxiaoquan'), episode: 3),
+          );
+        },
+        {'transformed': true, 'configLoaded': true},
+      );
       expect(explore.source?.id, 'hanxiaoquan');
       expect(explore.resume?.drama.source, 'hanxiaoquan');
 

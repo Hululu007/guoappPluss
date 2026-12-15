@@ -713,7 +713,11 @@ void main() {
   test(
     'manual refresh bypasses cooldown and limit, uses force, and filters by source',
     () async {
-      final store = await openStore();
+      // 含非红果追剧记录：须变身+载入配置才可见（零配置只红果）。
+      final store = await openStore({
+        'transformed': true,
+        'configLoaded': true,
+      });
       final repository = FakeRepository();
       var now = DateTime(2026, 12, 1, 12);
       final s1 = Drama(
@@ -783,7 +787,12 @@ void main() {
       expect(repository.forcedDetailRequests, 1);
       expect(store.following(s1.id)?.updateBadge, '第2季已上线');
       expect(store.following(ongoing.id)?.newEpisodes, 5);
-      expect(store.following(otherSource.id)?.newEpisodes, 0);
+      // ONLY_HONGGUO 版黄豆不可用、记录隐藏，following 为空；
+      // 全站源版未被刷新到，更新数为 0。
+      expect(
+        store.following(otherSource.id)?.newEpisodes,
+        allSourcesEnabled ? 0 : null,
+      );
 
       final secondPass = await updater.refresh(source: 'hongguo');
       expect(secondPass.checked, 2);

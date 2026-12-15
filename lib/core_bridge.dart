@@ -2123,13 +2123,15 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
+    // 版本/权限守卫在 try 外：catch 里需登录源的下线提示
+    // 不能把「当前版本不包含此站源」这类守卫错误吞掉改写。
+    _authorize(drama.source);
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
-        _authorize(drama.source);
         // 与 preload 同走 Go 流代理（distance=0 不叠同集预取）：
         // 直链给播放器会绕过模块代理/mihomo 与播放头统一处理，
         // 且触发 Exo 整集预缓存双路拉流闪退，见 _proxySpiderPlan。
-        return _proxySpiderPlan(
+        return await _proxySpiderPlan(
           drama,
           await _androidSpiders.resolve(drama, episode),
         );
@@ -2390,11 +2392,13 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
+    // 版本/权限守卫在 try 外：catch 里需登录源的下线提示
+    // 不能把「当前版本不包含此站源」这类守卫错误吞掉改写。
+    _authorize(drama.source);
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
-        _authorize(drama.source);
         // 同 resolve：经 Go 流代理，不直链给播放器。
-        return _proxySpiderPlan(
+        return await _proxySpiderPlan(
           drama,
           await _androidSpiders.resolve(drama, episode),
         );

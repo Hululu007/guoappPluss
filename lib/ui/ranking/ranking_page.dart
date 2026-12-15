@@ -269,10 +269,13 @@ class _RankingsPageState extends State<RankingsPage> {
     final page = pager.page;
     if (page == null || (page - index).abs() < .01) return;
     final from = page.round();
+    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
+    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
+    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
+    _pagerTarget = index;
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);
     }
-    _pagerTarget = index;
     unawaited(
       pager
           .animateToPage(
@@ -377,8 +380,10 @@ class _RankingsPageState extends State<RankingsPage> {
       // 切组/榜单表换批：整组内容已替换，直接跳到选中榜，
       // 不在新组里逐页滑过途经榜。
       _pagerJumpPending = false;
-      _pagerTarget = null;
+      // 同上：jump 前先设守卫，onPageChanged 认领后自行清掉。
+      _pagerTarget = index;
       pager.jumpToPage(index);
+      if (_pagerTarget == index) _pagerTarget = null;
       _resetNonCurrentBoards();
       _consumeTopReset();
       return;
@@ -391,10 +396,13 @@ class _RankingsPageState extends State<RankingsPage> {
     }
     if (_pagerTarget == index) return;
     final from = page.round().clamp(0, count - 1);
+    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
+    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
+    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
+    _pagerTarget = index;
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);
     }
-    _pagerTarget = index;
     unawaited(
       pager
           .animateToPage(

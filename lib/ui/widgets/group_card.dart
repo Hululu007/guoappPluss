@@ -414,9 +414,20 @@ class SettingsTile extends StatelessWidget {
                     spacing: 4,
                     children: [
                       if (value case final value?)
-                        Text(
-                          value,
-                          style: TextStyle(fontSize: 14, color: tertiaryText),
+                        // 长 value（如平台串）不设上限会占满整行宽
+                        // 触发 ListTile 布局断言；封顶省略。
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 220),
+                          child: Text(
+                            value,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              fontSize: 14,
+                              color: tertiaryText,
+                            ),
+                          ),
                         ),
                       if (onTap != null)
                         Icon(

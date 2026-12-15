@@ -74,8 +74,12 @@ Future<void> _settle(WidgetTester tester) async {
 /// 内容左右滑切榜：fling 后等分页落定 + 胶囊滚入动画。
 Future<void> _swipePage(WidgetTester tester, double dx) async {
   await tester.fling(find.byType(PageView), Offset(dx, 0), 1000);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 650));
+  // PageScrollPhysics 弹簧落定是渐近的，单帧跳 650ms 时页码
+  // 可能还没贴齐目标页（邻页文字仍在屏外不可命中）；分帧泵
+  // 足够时长等弹簧真正停稳再断言。
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   await tester.pump();
 }
 

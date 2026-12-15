@@ -118,7 +118,9 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                 ),
                 SettingsTile(
                   title: tr('平台'),
-                  value:
+                  // 桌面平台串很长，放 trailing 会撑爆 ListTile
+                  // （trailing 占满整行宽直接布局异常），走副标题。
+                  subtitle:
                       '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
                 ),
                 SettingsTile(

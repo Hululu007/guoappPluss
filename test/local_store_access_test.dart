@@ -266,14 +266,10 @@ void main() {
         'configLoaded': true,
       });
       await store.setSourceEnabled('hongguo', false);
-      if (allSourcesEnabled) {
-        await store.setSourceEnabled('dsd', true);
-      } else {
-        await expectLater(
-          store.setSourceEnabled('dsd', true),
-          throwsStateError,
-        );
-      }
+      // 开关只校验 id 形态：本版本不可用的站源也能先记开关
+      // （清除配置后已装模块同理），但 allowsSource 仍按
+      // 版本可用性拦住，不会因此露出来。
+      await store.setSourceEnabled('dsd', true);
 
       final restarted = await restartStore(store);
       expect(restarted.allowsSource('hongguo'), isFalse);

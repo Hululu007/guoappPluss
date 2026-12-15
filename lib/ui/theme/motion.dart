@@ -163,7 +163,12 @@ class _BackGestureState extends State<_BackGesture>
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
     if (_active && !_committed) {
-      _progress.value = backEvent.progress.clamp(0.0, 1.0);
+      // 显式 setState 兜底：只靠 AnimatedWidget 监听进度
+      // 控制器时，路由转场重建若换掉 AnimatedWidget 的
+      // State，监听可能落在旧 State 上、预览不跟手。
+      setState(
+        () => _progress.value = backEvent.progress.clamp(0.0, 1.0),
+      );
     }
   }
 
@@ -218,22 +223,27 @@ class _BackGestureState extends State<_BackGesture>
   Widget build(BuildContext context) => IgnorePointer(
     // 预览/退场期间不接点击，免得另一根手指点中正在退出的页。
     ignoring: _active,
-    child: _BackGestureTransition(
-      progress: _progress,
-      edge: _edge,
-      fadeFrom: _committed ? _commitFrom : null,
+    child: AnimatedBuilder(
+      animation: _progress,
+      builder: (context, child) => _BackGestureTransition(
+        progress: _progress.value,
+        edge: _edge,
+        fadeFrom: _committed ? _commitFrom : null,
+        child: child!,
+      ),
       child: _active ? widget.rawChild : widget.child,
     ),
   );
 }
 
-class _BackGestureTransition extends AnimatedWidget {
+class _BackGestureTransition extends StatelessWidget {
   const _BackGestureTransition({
-    required Animation<double> progress,
+    required this.progress,
     required this.edge,
     this.fadeFrom,
     required this.child,
-  }) : super(listenable: progress);
+  });
+  final double progress;
   final SwipeEdge edge;
 
   /// 提交返回时的起始进度；非空表示正在退场，按剩余行程淡出。
@@ -242,7 +252,7 @@ class _BackGestureTransition extends AnimatedWidget {
 
   @override
   Widget build(BuildContext context) {
-    final progress = (listenable as Animation<double>).value.clamp(0.0, 1.0);
+    final progress = this.progress.clamp(0.0, 1.0);
     final width = MediaQuery.sizeOf(context).width;
     final shift = (width / 20 - 8) * progress;
     Widget page = Transform.translate(

@@ -1004,7 +1004,10 @@ class AndroidSpiderService {
     Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
        _android = android ?? Platform.isAndroid,
-       _desktop = desktop ?? isDesktopPlatform,
+       // 安卓与桌面互斥：显式 android:true 时不能再按宿主平台
+       // 误判桌面（CI 在 Linux 上跑安卓用例会误报缺 Python 运行时）。
+       _desktop =
+           (desktop ?? isDesktopPlatform) && !(android ?? Platform.isAndroid),
        _desktopHost = desktopHost,
        _downloader = downloader,
        _sniffer = sniffer;

@@ -184,8 +184,12 @@ Widget _app(
 /// 内容左右滑切段：fling 后等分页落定 + 胶囊滚入动画。
 Future<void> _swipePage(WidgetTester tester, double dx) async {
   await tester.fling(find.byType(PageView), Offset(dx, 0), 1000);
-  await tester.pump();
-  await tester.pump(const Duration(milliseconds: 650));
+  // PageScrollPhysics 弹簧落定是渐近的，单帧跳 650ms 时页码
+  // 可能还没贴齐目标页（邻页文字仍在屏外不可命中）；分帧泵
+  // 足够时长等弹簧真正停稳再断言。
+  for (var i = 0; i < 20; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
   await tester.pump();
 }
 
@@ -196,7 +200,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 Future<void> _refresh(WidgetTester tester) async {
-  await tester.tap(find.byIcon(Icons.refresh_rounded));
+  await tester.tap(find.byTooltip('刷新'));
   await _settle(tester);
 }
 
@@ -284,7 +288,7 @@ void main() {
 
     repository.mode = _Mode.empty;
     repository.gate = Completer<void>();
-    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.tap(find.byTooltip('刷新'));
     await tester.pump();
 
     // 刷新中：胶囊和旧列表都在，只多一条刷新指示。
@@ -294,7 +298,7 @@ void main() {
     final callsDuring = repository.catalogCalls;
     expect(callsDuring, greaterThan(callsBefore));
 
-    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.tap(find.byTooltip('刷新'));
     await tester.pump();
     expect(repository.catalogCalls, callsDuring);
 
@@ -418,7 +422,7 @@ void main() {
 
     repository.mode = _Mode.empty;
     repository.gate = Completer<void>();
-    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.tap(find.byTooltip('刷新'));
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
 
@@ -448,7 +452,7 @@ void main() {
     // 旧实现 acquire 无截止、占槽不回收，下一轮刷新在分类
     // 任务处永久排队，_busy 永不复位，本用例会挂满超时。
     repository.gate = Completer<void>();
-    await tester.tap(find.byIcon(Icons.refresh_rounded));
+    await tester.tap(find.byTooltip('刷新'));
     await tester.pump();
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     await tester.pump(const Duration(seconds: 21));
