@@ -84,6 +84,14 @@ class DiaryService {
             } else if (name == 'video.decoder') {
               final time = DateTime.parse(event['time'] as String).toLocal();
               lines.add('[${_clock(time)}] [Video] ${event['message']}');
+            } else if (name == 'background_panic') {
+              // Go safeGo 后台 panic：此前被这里的事件白名单挡掉，
+              // 诊断页/导出看不到。message 在 Go 侧已脱敏，导出时
+              // Dart 侧再脱敏一遍。只放行这一类，其余事件照旧过滤
+              // （cover_failed 等量大且含源信息，不进日记）。
+              final time = DateTime.parse(event['time'] as String).toLocal();
+              final message = event['message'] as String? ?? '';
+              lines.add('[${_clock(time)}] [Crash] background_panic $message');
             }
           } catch (_) {}
         }
@@ -94,9 +102,14 @@ class DiaryService {
       }
     }
     if (clears != _clears) return;
-    _nativeText = lines
+    final text = lines
         .skip(lines.length > 500 ? lines.length - 500 : 0)
         .join('\n');
+    if (text == _nativeText) return;
+    _nativeText = text;
+    // 原生日志是异步读回来的，不 bump revision 诊断页父级不会
+    // 重建，background_panic 要等下一条日记才露面。
+    revision.value++;
   }
 
   static String _nativeLine(Map<String, dynamic> event, String name) {

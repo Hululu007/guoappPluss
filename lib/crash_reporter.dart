@@ -8,6 +8,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
+import 'crash_evidence.dart';
+
 /// 崩溃上报：本机先落盘，下次启动静默上报。
 ///
 /// 只报最小信息：应用版本、平台、错误类型、脱敏后的堆栈前若干行、时间。
@@ -17,7 +19,11 @@ import 'package:path_provider/path_provider.dart';
 abstract final class CrashReporter {
   static const _configUrl =
       'https://jiaguoliang2022.github.io/guoapp/crash.json';
-  static const _maxPending = 5;
+  // 与 Android CrashEvidence 落盘上限同口径：一次崩溃可能同时产生
+  // 未捕获异常 + 退出记录两份证据，5 条会把未上报的旧证据挤掉。
+  static const _maxPending = 10;
+  static const _maxHistory = 10;
+  static const _historyFile = 'history.json';
   static const _maxStackLines = 30;
   static const _dedupeWindow = Duration(hours: 24);
 
@@ -45,6 +51,10 @@ abstract final class CrashReporter {
           file.deleteSync();
         } catch (_) {}
       }
+      // 关闭上报即不保留崩溃记录，诊断历史一并清掉，不留尾巴。
+      try {
+        File(path.join(dir.path, _historyFile)).deleteSync();
+      } catch (_) {}
     }());
   }
 
@@ -64,7 +74,13 @@ abstract final class CrashReporter {
     unawaited(_resolveDir());
   }
 
+  @visibleForTesting
+  static void setDirectoryForTesting(Directory? dir) => _dir = dir;
+
   static Future<void> _resolveDir() async {
+    // 目录一旦解析成功不再重复解析：支持目录运行期不变，
+    // 重复解析还会把测试注入的目录冲掉。
+    if (_dir != null) return;
     try {
       final support = await getApplicationSupportDirectory();
       _dir = Directory(path.join(support.path, 'crash'));
@@ -164,6 +180,12 @@ abstract final class CrashReporter {
       if (dir == null) return;
       final pending = _pendingFiles(dir);
       if (pending.isEmpty) return;
+      // 先把摘要归档进 history.json：待报文件上报/去重后会被删，
+      // 不归档诊断页就看不到已上报的崩溃。远端配置关闭也照常归档，
+      // 本地诊断与是否上报是两回事（用户开关关闭时上面已清掉）。
+      archiveSummaries(dir, [
+        for (final file in pending) ?_tryReadPayload(file),
+      ]);
       final config = await _loadConfig(dir);
       if (config == null || config['enabled'] != true) return;
       final endpoint = config['endpoint'];
@@ -202,6 +224,70 @@ abstract final class CrashReporter {
       }
       _writeLedger(dir, ledger);
     } catch (_) {}
+  }
+
+  static Map<String, Object?>? _tryReadPayload(File file) {
+    try {
+      return Map<String, Object?>.from(
+        jsonDecode(file.readAsStringSync()) as Map,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 把待报记录的摘要并入 history.json（封顶 [_maxHistory] 条，
+  /// 只留摘要不留堆栈），供诊断页/诊断导出在待报删除后仍可见。
+  static void archiveSummaries(
+    Directory dir,
+    Iterable<Map<String, Object?>> payloads,
+  ) {
+    try {
+      dir.createSync(recursive: true);
+      final merged = mergeCrashSummaries([
+        ..._readHistory(dir),
+        ...payloads.map(CrashRecordSummary.fromPayload),
+      ], limit: _maxHistory);
+      File(
+        path.join(dir.path, _historyFile),
+      ).writeAsStringSync(jsonEncode([for (final r in merged) r.toJson()]));
+    } catch (error) {
+      debugPrint('[CrashReporter] 崩溃摘要归档失败：$error');
+    }
+  }
+
+  static List<CrashRecordSummary> _readHistory(Directory dir) {
+    try {
+      final file = File(path.join(dir.path, _historyFile));
+      if (!file.existsSync()) return const [];
+      final decoded = jsonDecode(file.readAsStringSync());
+      if (decoded is! List) return const [];
+      return [
+        for (final entry in decoded)
+          if (entry is Map)
+            CrashRecordSummary.fromPayload(Map<String, Object?>.from(entry)),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// 最近崩溃记录（诊断页/诊断导出用）：待报文件与已归档历史
+  /// 合并去重，时间倒序。只读，不触发上报、不删文件。
+  static Future<List<CrashRecordSummary>> recentCrashes() async {
+    await _resolveDir();
+    final dir = _dir;
+    if (dir == null) return const [];
+    return recentCrashesFrom(dir);
+  }
+
+  static List<CrashRecordSummary> recentCrashesFrom(Directory dir) {
+    return mergeCrashSummaries([
+      ..._readHistory(dir),
+      for (final file in _pendingFiles(dir))
+        if (_tryReadPayload(file) case final payload?)
+          CrashRecordSummary.fromPayload(payload),
+    ]);
   }
 
   static Future<Map<String, Object?>?> _loadConfig(Directory dir) async {
@@ -316,8 +402,9 @@ ${payload['stack']}
       final cutoff =
           DateTime.now().millisecondsSinceEpoch - _dedupeWindow.inMilliseconds;
       ledger.removeWhere((_, time) => time < cutoff);
-      File(path.join(dir.path, 'reported.json'))
-          .writeAsStringSync(jsonEncode(ledger));
+      File(
+        path.join(dir.path, 'reported.json'),
+      ).writeAsStringSync(jsonEncode(ledger));
     } catch (error) {
       debugPrint('[CrashReporter] 已报账本落盘失败，可能重复上报：$error');
     }

@@ -1,4 +1,5 @@
 import 'app_language.dart';
+import 'crash_evidence.dart';
 
 /// 诊断报告脱敏与结构化摘要（纯函数，可单测）。
 ///
@@ -113,7 +114,7 @@ String proxyStatusText(String mode, {bool mihomoRunning = false}) =>
     };
 
 final _failureMark = RegExp(
-  r'失败|异常|错误|崩溃|闪退|超时|error|fail|exception|crash|timeout|timed out|http [45]\d\d',
+  r'失败|异常|错误|崩溃|闪退|超时|error|fail|exception|crash|panic|timeout|timed out|http [45]\d\d',
   caseSensitive: false,
 );
 final _clockPrefix = RegExp(r'^\[(\d{2}:\d{2}:\d{2}(?:\.\d)?)\]');
@@ -130,7 +131,10 @@ String humanizeRecentError(List<String> entries) {
   if (latest == null) return tr('最近未发现明显错误');
   final text = latest.toLowerCase();
   final reason = switch (text) {
-    _ when text.contains('崩溃') || text.contains('闪退') || text.contains('crash') =>
+    _ when text.contains('崩溃') ||
+        text.contains('闪退') ||
+        text.contains('crash') ||
+        text.contains('panic') =>
       tr('最近一次问题像是应用崩溃，附上日志可定位'),
     _ when text.contains('403') =>
       tr('服务器拒绝了请求（403），多为防盗链、地区限制或登录状态失效'),
@@ -186,6 +190,7 @@ String buildDiagnosticsReport({
   required String sourceName,
   required String proxyStatus,
   required List<String> entries,
+  List<CrashRecordSummary> crashes = const [],
 }) {
   final source = sourceName.trim().isEmpty ? tr('未选择') : sourceName.trim();
   final lines = <String>[
@@ -195,6 +200,14 @@ String buildDiagnosticsReport({
     tr('当前源：{0}', [redactSensitiveText(source)]),
     tr('代理出口：{0}', [redactSensitiveText(proxyStatus)]),
     tr('最近错误：{0}', [humanizeRecentError(entries)]),
+    // 崩溃证据摘要：时间/原因人话/版本，逐行脱敏，不带堆栈与地址。
+    if (crashes.isEmpty)
+      tr('最近崩溃：暂无崩溃记录')
+    else ...[
+      tr('最近崩溃（{0} 条）：', [crashes.length]),
+      for (final crash in crashes.take(5))
+        '- ${redactSensitiveText(crash.formatLine())}',
+    ],
     tr('日志条数：{0}', [entries.length]),
     '——',
     redactSensitiveText(entries.join('\n')),

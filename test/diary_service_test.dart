@@ -26,6 +26,12 @@ void main() {
           'event': 'cover_failed',
           'message': 'ignored',
         },
+        {
+          'time': time.toUtc().toIso8601String(),
+          'level': 'error',
+          'event': 'background_panic',
+          'message': 'cover-scan: index out of range',
+        },
       ].map(jsonEncode).join('\n'),
     );
     DiaryService.nativeLogPath = path;
@@ -33,9 +39,13 @@ void main() {
 
     await DiaryService.refreshNativeLogs();
 
+    // background_panic 放行进日记（诊断页/导出可见），
+    // cover_failed 等其余事件照旧过滤。
     expect(DiaryService.entries, [
       '[09:05:07.3] [Stream] upstream_status cdn.test HTTP 403 '
           'session=abc asset=segment path=/a.ts',
+      '[09:05:07.3] [Crash] background_panic '
+          'cover-scan: index out of range',
     ]);
 
     await DiaryService.clear();

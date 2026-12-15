@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../crash_evidence.dart';
+import '../../crash_reporter.dart';
 import '../../diagnostics_report.dart';
 import '../../diary_service.dart';
 import '../../local_store.dart';
@@ -29,6 +31,7 @@ class DiagnosticsView extends StatefulWidget {
 class _DiagnosticsViewState extends State<DiagnosticsView> {
   String _proxyStatus = '';
   bool _loaded = false;
+  List<CrashRecordSummary> _crashes = const [];
 
   @override
   void didChangeDependencies() {
@@ -36,6 +39,13 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     if (_loaded) return;
     _loaded = true;
     _loadProxyStatus();
+    _loadCrashes();
+    DiaryService.refreshNativeLogs();
+  }
+
+  Future<void> _loadCrashes() async {
+    final crashes = await CrashReporter.recentCrashes();
+    if (mounted) setState(() => _crashes = crashes);
   }
 
   Future<String> _fetchProxyStatus() async {
@@ -74,6 +84,11 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     final proxyStatus = _proxyStatus.isEmpty
         ? await _fetchProxyStatus()
         : _proxyStatus;
+    // 导出前现读：原生日志（含 background_panic）与崩溃证据都
+    // 可能在进页面后才落盘，不能用进页面时的快照。
+    await DiaryService.refreshNativeLogs();
+    final crashes = await CrashReporter.recentCrashes();
+    if (mounted) setState(() => _crashes = crashes);
     final report = buildDiagnosticsReport(
       version: version.isEmpty ? tr('版本未知') : version,
       platform:
@@ -81,6 +96,7 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
       sourceName: _sourceName,
       proxyStatus: proxyStatus,
       entries: DiaryService.entries,
+      crashes: crashes,
     );
     await Clipboard.setData(ClipboardData(text: report));
     if (mounted) {
@@ -98,10 +114,11 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
       builder: (context, _, _) {
         final entries = DiaryService.entries;
         final video = entries.where((e) => e.contains('[Video]')).toList();
-        final crashes = entries
+        final diaryCrashes = entries
             .where(
               (e) =>
                   e.toLowerCase().contains('crash') ||
+                  e.toLowerCase().contains('panic') ||
                   e.contains('崩溃') ||
                   e.contains('闪退'),
             )
@@ -149,9 +166,22 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
                 ),
                 SettingsTile(
                   title: tr('崩溃记录'),
-                  subtitle: crashes.isEmpty
-                      ? tr('暂无崩溃记录')
-                      : redactSensitiveText(crashes.last),
+                  // 结构化崩溃证据（时间/原因/版本）优先；没有时
+                  // 退回日记里的崩溃行；再没有才报暂无。Android 10
+                  // 及以下系统不提供进程退出原因，如实标注缺口。
+                  subtitle: _crashes.isNotEmpty
+                      ? _crashes
+                            .take(5)
+                            .map(
+                              (crash) =>
+                                  redactSensitiveText(crash.formatLine()),
+                            )
+                            .join('\n')
+                      : diaryCrashes.isNotEmpty
+                      ? redactSensitiveText(diaryCrashes.last)
+                      : Platform.isAndroid
+                      ? tr('暂无崩溃记录（Android 10 及以下系统不提供进程退出原因，此类闪退可能无记录）')
+                      : tr('暂无崩溃记录'),
                 ),
               ],
             ),

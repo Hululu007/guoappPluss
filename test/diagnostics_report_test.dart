@@ -207,10 +207,16 @@ void main() {
       );
       await tester.pump();
       await tester.tap(find.text('导出诊断（复制，已脱敏）'));
+      // 导出前现读原生日志与崩溃证据（真实文件 IO），
+      // fake async 区 pump 推不动，必须 runAsync 等真实异步完成。
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 300)),
+      );
       await tester.pump();
       await tester.pump();
       expect(clipboard, isNotNull);
       expect(clipboard, contains('糖果诊断报告（已脱敏）'));
+      expect(clipboard, contains('最近崩溃'));
       expect(clipboard, contains('代理出口：开（手动代理）'));
       expect(clipboard, isNot(contains('api.example.com')));
       expect(clipboard, isNot(contains('secret9')));
