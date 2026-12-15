@@ -35,6 +35,7 @@ class CategoryTabs<T> extends StatefulWidget {
 
 class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
   final _scroll = ScrollController();
+  final _viewport = GlobalKey();
   final _keys = <T, GlobalKey>{};
   final _row = GlobalKey();
   bool _overflows = false;
@@ -70,7 +71,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     if (!mounted || !_scroll.hasClients) return;
     final key = _keys[widget.selected];
     if (key == null) return;
-    final metrics = capsuleItemMetrics(_scroll.position.context, key);
+    final viewportContext = _viewport.currentContext;
+    if (viewportContext == null) return;
+    final metrics = capsuleItemMetrics(viewportContext, key);
     if (metrics == null) return;
     final position = _scroll.position;
     final target = capsuleRevealOffset(
@@ -163,6 +166,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                 NotificationListener<ScrollMetricsNotification>(
                   onNotification: _metricsChanged,
                   child: SingleChildScrollView(
+                    key: _viewport,
                     controller: _scroll,
                     scrollDirection: Axis.horizontal,
                     padding: EdgeInsets.only(
@@ -277,6 +281,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
             child: NotificationListener<ScrollMetricsNotification>(
               onNotification: _metricsChanged,
               child: SingleChildScrollView(
+                key: _viewport,
                 controller: _scroll,
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 4),

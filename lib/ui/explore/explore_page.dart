@@ -1057,7 +1057,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
   int _index = 0;
 
   /// 按住海报暂停轮播、松手恢复（见 [HeroCarouselClock]）。
-  late final _clock = HeroCarouselClock(
+  late final HeroCarouselClock _clock = HeroCarouselClock(
     interval: _HeroCarousel.interval,
     onAdvance: () {
       if (!mounted || widget.dramas.length < 2) return;

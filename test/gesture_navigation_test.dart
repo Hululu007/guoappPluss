@@ -13,12 +13,40 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
 
-PredictiveBackEvent _backEvent(double progress) =>
-    PredictiveBackEvent.fromMap({
-      'touchOffset': [0.0, 0.0],
-      'progress': progress,
-      'swipeEdge': 0, // SwipeEdge.left
-    });
+/// 预测式返回没有公开的 binding 入口（handle*BackGesture 只在
+/// WidgetsBindingObserver 上，binding 侧分发是私有的），按框架
+/// 自身测试的口径经 flutter/backgesture channel 模拟系统事件；
+/// 返回解码后的回包（startBackGesture 为是否有人接管）。
+Future<Object?> _backGesture(
+  WidgetTester tester,
+  String method, [
+  double? progress,
+]) async {
+  const codec = StandardMethodCodec();
+  Object? reply;
+  var replied = false;
+  await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+    SystemChannels.backGesture.name,
+    codec.encodeMethodCall(
+      MethodCall(
+        method,
+        progress == null
+            ? null
+            : <String, Object?>{
+                'touchOffset': <double>[0.0, 0.0],
+                'progress': progress,
+                'swipeEdge': 0, // SwipeEdge.left
+              },
+      ),
+    ),
+    (data) {
+      replied = true;
+      reply = data == null ? null : codec.decodeEnvelope(data);
+    },
+  );
+  expect(replied, isTrue, reason: '$method 应有回包');
+  return reply;
+}
 
 void main() {
   group('openPage 连点闸', () {
@@ -117,9 +145,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsOneWidget);
 
-      final binding = tester.binding;
-      expect(binding.handleStartBackGesture(_backEvent(0)), isTrue);
-      binding.handleUpdateBackGestureProgress(_backEvent(.5));
+      expect(await _backGesture(tester, 'startBackGesture', 0), isTrue);
+      await _backGesture(tester, 'updateBackGestureProgress', .5);
       await tester.pump();
       // 预览中：当前页仍完整可见（不套淡出转场），且已跟手缩放。
       expect(find.text('第二页'), findsOneWidget);
@@ -141,13 +168,13 @@ void main() {
       expect(scales.any((scale) => (scale - .95).abs() < .01), isTrue);
 
       // 取消：回到原页，且下一次手势还能接（userGesture 已释放）。
-      binding.handleCancelBackGesture();
+      await _backGesture(tester, 'cancelBackGesture');
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsOneWidget);
-      expect(binding.handleStartBackGesture(_backEvent(0)), isTrue);
-      binding.handleUpdateBackGestureProgress(_backEvent(.5));
+      expect(await _backGesture(tester, 'startBackGesture', 0), isTrue);
+      await _backGesture(tester, 'updateBackGestureProgress', .5);
       await tester.pump();
-      binding.handleCommitBackGesture();
+      await _backGesture(tester, 'commitBackGesture');
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsNothing);
       expect(find.text('打开'), findsOneWidget);

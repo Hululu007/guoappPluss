@@ -294,6 +294,7 @@ class CapsuleScrollRow extends StatefulWidget {
 
 class _CapsuleScrollRowState extends State<CapsuleScrollRow> {
   final _scroll = ScrollController();
+  final _viewport = GlobalKey();
   var _keys = <GlobalKey>[];
 
   @override
@@ -322,7 +323,9 @@ class _CapsuleScrollRowState extends State<CapsuleScrollRow> {
     final index = widget.selectedIndex;
     if (index < 0 || index >= _keys.length) return;
     final position = _scroll.position;
-    final metrics = capsuleItemMetrics(position.context, _keys[index]);
+    final viewportContext = _viewport.currentContext;
+    if (viewportContext == null) return;
+    final metrics = capsuleItemMetrics(viewportContext, _keys[index]);
     if (metrics == null) return;
     final target = capsuleRevealOffset(
       pixels: position.pixels,
@@ -352,6 +355,7 @@ class _CapsuleScrollRowState extends State<CapsuleScrollRow> {
       _keys = [for (final _ in widget.children) GlobalKey()];
     }
     return SingleChildScrollView(
+      key: _viewport,
       controller: _scroll,
       scrollDirection: Axis.horizontal,
       padding: widget.padding,

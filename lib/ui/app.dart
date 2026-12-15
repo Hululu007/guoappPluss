@@ -40,7 +40,7 @@ bool remoteConfirmKey(LogicalKeyboardKey key) =>
     key == LogicalKeyboardKey.select ||
     key == LogicalKeyboardKey.gameButtonA;
 
-const _arrowKeys = {
+final _arrowKeys = {
   LogicalKeyboardKey.arrowUp,
   LogicalKeyboardKey.arrowDown,
   LogicalKeyboardKey.arrowLeft,
@@ -64,7 +64,7 @@ bool remoteRescueKey(
       logicalSize.height >= 500;
 }
 
-const _focusKeys = {
+final _focusKeys = {
   LogicalKeyboardKey.arrowUp,
   LogicalKeyboardKey.arrowDown,
   LogicalKeyboardKey.arrowLeft,
