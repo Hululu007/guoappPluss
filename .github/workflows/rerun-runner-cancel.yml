@@ -81,28 +81,27 @@ jobs:
               print("没有零步骤被取消的 job，不自动重跑")
               sys.exit(0)
 
-          # 再核对 annotation，确认是抢不到 runner 而非其他取消原因；
-          # annotation 拉不到时以零步骤取消为准，不阻塞恢复。
-          def annotation_confirms():
-              for j in starved:
+          # 判据（2026-12-15 修整轮取消场景）：零步骤被取消本身
+          # 就是抢不到 runner 的证据，annotation 经常不传播/
+          # 为空，不能拿它当门槛静默退出。annotation 只用来
+          # 识别人工整轮取消（canceled by @user）——人工取消
+          # 不自动重跑，避免取消了又被拉起来。
+          def manually_cancelled():
+              for j in jobs:
+                  if j.get("conclusion") != "cancelled":
+                      continue
                   rc, out, _ = gh_api(
                       f"repos/{repo}/check-runs/{j['id']}/annotations")
                   if rc != 0:
-                      # 拉不到时以零步骤取消为准，不阻塞恢复（见上）。
-                      return True
+                      continue
                   for a in json.loads(out):
-                      if "not acquired by Runner" in (a.get("message") or ""):
+                      msg = a.get("message") or ""
+                      if "canceled by @" in msg or "cancelled by @" in msg:
                           return True
               return False
 
-          confirmed = annotation_confirms()
-          if not confirmed:
-              # annotation 可能还没传播出来，空列表不等于不是抢不到；
-              # 等半分钟再核一次，避免漏掉本该自动恢复的发布。
-              time.sleep(30)
-              confirmed = annotation_confirms()
-          if not confirmed:
-              print("annotation 未确认 runner 抢不到，不自动重跑")
+          if manually_cancelled():
+              print("人工整轮取消，不自动重跑")
               sys.exit(0)
 
           print("确认 runner 抢不到:",

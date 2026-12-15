@@ -12,12 +12,14 @@ on:
         options:
           - release
           - pre-release
+          - supplement
       platforms:
         description: '构建平台'
         type: choice
         default: all
         options:
           - all
+          - android
           - android-mobile
 
 permissions:
@@ -94,7 +96,7 @@ jobs:
             platforms="${INPUT_PLATFORMS:-all}"
           fi
           case "$platforms" in
-            all|android-mobile) ;;
+            all|android|android-mobile) ;;
             *) echo "不支持的 platforms：$platforms" >&2; exit 1 ;;
           esac
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
@@ -129,12 +131,18 @@ jobs:
             echo "ios_build_number=$ios_build_number" >> "$GITHUB_OUTPUT"
           else
             tag="app-v${version//+/-}"
-            if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || gh release view "$tag" >/dev/null 2>&1; then
+            if [ "$release_type" = "supplement" ]; then
+              # 安卓先行后补其他平台资产到同一 Release：tag 必须已存在。
+              if ! gh release view "$tag" >/dev/null 2>&1; then
+                echo "补资产模式要求 $tag 的 Release 已存在。" >&2
+                exit 1
+              fi
+            elif git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null || gh release view "$tag" >/dev/null 2>&1; then
               echo "版本 $version（$tag）已发布过，请先提升 pubspec.yaml 的 version。" >&2
               exit 1
             fi
             echo "should_build=true" >> "$GITHUB_OUTPUT"
-            echo "release_type=release" >> "$GITHUB_OUTPUT"
+            echo "release_type=$release_type" >> "$GITHUB_OUTPUT"
             echo "version=$version" >> "$GITHUB_OUTPUT"
             echo "tag=$tag" >> "$GITHUB_OUTPUT"
             echo "suffix=" >> "$GITHUB_OUTPUT"
@@ -737,7 +745,7 @@ jobs:
       && needs.checks-go.result == 'success'
       && needs.analyze.result == 'success'
       && needs.android.result == 'success'
-      && (needs.prepare.outputs.platforms == 'android-mobile'
+      && (needs.prepare.outputs.platforms != 'all'
         || (needs.windows.result == 'success'
           && needs.ios.result == 'success'
           && needs.linux.result == 'success')) }}
@@ -760,7 +768,12 @@ jobs:
           path: release
           merge-multiple: true
       # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
-      # 发布前再核对五平台标志性产物齐全，避免脚本少产文件时发半套包。
+      # 发布前核对产物白名单与数量：正式版全端应为 11 个资产
+      # （10 个安装包 + altstore.json；缺 macOS dmg 时 10 个）。
+      # altstore.json 在发布步才生成，本步数到的是安装包
+      # （含 dmg 10 个 / 缺 dmg 9 个），按 +1 对账最终资产数。
+      # 出现 mapping/smoke/截图等非安装包文件或数量不对，
+      # 直接报错拦发，不让污染资产进 Release。
       - name: 校验产物齐全
         env:
           PLATFORMS: ${{ needs.prepare.outputs.platforms }}
@@ -768,16 +781,49 @@ jobs:
           set -euo pipefail
           ls -l release
           missing=0
-          if [ "$PLATFORMS" = "android-mobile" ]; then
+          shopt -s nullglob
+          files=(release/*)
+          # 白名单：只允许各平台安装包与 altstore.json，
+          # 子目录一律拒绝（mapping 在子目录里）。
+          for file in "${files[@]}"; do
+            name=$(basename "$file")
+            if [ ! -f "$file" ]; then
+              echo "::error::产物含非文件条目 $name，拒绝发布。"
+              missing=1
+              continue
+            fi
+            case "$name" in
+              guoapp-*-arm64-v8a.apk|guoapp-*-armeabi-v7a.apk|guoapp-*-x86_64.apk|\
+              guoapp-*-windows-x64-setup.exe|guoapp-*-windows-x64.zip|\
+              guoapp-*-ios-unsigned.ipa|guoapp-*-macos-universal.dmg|\
+              guoapp-*-linux-x86_64.AppImage|altstore.json) ;;
+              *)
+                echo "::error::产物含非安装包文件 $name，拒绝发布。"
+                missing=1
+                ;;
+            esac
+          done
+          count=${#files[@]}
+          if [ "$PLATFORMS" = "android" ]; then
+            # 安卓先行：手机 3 + 电视 2，其他平台后补同一 Release。
+            patterns=('*-arm64-v8a.apk' '*-armeabi-v7a.apk' '*-x86_64.apk' 'guoapp-tv-*-arm64-v8a.apk' 'guoapp-tv-*-armeabi-v7a.apk')
+            expected=5
+          elif [ "$PLATFORMS" = "android-mobile" ]; then
             patterns=('*-arm64-v8a.apk' '*-armeabi-v7a.apk' '*-x86_64.apk')
             if compgen -G 'release/*-tv-*.apk' >/dev/null; then
               echo "::error::仅安卓手机版不应包含电视包。"
               missing=1
             fi
+            expected=3
           else
-            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-ios-unsigned.ipa' '*-linux-x86_64.AppImage')
-            if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+            patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-windows-x64.zip' '*-ios-unsigned.ipa' '*-linux-x86_64.AppImage')
+            if compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
+              # 10 安装包 + 发布步生成的 altstore.json = 11 资产。
+              expected=10
+            else
               echo "::warning::本版缺 macOS dmg（尽力而为），其余平台照常发布，下载页标注待补。"
+              # 9 安装包 + altstore.json = 10 资产。
+              expected=9
             fi
           fi
           for pattern in "${patterns[@]}"; do
@@ -786,9 +832,35 @@ jobs:
               missing=1
             fi
           done
+          # 逐变体恰好一个：总数对上也防同变体重复顶替缺失变体
+          # （如两个手机 arm64 顶掉电视 armeabi）。
+          exact_one() {
+            local matches=(release/$1)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::产物 $1 应恰好 1 个，实际 ${#matches[@]} 个，拒绝发布。"
+              missing=1
+            fi
+          }
+          exact_one 'guoapp-[0-9]*-arm64-v8a.apk'
+          exact_one 'guoapp-[0-9]*-armeabi-v7a.apk'
+          exact_one 'guoapp-[0-9]*-x86_64.apk'
+          if [ "$PLATFORMS" != "android-mobile" ]; then
+            exact_one 'guoapp-tv-*-arm64-v8a.apk'
+            exact_one 'guoapp-tv-*-armeabi-v7a.apk'
+          fi
+          if [ "$PLATFORMS" = "all" ]; then
+            exact_one 'guoapp-*-windows-x64-setup.exe'
+            exact_one 'guoapp-*-windows-x64.zip'
+            exact_one 'guoapp-*-ios-unsigned.ipa'
+            exact_one 'guoapp-*-linux-x86_64.AppImage'
+          fi
+          if [ "$count" -ne "$expected" ]; then
+            echo "::error::产物数量 $count 与期望 $expected 不符（正式版含 altstore.json 应为 11/10 个资产），拒绝发布。"
+            missing=1
+          fi
           exit "$missing"
       - name: 发布 Release
-        if: needs.prepare.outputs.release_type == 'release'
+        if: needs.prepare.outputs.release_type == 'release' || needs.prepare.outputs.release_type == 'supplement'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
@@ -798,7 +870,24 @@ jobs:
           SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
         run: |
           set -euo pipefail
-          if [ "$PLATFORMS" = "android-mobile" ]; then
+          if [ "$PLATFORMS" = "android" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次先发布安卓手机与电视版，Windows/iOS/macOS/Linux 后补到本 Release。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 手机：
+          - *-arm64-v8a.apk：适用于较新的安卓设备
+          - *-armeabi-v7a.apk：适用于较老的安卓设备
+          - *-x86_64.apk：适用于模拟器
+
+          Android 电视：
+          - guoapp-tv-*-arm64-v8a.apk：电视首选
+          - guoapp-tv-*-armeabi-v7a.apk：老电视/盒子
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          elif [ "$PLATFORMS" = "android-mobile" ]; then
             cat > notes.md <<EOF
           版本 ${VERSION}。本次仅发布安卓手机版。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
 
@@ -862,9 +951,14 @@ jobs:
           if ! compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
             sed -i -E 's|^([[:space:]]*)- \*-macos-universal\.dmg.*|\1- 本版 macOS dmg 待补，其余平台不受影响|' notes.md
           fi
-          gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # supplement：补资产到已有 Release（安卓先行后补全端）。
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --target "$SHA" --title "糖果 ${VERSION%%+*}" --notes-file notes.md
+          fi
       - name: 同步下载页与更新清单
-        if: needs.prepare.outputs.release_type == 'release'
+        if: needs.prepare.outputs.release_type == 'release' || needs.prepare.outputs.release_type == 'supplement'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
         run: |
