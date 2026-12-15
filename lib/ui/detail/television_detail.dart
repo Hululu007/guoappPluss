@@ -602,7 +602,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   Widget _header() {
     final drama = _details.drama;
-    final count = _episodes.isNotEmpty ? _episodes.length : drama.episodes;
+    final count = _episodes.isNotEmpty
+        ? _episodes.length
+        : drama.displayEpisodes;
     final year = _yearPattern.stringMatch(drama.onlineDate);
     // 参考图「2024 · 内地 · 都市 剧情」：数据层没有地区字段，
     // 用真实的年份 / 题材(category) / 状态集数，不硬造地区。

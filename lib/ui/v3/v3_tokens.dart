@@ -28,6 +28,12 @@ abstract final class V3 {
   static const borderDefault = Color(0xFF3A322B);
   static const borderFocus = Color(0xFF8B5CF6);
   static const rating = Color(0xFFF5B544);
+  static const warning = Color(0xFFE8A33D); // 口径行/部分失败提示
+  static const rankGold = Color(0xFFF5C544);
+  static const rankSilver = Color(0xFFD8DCE2);
+  static const rankBronze = Color(0xFFE08A4C);
+  static const metricExpect = Color(0xFFFF8A3D); // 预约/期待指标
+  static const metricSocial = Color(0xFFD7A461); // 分享/收藏/点赞指标
   // ---- 短剧之家标志件 ----
   // 主按钮/选中胶囊：白玻璃（88% 半透明，与 GlassButtonTokens.primaryFill
   // 深色同值）；列表内选中小胶囊只用此填充模拟毛玻璃，不挂实时模糊。
@@ -70,6 +76,8 @@ abstract final class V3 {
   static const radiusPill = 999.0;
   static const radiusSheet = 28.0;
   static const radiusHero = 0.0; // 整幅 Hero 不圆角
+  static const radiusBadge = 6.0; // 封面角标（集数/NEW/VIP）统一圆角
+  static const fontBadge = 10.0; // 封面角标字号
 
   // ---- 间距（基准 4dp）----
   static const xs = 4.0;
@@ -104,6 +112,7 @@ abstract final class V3 {
 
   // ---- 字号（TvTypography 对应层，基准值，TV/窗口再乘 textScale）----
   static const fontDisplay = 28.0;
+  static const fontTabTitle = 24.0; // 底栏根页标题（追剧/最近观看）
   static const fontHeroTitle = 29.0;
   static const fontHeroTitleTv = 48.0;
   static const fontRailTitle = 20.0;

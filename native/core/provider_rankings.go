@@ -16,6 +16,10 @@ type RankingBoard struct {
 	Source      string `json:"source"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	// Group/GroupName 两级分组（内容组 -> 榜单），无分组的站源为空；
+	// omitempty 兼容旧缓存与未声明分组的模块。
+	Group     string `json:"group,omitempty"`
+	GroupName string `json:"groupName,omitempty"`
 	Path        string `json:"-"`
 	UpstreamKey string `json:"-"`
 }
@@ -24,6 +28,9 @@ type RankingItem struct {
 	Rank   int    `json:"rank"`
 	Drama  Drama  `json:"drama"`
 	Metric string `json:"metric,omitempty"`
+	// MetricType 指标口径（heat/score/expect/share/collect/like 等），
+	// 模块返回透传；旧缓存无此字段，omitempty 兼容。
+	MetricType string `json:"metricType,omitempty"`
 }
 
 type RankingPage struct {

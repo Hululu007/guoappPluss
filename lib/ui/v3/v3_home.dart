@@ -500,181 +500,58 @@ class V3HomeState extends State<V3Home> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(
-                      child: Stack(
-                        children: [
-                          Padding(
-                            // 整幅 Hero 贴顶：手机/平板/窗口顶部叠站源与
-                            // 圆形图标组，电视端分类行在 Hero 上方。
-                            padding: EdgeInsets.only(
-                              top: form == FormFactor.television ? 14 : 0,
-                            ),
-                            child: ConstrainedBox(
-                              constraints: BoxConstraints(
-                                maxHeight: switch (form) {
-                                  FormFactor.television =>
-                                    MediaQuery.sizeOf(context).height * 0.56,
-                                  FormFactor.window =>
-                                    (MediaQuery.sizeOf(context).height * 0.58)
-                                        .clamp(440.0, 640.0),
-                                  _ => double.infinity,
-                                },
-                              ),
-                              child: _HeroCard(
-                                form: form,
-                                items: hero,
-                                loading:
-                                    (feed?.loading ?? false) || heroPending,
-                                error: feed?.error ?? '',
-                                onRetry: feed == null
-                                    ? null
-                                    : () => unawaited(feed.reload(force: true)),
-                                pager: _pager,
-                                index: _heroIndex,
-                                inset: inset,
-                                isFavorite: (drama) =>
-                                    widget.store.isFavorite(drama.id),
-                                onPageChanged: (i) {
-                                  setState(() => _heroIndex = i);
-                                  // 自动/手动换页后都停留满 5 秒再换。
-                                  _scheduleHero();
-                                  if (form == FormFactor.television &&
-                                      i < hero.length) {
-                                    _backdrop.value = hero[i];
-                                  }
-                                },
-                                // 手动滑动先停表；换页成功由
-                                // onPageChanged 重新计时，没换页
-                                // （滑回去）则 8 秒后恢复轮播。
-                                onUserDrag: () =>
-                                    _scheduleHero(const Duration(seconds: 8)),
-                                onPlay: (drama) => _open(drama, autoplay: true),
-                                onDetail: _open,
-                                onToggleFavorite: _toggleFavorite,
-                                onFocusChanged: _heroFocusChanged,
-                                tmdbScoreOf: _tmdbScoreOf,
-                              ),
-                            ),
+                      child: Padding(
+                        // 整幅 Hero 贴顶：手机/平板/窗口顶部叠站源与
+                        // 圆形图标组，电视端分类行在 Hero 上方。
+                        padding: EdgeInsets.only(
+                          top: form == FormFactor.television ? 14 : 0,
+                        ),
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxHeight: switch (form) {
+                              FormFactor.television =>
+                                MediaQuery.sizeOf(context).height * 0.56,
+                              FormFactor.window =>
+                                (MediaQuery.sizeOf(context).height * 0.58)
+                                    .clamp(440.0, 640.0),
+                              _ => double.infinity,
+                            },
                           ),
-                          // TV 顶部导航已含站源/搜索等，首页不再
-                          // 重复叠顶栏；PC 左侧导航，顶栏保留。
-                          if (form != FormFactor.television)
-                            Positioned(
-                              top: 0,
-                              left: 0,
-                              right: 0,
-                              child: SafeArea(
-                                bottom: false,
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    V3SourceHeader(
-                                      inset: form == FormFactor.phone
-                                          ? 16
-                                          : inset,
-                                      showSearch: false,
-                                      wideSearch:
-                                          form == FormFactor.window ||
-                                          form == FormFactor.pad,
-                                      onSearch: () => openSearch(
-                                        context,
-                                        widget.store,
-                                        source,
-                                      ),
-                                      sourceName: source.name,
-                                      onSwitchSource: (anchor) =>
-                                          pickSource(anchor, widget.store),
-                                      // 顶部圆形图标组逐个接真实功能：
-                                      // 刷一刷=上下滑随机看、排行榜常驻。
-                                      actions: [
-                                        // 模糊封面钮不能只在发现页有：
-                                        // V3 首页封面同样会被模糊，首页
-                                        // 必须能当场恢复（与原版顶栏一致）。
-                                        // 极窄屏六钮挤不下时让位，发现页仍有。
-                                        if (widget.store.blurCoversButton &&
-                                            MediaQuery.sizeOf(context).width >=
-                                                360)
-                                          if (CoverBlurScope.of(context)
-                                              case final blur?) ...[
-                                            V3CircleButton(
-                                              icon: blur.mode != CoverBlur.off
-                                                  ? Icons.visibility_off_rounded
-                                                  : Icons.visibility_rounded,
-                                              tooltip:
-                                                  blur.mode != CoverBlur.off
-                                                  ? tr('显示封面')
-                                                  : tr('模糊封面'),
-                                              onTap: blur.onToggle,
-                                            ),
-                                            const SizedBox(width: 5),
-                                          ],
-                                        V3CircleButton(
-                                          icon: Icons.shuffle_rounded,
-                                          tooltip: tr('刷一刷'),
-                                          onTap: () => openPage(
-                                            context,
-                                            (_) => SwipeFeedPage(
-                                              store: widget.store,
-                                              seed: [...hero, ...recommendAll],
-                                            ),
-                                          ),
-                                        ),
-                                        // 排行榜/日历入口随站源能力显隐：
-                                        // 当前站源没有榜单/日期数据就隐藏，
-                                        // 不留点进去空白的入口。
-                                        SourceFeatureGate(
-                                          store: widget.store,
-                                          feature: SourceFeature.ranking,
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              const SizedBox(width: 5),
-                                              V3CircleButton(
-                                                icon: Icons.leaderboard_rounded,
-                                                tooltip: tr('排行榜'),
-                                                onTap: () => openPage(
-                                                  context,
-                                                  (_) => RankingsPage(
-                                                    store: widget.store,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        // 有侧栏（平板/PC）时日历只留侧栏
-                                        // 一处，首页顶栏不再重复；手机/TV
-                                        // 无侧栏，保留顶栏入口。
-                                        if (form == FormFactor.phone ||
-                                            form == FormFactor.television)
-                                          SourceFeatureGate(
-                                            store: widget.store,
-                                            feature: SourceFeature.calendar,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                const SizedBox(width: 5),
-                                                V3CircleButton(
-                                                  icon: Icons
-                                                      .calendar_month_rounded,
-                                                  tooltip: tr('新剧日历'),
-                                                  onTap: () => openPage(
-                                                    context,
-                                                    (_) => CalendarPage(
-                                                      store: widget.store,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                        ],
+                          child: _HeroCard(
+                            form: form,
+                            items: hero,
+                            loading:
+                                (feed?.loading ?? false) || heroPending,
+                            error: feed?.error ?? '',
+                            onRetry: feed == null
+                                ? null
+                                : () => unawaited(feed.reload(force: true)),
+                            pager: _pager,
+                            index: _heroIndex,
+                            inset: inset,
+                            isFavorite: (drama) =>
+                                widget.store.isFavorite(drama.id),
+                            onPageChanged: (i) {
+                              setState(() => _heroIndex = i);
+                              // 自动/手动换页后都停留满 5 秒再换。
+                              _scheduleHero();
+                              if (form == FormFactor.television &&
+                                  i < hero.length) {
+                                _backdrop.value = hero[i];
+                              }
+                            },
+                            // 手动滑动先停表；换页成功由
+                            // onPageChanged 重新计时，没换页
+                            // （滑回去）则 8 秒后恢复轮播。
+                            onUserDrag: () =>
+                                _scheduleHero(const Duration(seconds: 8)),
+                            onPlay: (drama) => _open(drama, autoplay: true),
+                            onDetail: _open,
+                            onToggleFavorite: _toggleFavorite,
+                            onFocusChanged: _heroFocusChanged,
+                            tmdbScoreOf: _tmdbScoreOf,
+                          ),
+                        ),
                       ),
                     ),
                     // 分类胶囊紧跟 Hero 首屏可见，不再沉到板块下方。
@@ -931,6 +808,146 @@ class V3HomeState extends State<V3Home> {
                   ],
                 ),
               ),
+              // 顶栏控件锁定位置：叠在滚动区外固定，
+              // 不随 Hero/内容滚动移位或消失；TV 顶部
+              // 导航已含站源/搜索等，不再重复叠顶栏。
+              if (form != FormFactor.television)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: Stack(
+                    children: [
+                      // 顶部渐变保证滑到亮色封面时控件
+                      // 仍可读，首屏与 Hero 顶渐变叠加。
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  V3.bgPrimary.withValues(alpha: 0.5),
+                                  V3.bgPrimary.withValues(alpha: 0),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding:
+                              const EdgeInsets.only(bottom: 14),
+                          child: V3SourceHeader(
+                            inset: form == FormFactor.phone
+                                ? 16
+                                : inset,
+                            showSearch: false,
+                            wideSearch:
+                                form == FormFactor.window ||
+                                form == FormFactor.pad,
+                            onSearch: () => openSearch(
+                              context,
+                              widget.store,
+                              source,
+                            ),
+                            sourceName: source.name,
+                            onSwitchSource: (anchor) =>
+                                pickSource(anchor, widget.store),
+                            // 顶部圆形图标组逐个接真实功能：
+                            // 刷一刷=上下滑随机看、排行榜常驻。
+                            actions: [
+                              // 模糊封面钮不能只在发现页有：
+                              // V3 首页封面同样会被模糊，首页
+                              // 必须能当场恢复（与原版顶栏一致）。
+                              // 极窄屏六钮挤不下时让位，发现页仍有。
+                              if (widget.store.blurCoversButton &&
+                                  MediaQuery.sizeOf(context).width >=
+                                      360)
+                                if (CoverBlurScope.of(context)
+                                    case final blur?) ...[
+                                  V3CircleButton(
+                                    icon: blur.mode != CoverBlur.off
+                                        ? Icons.visibility_off_rounded
+                                        : Icons.visibility_rounded,
+                                    tooltip:
+                                        blur.mode != CoverBlur.off
+                                        ? tr('显示封面')
+                                        : tr('模糊封面'),
+                                    onTap: blur.onToggle,
+                                  ),
+                                  const SizedBox(width: 5),
+                                ],
+                              V3CircleButton(
+                                icon: Icons.shuffle_rounded,
+                                tooltip: tr('刷一刷'),
+                                onTap: () => openPage(
+                                  context,
+                                  (_) => SwipeFeedPage(
+                                    store: widget.store,
+                                    seed: [...hero, ...recommendAll],
+                                  ),
+                                ),
+                              ),
+                              // 排行榜/日历入口随站源能力显隐：
+                              // 当前站源没有榜单/日期数据就隐藏，
+                              // 不留点进去空白的入口。
+                              SourceFeatureGate(
+                                store: widget.store,
+                                feature: SourceFeature.ranking,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(width: 5),
+                                    V3CircleButton(
+                                      icon: Icons.leaderboard_rounded,
+                                      tooltip: tr('排行榜'),
+                                      onTap: () => openPage(
+                                        context,
+                                        (_) => RankingsPage(
+                                          store: widget.store,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              // 有侧栏（平板/PC）时日历只留侧栏
+                              // 一处，首页顶栏不再重复；手机/TV
+                              // 无侧栏，保留顶栏入口。
+                              if (form == FormFactor.phone ||
+                                  form == FormFactor.television)
+                                SourceFeatureGate(
+                                  store: widget.store,
+                                  feature: SourceFeature.calendar,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SizedBox(width: 5),
+                                      V3CircleButton(
+                                        icon: Icons
+                                            .calendar_month_rounded,
+                                        tooltip: tr('新剧日历'),
+                                        onTap: () => openPage(
+                                          context,
+                                          (_) => CalendarPage(
+                                            store: widget.store,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
             ],
           ),
         );
@@ -1680,7 +1697,7 @@ class _HeroPage extends StatelessWidget {
         drama.heat
       else if (drama.views.isNotEmpty)
         drama.views,
-      if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
       if (drama.releaseStatus == 'finished' ||
           drama.releaseStatus == 'completed' ||
           drama.releaseStatus == 'ongoing')
@@ -1811,7 +1828,7 @@ class _HeroPage extends StatelessWidget {
       'TMDB $score'
     else if (drama.score.isNotEmpty)
       '★ ${drama.score}',
-    if (drama.episodes > 0) tr('{0} 集', [drama.episodes]),
+    if (drama.displayEpisodes > 0) tr('{0} 集', [drama.displayEpisodes]),
   ].join('  ·  ');
 }
 
@@ -2206,7 +2223,7 @@ class _ContinueRailState extends State<_ContinueRail> {
                 SizedBox(width: landscape ? V3.cardGapTv : V3.cardGap),
             itemBuilder: (context, i) {
               final entry = entries[i];
-              final total = entry.drama.episodes;
+              final total = entry.drama.displayEpisodes;
               final progress = total > 0
                   ? entry.episode / total
                   : entry.duration > 0
@@ -2277,7 +2294,7 @@ class _LandscapeCard extends StatelessWidget {
     if (drama.description.isNotEmpty) return drama.description;
     return [
       if (drama.category.isNotEmpty) drama.category,
-      if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
     ].join(' · ');
   }
 
@@ -2446,7 +2463,7 @@ class _PosterCard extends StatelessWidget {
     if (subtitle case final subtitle?) return subtitle;
     final meta = [
       if (drama.category.isNotEmpty) drama.category,
-      if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+      if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
     ].join(' · ');
     return meta.isNotEmpty ? meta : drama.description;
   }

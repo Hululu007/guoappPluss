@@ -316,6 +316,8 @@ func (ranking *ModuleRanking) UnmarshalJSON(raw []byte) error {
 	ranking.ID = fields.string("id", "key")
 	ranking.Name = fields.string("name", "title")
 	ranking.Description = fields.string("description", "desc")
+	ranking.Group = fields.string("group")
+	ranking.GroupName = fields.string("groupName", "group_name")
 	return nil
 }
 

@@ -88,8 +88,8 @@ class _SeasonStripState extends State<SeasonStrip> {
       return tr('看至第{0}集', [watched.episode]);
     }
     if (season.upcoming) return tr('待上线');
-    return season.drama.episodes > 0
-        ? tr('共 {0} 集', [season.drama.episodes])
+    return season.drama.displayEpisodes > 0
+        ? tr('共 {0} 集', [season.drama.displayEpisodes])
         : '';
   }
 

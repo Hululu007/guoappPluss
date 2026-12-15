@@ -949,7 +949,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   Widget _info(Drama drama, int? episodeNumber) {
     final meta = [
       if (drama.category.isNotEmpty) drama.category,
-      if (drama.episodes > 0) tr('全 {0} 集', [drama.episodes]),
+      if (drama.displayEpisodes > 0) tr('全 {0} 集', [drama.displayEpisodes]),
       if (episodeNumber != null) tr('第 {0} 集', [episodeNumber]),
       if (drama.score.isNotEmpty) drama.score,
     ].join(' · ');

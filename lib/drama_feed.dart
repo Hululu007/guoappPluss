@@ -87,6 +87,15 @@ class DramaFeed extends ChangeNotifier {
   }
 
   void _accept(CatalogPage page, {required bool more, required int requested}) {
+    // 刷新拿到空页（上游瞬时空结果/部分失败）不能清掉已有
+    // 列表，与日历/排行榜同口径：保留旧数据与分页位置，
+    // warning 照常透出；首次加载本就为空时仍进空状态。
+    final keepOld =
+        page.items.isEmpty && _items.isNotEmpty && (cumulative || !more);
+    if (keepOld) {
+      _error = page.warning;
+      return;
+    }
     if (cumulative || !more) {
       _items = page.items;
     } else {

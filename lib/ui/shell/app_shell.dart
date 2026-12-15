@@ -1,8 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -92,34 +90,6 @@ class ShellForeground extends InheritedWidget {
       foreground != oldWidget.foreground;
 }
 
-class ShellBars extends InheritedNotifier<ValueNotifier<bool>> {
-  const ShellBars({super.key, required super.notifier, required super.child});
-
-  static bool shown(BuildContext context) =>
-      context
-          .dependOnInheritedWidgetOfExactType<ShellBars>()
-          ?.notifier
-          ?.value ??
-      true;
-}
-
-class HideOnScroll extends StatelessWidget {
-  const HideOnScroll({super.key, required this.alignment, required this.child});
-  final Alignment alignment;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ClipRect(
-    child: AnimatedAlign(
-      alignment: alignment,
-      heightFactor: ShellBars.shown(context) ? 1 : 0,
-      duration: Motion.of(context, Motion.medium),
-      curve: Motion.standard,
-      child: child,
-    ),
-  );
-}
-
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.store});
   final LocalStore store;
@@ -148,10 +118,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _header = FocusNode();
   final _explore = GlobalKey<ExplorePageState>();
   final _v3Home = GlobalKey<V3HomeState>();
-  static const _revealVelocity = 400.0;
-  final _barsShown = ValueNotifier(true);
-  final _scrollClock = Stopwatch()..start();
-  var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
   late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   late final _visitedTabs = <AppTab>{_tab};
   var _headerFocused = false;
@@ -246,7 +212,6 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _followEntry.dispose();
     _mineEntry.dispose();
     _header.dispose();
-    _barsShown.dispose();
     _exitWindow?.cancel();
     _startupTimer?.cancel();
     _converter?.dispose();
@@ -286,36 +251,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _select(AppTab tab) {
-    _barsShown.value = true;
     _visitedTabs.add(tab);
     setState(() => _tab = tab);
     if (tab == AppTab.follow) _followUpdater?.trigger();
-  }
-
-  bool _scrolled(ScrollNotification notification) {
-    final metrics = notification.metrics;
-    if (metrics.axis != Axis.vertical) return false;
-    if (notification is ScrollStartNotification) {
-      _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
-    }
-    if (metrics.pixels <= metrics.minScrollExtent) {
-      if (!_barsShown.value) _barsShown.value = true;
-    } else if (notification is ScrollUpdateNotification &&
-        !metrics.outOfRange) {
-      final delta = notification.scrollDelta ?? 0;
-      if (delta > 0) {
-        if (_barsShown.value) _barsShown.value = false;
-      } else if (delta < 0 && !_barsShown.value) {
-        _scrollVelocity.addPosition(
-          _scrollClock.elapsed,
-          Offset(0, metrics.pixels),
-        );
-        final velocity =
-            _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
-        if (-velocity >= _revealVelocity) _barsShown.value = true;
-      }
-    }
-    return false;
   }
 
   bool get _v3Ui => widget.store.v3Ui;
@@ -486,96 +424,83 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone => ShellBars(
-          notifier: _barsShown,
-          child: Scaffold(
-            // V3 内容滑到悬浮深色胶囊底栏下（各 tab 底部已留白）。
-            extendBody: _v3Ui,
-            body: NotificationListener<ScrollNotification>(
-              onNotification: _scrolled,
-              child: pages,
-            ),
-            bottomNavigationBar: ValueListenableBuilder<bool>(
-              valueListenable: _barsShown,
-              builder: (context, shown, _) => Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  DockedPlaybackBar(
-                    store: widget.store,
-                    bottomInset: covered || !shown,
-                  ),
-                  if (!covered)
-                    HideOnScroll(
-                      alignment: Alignment.topCenter,
-                      child: FloatingTabBar(
-                        names: [for (final tab in tabs) tab.name],
-                        // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
-                        // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
-                        labels: [
-                          for (final tab in tabs)
-                            _v3Ui
-                                ? switch (tab) {
-                                    AppTab.explore => tr('发现'),
-                                    AppTab.follow => tr('追剧'),
-                                    AppTab.history => tr('最近观看'),
-                                    AppTab.mine => tr('设置'),
-                                  }
-                                : tab.label,
-                        ],
-                        icons: [
-                          for (final tab in tabs)
-                            _badged(
-                              tab,
-                              Icon(
-                                _v3Ui
-                                    ? switch (tab) {
-                                        AppTab.explore =>
-                                          Icons.explore_outlined,
-                                        AppTab.follow =>
-                                          Icons.bookmark_border_rounded,
-                                        AppTab.history => Icons.history_rounded,
-                                        AppTab.mine => Icons.settings_outlined,
-                                      }
-                                    : tab.icon,
-                              ),
-                            ),
-                        ],
-                        selectedIcons: [
-                          for (final tab in tabs)
-                            _badged(
-                              tab,
-                              Icon(
-                                _v3Ui
-                                    ? switch (tab) {
-                                        AppTab.explore => Icons.explore_rounded,
-                                        AppTab.follow => Icons.bookmark_rounded,
-                                        AppTab.history => Icons.history_rounded,
-                                        AppTab.mine => Icons.settings_rounded,
-                                      }
-                                    : tab.selectedIcon,
-                              ),
-                            ),
-                        ],
-                        selected: tabs.indexOf(_tab),
-                        v3: _v3Ui,
-                        // 搜索圆钮只在 V3 底栏出现；经典主题顶栏已有
-                        // 搜索钮，底栏不再重复放一个。
-                        onSearch:
-                            _v3Ui &&
-                                widget.store.canBrowse &&
-                                widget.store.source.isNotEmpty
-                            ? () => openSearch(
-                                context,
-                                widget.store,
-                                SourceSite.byId(widget.store.source),
-                              )
-                            : null,
-                        onTap: (index) => _tap(tabs[index]),
+        // 手机底栏锁定位置：四 tab 位置一致、不随内容滚动隐藏，
+        // 只有子页 covered（进详情/播放）才让位。
+        FormFactor.phone => Scaffold(
+          // V3 内容滑到悬浮深色胶囊底栏下（各 tab 底部已留白）。
+          extendBody: _v3Ui,
+          body: pages,
+          bottomNavigationBar: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DockedPlaybackBar(store: widget.store, bottomInset: covered),
+              if (!covered)
+                FloatingTabBar(
+                  names: [for (final tab in tabs) tab.name],
+                  // V3 手机底栏文案/图标对齐参考图：发现/追剧/最近观看/设置
+                  // + 指南针/书签/时钟/齿轮；经典模式保持首页/历史/我的。
+                  labels: [
+                    for (final tab in tabs)
+                      _v3Ui
+                          ? switch (tab) {
+                              AppTab.explore => tr('发现'),
+                              AppTab.follow => tr('追剧'),
+                              AppTab.history => tr('最近观看'),
+                              AppTab.mine => tr('设置'),
+                            }
+                          : tab.label,
+                  ],
+                  icons: [
+                    for (final tab in tabs)
+                      _badged(
+                        tab,
+                        Icon(
+                          _v3Ui
+                              ? switch (tab) {
+                                  AppTab.explore =>
+                                    Icons.explore_outlined,
+                                  AppTab.follow =>
+                                    Icons.bookmark_border_rounded,
+                                  AppTab.history => Icons.history_rounded,
+                                  AppTab.mine => Icons.settings_outlined,
+                                }
+                              : tab.icon,
+                        ),
                       ),
-                    ),
-                ],
-              ),
-            ),
+                  ],
+                  selectedIcons: [
+                    for (final tab in tabs)
+                      _badged(
+                        tab,
+                        Icon(
+                          _v3Ui
+                              ? switch (tab) {
+                                  AppTab.explore => Icons.explore_rounded,
+                                  AppTab.follow => Icons.bookmark_rounded,
+                                  AppTab.history => Icons.history_rounded,
+                                  AppTab.mine => Icons.settings_rounded,
+                                }
+                              : tab.selectedIcon,
+                        ),
+                      ),
+                  ],
+                  selected: tabs.indexOf(_tab),
+                  v3: _v3Ui,
+                  // 搜索圆钮只在 V3 底栏出现；经典主题顶栏已有
+                  // 搜索钮，底栏不再重复放一个。
+                  onSearch:
+                      _v3Ui &&
+                          widget.store.canBrowse &&
+                          widget.store.source.isNotEmpty
+                      ? () => openSearch(
+                          context,
+                          widget.store,
+                          SourceSite.byId(widget.store.source),
+                        )
+                      : null,
+                  onTap: (index) => _tap(tabs[index]),
+                ),
+            ],
           ),
         ),
         FormFactor.pad || FormFactor.window => _wide(pages),

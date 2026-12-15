@@ -25,7 +25,7 @@ class VipBadge extends StatelessWidget {
     padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
     decoration: BoxDecoration(
       color: vipGold,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(V3.radiusBadge),
     ),
     child: const Text(
       'VIP',
@@ -125,14 +125,14 @@ class DramaCover extends StatelessWidget {
                 ),
               ),
             ),
-          if (details && (drama.badge.isNotEmpty || drama.episodes > 0))
+          if (details && (drama.badge.isNotEmpty || drama.displayEpisodes > 0))
             Positioned(
               left: 9,
               bottom: 9,
               child: Text(
                 drama.badge.isNotEmpty
                     ? drama.badge
-                    : tr('共 {0} 集', [drama.episodes]),
+                    : tr('共 {0} 集', [drama.displayEpisodes]),
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: V3.fontCardSub,
@@ -148,8 +148,9 @@ class DramaCover extends StatelessWidget {
                 drama.score,
                 style: const TextStyle(
                   color: V3.rating,
-                  fontSize: 13,
+                  fontSize: V3.fontCardSub,
                   fontWeight: FontWeight.w700,
+                  height: V3.cardSubLineHeight,
                 ),
               ),
             ),

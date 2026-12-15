@@ -92,7 +92,7 @@ class _PlayerSeasonStripState extends State<PlayerSeasonStrip> {
   Widget _capsule(DramaSeason season, {required bool current}) {
     final busy = _switching || widget.session.switchingSeason;
     final enabled = !current && !season.upcoming && !busy;
-    final episodes = season.drama.episodes;
+    final episodes = season.drama.displayEpisodes;
     final label = season.upcoming
         ? tr('{0} · 待上线', [season.label])
         : episodes > 0

@@ -477,22 +477,22 @@ class _FollowPageState extends State<FollowPage> {
         onTap: onTap,
         splashColor: Colors.transparent,
         child: SizedBox(
-          width: 40,
-          height: 40,
+          width: V3.headerCircleSize,
+          height: V3.headerCircleSize,
           child: spinning
               ? const Padding(
-                  padding: EdgeInsets.all(11),
+                  padding: EdgeInsets.all(9),
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: Colors.white,
+                    color: V3.textPrimary,
                   ),
                 )
               : Icon(
                   icon,
-                  size: 20,
+                  size: 18,
                   color: onTap == null
-                      ? Colors.white.withValues(alpha: 0.35)
-                      : Colors.white,
+                      ? V3.textPrimary.withValues(alpha: 0.35)
+                      : V3.textPrimary,
                 ),
         ),
       ),
@@ -509,7 +509,7 @@ class _FollowPageState extends State<FollowPage> {
       child: Row(
         children: [
           _circleButton(
-            icon: Icons.arrow_back_ios_new_rounded,
+            icon: Icons.arrow_back_rounded,
             tooltip: tr('返回'),
             onTap: () => AppShellState.of(context)?.selectTab(AppTab.explore),
           ),
@@ -523,7 +523,7 @@ class _FollowPageState extends State<FollowPage> {
                   TextSpan(
                     text: '  ·  ${view.follows.length}',
                     style: const TextStyle(
-                      fontSize: 15,
+                      fontSize: V3.fontCardTitle,
                       fontWeight: FontWeight.w600,
                       color: V3.textTertiary,
                     ),
@@ -531,9 +531,9 @@ class _FollowPageState extends State<FollowPage> {
                 ],
               ),
               style: const TextStyle(
-                fontSize: 24,
+                fontSize: V3.fontTabTitle,
                 fontWeight: FontWeight.w800,
-                color: Colors.white,
+                color: V3.textPrimary,
               ),
             ),
           ),
@@ -730,20 +730,13 @@ class _FollowPageState extends State<FollowPage> {
       backgroundColor: _v3 ? V3.bgPrimary : null,
       body: SafeArea(
         bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 16,
-          header: [
-            if (_v3 && selection == null) ...[
-              _v3Header(view),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _search(height: 40),
-              ),
-              _textTabs(),
-              _strip(),
-            ] else ...[
+        // 顶栏行锁定位置（与首页顶栏同高同边距），不随内容
+        // 滚动移位/消失；搜索/tab 等次级行仍随内容滚动。
+        child: Column(
+          children: [
+            if (_v3 && selection == null)
+              _v3Header(view)
+            else
               FadeSwitcher(
                 child: selection == null
                     ? PageHeader(
@@ -763,12 +756,29 @@ class _FollowPageState extends State<FollowPage> {
                         ],
                       ),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-                child: _search(),
+            Expanded(
+              child: _content(
+                context,
+                view,
+                inset: 16,
+                header: [
+                  if (_v3 && selection == null) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      child: _search(height: 40),
+                    ),
+                    _textTabs(),
+                    _strip(),
+                  ] else ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                      child: _search(),
+                    ),
+                    if (_v3 && selection == null) _tabsRow(inset: 16),
+                  ],
+                ],
               ),
-              if (_v3 && selection == null) _tabsRow(inset: 16),
-            ],
+            ),
           ],
         ),
       ),
@@ -1102,7 +1112,7 @@ class _FollowPageState extends State<FollowPage> {
   }) {
     final drama = entry.displayDrama;
     final watch = widget.store.watched(drama.id);
-    final total = drama.episodes;
+    final total = drama.displayEpisodes;
     final String caption;
     String? longCaption;
     if (watch == null) {

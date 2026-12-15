@@ -373,7 +373,8 @@ class _SearchPageState extends State<SearchPage> {
               (
                 drama,
                 [
-                  if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+                  if (drama.displayEpisodes > 0)
+                    tr('共 {0} 集', [drama.displayEpisodes]),
                   if (drama.category.isNotEmpty) drama.category,
                 ].join(' · '),
               ),

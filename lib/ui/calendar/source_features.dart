@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../ranking_models.dart';
 import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 
@@ -72,6 +73,21 @@ Future<bool> probeSourceFeature(
               repository
                   .recommendations(source, 'find_drama')
                   .then((page) => page.items.any(_hasUsableDate)),
+            // 预约榜有真数据时日历「即将上线」段有内容，
+            // 即使目录暂时没有带日期条目入口也不隐藏。
+            repository.rankingBoards().then((boards) async {
+              final candidates = [
+                for (final board in boards)
+                  if (board.source == source && board.isSubscribe) board,
+              ];
+              if (candidates.isEmpty) return false;
+              final board = candidates.firstWhere(
+                (b) => b.group == 'all',
+                orElse: () => candidates.first,
+              );
+              final page = await repository.rankings(board);
+              return page.items.isNotEmpty;
+            }),
           ];
           final results = await Future.wait(
             requests.map(

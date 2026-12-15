@@ -55,10 +55,14 @@ String? _kindOf(String raw) {
 }
 
 class _Entry {
-  _Entry(this.drama, {this.kind, this.reservation});
+  _Entry(this.drama, {this.kind, this.reservation, this.metric = ''});
   Drama drama;
   String? kind;
   WatchReservation? reservation;
+
+  /// 预约榜指标原文（如「681.9万人预约 · 预计12月18日上线」），
+  /// 非预约榜条目为空。
+  String metric;
 
   DateTime? get date {
     final expected = reservation?.expectedDate;
@@ -83,7 +87,12 @@ class _Entry {
 }
 
 class _CalendarPageState extends State<CalendarPage> {
+  bool _started = false;
   bool _loading = true;
+  bool _busy = false;
+  int _generation = 0;
+  bool _hadKindCategories = false;
+  bool _hadSubscribeBoard = false;
   String? _error;
   List<_Entry> _sourceEntries = const [];
   _Segment? _segment;
@@ -97,14 +106,34 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_loading && _sourceEntries.isEmpty && _error == null) {
-      unawaited(_load());
-    }
+    if (_started) return;
+    _started = true;
+    unawaited(_load());
+  }
+
+  /// 条目里有没有能进日历段的真实日期（近14天内或未来）。
+  /// 上游返回一堆无日期条目对日历等于空结果，不能覆盖旧数据。
+  bool _hasDated(Iterable<_Entry> entries) => entries.any((entry) {
+    final diff = entry.diffDays;
+    return diff != null && diff >= -13;
+  });
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _load({bool force = false}) async {
+    // busy 守卫 + 代次：连点刷新不叠发，后到结果不覆盖先到；
+    // 刷新中保留旧列表与分段胶囊，只显示刷新指示，不清屏。
+    if (_busy) return;
+    _busy = true;
+    final generation = ++_generation;
+    final hadData = _segments.isNotEmpty;
     setState(() {
-      _loading = true;
+      _loading = !hadData;
       _error = null;
     });
     try {
@@ -129,18 +158,28 @@ class _CalendarPageState extends State<CalendarPage> {
       }
 
       String? failure;
+      var partialFailure = false;
       if (source.isNotEmpty) {
         final site = SourceSite.byId(source);
         Future<CatalogPage?> guard(Future<CatalogPage> request) =>
             request.then<CatalogPage?>(
-              (p) => p,
+              (p) {
+                // warning 是上游部分失败/陈旧兜底信号，同样算部分失败。
+                if (p.warning.isNotEmpty) {
+                  partialFailure = true;
+                  failure ??= p.warning;
+                }
+                return p;
+              },
               onError: (Object error) {
+                partialFailure = true;
                 failure ??= '$error';
                 return null;
               },
             );
         // 先拿站源真实分类：真人/漫剧/短剧/AI 分类各拉两页，
-        // 分类维度才有数据；拿不到分类不阻塞目录/推荐。
+        // 分类维度才有数据；拿不到分类不阻塞目录/推荐，
+        // 但刷新时算部分失败，避免分类维度数据被整批刷掉。
         var kindCategories = const <CatalogCategory>[];
         try {
           final categories = await repository.categories(source, force: force);
@@ -149,7 +188,12 @@ class _CalendarPageState extends State<CalendarPage> {
               if (category.id.isNotEmpty && _kindOf(category.name) != null)
                 category,
           ].take(6).toList();
-        } catch (_) {}
+          if (kindCategories.isNotEmpty) _hadKindCategories = true;
+        } catch (_) {
+          // 以前拿得到分类、这次拿不到才算部分失败；站源本就不支持
+          // 分类时不误报。
+          if (_hadKindCategories) partialFailure = true;
+        }
         final futures = <Future<void>>[
           for (var page = 1; page <= 5; page++)
             guard(repository.catalog(source, page: page, force: force)).then((
@@ -178,31 +222,122 @@ class _CalendarPageState extends State<CalendarPage> {
                 }
               }),
         ];
-        await Future.wait(futures);
-        // 全部请求失败是失败、不是「暂无新剧」：不拿追剧兜底伪装
-        // 成完整日历。部分成功照常展示；本机追剧段不受影响。
-        if (byKey.isEmpty && failure != null && _mineEntries.isEmpty) {
-          if (!mounted) return;
-          setState(() {
-            _loading = false;
-            _error = failure;
-          });
-          return;
+        // 预约榜真数据（预计上线/预约人数）：与目录并行拉，
+        // 目录合并完再叠加，预约榜的预计日期/指标优先，
+        // 与推算条目同剧去重。拿不到不阻塞日历其余段；
+        // 以前拿得到、这次失败算部分失败，保留旧预约条目。
+        var subscribeItems = const <RankingItem>[];
+        final subscribeFuture = () async {
+          try {
+            final boards = await repository.rankingBoards();
+            final candidates = [
+              for (final board in boards)
+                if (board.source == source && board.isSubscribe) board,
+            ];
+            if (candidates.isEmpty) return;
+            _hadSubscribeBoard = true;
+            final board = candidates.firstWhere(
+              (b) => b.group == 'all',
+              orElse: () => candidates.first,
+            );
+            final first = await repository.rankings(board, force: force);
+            subscribeItems = first.items;
+            if (first.hasMore) {
+              final second = await repository.rankings(
+                board,
+                page: 2,
+                force: force,
+              );
+              subscribeItems = [...first.items, ...second.items];
+            }
+          } catch (error) {
+            if (_hadSubscribeBoard) {
+              partialFailure = true;
+              failure ??= '$error';
+            }
+          }
+        }();
+        await Future.wait([...futures, subscribeFuture]);
+        for (final item in subscribeItems) {
+          final drama = item.drama;
+          final key = '${drama.source}/${drama.id}';
+          final kind =
+              _kindOf(drama.category) ??
+              drama.tags.map(_kindOf).whereType<String>().firstOrNull;
+          final existing = byKey[key];
+          if (existing == null) {
+            byKey[key] = _Entry(drama, kind: kind, metric: item.metric);
+          } else {
+            existing.drama = existing.drama.merge(drama);
+            existing.kind ??= kind;
+            if (item.metric.isNotEmpty) existing.metric = item.metric;
+          }
         }
       }
-      if (!mounted) return;
+      if (!mounted || generation != _generation) return;
+      final fresh = byKey.values.toList();
+      final oldUsable = _hasDated(_sourceEntries);
+      if (!_hasDated(fresh) && oldUsable) {
+        // 刷新拿到空页/全无日期/全失败：保留上次数据，绝不刷成
+        // 空状态。只有首次加载真无数据才进空状态/错误页。
+        setState(() => _loading = false);
+        _toast(tr('刷新失败，显示上次数据'));
+        return;
+      }
+      if (fresh.isEmpty && failure != null && _mineEntries.isEmpty) {
+        // 首次加载全部请求失败是失败、不是「暂无新剧」。
+        setState(() {
+          _loading = false;
+          _error = failure;
+        });
+        return;
+      }
+      var next = fresh;
+      if (partialFailure && oldUsable) {
+        // 部分请求失败：新旧合并（新条目优先、旧条目补缺），
+        // 不让成功的那几页把其余段/分类整批刷掉。
+        final merged = <String, _Entry>{
+          for (final entry in _sourceEntries)
+            '${entry.drama.source}/${entry.drama.id}': entry,
+        };
+        for (final entry in fresh) {
+          final key = '${entry.drama.source}/${entry.drama.id}';
+          final existing = merged[key];
+          if (existing == null) {
+            merged[key] = entry;
+          } else {
+            existing.drama = existing.drama.merge(entry.drama);
+            existing.kind ??= entry.kind;
+            if (entry.metric.isNotEmpty) existing.metric = entry.metric;
+          }
+        }
+        next = merged.values.toList();
+      }
       setState(() {
-        _sourceEntries = byKey.values.toList();
+        _sourceEntries = next;
         _loading = false;
-        _segment = null;
-        _kind = null;
+        // 不重置 _segment/_kind：刷新后停留在用户当前段与分类，
+        // 该段若已无数据 build 会自动落到第一个有数据的段。
       });
+      if (partialFailure && oldUsable) {
+        _toast(tr('部分刷新失败，已保留上次数据'));
+      }
     } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = '$error';
-      });
+      if (!mounted || generation != _generation) return;
+      if (_segments.isNotEmpty) {
+        setState(() => _loading = false);
+        _toast(tr('刷新失败，显示上次数据'));
+      } else {
+        setState(() {
+          _loading = false;
+          _error = '$error';
+        });
+      }
+    } finally {
+      if (generation == _generation) {
+        _busy = false;
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -254,14 +389,24 @@ class _CalendarPageState extends State<CalendarPage> {
       _Segment.upcoming => () {
         final byKey = <String, _Entry>{};
         for (final entry in _sourceEntries) {
-          if ((entry.diffDays ?? 0) > 0) {
+          // 预约榜只有模糊预计文案（预计2月/1周内上架）无确切
+          // 日期时也进即将上线段，排在有日期条目之后，不硬凑日期。
+          if ((entry.diffDays ?? 0) > 0 ||
+              (entry.metric.isNotEmpty && entry.date == null)) {
             byKey['${entry.drama.source}/${entry.drama.id}'] = entry;
           }
         }
-        // 我的预约并入即将上线时间线并标出，不与站源排期重复。
+        // 我的预约并入即将上线时间线并标出，不与站源排期重复；
+        // 同剧已有预约榜指标时保留指标，只叠加预约标记。
         for (final entry in mine) {
           if ((entry.diffDays ?? 0) > 0) {
-            byKey['${entry.drama.source}/${entry.drama.id}'] = entry;
+            final key = '${entry.drama.source}/${entry.drama.id}';
+            final existing = byKey[key];
+            if (existing != null && existing.metric.isNotEmpty) {
+              existing.reservation = entry.reservation;
+            } else {
+              byKey[key] = entry;
+            }
           }
         }
         return byKey.values.toList();
@@ -270,7 +415,11 @@ class _CalendarPageState extends State<CalendarPage> {
     };
     entries.sort((a, b) {
       if (segment == _Segment.upcoming) {
-        return (a.date ?? DateTime(9999)).compareTo(b.date ?? DateTime(9999));
+        final byDate = (a.date ?? DateTime(9999)).compareTo(
+          b.date ?? DateTime(9999),
+        );
+        if (byDate != 0) return byDate;
+        return a.drama.title.compareTo(b.drama.title);
       }
       if (segment == _Segment.mine) {
         final aUpdate = widget.store.following(a.drama.id)?.hasUpdates == true;
@@ -359,9 +508,20 @@ class _CalendarPageState extends State<CalendarPage> {
     } else {
       final label = _dateLabel(entry, upcoming: segment == _Segment.upcoming);
       if (label.isNotEmpty) parts.add(label);
+      if (entry.metric.isNotEmpty) {
+        // 预约人数/期待值原文；预计日期已由日期标签表达，
+        // 指标里的预计文案只在无确切日期时保留，避免重复。
+        final metricParts = entry.metric
+            .split(' · ')
+            .where(
+              (part) => entry.date == null || !part.startsWith('预计'),
+            )
+            .toList();
+        if (metricParts.isNotEmpty) parts.add(metricParts.join(' · '));
+      }
       if (entry.reservation != null) parts.add(tr('我的预约'));
     }
-    if (drama.episodes > 0) parts.add(tr('全 {0} 集', [drama.episodes]));
+    // 集数在封面角标上（displayEpisodes>0 才显），状态行不重复。
     if (entry.kind != null) parts.add(entry.kind!);
     return parts.join(' · ');
   }
@@ -369,10 +529,12 @@ class _CalendarPageState extends State<CalendarPage> {
   @override
   Widget build(BuildContext context) {
     final television = AppScope.of(context).television;
-    final inset = television ? televisionInset : 20.0;
-    final segments = _loading || _error != null
-        ? const <_Segment>[]
-        : _segments;
+    final inset = television
+        ? televisionInset
+        : V3.pageInset(AppScope.formFactorOf(context));
+    // 刷新/失败时胶囊与旧列表保留，只在顶部显示刷新指示；
+    // 只有首次加载无数据时才进加载/错误/空状态。
+    final segments = _segments;
     final segment = segments.contains(_segment)
         ? _segment!
         : segments.firstOrNull;
@@ -407,6 +569,8 @@ class _CalendarPageState extends State<CalendarPage> {
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (_busy && segments.isNotEmpty)
+            const LinearProgressIndicator(minHeight: 2),
           if (segments.isNotEmpty)
             Padding(
               padding: EdgeInsets.fromLTRB(inset, 8, inset, 4),
@@ -462,9 +626,9 @@ class _CalendarPageState extends State<CalendarPage> {
               ),
             ),
           Expanded(
-            child: _loading
-                ? const Center(child: CircularProgressIndicator())
-                : _error != null
+            child: _loading && segments.isEmpty
+                ? StatusView.loading()
+                : _error != null && segments.isEmpty
                 ? StatusView(
                     title: tr('新剧日历加载失败'),
                     message: _error,
@@ -494,6 +658,8 @@ class _CalendarPageState extends State<CalendarPage> {
     );
   }
 
+  /// 排行榜同款纵向列表：汇总行 + 列表行（封面带集数角标、
+  /// 标题、类型/上线日期），不再用首推大卡+卡片墙。
   Widget _body(
     BuildContext context, {
     required _Segment segment,
@@ -501,42 +667,6 @@ class _CalendarPageState extends State<CalendarPage> {
     required double inset,
     required bool television,
   }) {
-    final featured = segment == _Segment.mine
-        ? null
-        : ([...entries]..sort(
-                (a, b) => heatValue(b.drama).compareTo(heatValue(a.drama)),
-              ))
-              .first;
-    final rest = [
-      for (final entry in entries)
-        if (entry != featured) entry,
-    ];
-    // 按日期分组：已上线段日期降序、即将上线日期升序（entries 已排好）。
-    final groups = <String, List<_Entry>>{};
-    for (final entry in rest) {
-      final String key;
-      if (segment == _Segment.mine) {
-        final state = widget.store.following(entry.drama.id);
-        key = state != null && state.hasUpdates
-            ? tr('有新更新')
-            : (entry.diffDays ?? 0) > 0
-            ? tr('待上线')
-            : tr('追剧中');
-      } else {
-        final date = entry.date;
-        final diff = entry.diffDays ?? 0;
-        key = date == null
-            ? tr('日期待定')
-            : diff == 0
-            ? tr('今天')
-            : diff == 1
-            ? tr('明天')
-            : diff == -1
-            ? tr('昨天')
-            : tr('{0}月{1}日', [date.month, date.day]);
-      }
-      groups.putIfAbsent(key, () => []).add(entry);
-    }
     final summary = switch (segment) {
       _Segment.today => tr('今日已更新 {0} 部', [entries.length]),
       _Segment.week => tr('近7天上新 {0} 部', [entries.length]),
@@ -544,80 +674,64 @@ class _CalendarPageState extends State<CalendarPage> {
       _Segment.upcoming => tr('即将上线 {0} 部', [entries.length]),
       _Segment.mine => tr('追剧 {0} 部', [entries.length]),
     };
-    return ListView(
-      padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                summary,
-                style: TextStyle(
-                  fontSize: television ? 20 : 16,
-                  fontWeight: FontWeight.w800,
+    return RefreshIndicator(
+      onRefresh: () => _load(force: true),
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
+        itemCount: entries.length + 1,
+        itemBuilder: (context, index) {
+          if (index == 0) {
+            return Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    summary,
+                    style: TextStyle(
+                      fontSize: television ? V3.fontRailTitle : 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                 ),
-              ),
-            ),
-            if (segment == _Segment.mine || segment == _Segment.upcoming)
-              TextButton.icon(
-                icon: const Icon(Icons.event_available_rounded, size: 18),
-                label: Text(tr('我的预约')),
-                onPressed: () =>
-                    openPage(
-                      context,
-                      (_) => ReservePage(store: widget.store),
-                    ).then((_) {
-                      if (mounted) setState(() {});
-                    }),
-              ),
-          ],
-        ),
-        if (featured != null) ...[
-          const SizedBox(height: 10),
-          _FeaturedCard(
-            entry: featured,
+                if (segment == _Segment.mine ||
+                    segment == _Segment.upcoming)
+                  TextButton.icon(
+                    icon: const Icon(Icons.event_available_rounded, size: 18),
+                    label: Text(tr('我的预约')),
+                    onPressed: () =>
+                        openPage(
+                          context,
+                          (_) => ReservePage(store: widget.store),
+                        ).then((_) {
+                          if (mounted) setState(() {});
+                        }),
+                  ),
+              ],
+            );
+          }
+          final entry = entries[index - 1];
+          return _CalendarRow(
+            entry: entry,
             segment: segment,
-            status: _statusLine(featured, segment),
+            status: _statusLine(entry, segment),
             reserved:
-                featured.reservation != null ||
-                _book.isReserved(featured.drama.id),
+                entry.reservation != null ||
+                _book.isReserved(entry.drama.id),
             television: television,
             store: widget.store,
-            onReserve: () => unawaited(_reserve(featured)),
-          ),
-        ],
-        for (final group in groups.entries) ...[
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
-            child: Text(
-              '${group.key} · ${group.value.length}',
-              style: TextStyle(
-                fontSize: television ? 22 : 18,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ),
-          Wrap(
-            spacing: 14,
-            runSpacing: 18,
-            children: [
-              for (final entry in group.value)
-                _CalendarCard(
-                  entry: entry,
-                  status: _statusLine(entry, segment),
-                  store: widget.store,
-                  television: television,
-                ),
-            ],
-          ),
-        ],
-      ],
+            onReserve: () => unawaited(_reserve(entry)),
+          );
+        },
+      ),
     );
   }
 }
 
-class _FeaturedCard extends StatelessWidget {
-  const _FeaturedCard({
+/// 列表行（同排行榜 _RankRow 形态）：封面（集数角标 displayEpisodes>0
+/// 才显、今日上新 NEW 角标）+ 标题 + 类型/上线日期状态行；
+/// 即将上线段行尾带预约按钮。TV 遥控靠 FocusRing+InkWell 可达。
+class _CalendarRow extends StatelessWidget {
+  const _CalendarRow({
     required this.entry,
     required this.segment,
     required this.status,
@@ -639,68 +753,109 @@ class _FeaturedCard extends StatelessWidget {
     final drama = entry.drama;
     final upcoming = segment == _Segment.upcoming;
     return FocusRing(
-      radius: 16,
+      radius: V3.radiusCard,
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(V3.radiusCard),
         focusColor: Colors.transparent,
-        onTap: () =>
-            openPage(context, (_) => DetailPage(store: store, drama: drama)),
-        child: Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: V3.glassCard,
-            borderRadius: BorderRadius.circular(16),
-          ),
+        // 预约榜条目未上线，点击走预约不进详情报错；
+        // 其余条目照常进详情。
+        onTap: () => upcoming && entry.metric.isNotEmpty && !reserved
+            ? onReserve()
+            : openPage(
+                context,
+                (_) => DetailPage(store: store, drama: drama),
+              ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                child: SizedBox(
-                  width: television ? 120 : 96,
-                  child: AspectRatio(
-                    aspectRatio: 3 / 4,
-                    child: CoverImage(
-                      drama: drama,
-                      repository: AppScope.of(context).repository,
-                      placeholder: const ColoredBox(color: V3.glassCard),
+              Stack(
+                children: [
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(V3.radiusPoster),
+                    child: SizedBox(
+                      width: television ? 96 : 76,
+                      height: television ? 128 : 104,
+                      child: CoverImage(
+                        drama: drama,
+                        repository: AppScope.of(context).repository,
+                        placeholder: const ColoredBox(color: V3.glassCard),
+                      ),
                     ),
                   ),
-                ),
+                  if (entry.diffDays == 0)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.primary,
+                          borderRadius: BorderRadius.circular(V3.radiusBadge),
+                        ),
+                        child: Text(
+                          tr('NEW'),
+                          style: TextStyle(
+                            fontSize: V3.fontBadge,
+                            fontWeight: FontWeight.w800,
+                            color: Theme.of(context).colorScheme.onPrimary,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (drama.displayEpisodes > 0)
+                    Positioned(
+                      right: 6,
+                      bottom: 6,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black54,
+                          borderRadius: BorderRadius.circular(V3.radiusBadge),
+                        ),
+                        child: Text(
+                          tr('共 {0} 集', [drama.displayEpisodes]),
+                          style: const TextStyle(
+                            fontSize: V3.fontBadge,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
-              const SizedBox(width: 14),
+              const SizedBox(width: 16),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      switch (segment) {
-                        _Segment.today => tr('今日首推'),
-                        _Segment.upcoming => tr('即将上线首推'),
-                        _ => tr('近期首推'),
-                      },
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: V3.textSecondary,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
                       drama.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: television ? 22 : 18,
-                        fontWeight: FontWeight.w800,
+                        fontSize: television ? 18 : V3.fontCardTitle,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
                       ),
                     ),
                     if (status.isNotEmpty) ...[
                       const SizedBox(height: 6),
                       Text(
                         status,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: V3.fontCardSub,
+                          height: V3.cardSubLineHeight,
                           color: V3.textSecondary,
                         ),
                       ),
@@ -712,154 +867,28 @@ class _FeaturedCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 13,
+                          fontSize: V3.fontCardSub,
+                          height: V3.cardSubLineHeight,
                           color: V3.textSecondary,
                         ),
                       ),
                     ],
-                    const SizedBox(height: 10),
-                    if (upcoming)
-                      FilledButton.icon(
-                        icon: Icon(
-                          reserved
-                              ? Icons.event_available_rounded
-                              : Icons.event_outlined,
-                          size: 18,
-                        ),
-                        label: Text(reserved ? tr('已预约') : tr('预约')),
-                        onPressed: reserved ? null : onReserve,
-                      )
-                    else
-                      FilledButton.icon(
-                        icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                        label: Text(tr('立即看')),
-                        onPressed: () => openPage(
-                          context,
-                          (_) => DetailPage(
-                            store: store,
-                            drama: drama,
-                            autoplay: true,
-                          ),
-                        ),
-                      ),
                   ],
                 ),
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _CalendarCard extends StatelessWidget {
-  const _CalendarCard({
-    required this.entry,
-    required this.status,
-    required this.store,
-    required this.television,
-  });
-  final _Entry entry;
-  final String status;
-  final LocalStore store;
-  final bool television;
-
-  @override
-  Widget build(BuildContext context) {
-    final drama = entry.drama;
-    final width = television ? 168.0 : 128.0;
-    final isNew = entry.diffDays == 0;
-    return SizedBox(
-      width: width,
-      child: FocusRing(
-        radius: 14,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          focusColor: Colors.transparent,
-          onTap: () =>
-              openPage(context, (_) => DetailPage(store: store, drama: drama)),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(14),
-                    child: AspectRatio(
-                      aspectRatio: 3 / 4,
-                      child: CoverImage(
-                        drama: drama,
-                        repository: AppScope.of(context).repository,
-                        placeholder: const ColoredBox(color: V3.glassCard),
-                      ),
-                    ),
+              if (upcoming) ...[
+                const SizedBox(width: 12),
+                FilledButton.icon(
+                  icon: Icon(
+                    reserved
+                        ? Icons.event_available_rounded
+                        : Icons.event_outlined,
+                    size: 18,
                   ),
-                  if (isNew)
-                    Positioned(
-                      top: 8,
-                      left: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          tr('NEW'),
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w800,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (drama.episodes > 0)
-                    Positioned(
-                      right: 8,
-                      bottom: 8,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          tr('全 {0} 集', [drama.episodes]),
-                          style: const TextStyle(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                drama.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: television ? 16 : 14,
-                  fontWeight: FontWeight.w600,
+                  label: Text(reserved ? tr('已预约') : tr('预约')),
+                  onPressed: reserved ? null : onReserve,
                 ),
-              ),
-              if (status.isNotEmpty)
-                Text(
-                  status,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12, color: V3.textSecondary),
-                ),
+              ],
             ],
           ),
         ),

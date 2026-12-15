@@ -420,7 +420,8 @@ class _CandidateRow extends StatelessWidget {
                   [
                     SourceSite.byId(drama.source).name,
                     drama.releaseLabel,
-                    if (drama.episodes > 0) tr('{0} 集', [drama.episodes]),
+                    if (drama.displayEpisodes > 0)
+                      tr('{0} 集', [drama.displayEpisodes]),
                   ].join(' · '),
                   style: TextStyle(
                     fontSize: 12,

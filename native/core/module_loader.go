@@ -61,6 +61,8 @@ type ModuleRanking struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Group       string `json:"group,omitempty"`
+	GroupName   string `json:"groupName,omitempty"`
 }
 
 type ModuleManifest struct {
@@ -557,7 +559,7 @@ func parseModule(raw, code []byte) (*jsModule, error) {
 func (module *jsModule) descriptor() SourceDescriptor {
 	var rankings []RankingBoard
 	for _, ranking := range module.manifest.Rankings {
-		rankings = append(rankings, RankingBoard{ID: ranking.ID, Source: module.manifest.ID, Name: ranking.Name, Description: ranking.Description})
+		rankings = append(rankings, RankingBoard{ID: ranking.ID, Source: module.manifest.ID, Name: ranking.Name, Description: ranking.Description, Group: ranking.Group, GroupName: ranking.GroupName})
 	}
 	var matchesHost func(string) bool
 	if module.manifest.DynamicHosts != nil {

@@ -304,158 +304,44 @@ class ExplorePageState extends State<ExplorePage> {
             children: [
               // PC 左侧导航常驻，站源/搜索等在首页顶栏；
               // TV 顶部导航已含这些，不再重复。
+              // 顶栏锁定位置：不随内容滚动收缩/消失。
               if (!television)
-                HideOnScroll(
-                  alignment: Alignment.bottomCenter,
-                  child: ListenableBuilder(
-                    listenable: widget.store,
-                    builder: (context, _) => widget.store.v3Ui
-                        ? Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: V3SourceHeader(
-                              inset: inset,
-                              wideSearch:
-                                  form == FormFactor.window ||
-                                  form == FormFactor.pad,
-                              sourceName: source.name,
-                              onSwitchSource: (anchor) =>
-                                  pickSource(anchor, widget.store),
-                              onSearch: () =>
-                                  openSearch(context, widget.store, source),
-                              actions: [
-                                if (widget.store.blurCoversButton)
-                                  if (CoverBlurScope.of(context)
-                                      case final blur?)
-                                    BarButton(
-                                      icon: blur.mode != CoverBlur.off
-                                          ? Icons.visibility_off_rounded
-                                          : Icons.visibility_rounded,
-                                      tooltip: blur.mode != CoverBlur.off
-                                          ? tr('显示封面')
-                                          : tr('模糊封面'),
-                                      onPressed: blur.onToggle,
-                                    ),
-                                SourceFeatureGate(
-                                  store: widget.store,
-                                  feature: SourceFeature.ranking,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const SizedBox(width: 5),
-                                      BarButton(
-                                        icon: Icons.leaderboard_rounded,
-                                        tooltip: tr('排行榜'),
-                                        onPressed: () => openPage(
-                                          context,
-                                          (_) =>
-                                              RankingsPage(store: widget.store),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                // 有侧栏（平板/PC）时日历只留侧栏一处。
-                                if (form == FormFactor.phone)
-                                  SourceFeatureGate(
-                                    store: widget.store,
-                                    feature: SourceFeature.calendar,
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        const SizedBox(width: 5),
-                                        BarButton(
-                                          icon: Icons.calendar_month_rounded,
-                                          tooltip: tr('新剧日历'),
-                                          onPressed: () => openPage(
-                                            context,
-                                            (_) => CalendarPage(
-                                              store: widget.store,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                const SizedBox(width: 5),
-                                BarButton(
-                                  icon: Icons.shuffle_rounded,
-                                  tooltip: tr('刷一刷'),
-                                  onPressed: () => openPage(
-                                    context,
-                                    (_) => SwipeFeedPage(
-                                      store: widget.store,
-                                      seed: [
-                                        ...explore.featureds,
-                                        ...explore.items,
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (desktop)
-                                  BarButton(
-                                    icon: Icons.refresh_rounded,
-                                    tooltip: tr('刷新'),
-                                    onPressed: explore.refresh,
-                                  ),
-                              ],
-                            ),
-                          )
-                        : SourceBar(
-                            source: source.name,
-                            searchController: _search,
-                            recentSearches: widget.store.recentSearches,
-                            onForgetSearch: (query) => widget.store
-                                .forgetSearch(query)
-                                .catchError((Object _) {}),
+                ListenableBuilder(
+                  listenable: widget.store,
+                  builder: (context, _) => widget.store.v3Ui
+                      ? Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: V3SourceHeader(
+                            inset: inset,
+                            wideSearch:
+                                form == FormFactor.window ||
+                                form == FormFactor.pad,
+                            sourceName: source.name,
                             onSwitchSource: (anchor) =>
                                 pickSource(anchor, widget.store),
-                            onOpenSearch: () =>
+                            onSearch: () =>
                                 openSearch(context, widget.store, source),
-                            onSearchSubmitted: (query) =>
-                                _searchSubmitted(source, query),
-                            leading: [
+                            // 顶栏图标顺序与首页一致：眼睛→刷一刷→
+                            // 排行榜→日历→（搜索），切 tab 不跳位；
+                            // 圆钮同用 V3CircleButton，不分叉。
+                            actions: [
                               if (widget.store.blurCoversButton)
-                                if (CoverBlurScope.of(context) case final blur?)
-                                  BarButton(
+                                if (CoverBlurScope.of(context)
+                                    case final blur?)
+                                  V3CircleButton(
                                     icon: blur.mode != CoverBlur.off
                                         ? Icons.visibility_off_rounded
                                         : Icons.visibility_rounded,
                                     tooltip: blur.mode != CoverBlur.off
                                         ? tr('显示封面')
                                         : tr('模糊封面'),
-                                    onPressed: blur.onToggle,
+                                    onTap: blur.onToggle,
                                   ),
-                            ],
-                            actions: [
-                              SourceFeatureGate(
-                                store: widget.store,
-                                feature: SourceFeature.ranking,
-                                child: BarButton(
-                                  icon: Icons.leaderboard_rounded,
-                                  tooltip: tr('排行榜'),
-                                  onPressed: () => openPage(
-                                    context,
-                                    (_) => RankingsPage(store: widget.store),
-                                  ),
-                                ),
-                              ),
-                              if (form == FormFactor.phone)
-                                SourceFeatureGate(
-                                  store: widget.store,
-                                  feature: SourceFeature.calendar,
-                                  child: BarButton(
-                                    icon: Icons.calendar_month_rounded,
-                                    tooltip: tr('新剧日历'),
-                                    onPressed: () => openPage(
-                                      context,
-                                      (_) => CalendarPage(store: widget.store),
-                                    ),
-                                  ),
-                                ),
-                              BarButton(
+                              const SizedBox(width: 5),
+                              V3CircleButton(
                                 icon: Icons.shuffle_rounded,
                                 tooltip: tr('刷一刷'),
-                                onPressed: () => openPage(
+                                onTap: () => openPage(
                                   context,
                                   (_) => SwipeFeedPage(
                                     store: widget.store,
@@ -466,15 +352,136 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                                 ),
                               ),
+                              SourceFeatureGate(
+                                store: widget.store,
+                                feature: SourceFeature.ranking,
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(width: 5),
+                                    V3CircleButton(
+                                      icon: Icons.leaderboard_rounded,
+                                      tooltip: tr('排行榜'),
+                                      onTap: () => openPage(
+                                        context,
+                                        (_) =>
+                                            RankingsPage(store: widget.store),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              // 有侧栏（平板/PC）时日历只留侧栏一处。
+                              if (form == FormFactor.phone)
+                                SourceFeatureGate(
+                                  store: widget.store,
+                                  feature: SourceFeature.calendar,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const SizedBox(width: 5),
+                                      V3CircleButton(
+                                        icon: Icons.calendar_month_rounded,
+                                        tooltip: tr('新剧日历'),
+                                        onTap: () => openPage(
+                                          context,
+                                          (_) => CalendarPage(
+                                            store: widget.store,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
                               if (desktop)
-                                BarButton(
-                                  icon: Icons.refresh_rounded,
-                                  tooltip: tr('刷新'),
-                                  onPressed: explore.refresh,
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const SizedBox(width: 5),
+                                    V3CircleButton(
+                                      icon: Icons.refresh_rounded,
+                                      tooltip: tr('刷新'),
+                                      onTap: explore.refresh,
+                                    ),
+                                  ],
                                 ),
                             ],
                           ),
-                  ),
+                        )
+                      : SourceBar(
+                          source: source.name,
+                          searchController: _search,
+                          recentSearches: widget.store.recentSearches,
+                          onForgetSearch: (query) => widget.store
+                              .forgetSearch(query)
+                              .catchError((Object _) {}),
+                          onSwitchSource: (anchor) =>
+                              pickSource(anchor, widget.store),
+                          onOpenSearch: () =>
+                              openSearch(context, widget.store, source),
+                          onSearchSubmitted: (query) =>
+                              _searchSubmitted(source, query),
+                          leading: [
+                            if (widget.store.blurCoversButton)
+                              if (CoverBlurScope.of(context) case final blur?)
+                                BarButton(
+                                  icon: blur.mode != CoverBlur.off
+                                      ? Icons.visibility_off_rounded
+                                      : Icons.visibility_rounded,
+                                  tooltip: blur.mode != CoverBlur.off
+                                      ? tr('显示封面')
+                                      : tr('模糊封面'),
+                                  onPressed: blur.onToggle,
+                                ),
+                          ],
+                          actions: [
+                            BarButton(
+                              icon: Icons.shuffle_rounded,
+                              tooltip: tr('刷一刷'),
+                              onPressed: () => openPage(
+                                context,
+                                (_) => SwipeFeedPage(
+                                  store: widget.store,
+                                  seed: [
+                                    ...explore.featureds,
+                                    ...explore.items,
+                                  ],
+                                ),
+                              ),
+                            ),
+                            SourceFeatureGate(
+                              store: widget.store,
+                              feature: SourceFeature.ranking,
+                              child: BarButton(
+                                icon: Icons.leaderboard_rounded,
+                                tooltip: tr('排行榜'),
+                                onPressed: () => openPage(
+                                  context,
+                                  (_) => RankingsPage(store: widget.store),
+                                ),
+                              ),
+                            ),
+                            if (form == FormFactor.phone)
+                              SourceFeatureGate(
+                                store: widget.store,
+                                feature: SourceFeature.calendar,
+                                child: BarButton(
+                                  icon: Icons.calendar_month_rounded,
+                                  tooltip: tr('新剧日历'),
+                                  onPressed: () => openPage(
+                                    context,
+                                    (_) => CalendarPage(store: widget.store),
+                                  ),
+                                ),
+                              ),
+                            if (desktop)
+                              BarButton(
+                                icon: Icons.refresh_rounded,
+                                tooltip: tr('刷新'),
+                                onPressed: explore.refresh,
+                              ),
+                          ],
+                        ),
                 ),
               if (!television) tabs,
               if (!television) _filterBar(explore, inset, television),
@@ -901,7 +908,7 @@ class ExplorePageState extends State<ExplorePage> {
   Widget? _hero(ExploreFeed explore, CatalogCategory tab) {
     if (explore.resumeIn(tab) case final entry?) {
       final drama = entry.drama;
-      final total = drama.episodes;
+      final total = drama.displayEpisodes;
       final next = entry.finished && entry.episode < total
           ? entry.episode + 1
           : entry.episode;
@@ -937,7 +944,7 @@ class ExplorePageState extends State<ExplorePage> {
         kicker: tr('今日推荐'),
         meta: [
           if (drama.category.isNotEmpty) drama.category,
-          if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+          if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
         ].join(' · '),
         action: tr('立即观看'),
         onPlay: () => play(drama),
@@ -1012,7 +1019,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
       kicker: tr('今日推荐'),
       meta: [
         if (drama.category.isNotEmpty) drama.category,
-        if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+        if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
       ].join(' · '),
       action: tr('立即观看'),
       onPlay: () => widget.onPlay(drama),

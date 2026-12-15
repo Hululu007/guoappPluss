@@ -302,7 +302,7 @@ class MinePage extends StatelessWidget {
     FocusNode? focusNode,
   }) {
     final drama = entry.drama;
-    final total = drama.episodes;
+    final total = drama.displayEpisodes;
     return ProgressPoster(
       drama: drama,
       width: width,
@@ -335,42 +335,49 @@ class MinePage extends StatelessWidget {
     }
     const width = 100.0;
     final history = store.history.take(20).toList();
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 24),
+    // 标题行锁定位置，不随内容滚动移位/消失（V3 设置页无页标题，见上）。
+    return Column(
       children: [
         PageHeader(title: tr('我的')),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _userCard(context),
-        ),
-        SectionHeader(
-          title: tr('最近观看'),
-          action: tr('全部'),
-          onAction: () => _openHistory(context),
-        ),
-        ?_historyNote(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6)),
-        const SizedBox(height: 6),
-        if (history.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(horizontal: 16),
-            child: _EmptyHistory(height: 150),
-          )
-        else
-          SizedBox(
-            height: ProgressPoster.extentFor(context, width),
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              itemCount: history.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 10),
-              itemBuilder: (context, index) =>
-                  _poster(context, history[index], width),
-            ),
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.only(bottom: 24),
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _userCard(context),
+              ),
+              SectionHeader(
+                title: tr('最近观看'),
+                action: tr('全部'),
+                onAction: () => _openHistory(context),
+              ),
+              ?_historyNote(padding: const EdgeInsets.fromLTRB(16, 0, 16, 6)),
+              const SizedBox(height: 6),
+              if (history.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16),
+                  child: _EmptyHistory(height: 150),
+                )
+              else
+                SizedBox(
+                  height: ProgressPoster.extentFor(context, width),
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    itemCount: history.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 10),
+                    itemBuilder: (context, index) =>
+                        _poster(context, history[index], width),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: _entries(context),
+              ),
+            ],
           ),
-        const SizedBox(height: 16),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          child: _entries(context),
         ),
       ],
     );

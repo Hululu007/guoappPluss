@@ -124,6 +124,40 @@ void main() {
     expect(feed.items, [b]);
   });
 
+  test('an empty refresh page keeps the previous items', () async {
+    var empty = false;
+    final feed = feedOf(
+      DramaFeed(
+        load: (page, force) async => empty
+            ? CatalogPage(const [], warning: '部分失败')
+            : CatalogPage([a, b], hasMore: true),
+      ),
+    );
+    await feed.reload();
+    expect(feed.items, [a, b]);
+
+    empty = true;
+    await feed.reload(force: true);
+    expect(feed.items, [a, b]);
+    expect(feed.error, '部分失败');
+    expect(feed.hasMore, isTrue);
+  });
+
+  test('an empty cumulative answer keeps the previous items', () async {
+    final feed = feedOf(
+      DramaFeed(
+        cumulative: true,
+        load: (page, force) async =>
+            page == 1
+                ? CatalogPage([a], hasMore: true)
+                : CatalogPage(const []),
+      ),
+    );
+    await feed.reload();
+    await feed.loadMore();
+    expect(feed.items, [a]);
+  });
+
   test('a failure is shown until the next reload succeeds', () async {
     var fail = true;
     final feed = feedOf(

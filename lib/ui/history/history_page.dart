@@ -19,6 +19,7 @@ import '../widgets/page_header.dart';
 import '../widgets/search_field.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
+import '../v3/v3_header.dart';
 import '../v3/v3_tokens.dart';
 
 typedef _View = ({
@@ -306,28 +307,10 @@ class _HistoryPageState extends State<HistoryPage> {
     padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
     child: Row(
       children: [
-        Tooltip(
-          message: tr('返回'),
-          child: Material(
-            color: V3.circleButton,
-            shape: const CircleBorder(
-              side: BorderSide(color: V3.glassCardBorder),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => AppShellState.of(context)?.selectTab(AppTab.explore),
-              splashColor: Colors.transparent,
-              child: const SizedBox(
-                width: V3.headerCircleSize,
-                height: V3.headerCircleSize,
-                child: Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 18,
-                  color: Colors.white,
-                ),
-              ),
-            ),
-          ),
+        V3CircleButton(
+          icon: Icons.arrow_back_rounded,
+          tooltip: tr('返回'),
+          onTap: () => AppShellState.of(context)?.selectTab(AppTab.explore),
         ),
         const SizedBox(width: 12),
         Semantics(
@@ -339,7 +322,7 @@ class _HistoryPageState extends State<HistoryPage> {
                 TextSpan(
                   text: '  ·  ${view.history.length}',
                   style: const TextStyle(
-                    fontSize: 17,
+                    fontSize: V3.fontCardTitle,
                     fontWeight: FontWeight.w600,
                     color: V3.textTertiary,
                   ),
@@ -347,9 +330,9 @@ class _HistoryPageState extends State<HistoryPage> {
               ],
             ),
             style: const TextStyle(
-              fontSize: 24,
+              fontSize: V3.fontTabTitle,
               fontWeight: FontWeight.w800,
-              color: Colors.white,
+              color: V3.textPrimary,
             ),
           ),
         ),
@@ -543,25 +526,15 @@ class _HistoryPageState extends State<HistoryPage> {
       body: SafeArea(
         top: root,
         bottom: false,
-        child: _content(
-          context,
-          view,
-          inset: 16,
-          header: [
-            if (_v3 && root && selection == null) ...[
-              _v3Header(view),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
-                child: _search(height: 40),
-              ),
-              _chips(view),
-              if (view.shown.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
-                  child: _continueBanner(context, view.shown.first),
-                ),
-            ] else ...[
-              if (root)
+        // 底栏 tab 根页顶栏行锁定位置（与首页顶栏同高同边距），
+        // 不随内容滚动移位/消失；搜索/胶囊等次级行仍随内容
+        // 滚动。非根页已有 appBar 固定，不再叠顶栏行。
+        child: Column(
+          children: [
+            if (root)
+              if (_v3 && selection == null)
+                _v3Header(view)
+              else
                 FadeSwitcher(
                   child: selection == null
                       ? PageHeader(
@@ -578,16 +551,37 @@ class _HistoryPageState extends State<HistoryPage> {
                           ],
                         ),
                 ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(16, root ? 0 : 4, 16, 8),
-                child: _search(),
+            Expanded(
+              child: _content(
+                context,
+                view,
+                inset: 16,
+                header: [
+                  if (_v3 && root && selection == null) ...[
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 16, 0),
+                      child: _search(height: 40),
+                    ),
+                    _chips(view),
+                    if (view.shown.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 2),
+                        child: _continueBanner(context, view.shown.first),
+                      ),
+                  ] else ...[
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(16, root ? 0 : 4, 16, 8),
+                      child: _search(),
+                    ),
+                    if (_v3 && selection == null && view.shown.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
+                        child: _continueBanner(context, view.shown.first),
+                      ),
+                  ],
+                ],
               ),
-              if (_v3 && selection == null && view.shown.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 2, 16, 10),
-                  child: _continueBanner(context, view.shown.first),
-                ),
-            ],
+            ),
           ],
         ),
       ),
@@ -915,7 +909,7 @@ class _HistoryPageState extends State<HistoryPage> {
     FocusNode? focusNode,
   }) {
     final drama = entry.drama;
-    final total = drama.episodes;
+    final total = drama.displayEpisodes;
     // 参考图进度为本集内进度（第 2/119 集但条约八成），非集数比。
     final progress = entry.duration > 0
         ? entry.position / entry.duration
@@ -1093,7 +1087,7 @@ class _HistoryPageState extends State<HistoryPage> {
     FocusNode? focusNode,
   }) {
     final drama = entry.drama;
-    final total = drama.episodes;
+    final total = drama.displayEpisodes;
     final finished = total > 0 && entry.episode >= total && entry.finished;
     return ProgressPoster(
       drama: drama,

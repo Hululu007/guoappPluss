@@ -267,9 +267,18 @@ class Drama {
   final List<String> tags;
   final String releaseStatus;
   final String badge;
+
+  /// 展示用集数：目录接口偶有占位/上限值（如红果 episode_cnt
+  /// 返回 1000，App 与模块均无截断，系上游灌水），短剧真实集数
+  /// 极少过千。不可信时返回 0，卡片/Hero 不显集数；详情页真实
+  /// 分集数（details.episodes.length）不走这里，听书章节数可
+  /// 真实过千也不走这里。
+  int get displayEpisodes => episodes > 0 && episodes < 1000 ? episodes : 0;
+
   String get releaseLabel => switch (releaseStatus) {
     'finished' || 'completed' => tr('已完结'),
     'ongoing' => tr('连载中'),
+    'upcoming' => tr('待上线'),
     _ => tr('状态未知'),
   };
 

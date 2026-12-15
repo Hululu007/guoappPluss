@@ -1428,7 +1428,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
     final count = details.episodes.isNotEmpty
         ? details.episodes.length
-        : drama.episodes;
+        : drama.displayEpisodes;
     final meta = _v3
         ? [
             if (drama.category.isNotEmpty) drama.category,
@@ -1440,7 +1440,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           ]
         : [
             SourceSite.byId(drama.source).name,
-            if (drama.episodes > 0) tr('共 {0} 集', [drama.episodes]),
+            if (drama.displayEpisodes > 0)
+              tr('共 {0} 集', [drama.displayEpisodes]),
             if (drama.releaseStatus.isNotEmpty &&
                 drama.releaseStatus != 'unknown')
               drama.releaseLabel,
@@ -2439,8 +2440,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                           [
                                             if (item.category.isNotEmpty)
                                               item.category,
-                                            if (item.episodes > 0)
-                                              tr('共 {0} 集', [item.episodes]),
+                                            if (item.displayEpisodes > 0)
+                                              tr('共 {0} 集', [
+                                                item.displayEpisodes,
+                                              ]),
                                             SourceSite.byId(item.source).name,
                                           ].join(' · '),
                                           maxLines: 1,
@@ -2675,9 +2678,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                         SourceSite.byId(
                                           season.drama.source,
                                         ).name,
-                                        if (season.drama.episodes > 0)
+                                        if (season.drama.displayEpisodes > 0)
                                           tr('共 {0} 集', [
-                                            season.drama.episodes,
+                                            season.drama.displayEpisodes,
                                           ]),
                                         if (season.onlineLabel
                                             case final label?)

@@ -11,6 +11,9 @@ sync_hongguo_module.py 从上游 APK 切出 main.js 后调用 apply()；
   definition=4 + codec_type=1 直取 1920×1080（退 codec 3 / definition 7）。
 - 账号同步：scripts/hongguo_account_patch.js 整段注入 main.js 并导出
   account 命令，manifest 补 account 能力（apply_manifest）。
+- 官方榜单：scripts/hongguo_ranking_patch.js 整段注入 main.js，
+  上游网页抓取版 rankingPage 改名为 rankingPageLegacyWeb 作热播
+  回退，manifest rankings 声明官方榜单（apply_manifest）。
 """
 
 from __future__ import annotations
@@ -145,6 +148,37 @@ def _apply_account(code: str) -> str:
     return code.replace(export_anchor, "  restoreCatalogState,\n  account,\n};")
 
 
+RANKING_MARKER = "红果官方榜单（本地补丁"
+
+
+def _apply_ranking(code: str) -> str:
+    if RANKING_MARKER in code:
+        return code
+    # 上游网页抓取版改名保留作热播回退，新 rankingPage 由补丁提供；
+    # 两个锚点都必须恰好出现一次，否则上游结构已变、中止同步。
+    legacy_anchor = "function rankingPage(boardId, page) {"
+    if code.count(legacy_anchor) != 1 or "rankingPageLegacyWeb" in code:
+        raise SystemExit(
+            "官方榜单补丁锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    code = code.replace(
+        legacy_anchor, "function rankingPageLegacyWeb(boardId, page) {"
+    )
+    patch = (
+        Path(__file__).with_name("hongguo_ranking_patch.js")
+        .read_text(encoding="utf-8")
+        .rstrip()
+    )
+    anchor = "module.exports = {"
+    if code.count(anchor) != 1:
+        raise SystemExit(
+            "官方榜单补丁注入锚点不匹配（上游 main.js 结构已变），"
+            "请更新 scripts/hongguo_local_patches.py 后再同步"
+        )
+    return code.replace(anchor, patch + "\n\n" + anchor)
+
+
 def apply(code: str) -> str:
     """对上游切出的 main.js 重放本地补丁；已含补丁则原样返回。"""
     if MARKER not in code:
@@ -155,16 +189,101 @@ def apply(code: str) -> str:
                     "请更新 scripts/hongguo_local_patches.py 后再同步：\n" + old[:120]
                 )
             code = code.replace(old, new)
-    return _apply_account(code)
+    return _apply_ranking(_apply_account(code))
+
+
+# 官方榜单声明：内容组（全部/真人/漫剧/AI）× 各组真实可得的榜单，
+# description 为接口口径文案（去掉每日更新日期前缀，运行时
+# updatedText 带接口原文）。末尾旧四热播榜 id 保留兼容老缓存/入口，
+# 应用分组展示时隐藏 legacy 组。系列剧/角色组官方目录虽有，
+# 不在产品分组内，不声明。
+_RANKING_GROUPS = [
+    ("all", "全部", [
+        ("ranklist_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("ranklist_hot_play_sc", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("ranklist_prestige", "臻果榜", "根据红果已开分的所有剧集评分排序"),
+        ("ranklist_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
+        ("ranklist_new_rank_sc", "新剧榜", "红果上架5天内的剧集热度排名"),
+        ("ranklist_hot_search_sc", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("ranklist_chase_update", "追更榜", "基于红果近七天追更人数排序"),
+        ("ranklist_must_watch", "必看榜", "2025年后的剧集回溯新版最高热度值排序"),
+        ("ranklist_followed", "收藏榜", "基于红果累计收藏人数进行排序"),
+    ]),
+    ("human", "真人剧", [
+        ("human_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("human_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("human_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
+        ("human_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
+        ("human_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("human_must_watch", "必看榜", "2025年后的剧集回溯新版最高热度值排序"),
+        ("human_followed", "收藏榜", "基于红果累计收藏人数进行排序"),
+    ]),
+    ("comic_series_rank", "漫剧", [
+        ("comic_series_hot_rank", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("comic_series_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("comic_series_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
+        ("comic_series_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
+        ("comic_series_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
+    ]),
+    ("ai_playlet", "AI剧", [
+        ("ai_playlet_hot_sc", "推荐榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("ai_playlet_hot_play", "热播榜", "基于红果内观看/互动等综合热度排序"),
+        ("ai_playlet_new_rank", "新剧榜", "红果上架5天内的剧集热度排名"),
+        ("ai_playlet_subscribe", "预约榜", "基于红果预约/播放等综合期待值排序"),
+        ("ai_playlet_hot_search", "热搜榜", "基于红果观看/互动以及个人兴趣排序"),
+        ("ai_playlet_must_watch", "必看榜", "2025年后的剧集回溯新版最高热度值排序"),
+        ("ai_playlet_followed", "收藏榜", "基于红果累计收藏人数进行排序"),
+    ]),
+]
+
+_LEGACY_RANKINGS = [
+    ("hongguo-hot", "总热播榜", "红果观看、互动等综合热度；每日更新。"),
+    ("hongguo-real", "真人剧榜", "红果真人剧热播榜；每日更新。"),
+    ("hongguo-comic", "漫剧榜", "红果漫剧热播榜；每日更新。"),
+    ("hongguo-ai", "AI剧榜", "红果 AI 剧热播榜；每日更新。"),
+]
+
+
+def _ranking_declarations() -> list[dict]:
+    declarations = [
+        {
+            "id": f"hongguo-rank:{group}:{sub}",
+            "name": name,
+            "description": description,
+            "group": group,
+            "groupName": group_name,
+        }
+        for group, group_name, boards in _RANKING_GROUPS
+        for sub, name, description in boards
+    ]
+    declarations += [
+        {
+            "id": board_id,
+            "name": name,
+            "description": description,
+            "group": "legacy",
+            "groupName": "热播",
+        }
+        for board_id, name, description in _LEGACY_RANKINGS
+    ]
+    return declarations
 
 
 def apply_manifest(manifest: str) -> str:
-    """给上游 manifest 补 account 能力；已含则原样返回。"""
+    """给上游 manifest 补 account 能力与官方榜单声明；已含则原样返回。"""
     data = json.loads(manifest)
     capabilities = data.get("capabilities")
     if not isinstance(capabilities, list):
         raise SystemExit("上游 manifest capabilities 结构已变，请更新本地补丁后再同步")
-    if "account" in capabilities:
+    changed = False
+    for capability in ("account", "rankings"):
+        if capability not in capabilities:
+            capabilities.append(capability)
+            changed = True
+    declarations = _ranking_declarations()
+    if data.get("rankings") != declarations:
+        data["rankings"] = declarations
+        changed = True
+    if not changed:
         return manifest
-    capabilities.append("account")
     return json.dumps(data, ensure_ascii=False, indent=2) + "\n"

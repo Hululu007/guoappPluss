@@ -1025,10 +1025,10 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                               ),
                             ),
                             Text(
-                              item.entry.drama.episodes > 0
+                              item.entry.drama.displayEpisodes > 0
                                   ? tr('看到第 {0} 集 · 共 {1} 集', [
                                       item.entry.episode,
-                                      item.entry.drama.episodes,
+                                      item.entry.drama.displayEpisodes,
                                     ])
                                   : tr('看到第 {0} 集', [item.entry.episode]),
                               style: TextStyle(
@@ -1039,9 +1039,9 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                             ClipRRect(
                               borderRadius: BorderRadius.circular(999),
                               child: LinearProgressIndicator(
-                                value: item.entry.drama.episodes > 0
+                                value: item.entry.drama.displayEpisodes > 0
                                     ? (item.entry.episode /
-                                              item.entry.drama.episodes)
+                                              item.entry.drama.displayEpisodes)
                                           .clamp(0, 1)
                                     : 0,
                                 minHeight: 5,
