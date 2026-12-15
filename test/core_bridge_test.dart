@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_profiles.dart';
@@ -105,6 +106,139 @@ void main() {
       await expectLater(request(), _failure('当前用户没有此操作权限'));
     }
     await expectLater(repository.downloads(), _failure('当前用户仅支持在线观看'));
+  });
+
+  test(
+    'non-android login source resolve keeps offline hint category',
+    () async {
+      // 非安卓源（模块/js/type4/红果）不在 resolve 顶层重复
+      // _authorize：守卫在 _call 内，失败保留原有类别——
+      // 需登录源报下线提示，而不是新增的守卫错误。
+      final store = await openStore({
+        'profiles': jsonEncode([
+          LocalProfile(
+            id: 'default',
+            name: '管理员',
+            admin: true,
+            salt: '0' * 32,
+            pinHash: '1' * 64,
+          ).toJson(),
+          const LocalProfile(
+            id: 'viewer',
+            name: '只看红果',
+            sources: ['hongguo'],
+            download: false,
+          ).toJson(),
+        ]),
+        'activeProfile': 'viewer',
+      });
+      final calls = <String>[];
+      final repository = NativeRepository(
+        nativeRequest: (body) async {
+          calls.add((jsonDecode(body) as Map)['action'] as String);
+          return {'ok': true, 'data': <String, dynamic>{}};
+        },
+      )..access = store;
+      final denied = drama('3', source: 'sorani');
+      final episode = Episode({'id': '1'}, 1);
+      await expectLater(
+        repository.resolve(denied, episode),
+        _failure('该站源需登录，已下线，请切换其他站源'),
+      );
+      await expectLater(
+        repository.resolveOnline(denied, episode),
+        _failure('该站源需登录，已下线，请切换其他站源'),
+      );
+      // 守卫在 _call 内拦截，未真正发到原生核心。
+      expect(calls, isEmpty);
+    },
+  );
+
+  test('non-android source resolve reaches native core normally', () async {
+    final actions = <String>[];
+    final repository = NativeRepository(
+      nativeRequest: (body) async {
+        final req = jsonDecode(body) as Map<String, dynamic>;
+        actions.add(req['action'] as String);
+        return {
+          'ok': true,
+          'data': {'url': 'https://x.com/v.m3u8'},
+        };
+      },
+    );
+    final plan = await repository.resolve(drama('1'), Episode({'id': '1'}, 1));
+    expect(plan.url, 'https://x.com/v.m3u8');
+    expect(actions, ['resolve']);
+  });
+
+  test('android spider source resolve guard still reports permission', () async {
+    final support = await Directory.systemTemp.createTemp('core-bridge-');
+    addTearDown(() => support.delete(recursive: true));
+    addTearDown(installSourceFixture);
+    await File('${support.path}/android-spiders.json').writeAsString(
+      jsonEncode({
+        'sites': [
+          {
+            'id': 'catvod-demo',
+            'siteKey': 'demo',
+            'name': '演示站',
+            'kind': 'python',
+            'api': 'https://x.com/spider.py',
+          },
+        ],
+      }),
+    );
+    final actions = <String>[];
+    final repository = NativeRepository(
+      background: true,
+      nativeRequest: (body) async {
+        final req = jsonDecode(body) as Map<String, dynamic>;
+        actions.add(req['action'] as String);
+        return {
+          'ok': true,
+          'data': {
+            'sources': [
+              {'id': 'hongguo', 'name': '红果', 'available': true},
+            ],
+          },
+        };
+      },
+    );
+    await repository.initialize(
+      supportDirectory: support,
+      cacheDirectory: support,
+    );
+    final store = await openStore({
+      'profiles': jsonEncode([
+        LocalProfile(
+          id: 'default',
+          name: '管理员',
+          admin: true,
+          salt: '0' * 32,
+          pinHash: '1' * 64,
+        ).toJson(),
+        const LocalProfile(
+          id: 'viewer',
+          name: '只看红果',
+          sources: ['hongguo'],
+          download: false,
+        ).toJson(),
+      ]),
+      'activeProfile': 'viewer',
+    });
+    repository.access = store;
+    final denied = drama('4', source: 'catvod-demo');
+    final episode = Episode({'id': '1'}, 1);
+    await expectLater(
+      repository.resolve(denied, episode),
+      _failure('当前用户没有此操作权限'),
+    );
+    await expectLater(
+      repository.resolveOnline(denied, episode),
+      _failure('当前用户没有此操作权限'),
+    );
+    // 安卓源守卫在进爬虫/原生核心前拦截。
+    expect(actions, ['initialize']);
   });
 
   test('a locked administrator is stopped before any request', () async {

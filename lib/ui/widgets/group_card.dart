@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/app_skin.dart';
@@ -348,6 +350,21 @@ ThemeData glassOverlayTheme(BuildContext context) {
   );
 }
 
+/// 设置行右侧长 value 的封顶宽：手机窄行保持 220 不回归；行越宽
+/// （TV/PC 详情栏、平板）或系统字号越大封顶越宽，但不吃掉标题的
+/// 最小空间（内边距 28 + 图标 34 + 间距 14 + 箭头 22 + 标题 72），
+/// 也不无限放宽。窄行放大字号时仍封顶 220，避免 trailing 占满整行
+/// 触发 ListTile 布局断言。
+double settingsValueMaxWidth({
+  required double tileWidth,
+  required double textScaleFactor,
+}) {
+  final scaled = 220 * textScaleFactor.clamp(1.0, 1.5);
+  final byWidth = tileWidth * 0.45;
+  final cap = math.max(scaled, byWidth).clamp(220.0, 440.0);
+  return math.min(cap, math.max(220.0, tileWidth - 170));
+}
+
 class SettingsTile extends StatelessWidget {
   const SettingsTile({
     super.key,
@@ -377,68 +394,81 @@ class SettingsTile extends StatelessWidget {
     final dark = glassDarkOf(context);
     final primaryText = dark ? V3.textPrimary : skin.primaryText;
     final tertiaryText = dark ? V3.textTertiary : skin.tertiaryText;
+    // value 封顶随实际行宽与系统字号缩放（TV/PC 宽行、大字号放宽，
+    // 手机窄行保持 220）；行宽无界时按窄行处理。
+    final textScaleFactor = MediaQuery.textScalerOf(context).scale(14) / 14;
     return TileFocus(
-      builder: (focusNode) => ListTile(
-        focusNode: focusNode,
-        minTileHeight: subtitle == null ? 56 : 68,
-        contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
-        horizontalTitleGap: 14,
-        leading: SettingsIconBadge(
-          icon: icon ?? settingsIconFor(title),
-          color: iconColor ?? settingsIconColor(title),
-        ),
-        title: Text(
-          title,
-          style: TextStyle(
-            fontSize: 16,
-            fontWeight: FontWeight.w500,
-            color: enabled ? primaryText : tertiaryText,
+      builder: (focusNode) => LayoutBuilder(
+        builder: (context, constraints) => ListTile(
+          focusNode: focusNode,
+          minTileHeight: subtitle == null ? 56 : 68,
+          contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+          horizontalTitleGap: 14,
+          leading: SettingsIconBadge(
+            icon: icon ?? settingsIconFor(title),
+            color: iconColor ?? settingsIconColor(title),
           ),
-        ),
-        subtitle: subtitle == null
-            ? null
-            : Text(
-                subtitle!,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: tertiaryText,
+          title: Text(
+            title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: enabled ? primaryText : tertiaryText,
+            ),
+          ),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle!,
+                  style: TextStyle(
+                    fontSize: 13,
+                    height: 1.45,
+                    color: tertiaryText,
+                  ),
                 ),
-              ),
-        trailing:
-            trailing ??
-            (value == null && onTap == null
-                ? null
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    spacing: 4,
-                    children: [
-                      if (value case final value?)
-                        // 长 value（如平台串）不设上限会占满整行宽
-                        // 触发 ListTile 布局断言；封顶省略。
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 220),
-                          child: Text(
-                            value,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            textAlign: TextAlign.end,
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: tertiaryText,
+          trailing:
+              trailing ??
+              (value == null && onTap == null
+                  ? null
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      spacing: 4,
+                      children: [
+                        if (value case final value?)
+                          // 长 value（如平台串）不设上限会占满整行宽
+                          // 触发 ListTile 布局断言；封顶省略，封顶宽
+                          // 随行宽/字号缩放（见 settingsValueMaxWidth）。
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth: settingsValueMaxWidth(
+                                tileWidth: constraints.maxWidth.isFinite
+                                    ? constraints.maxWidth
+                                    : 0,
+                                textScaleFactor: textScaleFactor,
+                              ),
+                            ),
+                            child: Text(
+                              value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.end,
+                              style: TextStyle(
+                                fontSize: 14,
+                                color: tertiaryText,
+                              ),
                             ),
                           ),
-                        ),
-                      if (onTap != null)
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          size: 18,
-                          color: tertiaryText,
-                        ),
-                    ],
-                  )),
-        onTap: onTap,
-        enabled: enabled,
+                        if (onTap != null)
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: tertiaryText,
+                          ),
+                      ],
+                    )),
+          onTap: onTap,
+          enabled: enabled,
+        ),
       ),
     );
   }

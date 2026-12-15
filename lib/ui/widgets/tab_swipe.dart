@@ -78,7 +78,14 @@ class HorizontalTabSwipe extends StatefulWidget {
 class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   Offset? _downGlobal;
   PointerDeviceKind? _kind;
-  bool _ignored = false;
+  // 默认忽略，只有本次 _dragStart 校验通过才放行 update/end；
+  // 结束/取消/切换 enabled 都回到忽略，残留回调不误切。
+  bool _ignored = true;
+  // 已接受的拖拽被系统取消时，框架走 onEnd 而非 onCancel
+  // （didStopTrackingLastPointer accepted 分支），靠内层
+  // Listener 先收到 PointerCancel 打标记，_dragEnd 据此
+  // 不切换——系统打断的手势不能误切 tab。
+  bool _cancelled = false;
   double _dx = 0;
   double _dy = 0;
   Timer? _feedbackTimer;
@@ -91,6 +98,16 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   @override
   void didUpdateWidget(covariant HorizontalTabSwipe oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // enabled 切换即作废在途手势的起手信息：禁用期间回调
+    // 被置空，结束/取消可能根本不送达，_downGlobal/_kind
+    // 若残留，下一次 start 会拿上一次的起手点判边缘守卫
+    // （边缘起手被误放行或非边缘被误拦）。切换后新起手
+    // 必须重新经 _dragDown 捕获，捕获不到就按忽略处理。
+    if (oldWidget.enabled != widget.enabled) {
+      _downGlobal = null;
+      _kind = null;
+      _ignored = true;
+    }
     // 拖拽中途被禁用（进详情/进编辑/搜索聚焦）时清掉残留反馈。
     if (oldWidget.enabled && !widget.enabled) {
       _feedbackTimer?.cancel();
@@ -111,7 +128,12 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   // translucent 命中不回传 hitTarget，deferToChild 的 Listener
   // 根本不在命中路径上，起手点丢失、整次滑切被误判忽略。
   void _dragDown(DragDownDetails details) {
+    // 新起手覆盖旧起手点；kind 在 start 时以本次为准。
+    // 不在这里放行 _ignored：放行只发生在 start 校验后，
+    // 免得第二指 down 把正在进行的边缘手势误放行。
     _downGlobal = details.globalPosition;
+    _kind = null;
+    _cancelled = false;
   }
 
   void _dragStart(DragStartDetails details) {
@@ -119,7 +141,12 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
     _feedbackTimer?.cancel();
     _dx = 0;
     _dy = 0;
+    // 起手点一次性消费：读完即清，本次手势无论以结束、
+    // 取消还是中途禁用收场，都不会把起手点留给下一次
+    // start 误判边缘守卫。没有本次 down（禁用期间按下、
+    // 启用后才移动）时 down 为空，按忽略处理。
     final down = _downGlobal;
+    _downGlobal = null;
     _ignored =
         down == null ||
         tabSwipeEdgeGuarded(down.dx) ||
@@ -137,7 +164,7 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   }
 
   void _dragEnd(DragEndDetails details) {
-    if (_ignored) {
+    if (_ignored || _cancelled) {
       _resetDrag();
       return;
     }
@@ -165,8 +192,12 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
   }
 
   void _resetDrag() {
+    // 结束/取消统一清零：起手点、指针类型不跨手势残留，
+    // 回到默认忽略，下一次起手只认自己的 _dragDown+start。
     _downGlobal = null;
     _kind = null;
+    _ignored = true;
+    _cancelled = false;
     if (_dx == 0 && _dy == 0) return;
     setState(() {
       _dx = 0;
@@ -190,7 +221,12 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
       onHorizontalDragUpdate: widget.enabled ? _dragUpdate : null,
       onHorizontalDragEnd: widget.enabled ? _dragEnd : null,
       onHorizontalDragCancel: widget.enabled ? _resetDrag : null,
-      child: Stack(
+      // Listener 在 GestureDetector 内层，PointerCancel 先于
+      // 识别器的 onEnd 到达（命中路径由深到浅派发）。
+      child: Listener(
+        behavior: HitTestBehavior.translucent,
+        onPointerCancel: (_) => _cancelled = true,
+        child: Stack(
           fit: StackFit.expand,
           children: [
             widget.child,
@@ -257,6 +293,7 @@ class _HorizontalTabSwipeState extends State<HorizontalTabSwipe> {
               ),
           ],
         ),
+      ),
     );
   }
 }
@@ -376,11 +413,8 @@ double? capsuleRevealOffset({
       itemLeftInViewport + itemWidth <= viewportWidth) {
     return null;
   }
-  final target =
-      (pixels + itemLeftInViewport - (viewportWidth - itemWidth) / 2).clamp(
-        minExtent,
-        maxExtent,
-      );
+  final target = (pixels + itemLeftInViewport - (viewportWidth - itemWidth) / 2)
+      .clamp(minExtent, maxExtent);
   return (target - pixels).abs() < 1 ? null : target;
 }
 

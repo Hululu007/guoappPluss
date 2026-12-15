@@ -12,9 +12,10 @@ import 'support/fakes.dart';
 const _labels = ['推荐', '真人', '漫剧'];
 
 class _SwipeHarness extends StatefulWidget {
-  const _SwipeHarness({this.child, this.initial = 0});
+  const _SwipeHarness({this.child, this.initial = 0, this.enabled = true});
   final Widget? child;
   final int initial;
+  final bool enabled;
   @override
   State<_SwipeHarness> createState() => _SwipeHarnessState();
 }
@@ -26,6 +27,7 @@ class _SwipeHarnessState extends State<_SwipeHarness> {
   Widget build(BuildContext context) => MaterialApp(
     home: Scaffold(
       body: HorizontalTabSwipe(
+        enabled: widget.enabled,
         preview: (delta) {
           final next = tab + delta;
           if (next < 0 || next >= _labels.length) {
@@ -118,6 +120,71 @@ void main() {
       await tester.pump();
       expect(find.text('当前:推荐'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 800));
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    testWidgets('边缘守卫只认本次起手：取消/禁用切换后不残留旧起手点', (tester) async {
+      await tester.pumpWidget(const _SwipeHarness(initial: 1));
+
+      // 非边缘起手拖到一半被系统取消：不切换，起手点清零。
+      final cancelled = await tester.startGesture(const Offset(400, 300));
+      await cancelled.moveBy(const Offset(-100, 0));
+      await tester.pump();
+      await cancelled.cancel();
+      await tester.pump();
+      expect(find.text('当前:真人'), findsOneWidget);
+      expect(_feedback, findsNothing);
+
+      // 紧接着左边缘右滑：不能拿上一次非边缘起手点放行。
+      await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+      await tester.pump();
+      expect(find.text('当前:真人'), findsOneWidget);
+      expect(_feedback, findsNothing);
+
+      // 禁用期间在左边缘按下、启用后才移动：本次起手点
+      // 没被捕获，按忽略处理，不绕过边缘守卫。
+      await tester.pumpWidget(
+        const _SwipeHarness(initial: 1, enabled: false),
+      );
+      final edgeDown = await tester.startGesture(const Offset(10, 300));
+      await tester.pumpWidget(const _SwipeHarness(initial: 1));
+      await edgeDown.moveBy(const Offset(180, 0));
+      await edgeDown.up();
+      await tester.pump();
+      expect(find.text('当前:真人'), findsOneWidget);
+      expect(_feedback, findsNothing);
+
+      // 之后正常非边缘右滑照常切回，守卫没有卡死。
+      await tester.dragFrom(const Offset(400, 300), const Offset(160, 0));
+      await tester.pump();
+      expect(find.text('当前:推荐'), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 800));
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    testWidgets('拖拽中途禁用再启用，边缘守卫仍按新起手判定', (tester) async {
+      await tester.pumpWidget(const _SwipeHarness(initial: 1));
+      // 非边缘起手拖拽中途被禁用，结束回调可能不送达。
+      final drag = await tester.startGesture(const Offset(400, 300));
+      await drag.moveBy(const Offset(-100, 0));
+      await tester.pump();
+      await tester.pumpWidget(
+        const _SwipeHarness(initial: 1, enabled: false),
+      );
+      await drag.up();
+      await tester.pumpWidget(const _SwipeHarness(initial: 1));
+      await tester.pump();
+      expect(find.text('当前:真人'), findsOneWidget);
+
+      // 左边缘右滑仍被守卫拦下，不受旧起手点影响。
+      await tester.dragFrom(const Offset(10, 300), const Offset(180, 0));
+      await tester.pump();
+      expect(find.text('当前:真人'), findsOneWidget);
+      expect(_feedback, findsNothing);
     },
       // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
       timeout: const Timeout(Duration(seconds: 90)),

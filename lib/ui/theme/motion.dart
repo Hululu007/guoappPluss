@@ -162,14 +162,15 @@ class _BackGestureState extends State<_BackGesture>
 
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (_active && !_committed) {
-      // 显式 setState 兜底：只靠 AnimatedWidget 监听进度
-      // 控制器时，路由转场重建若换掉 AnimatedWidget 的
-      // State，监听可能落在旧 State 上、预览不跟手。
-      setState(
-        () => _progress.value = backEvent.progress.clamp(0.0, 1.0),
-      );
-    }
+    if (!_active || _committed) return;
+    // 单一重建路径：只写进度控制器，由 build 里的
+    // AnimatedBuilder 监听通知重建转场层。手势回调里再
+    // setState 会让 _BackGesture 整层跟着每帧重建一遍，
+    // 与 AnimatedBuilder 的通知叠加掉帧。AnimatedBuilder
+    // 在 build 中位置/类型恒定，路由转场重建时 State 与
+    // 监听都保留，不存在监听落旧 State 的问题；_active/
+    // _committed/_edge 这类低频状态变化才走 setState。
+    _progress.value = backEvent.progress.clamp(0.0, 1.0);
   }
 
   @override

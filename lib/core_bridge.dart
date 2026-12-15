@@ -2123,9 +2123,15 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    // 版本/权限守卫在 try 外：catch 里需登录源的下线提示
-    // 不能把「当前版本不包含此站源」这类守卫错误吞掉改写。
-    _authorize(drama.source);
+    // 安卓爬虫源的版本/权限守卫在 try 外：catch 里需登录源
+    // 的下线提示不能把守卫错误吞掉改写。非安卓源（模块/js/
+    // type4/红果）不在此重复守卫：_call 对 resolve 动作已有
+    // 同等 _authorize（_dramaActions），且其失败须保留原有
+    // 类别（需登录源下线提示改写）；在此对所有源提前守卫
+    // 会绕过改写、多出一类播放失败。
+    if (_androidSpiders.isAndroidSource(drama.source)) {
+      _authorize(drama.source);
+    }
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         // 与 preload 同走 Go 流代理（distance=0 不叠同集预取）：
@@ -2392,9 +2398,11 @@ class NativeRepository extends AppRepository {
     Episode episode, {
     int quality = 0,
   }) async {
-    // 版本/权限守卫在 try 外：catch 里需登录源的下线提示
-    // 不能把「当前版本不包含此站源」这类守卫错误吞掉改写。
-    _authorize(drama.source);
+    // 同 resolve：守卫只作用安卓爬虫源且在 try 外；非安卓
+    // 源走 _call 内的同等 _authorize，失败类别不变。
+    if (_androidSpiders.isAndroidSource(drama.source)) {
+      _authorize(drama.source);
+    }
     try {
       if (_androidSpiders.isAndroidSource(drama.source)) {
         // 同 resolve：经 Go 流代理，不直链给播放器。

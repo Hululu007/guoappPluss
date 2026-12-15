@@ -50,7 +50,14 @@ class _RankingsPageState extends State<RankingsPage> {
   // 榜单，第一级内容组点选；TV/PC 不分页，遥控焦点不落入
   // 离屏页。每榜独立滚动控制器，触底加载互不串扰。
   PageController? _pager;
+
+  /// 程序化切页（点胶囊/切组跳页）的目标守卫：非空期间
+  /// onPageChanged 的途经/到达回调一律忽略、不改选中，
+  /// 且回调本身不清守卫——清守卫只由发起方按代次显式
+  /// 释放（animate 完成、jump 后一帧、手指接管作废），
+  /// 不依赖 onPageChanged 是否同步触发的隐式时序。
   int? _pagerTarget;
+  int _pagerTargetGeneration = 0;
   bool _pagerDragging = false;
   List<RankingBoard> _pagerBoards = const [];
   String? _pagerGroupKey;
@@ -240,6 +247,45 @@ class _RankingsPageState extends State<RankingsPage> {
     }
   }
 
+  /// 落程序化切页守卫并返回本次代次：必须先于 jump/animate
+  /// 调用，途经页回调才不会被误认成用户滑切。代次用于
+  /// 释放时认领，旧一轮的迟到释放不清新一轮守卫。
+  int _guardPagerTarget(int index) {
+    _pagerTarget = index;
+    return ++_pagerTargetGeneration;
+  }
+
+  /// 按代次释放守卫：只有仍是当前代次才清；已被手指接管
+  /// 或新一轮切页取代时，迟到的释放直接作废。
+  void _releasePagerTarget(int generation) {
+    if (generation == _pagerTargetGeneration) _pagerTarget = null;
+  }
+
+  /// 作废当前守卫（手指接管）：递增代次使在途 animate 的
+  /// 完成释放失效，之后滑到哪榜算哪榜。
+  void _invalidatePagerTarget() {
+    _pagerTarget = null;
+    _pagerTargetGeneration++;
+  }
+
+  /// 程序化滑到 [index]：远距离先跳到邻页再滑入，守卫在
+  /// animate 完成时由发起方释放，不等 onPageChanged 认领。
+  void _animatePagerTo(PageController pager, int index, int from) {
+    final generation = _guardPagerTarget(index);
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    unawaited(
+      pager
+          .animateToPage(
+            index,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.standard,
+          )
+          .whenComplete(() => _releasePagerTarget(generation)),
+    );
+  }
+
   /// 点第二级胶囊切榜：先落选中态再 animateToPage，途经榜
   /// 不改选中（_pagerTarget 守卫）；距离远时先跳到目标邻页
   /// 再滑入，与发现页 _follow 同口径。重选当前榜回顶。
@@ -268,25 +314,7 @@ class _RankingsPageState extends State<RankingsPage> {
     if (pager == null || !pager.hasClients || _pagerDragging) return;
     final page = pager.page;
     if (page == null || (page - index).abs() < .01) return;
-    final from = page.round();
-    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
-    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
-    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
-    _pagerTarget = index;
-    if ((index - from).abs() > 1) {
-      pager.jumpToPage(index > from ? index - 1 : index + 1);
-    }
-    unawaited(
-      pager
-          .animateToPage(
-            index,
-            duration: Motion.of(context, Motion.long),
-            curve: Motion.standard,
-          )
-          .whenComplete(() {
-            if (_pagerTarget == index) _pagerTarget = null;
-          }),
-    );
+    _animatePagerTo(pager, index, page.round());
   }
 
   bool _swipes(FormFactor form) =>
@@ -299,11 +327,11 @@ class _RankingsPageState extends State<RankingsPage> {
   /// 新榜未加载则由 build 后 _afterBuild 补拉；animateToPage
   /// 途经页被 _pagerTarget 挡住，不闪切、不误拉途经榜。
   void _pageChanged(int index) {
-    final target = _pagerTarget;
-    if (target != null) {
-      if (index == target) _pagerTarget = null;
-      return;
-    }
+    // 程序化切页期间的回调（途经页与到达页）只忽略、不清
+    // 守卫：守卫由发起方释放（见 _guardPagerTarget），
+    // 到达回调先于 animate 落定触发时也不会提前放行，
+    // 让 _afterBuild 误判切页已结束又重复发起 animate。
+    if (_pagerTarget != null) return;
     final boards = _pagerBoards;
     if (index < 0 || index >= boards.length) return;
     final board = boards[index];
@@ -321,7 +349,7 @@ class _RankingsPageState extends State<RankingsPage> {
         notification.dragDetails != null) {
       // 手指接管：作废在途 animate 的目标守卫，滑到哪榜算哪榜。
       _pagerDragging = true;
-      _pagerTarget = null;
+      _invalidatePagerTarget();
     } else if (notification is ScrollEndNotification) {
       _pagerDragging = false;
       // 分页落定后统一回顶收敛：非当前榜重置，下次滑入
@@ -380,10 +408,20 @@ class _RankingsPageState extends State<RankingsPage> {
       // 切组/榜单表换批：整组内容已替换，直接跳到选中榜，
       // 不在新组里逐页滑过途经榜。
       _pagerJumpPending = false;
-      // 同上：jump 前先设守卫，onPageChanged 认领后自行清掉。
-      _pagerTarget = index;
-      pager.jumpToPage(index);
-      if (_pagerTarget == index) _pagerTarget = null;
+      // jump 前先落守卫，jump 后不靠 onPageChanged 同步
+      // 认领清守卫（已在目标页时 jump 不触发回调、回调
+      // 时序也非契约）：守卫留到下一帧由发起方按代次
+      // 释放，本帧内迟到的到达回调仍被挡住，下一帧后
+      // 必然清掉、不会卡住后续手指滑切。期间手指接管或
+      // 新一轮切页会递增代次，这次释放自动作废。
+      final generation = _guardPagerTarget(index);
+      try {
+        pager.jumpToPage(index);
+      } finally {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => _releasePagerTarget(generation),
+        );
+      }
       _resetNonCurrentBoards();
       _consumeTopReset();
       return;
@@ -395,25 +433,7 @@ class _RankingsPageState extends State<RankingsPage> {
       return;
     }
     if (_pagerTarget == index) return;
-    final from = page.round().clamp(0, count - 1);
-    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
-    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
-    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
-    _pagerTarget = index;
-    if ((index - from).abs() > 1) {
-      pager.jumpToPage(index > from ? index - 1 : index + 1);
-    }
-    unawaited(
-      pager
-          .animateToPage(
-            index,
-            duration: Motion.of(context, Motion.long),
-            curve: Motion.standard,
-          )
-          .whenComplete(() {
-            if (_pagerTarget == index) _pagerTarget = null;
-          }),
-    );
+    _animatePagerTo(pager, index, page.round().clamp(0, count - 1));
   }
 
   void _open(Drama drama) => openPage(

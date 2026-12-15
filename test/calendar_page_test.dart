@@ -624,6 +624,53 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+  testWidgets('连点胶囊后守卫不残留，手指滑切照常', (tester) async {
+    final repository = _CalendarRepository()
+      ..pageOneItems = [
+        _entry('t1', '今日真人甲'),
+        _entry('y1', '昨日真人甲', offset: -1),
+        _entry('d1', '十天前真人甲', offset: -10),
+        _entry('f1', '未来真人甲', offset: 3),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('今日真人甲').hitTestable(), findsOneWidget);
+
+    // 连点胶囊：滑向即将上线中途改点今日上新，旧一轮
+    // animate 的完成释放不能清掉新一轮守卫，最终停在今日。
+    await tester.tap(find.text('即将上线 · 1'));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(find.text('今日上新 · 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    expect(find.text('今日真人甲').hitTestable(), findsOneWidget);
+
+    // 再点到末段落定后手指右滑照常切到近14天，守卫没有
+    // 卡住滑切（到达回调不清守卫、靠发起方释放也不残留）。
+    await tester.tap(find.text('即将上线 · 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pump();
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+    await _swipePage(tester, 500);
+    expect(find.text('十天前真人甲').hitTestable(), findsOneWidget);
+    final fortnightChip = tester.widget<ChoiceChip>(
+      find.ancestor(
+        of: find.text('近14天 · 3'),
+        matching: find.byType(ChoiceChip),
+      ),
+    );
+    expect(fortnightChip.selected, isTrue);
+    await _swipePage(tester, -500);
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   testWidgets('TV 不分页：胶囊点选切段，首胶囊 autofocus', (tester) async {
     final repository = _CalendarRepository()
       ..pageOneItems = [

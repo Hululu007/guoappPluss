@@ -1004,10 +1004,16 @@ class AndroidSpiderService {
     Future<String?> Function(String url, Map<String, String> headers)? sniffer,
   }) : _channel = channel ?? const MethodChannel(androidSpiderChannelName),
        _android = android ?? Platform.isAndroid,
-       // 安卓与桌面互斥：显式 android:true 时不能再按宿主平台
-       // 误判桌面（CI 在 Linux 上跑安卓用例会误报缺 Python 运行时）。
+       // desktop 显式值原样保留，不得被安卓宿主静默覆盖；
+       // 未显式传时才按宿主平台推断，且安卓宿主不推断为桌面
+       // （CI 在 Linux 上跑安卓用例会误报缺 Python 运行时）。
+       // 执行路径口径：_android 为真时 Python 走安卓通道，
+       // 桌面宿主只在 !_android 时使用（prepare/_validate/
+       // _callOnce 均按此门控），故 android 与 desktop 同真
+       // 不冲突，也不查桌面运行时。
        _desktop =
-           (desktop ?? isDesktopPlatform) && !(android ?? Platform.isAndroid),
+           desktop ??
+           (isDesktopPlatform && !(android ?? Platform.isAndroid)),
        _desktopHost = desktopHost,
        _downloader = downloader,
        _sniffer = sniffer;
@@ -1044,6 +1050,10 @@ class AndroidSpiderService {
   Future<void> _installChain = Future.value();
 
   bool get isAndroid => _android;
+
+  /// 桌面 Python 宿主标志：显式传入原样保留（不被安卓宿主
+  /// 覆盖）；仅 !_android 时决定 Python 执行路径。
+  bool get isDesktop => _desktop;
   List<AndroidSpiderSite> get installed => List.unmodifiable(_sites);
   List<SourceSite> get sites => [for (final site in _sites) site.site];
   List<SourceModule> get modules => [for (final site in _sites) site.module()];
@@ -1139,7 +1149,9 @@ class AndroidSpiderService {
     if (kind == 'python' && !_android && !_desktop) {
       throw AndroidSpiderFailure(tr('本机不支持 Python 爬虫，已跳过该站点'));
     }
-    if (kind == 'python' && _desktop && !_host.available) {
+    // 桌面运行时只在桌面执行路径（!_android）才需要：安卓
+    // 通道执行时即便显式 desktop:true 也不查桌面运行时。
+    if (kind == 'python' && !_android && _desktop && !_host.available) {
       throw AndroidSpiderFailure(tr('本机缺少内置 Python 运行时，请重装应用后重试'));
     }
     final site = await _download(raw, useCache: true);

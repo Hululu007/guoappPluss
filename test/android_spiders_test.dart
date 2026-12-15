@@ -24,6 +24,26 @@ void main() {
       );
     });
 
+    test('desktop 显式值原样保留，不被安卓宿主静默覆盖', () {
+      // 显式 desktop:true + android:true：保留 true（执行走
+      // 安卓通道，桌面标志仅 !_android 时决定路径）。
+      final both = AndroidSpiderService(android: true, desktop: true);
+      expect(both.isAndroid, isTrue);
+      expect(both.isDesktop, isTrue);
+      // 显式 desktop:false 同样保留。
+      expect(
+        AndroidSpiderService(android: false, desktop: false).isDesktop,
+        isFalse,
+      );
+      expect(
+        AndroidSpiderService(android: false, desktop: true).isDesktop,
+        isTrue,
+      );
+      // 未显式传 desktop 时安卓宿主不推断桌面（CI Linux 上
+      // 跑安卓用例不误报缺 Python 运行时）。
+      expect(AndroidSpiderService(android: true).isDesktop, isFalse);
+    });
+
     test('旧本地代理播放地址明确报错，不拿死地址去播', () {
       // 带端口的回环代理视为活服务，放行。
       expect(
@@ -967,6 +987,20 @@ void main() {
           ),
         ),
       );
+    });
+
+    test('安卓+显式 desktop:true prepare 走安卓通道不查桌面运行时', () async {
+      final both = AndroidSpiderService(
+        channel: const MethodChannel(androidSpiderChannelName),
+        android: true,
+        desktop: true,
+        downloader: (url, maxBytes) async => utf8.encode('# spider'),
+      );
+      await both.load(support);
+      // 不因桌面运行时缺失报错：安卓执行路径不查桌面宿主。
+      final module = await both.prepare(pythonRaw());
+      expect(module.id, isNotEmpty);
+      expect(both.isDesktop, isTrue);
     });
 
     test('clear 删除记录与文件', () async {

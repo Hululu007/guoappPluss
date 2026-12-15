@@ -62,7 +62,13 @@ class ExplorePageState extends State<ExplorePage> {
   ]);
   PageController? _pager;
   String? _pagerSource;
+
+  /// 程序化切页（点分类后 _follow 跟随）的防重入守卫：
+  /// 同目标在途时不重复 animate。清守卫只由发起方按代次
+  /// 释放（animate 完成），手指接管/换源作废并递增代次，
+  /// 旧一轮迟到的完成释放不清新一轮同目标守卫。
   int? _pagerTarget;
+  int _pagerTargetGeneration = 0;
   bool _paged = false;
   bool _dragging = false;
   bool _wasPaged = false;
@@ -710,7 +716,7 @@ class ExplorePageState extends State<ExplorePage> {
       WidgetsBinding.instance.addPostFrameCallback((_) => pager.dispose());
     }
     _pagerSource = source;
-    _pagerTarget = null;
+    _invalidatePagerTarget();
     _dragging = false;
     final index = explore.tabs.indexWhere((tab) => tab.id == explore.tab.id);
     return _pager = PageController(initialPage: math.max(index, 0));
@@ -773,7 +779,7 @@ class ExplorePageState extends State<ExplorePage> {
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
       _dragging = true;
-      _pagerTarget = null;
+      _invalidatePagerTarget();
     } else if (notification is ScrollEndNotification && _dragging) {
       _dragging = false;
       final explore = _explore!;
@@ -786,6 +792,27 @@ class ExplorePageState extends State<ExplorePage> {
     return false;
   }
 
+  /// 落防重入守卫并返回本次代次：必须先于 jump/animate
+  /// 调用。代次用于释放时认领——手指接管/换源后同目标
+  /// 重新 follow 时，旧一轮的迟到释放不清新守卫。
+  int _guardPagerTarget(int index) {
+    _pagerTarget = index;
+    return ++_pagerTargetGeneration;
+  }
+
+  /// 按代次释放守卫：只有仍是当前代次才清；已被作废或
+  /// 新一轮 follow 取代时，迟到的释放直接作废。
+  void _releasePagerTarget(int generation) {
+    if (generation == _pagerTargetGeneration) _pagerTarget = null;
+  }
+
+  /// 作废当前守卫（手指接管/换源换分页器）：递增代次使
+  /// 在途 animate 的完成释放失效。
+  void _invalidatePagerTarget() {
+    _pagerTarget = null;
+    _pagerTargetGeneration++;
+  }
+
   void _follow(int index) {
     final pager = _pager;
     if (!mounted || pager == null || !pager.hasClients || _dragging) return;
@@ -793,10 +820,9 @@ class ExplorePageState extends State<ExplorePage> {
     if (page == null || _pagerTarget == index) return;
     if ((page - index).abs() < .01) return;
     final from = page.round();
-    // target 必须先于 jump 落下：jump 同步触发 onPageChanged，
-    // 守卫还没设时途经页会被误认成用户滑切、选中态被改掉，
-    // 随后 _afterBuild/_followPager 又把页码抢回途经页。
-    _pagerTarget = index;
+    // 守卫必须先于 jump 落下：build 后每帧排队的 _follow
+    // 靠它防重入，jump/animate 期间不重复发起。
+    final generation = _guardPagerTarget(index);
     if ((index - from).abs() > 1) {
       pager.jumpToPage(index > from ? index - 1 : index + 1);
     }
@@ -807,9 +833,7 @@ class ExplorePageState extends State<ExplorePage> {
             duration: Motion.of(context, Motion.long),
             curve: Motion.standard,
           )
-          .whenComplete(() {
-            if (_pagerTarget == index) _pagerTarget = null;
-          }),
+          .whenComplete(() => _releasePagerTarget(generation)),
     );
   }
 
