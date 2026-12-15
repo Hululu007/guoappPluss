@@ -750,8 +750,13 @@ jobs:
         with:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
+      # 只拉五平台安装包 artifact：android-mapping（子目录
+      # mapping.txt）与 smoke-android（截图/logcat）同轮存在，
+      # 无 pattern 全拉会污染 Release 资产（子目录还会让
+      # gh release create release/* 报错）。
       - uses: actions/download-artifact@v4
         with:
+          pattern: '{android,windows,ios-unsigned,macos,linux}'
           path: release
           merge-multiple: true
       # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
