@@ -36,6 +36,7 @@ import 'player_video.dart';
 import 'skip_settings.dart';
 import 'swipe_controls.dart';
 import 'window_fullscreen.dart';
+import 'playback_state_badge.dart';
 import 'player_controls.dart';
 import 'player_input.dart';
 import 'portrait_player_page.dart';
@@ -1518,6 +1519,10 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 child: _LineChips(
                   lines: session.detail.playLines,
                   currentId: session.detail.lineId,
+                  selectedId: session.store.playLineOf(
+                    session.detail.drama.id,
+                  ),
+                  playingId: session.ready ? session.detail.lineId : null,
                   onSelected: session.switchLine,
                 ),
               ),
@@ -1599,6 +1604,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
             values: [...session.qualities, 0],
             selected: session.quality,
             label: (value) => value == 0 ? tr('自动') : '${value}P',
+            markOf: (value) => qualityMark(
+              option: value,
+              selected: session.quality,
+              actual: session.actualQuality,
+            ),
             onSelected: (value) => _change(() => session.setQuality(value)),
           ),
         },
@@ -1611,6 +1621,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     required T selected,
     required String Function(T) label,
     required void Function(T) onSelected,
+    PlaybackMark Function(T)? markOf,
   }) {
     final colors = Theme.of(context).colorScheme;
     return IntrinsicWidth(
@@ -1636,19 +1647,31 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                         borderRadius: BorderRadius.all(Radius.circular(999)),
                       )
                     : null,
-                child: Text(
-                  label(value),
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: value == selected
-                        ? FontWeight.w600
-                        : FontWeight.w600,
-                    color: value == selected
-                        ? _v3
-                              ? V3.onPillWhite
-                              : colors.primary
-                        : Colors.white,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    Text(
+                      label(value),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: value == selected
+                            ? FontWeight.w600
+                            : FontWeight.w600,
+                        color: value == selected
+                            ? _v3
+                                  ? V3.onPillWhite
+                                  : colors.primary
+                            : Colors.white,
+                      ),
+                    ),
+                    if (markOf?.call(value) case final mark?
+                        when mark != PlaybackMark.none)
+                      PlaybackMarkBadge(
+                        mark: mark,
+                        onLight: _v3 && value == selected,
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -1913,9 +1936,16 @@ class _LineChips extends StatelessWidget {
     required this.lines,
     required this.currentId,
     required this.onSelected,
+    this.selectedId,
+    this.playingId,
   });
   final List<PlayLine> lines;
+
+  /// 当前会话线路（白底）；[selectedId] 是记住的已选线路，
+  /// [playingId] 是实际在播线路（未就绪为空），回退时三者可不一致。
   final String currentId;
+  final String? selectedId;
+  final String? playingId;
   final ValueChanged<String> onSelected;
 
   @override
@@ -1954,17 +1984,34 @@ class _LineChips extends StatelessWidget {
                         horizontal: V3.chipPaddingH,
                         vertical: V3.chipPaddingV,
                       ),
-                      child: Text(
-                        line.name,
-                        style: TextStyle(
-                          fontSize: V3.fontChip,
-                          fontWeight: line.id == currentId
-                              ? FontWeight.w600
-                              : FontWeight.w600,
-                          color: line.id == currentId
-                              ? V3.onPillWhite
-                              : V3.textPrimary,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            line.name,
+                            style: TextStyle(
+                              fontSize: V3.fontChip,
+                              fontWeight: line.id == currentId
+                                  ? FontWeight.w600
+                                  : FontWeight.w600,
+                              color: line.id == currentId
+                                  ? V3.onPillWhite
+                                  : V3.textPrimary,
+                            ),
+                          ),
+                          if (lineMark(
+                                id: line.id,
+                                selectedId: selectedId,
+                                playingId: playingId,
+                              )
+                              case final mark
+                              when mark != PlaybackMark.none)
+                            PlaybackMarkBadge(
+                              mark: mark,
+                              onLight: line.id == currentId,
+                            ),
+                        ],
                       ),
                     ),
                   ),

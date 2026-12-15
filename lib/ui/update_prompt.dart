@@ -153,10 +153,10 @@ Future<_UpdateChoice?> _askUpdate(
     context: context,
     builder: (dialogContext) => AlertDialog(
       title: Text(tr('发现新版本 {0}', [update.version])),
-      content: Text(
-        manual
-            ? tr('当前版本 {0}。', [current])
-            : tr('当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。', [current]),
+      content: _UpdateDialogContent(
+        current: current,
+        update: update,
+        manual: manual,
       ),
       actions: [
         for (final (choice, label) in [
@@ -196,6 +196,74 @@ Future<_UpdateChoice?> _askUpdate(
       ],
     ),
   );
+}
+
+/// 更新弹窗正文：当前版本 +（清单真有时）本机包大小、发布时间、
+/// 更新说明。旧清单缺字段就不展示对应行，不显示假信息；
+/// 说明区限高滚动，长说明不撑爆弹窗（TV/小屏同理）。
+class _UpdateDialogContent extends StatelessWidget {
+  const _UpdateDialogContent({
+    required this.current,
+    required this.update,
+    required this.manual,
+  });
+  final String current;
+  final AppUpdate update;
+  final bool manual;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final size = formatUpdateSize(update.size);
+    final publishedAt = formatUpdatePublishedAt(update.publishedAt);
+    final meta = [
+      if (size.isNotEmpty) tr('安装包 {0}', [size]),
+      if (publishedAt.isNotEmpty) tr('发布于 {0}', [publishedAt]),
+    ].join(' · ');
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 520, maxHeight: 480),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              manual
+                  ? tr('当前版本 {0}。', [current])
+                  : tr('当前版本 {0}。选「不再提醒」后可在设置 › 关于中重新打开检查更新。', [
+                      current,
+                    ]),
+            ),
+            if (meta.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(meta, style: theme.textTheme.bodySmall),
+            ],
+            if (update.notes.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                tr('更新内容'),
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              for (final note in update.notes)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('• ', style: theme.textTheme.bodyMedium),
+                      Expanded(child: Text(note)),
+                    ],
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// 更新前先把「安装未知应用」权限要到位并说清用途：

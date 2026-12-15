@@ -49,6 +49,10 @@ type nativeUpdate struct {
 	Size        int64                        `json:"size,omitempty"`
 	SHA256      string                       `json:"sha256,omitempty"`
 	Assets      map[string]nativeUpdateAsset `json:"assets,omitempty"`
+	// 更新说明与发布时间：新清单才有，旧清单缺失时为空，
+	// 弹窗不展示对应行；旧客户端忽略这两个未知字段。
+	Notes       []string `json:"notes,omitempty"`
+	PublishedAt string   `json:"publishedAt,omitempty"`
 }
 
 func nativeUpdateServers() []string {
@@ -202,7 +206,42 @@ func (engine *nativeEngine) checkUpdate(ctx context.Context, version string) (na
 		DownloadURL: downloadURL,
 		Size:        size,
 		SHA256:      sha256,
+		Notes:       nativeUpdateNotes(latest.Notes),
+		PublishedAt: nativeUpdatePublishedAt(latest.PublishedAt),
 	}, nil
+}
+
+// nativeUpdateNotes 清洗清单里的更新说明：去空、限条数与单条长度，
+// 清单异常时不把整段文本塞进弹窗。
+func nativeUpdateNotes(notes []string) []string {
+	cleaned := make([]string, 0, len(notes))
+	for _, note := range notes {
+		note = strings.TrimSpace(note)
+		if note == "" {
+			continue
+		}
+		if runes := []rune(note); len(runes) > 200 {
+			note = string(runes[:200])
+		}
+		cleaned = append(cleaned, note)
+		if len(cleaned) >= 20 {
+			break
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil
+	}
+	return cleaned
+}
+
+// nativeUpdatePublishedAt 只放行可解析的 RFC3339 发布时间，
+// 解析不了就当旧清单没有这个字段，弹窗不显示假时间。
+func nativeUpdatePublishedAt(value string) string {
+	value = strings.TrimSpace(value)
+	if _, err := time.Parse(time.RFC3339, value); err != nil {
+		return ""
+	}
+	return value
 }
 
 func isPortableWindows() bool {

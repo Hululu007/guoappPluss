@@ -9,6 +9,7 @@ import '../../core_bridge.dart';
 import '../../drama_feed.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../ranking_models.dart';
 import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
@@ -24,6 +25,38 @@ import '../widgets/motion/motion_widgets.dart';
 import '../widgets/search_field.dart';
 import '../widgets/source_switch_sheet.dart';
 import '../widgets/status_view.dart';
+
+/// 当前站源的热搜榜：只认站源自己声明的热搜榜单（榜名含「热搜」
+/// 或榜单 id 含 hot_search/hotsearch），优先「全部」组。
+/// 没有热搜榜的站源返回空，搜索空态就不显示热搜区，不造假词。
+RankingBoard? pickHotSearchBoard(List<RankingBoard> boards, String source) {
+  final candidates = [
+    for (final board in boards)
+      if (board.source == source &&
+          (board.name.contains('热搜') ||
+              board.id.contains('hot_search') ||
+              board.id.contains('hotsearch')))
+        board,
+  ];
+  if (candidates.isEmpty) return null;
+  for (final board in candidates) {
+    if (board.group == 'all') return board;
+  }
+  return candidates.first;
+}
+
+/// 热搜词：榜单条目标题去重限量，空标题不进空态。
+List<String> hotSearchWords(RankingPage page, {int limit = 10}) {
+  final words = <String>[];
+  final seen = <String>{};
+  for (final item in page.items) {
+    final title = item.drama.title.trim();
+    if (title.isEmpty || !seen.add(title)) continue;
+    words.add(title);
+    if (words.length >= limit) break;
+  }
+  return words;
+}
 
 class SearchPage extends StatefulWidget {
   const SearchPage({
@@ -48,6 +81,11 @@ class _SearchPageState extends State<SearchPage> {
   DramaFeed? _results;
   String _submitted = '';
   List<String> _suggestions = const [];
+
+  /// 空态热搜词（当前源热搜榜真数据）；无榜/失败/空榜时保持空，
+  /// 空态区整段隐藏。空词联想接口实证不返热搜（红果空词 500），
+  /// 不拿它凑数。
+  List<String> _hotWords = const [];
   Timer? _debounce;
   int _suggestion = 0;
   final _shownSuggestions = <Object>{};
@@ -72,7 +110,23 @@ class _SearchPageState extends State<SearchPage> {
     _repository = AppScope.of(context).repository;
     _catalog = SourceCatalog(_repository, widget.source);
     _aggregate = _canAggregate;
+    // 带词进来也要备热搜：无结果空态下可直接点热搜换词。
+    unawaited(_loadHotWords());
     if (widget.query.trim().isNotEmpty) _submit(widget.query);
+  }
+
+  Future<void> _loadHotWords() async {
+    try {
+      final boards = await _repository.rankingBoards();
+      final board = pickHotSearchBoard(boards, widget.source.id);
+      if (board == null) return;
+      final words = hotSearchWords(await _repository.rankings(board));
+      if (mounted && words.isNotEmpty) {
+        setState(() => _hotWords = words);
+      }
+    } catch (_) {
+      // 热搜加载失败就保持干净空态，不报错、不占位。
+    }
   }
 
   @override
@@ -296,13 +350,16 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     if (progress.groups.isEmpty) {
-      return StatusView(
-        key: ValueKey('agg-empty'),
-        title: tr('没有找到「{0}」', [_submitted]),
-        message: progress.failed > 0
-            ? tr('{0} 个站源搜索失败，换个关键词试试', [progress.failed])
-            : tr('换个关键词试试'),
-        icon: Icons.search_off_rounded,
+      return _emptyWithHot(
+        context,
+        StatusView(
+          key: ValueKey('agg-empty'),
+          title: tr('没有找到「{0}」', [_submitted]),
+          message: progress.failed > 0
+              ? tr('{0} 个站源搜索失败，换个关键词试试', [progress.failed])
+              : tr('换个关键词试试'),
+          icon: Icons.search_off_rounded,
+        ),
       );
     }
     if (television) {
@@ -573,11 +630,14 @@ class _SearchPageState extends State<SearchPage> {
         );
       }
       return withChips(
-        StatusView(
-          key: const ValueKey('empty'),
-          title: tr('没有找到「{0}」', [_submitted]),
-          message: tr('换个关键词试试'),
-          icon: Icons.search_off_rounded,
+        _emptyWithHot(
+          context,
+          StatusView(
+            key: const ValueKey('empty'),
+            title: tr('没有找到「{0}」', [_submitted]),
+            message: tr('换个关键词试试'),
+            icon: Icons.search_off_rounded,
+          ),
         ),
       );
     }
@@ -633,8 +693,62 @@ class _SearchPageState extends State<SearchPage> {
     },
   );
 
+  /// 热搜区：真有热搜词才渲染，点击直接搜索。
+  Widget _hotSection(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          tr('热搜'),
+          style: theme.textTheme.titleLarge?.copyWith(
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final word in _hotWords)
+              FocusRing(
+                radius: 8,
+                child: ActionChip(
+                  avatar: const Icon(Icons.trending_up_rounded, size: 16),
+                  label: Text(word),
+                  onPressed: () => _submit(word),
+                ),
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// 无结果空态下挂热搜词（有才挂），换个词不用退回上一页。
+  Widget _emptyWithHot(BuildContext context, Widget status) {
+    if (_hotWords.isEmpty) return status;
+    final television = AppScope.of(context).television;
+    return Column(
+      children: [
+        Expanded(child: status),
+        Padding(
+          padding: television
+              ? const EdgeInsets.fromLTRB(
+                  televisionInset,
+                  0,
+                  televisionInset,
+                  27,
+                )
+              : const EdgeInsets.fromLTRB(16, 0, 16, 24),
+          child: _hotSection(context),
+        ),
+      ],
+    );
+  }
+
   Widget _recentContent(BuildContext context, List<String> recent) {
-    if (recent.isEmpty) {
+    if (recent.isEmpty && _hotWords.isEmpty) {
       return Column(
         children: [
           _modeChips(context),
@@ -659,52 +773,57 @@ class _SearchPageState extends State<SearchPage> {
           : const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
         _modeChips(context),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                tr('最近搜索'),
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            FocusRing(
-              radius: 999,
-              child: TextButton(
-                onPressed: () => widget.store.clearRecentSearches().catchError(
-                  (Object _) {},
-                ),
-                child: Text(tr('清空')),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        AnimatedSize(
-          duration: Motion.of(context, Motion.medium),
-          curve: Motion.enter,
-          alignment: Alignment.topLeft,
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
+        if (recent.isNotEmpty) ...[
+          Row(
             children: [
-              for (final query in recent)
-                FocusRing(
-                  radius: 8,
-                  child: GestureDetector(
-                    onLongPress: () => _forget(query),
-                    onSecondaryTap: () => _forget(query),
-                    child: ActionChip(
-                      avatar: const Icon(Icons.history_rounded, size: 16),
-                      label: Text(query),
-                      onPressed: () => _submit(query),
-                    ),
+              Expanded(
+                child: Text(
+                  tr('最近搜索'),
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontWeight: FontWeight.w800,
                   ),
                 ),
+              ),
+              FocusRing(
+                radius: 999,
+                child: TextButton(
+                  onPressed: () => widget.store.clearRecentSearches()
+                      .catchError((Object _) {}),
+                  child: Text(tr('清空')),
+                ),
+              ),
             ],
           ),
-        ),
+          const SizedBox(height: 8),
+          AnimatedSize(
+            duration: Motion.of(context, Motion.medium),
+            curve: Motion.enter,
+            alignment: Alignment.topLeft,
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final query in recent)
+                  FocusRing(
+                    radius: 8,
+                    child: GestureDetector(
+                      onLongPress: () => _forget(query),
+                      onSecondaryTap: () => _forget(query),
+                      child: ActionChip(
+                        avatar: const Icon(Icons.history_rounded, size: 16),
+                        label: Text(query),
+                        onPressed: () => _submit(query),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+        if (_hotWords.isNotEmpty) ...[
+          if (recent.isNotEmpty) const SizedBox(height: 24),
+          _hotSection(context),
+        ],
       ],
     );
   }

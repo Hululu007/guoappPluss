@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -15,6 +14,7 @@ import '../v3/v3_tokens.dart';
 import 'cast_page.dart';
 import 'custom_speed_slider.dart';
 import 'danmaku_settings.dart';
+import 'playback_state_badge.dart';
 import 'skip_settings.dart';
 
 (Color, ThemeData)? _darkPlayerTheme;
@@ -366,6 +366,11 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
                                   : tr('自动'))
                             : '${quality}P',
                         selected: quality == session.quality,
+                        mark: qualityMark(
+                          option: quality,
+                          selected: session.quality,
+                          actual: session.actualQuality,
+                        ),
                         onSelected: session.ready
                             ? () => _change(() => session.setQuality(quality))
                             : null,
@@ -499,46 +504,24 @@ class _PlaybackSettingsListState extends State<PlaybackSettingsList> {
             ),
           ],
           if (MediaControls.backgroundToggleSupported ||
-              !AppScope.of(context).television) ...[
-            if (MediaControls.backgroundToggleSupported)
-              SwitchListTile(
-                activeThumbColor: V3.switchOn,
-                contentPadding: EdgeInsets.zero,
-                title: Text(tr('后台播放')),
-                subtitle: Text(
-                  session.listenOnly
-                      ? tr('听剧模式下始终后台播放')
-                      : Platform.isAndroid || Platform.isIOS
-                      ? tr('离开应用或锁屏后继续播放')
-                      : tr('最小化后继续播放'),
-                  style: TextStyle(fontSize: 12, color: label.color),
-                ),
-                value: session.backgroundPlayback,
-                // 听剧把生效值顶成开，此时开关关不掉也存不进，
-                // 直接禁用并说明，避免假开关。
-                onChanged: session.listenOnly
-                    ? null
-                    : (value) =>
-                          _change(() => session.setBackgroundPlayback(value)),
+              !AppScope.of(context).television)
+            SwitchListTile(
+              activeThumbColor: V3.switchOn,
+              contentPadding: EdgeInsets.zero,
+              title: Text(tr('听书模式')),
+              subtitle: Text(
+                session.listenOnly
+                    ? tr('听剧中始终继续播放')
+                    : tr('开：返回详情页或切后台后继续播放；关：返回即停止播放'),
+                style: TextStyle(fontSize: 12, color: label.color),
               ),
-            if (!AppScope.of(context).television)
-              SwitchListTile(
-                activeThumbColor: V3.switchOn,
-                contentPadding: EdgeInsets.zero,
-                title: Text(tr('退出播放页后继续播放')),
-                subtitle: Text(
-                  session.listenOnly
-                      ? tr('听剧模式下退出后始终继续播放')
-                      : tr('播放中返回主界面时继续播放'),
-                  style: TextStyle(fontSize: 12, color: label.color),
-                ),
-                value: session.keepPlayingOnExit,
-                onChanged: session.listenOnly
-                    ? null
-                    : (value) =>
-                          _change(() => session.setKeepPlayingOnExit(value)),
-              ),
-          ],
+              value: session.listenMode,
+              // 听剧把生效值顶成开，此时开关关不掉也存不进，
+              // 直接禁用并说明，避免假开关。
+              onChanged: session.listenOnly
+                  ? null
+                  : (value) => _change(() => session.setListenMode(value)),
+            ),
           if (widget.showMiniWindow)
             if (onMiniWindow case final onMiniWindow?)
               ListTile(
@@ -600,14 +583,26 @@ class _Choice extends StatelessWidget {
     required this.label,
     required this.selected,
     required this.onSelected,
+    this.mark = PlaybackMark.none,
   });
   final String label;
   final bool selected;
   final VoidCallback? onSelected;
 
+  /// 画质项的在播/已选标记（倍速/比例等不传）。
+  final PlaybackMark mark;
+
   @override
   Widget build(BuildContext context) => ChoiceChip(
-    label: Text(label),
+    label: Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: 6,
+      children: [
+        Text(label),
+        if (mark != PlaybackMark.none)
+          PlaybackMarkBadge(mark: mark, onLight: selected),
+      ],
+    ),
     selected: selected,
     showCheckmark: false,
     shape: const StadiumBorder(),

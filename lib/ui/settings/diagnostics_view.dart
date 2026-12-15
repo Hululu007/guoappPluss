@@ -4,19 +4,91 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../diagnostics_report.dart';
 import '../../diary_service.dart';
 import '../../local_store.dart';
+import '../../models.dart';
 import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/group_card.dart';
 import 'diary_view.dart';
 import 'settings_rows.dart';
 
-/// 诊断（原版设置最后一项）：版本/平台、日志、播放诊断、引擎状态、崩溃记录。
-class DiagnosticsView extends StatelessWidget {
+/// 诊断（原版设置最后一项）：版本/平台、当前源、代理出口、最近错误、
+/// 日志、播放诊断、引擎状态、崩溃记录。复制出去的报告先脱敏，
+/// 摘要只带源名字与代理模式，不带任何地址。
+class DiagnosticsView extends StatefulWidget {
   const DiagnosticsView({super.key, required this.store});
 
   final LocalStore store;
+
+  @override
+  State<DiagnosticsView> createState() => _DiagnosticsViewState();
+}
+
+class _DiagnosticsViewState extends State<DiagnosticsView> {
+  String _proxyStatus = '';
+  bool _loaded = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loaded) return;
+    _loaded = true;
+    _loadProxyStatus();
+  }
+
+  Future<String> _fetchProxyStatus() async {
+    final repository = AppScope.of(context).repository;
+    try {
+      final settings = await repository.resourceSettings();
+      var mihomoRunning = false;
+      if (settings.proxyMode == 'mihomo') {
+        mihomoRunning = await repository
+            .mihomoStatus()
+            .then((status) => status.running)
+            .catchError((Object _) => false);
+      }
+      return proxyStatusText(
+        settings.proxyMode,
+        mihomoRunning: mihomoRunning,
+      );
+    } catch (_) {
+      return proxyStatusText('');
+    }
+  }
+
+  Future<void> _loadProxyStatus() async {
+    final status = await _fetchProxyStatus();
+    if (mounted) setState(() => _proxyStatus = status);
+  }
+
+  String get _sourceName {
+    final id = widget.store.source;
+    if (id.isEmpty) return '';
+    return SourceSite.byId(id).name;
+  }
+
+  Future<void> _copyReport() async {
+    final version = AppScope.of(context).version;
+    final proxyStatus = _proxyStatus.isEmpty
+        ? await _fetchProxyStatus()
+        : _proxyStatus;
+    final report = buildDiagnosticsReport(
+      version: version.isEmpty ? tr('版本未知') : version,
+      platform:
+          '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
+      sourceName: _sourceName,
+      proxyStatus: proxyStatus,
+      entries: DiaryService.entries,
+    );
+    await Clipboard.setData(ClipboardData(text: report));
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('诊断报告已复制（已脱敏）'))));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -34,6 +106,7 @@ class DiagnosticsView extends StatelessWidget {
                   e.contains('闪退'),
             )
             .toList();
+        final sourceName = _sourceName;
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
           children: [
@@ -49,16 +122,34 @@ class DiagnosticsView extends StatelessWidget {
                       '${Platform.operatingSystem} ${Platform.operatingSystemVersion}',
                 ),
                 SettingsTile(
+                  title: tr('当前源'),
+                  value: sourceName.isEmpty
+                      ? tr('未选择')
+                      : redactSensitiveText(sourceName),
+                ),
+                SettingsTile(
+                  title: tr('代理出口'),
+                  value: _proxyStatus.isEmpty ? tr('读取中…') : _proxyStatus,
+                ),
+                SettingsTile(
+                  title: tr('最近错误'),
+                  subtitle: humanizeRecentError(entries),
+                ),
+                SettingsTile(
                   title: tr('引擎'),
                   subtitle: tr('Python / JS / type4 引擎已内置，状态见模块中心'),
                 ),
                 SettingsTile(
                   title: tr('播放诊断'),
-                  subtitle: video.isEmpty ? tr('暂无播放记录') : video.last,
+                  subtitle: video.isEmpty
+                      ? tr('暂无播放记录')
+                      : redactSensitiveText(video.last),
                 ),
                 SettingsTile(
                   title: tr('崩溃记录'),
-                  subtitle: crashes.isEmpty ? tr('暂无崩溃记录') : crashes.last,
+                  subtitle: crashes.isEmpty
+                      ? tr('暂无崩溃记录')
+                      : redactSensitiveText(crashes.last),
                 ),
               ],
             ),
@@ -69,18 +160,9 @@ class DiagnosticsView extends StatelessWidget {
                 FocusRing(
                   radius: 999,
                   child: TextButton.icon(
-                    onPressed: () async {
-                      await Clipboard.setData(
-                        ClipboardData(text: DiaryService.fullText),
-                      );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(
-                          context,
-                        ).showSnackBar(SnackBar(content: Text(tr('日志已复制'))));
-                      }
-                    },
+                    onPressed: _copyReport,
                     icon: const Icon(Icons.copy_rounded),
-                    label: Text(tr('导出日志（复制）')),
+                    label: Text(tr('导出诊断（复制，已脱敏）')),
                   ),
                 ),
               ],

@@ -15,9 +15,11 @@ import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'danmaku_overlay.dart';
+import 'episode_order.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'playback_state_badge.dart';
 import 'player_status.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
@@ -77,7 +79,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   bool _failed = false;
   _Menu? _menu;
   bool _panel = false;
-  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 3 选集分组（清晰度只在底胶囊）
+  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 正倒序 / 3 选集分组（清晰度只在底胶囊）
   int _groupIndex = 0;
   final _groupKeys = <GlobalKey>[];
   int _groupChipRevealed = -1;
@@ -100,6 +102,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     WidgetsBinding.instance.addObserver(this);
     _session.addListener(_changed);
     _session.skipNotice.addListener(_onSkipNotice);
+    EpisodeOrder.reversed.addListener(_orderChanged);
     _changed();
     _scheduleHide();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -141,6 +144,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     WidgetsBinding.instance.removeObserver(this);
     _session.removeListener(_changed);
     _session.skipNotice.removeListener(_onSkipNotice);
+    EpisodeOrder.reversed.removeListener(_orderChanged);
     unawaited(_playing?.cancel());
     _hideTimer?.cancel();
     _seekCommit?.cancel();
@@ -463,6 +467,37 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   int get _groupEnd =>
       math.min(_groupStart + episodeGroupSize, _session.detail.episodes.length);
 
+  bool get _reversed => EpisodeOrder.reversed.value;
+
+  int _offsetOf(int index) => episodeOffsetOfIndex(
+    _session.detail.episodes.length,
+    index,
+    _reversed,
+  );
+
+  int _indexAt(int offset) => episodeIndexAtOffset(
+    _session.detail.episodes.length,
+    _groupIndex,
+    offset,
+    _reversed,
+  );
+
+  void _orderChanged() {
+    if (!mounted || _session.detail.episodes.isEmpty) return;
+    setState(() {
+      _groupChipRevealed = -1;
+      _panelIndex = _panelIndex.clamp(
+        0,
+        _session.detail.episodes.length - 1,
+      );
+      // 焦点集展示行变了，把它滚回面板可见行内。
+      final row = _offsetOf(_panelIndex) ~/ 2;
+      _panelTop = (row - _panelRows ~/ 2)
+          .clamp(0, math.max(0, ((_groupEnd - _groupStart) + 1) ~/ 2 - _panelRows))
+          .toInt();
+    });
+  }
+
   void _openPanel() {
     final episodes = _session.detail.episodes;
     if (episodes.isEmpty) return;
@@ -471,7 +506,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       0,
       math.max(0, _groupCount - 1),
     );
-    final row = (_session.index - _groupStart) ~/ 2;
+    final row = _offsetOf(_session.index) ~/ 2;
     final maxTop = math.max(
       0,
       ((_groupEnd - _groupStart) + 1) ~/ 2 - _panelRows,
@@ -535,7 +570,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 落点：当前播放集在本组则停它，否则停本组第一集。
     _panelIndex = _session.index >= _groupStart && _session.index < _groupEnd
         ? _session.index
-        : _groupStart;
+        : _indexAt(0);
   }
 
   KeyEventResult _panelKey(LogicalKeyboardKey key, bool down) {
@@ -546,6 +581,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (_confirms.contains(key)) {
       if (down) {
         switch (_panelZone) {
+          case 2:
+            EpisodeOrder.toggle();
           case 3:
             setState(() => _panelZone = 0);
           case 1:
@@ -559,12 +596,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     final count = _session.detail.episodes.length;
     setState(() {
+      if (_panelZone == 2) {
+        if (key == LogicalKeyboardKey.arrowDown) {
+          _panelZone = _grouped ? 3 : 0;
+        }
+        return;
+      }
       if (_panelZone == 3) {
         switch (key) {
           case LogicalKeyboardKey.arrowLeft:
-            _selectGroup(_groupIndex - 1);
+            _selectGroup(_groupIndex + (_reversed ? 1 : -1));
           case LogicalKeyboardKey.arrowRight:
-            _selectGroup(_groupIndex + 1);
+            _selectGroup(_groupIndex + (_reversed ? -1 : 1));
+          case LogicalKeyboardKey.arrowUp:
+            _panelZone = 2;
           case LogicalKeyboardKey.arrowDown:
             _panelZone = 0;
           default:
@@ -588,23 +633,32 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         }
         return;
       }
+      final offset = _offsetOf(_panelIndex);
+      final size = _groupEnd - _groupStart;
       switch (key) {
         case LogicalKeyboardKey.arrowLeft:
-          _panelIndex = math.max(0, _panelIndex - 1);
+          _panelIndex = (_panelIndex + (_reversed ? 1 : -1)).clamp(
+            0,
+            count - 1,
+          );
         case LogicalKeyboardKey.arrowRight:
-          _panelIndex = math.min(count - 1, _panelIndex + 1);
+          _panelIndex = (_panelIndex + (_reversed ? -1 : 1)).clamp(
+            0,
+            count - 1,
+          );
         case LogicalKeyboardKey.arrowUp:
-          if (_panelIndex - _groupStart >= 2) {
-            _panelIndex -= 2;
+          if (offset >= 2) {
+            _panelIndex = _indexAt(offset - 2);
           } else if (_grouped) {
             _panelZone = 3;
+          } else {
+            _panelZone = 2;
           }
         case LogicalKeyboardKey.arrowDown:
-          if (_panelIndex + 2 < _groupEnd) {
-            _panelIndex += 2;
-          } else if ((_panelIndex - _groupStart) ~/ 2 <
-              (_groupEnd - _groupStart - 1) ~/ 2) {
-            _panelIndex = _groupEnd - 1;
+          if (offset + 2 < size) {
+            _panelIndex = _indexAt(offset + 2);
+          } else if (offset ~/ 2 < (size - 1) ~/ 2) {
+            _panelIndex = _indexAt(size - 1);
           } else if (_hasLines) {
             _panelZone = 1;
             _lineIndex = math.max(
@@ -621,7 +675,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         0,
         math.max(0, _groupCount - 1),
       );
-      final row = (_panelIndex - _groupStart) ~/ 2;
+      final row = _offsetOf(_panelIndex) ~/ 2;
       if (row < _panelTop) _panelTop = row;
       if (row >= _panelTop + _panelRows) {
         _panelTop = row - _panelRows + 1;
@@ -1530,13 +1584,24 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                 builder: (context, _) {
                   final focused = _options[index].hasPrimaryFocus;
                   final current = value == selected;
+                  final mark = menu == _Menu.quality
+                      ? qualityMark(
+                          option: value as int,
+                          selected: _session.quality,
+                          actual: _session.actualQuality,
+                        )
+                      : PlaybackMark.none;
                   final color = focused
                       ? V3.onPillWhite
                       : current
                       ? V3.textPrimary
                       : Colors.white.withValues(alpha: .88);
                   return Semantics(
-                    label: label(value),
+                    label: [
+                      label(value),
+                      if (playbackMarkLabel(mark).isNotEmpty)
+                        playbackMarkLabel(mark),
+                    ].join('，'),
                     selected: current,
                     button: true,
                     excludeSemantics: true,
@@ -1581,6 +1646,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                                 ],
                               ),
                             ),
+                            if (mark != PlaybackMark.none)
+                              PlaybackMarkBadge(
+                                mark: mark,
+                                onLight: focused,
+                              ),
                           ],
                         ),
                       ),
@@ -1649,6 +1719,17 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       ),
                     ),
                     const Spacer(),
+                    if (episodes.length > 1)
+                      EpisodeOrderToggle(
+                        dark: true,
+                        focused: _panelZone == 2,
+                        focusable: false,
+                        onTap: () {
+                          setState(() => _panelZone = 2);
+                          _panelFocus.requestFocus();
+                          EpisodeOrder.toggle();
+                        },
+                      ),
                     if (_panelTop > 0)
                       const Text(
                         '▲',
@@ -1685,7 +1766,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       var top = _panelTop
                           .clamp(0, math.max(0, rows - visible))
                           .toInt();
-                      final focusRow = (_panelIndex - _groupStart) ~/ 2;
+                      final focusRow = _offsetOf(_panelIndex) ~/ 2;
                       if (focusRow < top) top = focusRow;
                       if (focusRow >= top + visible) {
                         top = focusRow - visible + 1;
@@ -1704,11 +1785,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                               children: [
                                 for (var column = 0; column < 2; column++)
                                   Expanded(
-                                    child:
-                                        _groupStart + row * 2 + column <
-                                            _groupEnd
+                                    child: row * 2 + column <
+                                            _groupEnd - _groupStart
                                         ? _episodeCell(
-                                            _groupStart + row * 2 + column,
+                                            _indexAt(row * 2 + column),
                                             named: named,
                                             height: cellHeight,
                                           )
@@ -1749,6 +1829,15 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                                   _panelChip(
                                     line.name,
                                     selected: line.id == _session.detail.lineId,
+                                    mark: lineMark(
+                                      id: line.id,
+                                      selectedId: _session.store.playLineOf(
+                                        _session.detail.drama.id,
+                                      ),
+                                      playingId: _session.ready
+                                          ? _session.detail.lineId
+                                          : null,
+                                    ),
                                     focused:
                                         _panelZone == 1 && _lineIndex == index,
                                     onTap: () {
@@ -1813,21 +1902,28 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         scrollDirection: Axis.horizontal,
         itemCount: _groupCount,
         separatorBuilder: (_, _) => const SizedBox(width: V3.chipGapTv),
-        itemBuilder: (context, group) => KeyedSubtree(
-          key: _groupKey(group),
-          child: _panelChip(
-            episodeGroupLabel(episodes, group),
-            selected: group == _groupIndex,
-            focused: _panelZone == 3 && _groupIndex == group,
-            onTap: () {
-              setState(() {
-                _panelZone = 3;
-                _selectGroup(group);
-              });
-              _panelFocus.requestFocus();
-            },
-          ),
-        ),
+        itemBuilder: (context, position) {
+          final group = episodeGroupAtDisplayPosition(
+            episodes.length,
+            position,
+            _reversed,
+          );
+          return KeyedSubtree(
+            key: _groupKey(group),
+            child: _panelChip(
+              episodeGroupLabelOrdered(episodes, group, _reversed),
+              selected: group == _groupIndex,
+              focused: _panelZone == 3 && _groupIndex == group,
+              onTap: () {
+                setState(() {
+                  _panelZone = 3;
+                  _selectGroup(group);
+                });
+                _panelFocus.requestFocus();
+              },
+            ),
+          );
+        },
       ),
     );
   }
@@ -1838,6 +1934,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     required bool selected,
     required bool focused,
     VoidCallback? onTap,
+    PlaybackMark mark = PlaybackMark.none,
   }) => GestureDetector(
     onTap: onTap,
     child: AnimatedScale(
@@ -1864,6 +1961,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
+          spacing: 6,
           children: [
             Text(
               text,
@@ -1873,6 +1971,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                 color: selected ? V3.onPillWhite : V3.textPrimary,
               ),
             ),
+            if (mark != PlaybackMark.none)
+              PlaybackMarkBadge(mark: mark, onLight: selected),
           ],
         ),
       ),

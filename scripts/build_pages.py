@@ -91,11 +91,15 @@ def changelog(body: str) -> list[str]:
         if line.startswith("更新内容"):
             started = True
             continue
-        if started and line.startswith("-"):
+        if not started:
+            continue
+        if line.startswith("-"):
             lines.append(line[1:].strip())
-        elif started and line and not line.startswith("-"):
+        elif line and lines:
+            # 条目之后的非条目行是下一节（安装说明等），到此为止；
+            # 条目之前的前言（如「开发快照：…」）跳过，不中断提取。
             break
-    return lines
+    return [line for line in lines if line]
 
 
 def pick(assets: list[dict], suffix: str, flavor: str = "") -> dict | None:
@@ -631,6 +635,9 @@ def main() -> None:
 
     # 客户端按资产名取 size/sha256 做完整性校验；旧客户端忽略新字段。
     # digest 来自 GitHub Release 资产 API，缺失时留空，客户端跳过哈希校验。
+    # notes/publishedAt 供更新弹窗展示说明与发布时间：取 Release 说明
+    # 「更新内容」条目与 published_at 原文，没有就不写字段，
+    # 新客户端缺字段时不展示对应行，不编造。
     payload = {
         "available": True,
         "version": version_full,
@@ -644,6 +651,12 @@ def main() -> None:
             if asset.get("name")
         },
     }
+    notes = changelog(latest.get("body") or "")[:20]
+    if notes:
+        payload["notes"] = notes
+    published_at = latest.get("published_at") or latest.get("created_at") or ""
+    if published_at:
+        payload["publishedAt"] = published_at
     manifest = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     (OUT / "v1" / "latest").write_text(manifest, encoding="utf-8")
     (OUT / "update.json").write_text(manifest, encoding="utf-8")

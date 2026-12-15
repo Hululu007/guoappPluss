@@ -171,8 +171,7 @@ class PlaybackPreferences {
     this.portraitStyleForWide = false,
     this.directPlay = false,
     this.autoPictureInPicture = false,
-    this.backgroundPlayback = false,
-    this.keepPlayingOnExit = false,
+    this.listenMode = false,
     this.skipIntroSeconds = 0,
     this.skipOutroSeconds = 0,
     this.volumeBoost = false,
@@ -222,8 +221,11 @@ class PlaybackPreferences {
   final bool portraitStyleForWide;
   final bool directPlay;
   final bool autoPictureInPicture;
-  final bool backgroundPlayback;
-  final bool keepPlayingOnExit;
+  /// 听书模式总开关，默认关。开：返回详情页/主界面后停靠底部
+  /// 小条继续播放，切后台/锁屏也继续；关：返回即停止播放，
+  /// 切后台暂停。旧版「后台播放」「退出播放页后继续播放」两个
+  /// 存档键不再读取，升级后一律默认关，需用户手动打开。
+  final bool listenMode;
 
   /// 全局默认片头/片尾跳过秒数，0=关；播放页按剧记忆优先。
   final int skipIntroSeconds;
@@ -274,8 +276,7 @@ class PlaybackPreferences {
     bool? portraitStyleForWide,
     bool? directPlay,
     bool? autoPictureInPicture,
-    bool? backgroundPlayback,
-    bool? keepPlayingOnExit,
+    bool? listenMode,
     int? skipIntroSeconds,
     int? skipOutroSeconds,
     bool? volumeBoost,
@@ -317,8 +318,7 @@ class PlaybackPreferences {
     portraitStyleForWide: portraitStyleForWide ?? this.portraitStyleForWide,
     directPlay: directPlay ?? this.directPlay,
     autoPictureInPicture: autoPictureInPicture ?? this.autoPictureInPicture,
-    backgroundPlayback: backgroundPlayback ?? this.backgroundPlayback,
-    keepPlayingOnExit: keepPlayingOnExit ?? this.keepPlayingOnExit,
+    listenMode: listenMode ?? this.listenMode,
     skipIntroSeconds: skipIntroSeconds ?? this.skipIntroSeconds,
     skipOutroSeconds: skipOutroSeconds ?? this.skipOutroSeconds,
     volumeBoost: volumeBoost ?? this.volumeBoost,
@@ -364,8 +364,7 @@ class PlaybackPreferences {
     'portraitStyleForWide': portraitStyleForWide,
     'directPlay': directPlay,
     'autoPictureInPicture': autoPictureInPicture,
-    'backgroundPlayback': backgroundPlayback,
-    if (keepPlayingOnExit) 'keepPlayingOnExit': keepPlayingOnExit,
+    if (listenMode) 'listenMode': listenMode,
     if (skipIntroSeconds > 0) 'skipIntroSeconds': skipIntroSeconds,
     if (skipOutroSeconds > 0) 'skipOutroSeconds': skipOutroSeconds,
     if (volumeBoost) 'volumeBoost': volumeBoost,
@@ -459,8 +458,7 @@ class PlaybackPreferences {
       portraitStyleForWide: boolOr('portraitStyleForWide', false),
       directPlay: boolOr('directPlay', false),
       autoPictureInPicture: boolOr('autoPictureInPicture', false),
-      backgroundPlayback: boolOr('backgroundPlayback', false),
-      keepPlayingOnExit: boolOr('keepPlayingOnExit', false),
+      listenMode: boolOr('listenMode', false),
       skipIntroSeconds: clampSkipSeconds(
         value['skipIntroSeconds'] is num
             ? value['skipIntroSeconds'] as num

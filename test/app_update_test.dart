@@ -44,6 +44,66 @@ void main() {
     expect(baseBuildNumber('abc', injected: 0), 0);
   });
 
+  test('新清单解析说明/大小/发布时间', () {
+    final update = AppUpdate.fromJson({
+      'available': true,
+      'version': '2.6.0+260',
+      'url': 'https://example.com/releases/tag/app-v2.6.0-260',
+      'downloadUrl': 'https://example.com/app.apk',
+      'size': 62825113,
+      'sha256': 'abc',
+      'notes': ['修复播放', '  新增热搜  ', ''],
+      'publishedAt': '2026-12-15T08:40:12Z',
+    });
+    expect(update.version, '2.6.0+260');
+    expect(update.size, 62825113);
+    expect(update.notes, ['修复播放', '新增热搜']);
+    expect(update.publishedAt, DateTime.utc(2026, 12, 15, 8, 40, 12));
+    expect(formatUpdateSize(update.size), '59.9 MB');
+    expect(formatUpdatePublishedAt(update.publishedAt), isNotEmpty);
+  });
+
+  test('旧清单缺新字段不崩、不编造说明与时间', () {
+    final update = AppUpdate.fromJson({
+      'available': true,
+      'version': '2.5.56+250',
+      'url': 'https://example.com/releases/tag/app-v2.5.56-250',
+      'downloadUrl': 'https://example.com/app.apk',
+      'size': 62825113,
+      'sha256': 'abc',
+    });
+    expect(update.notes, isEmpty);
+    expect(update.publishedAt, isNull);
+    expect(formatUpdatePublishedAt(update.publishedAt), '');
+    // 更旧的清单连 size 都没有：大小行隐藏。
+    final older = AppUpdate.fromJson({
+      'version': '2.0.0+100',
+      'url': 'https://example.com/releases/tag/app-v2.0.0-100',
+    });
+    expect(older.size, 0);
+    expect(formatUpdateSize(older.size), '');
+    expect(older.downloadUrl, '');
+  });
+
+  test('清单字段形态异常时宽容退回空值', () {
+    final update = AppUpdate.fromJson({
+      'version': '2.6.0+260',
+      'url': 'https://example.com/releases/tag/app-v2.6.0-260',
+      'size': 'not-a-number',
+      'notes': '- 第一条\n- 第二条\n\n普通行',
+      'publishedAt': 'not-a-date',
+    });
+    expect(update.size, 0);
+    expect(update.notes, ['第一条', '第二条', '普通行']);
+    expect(update.publishedAt, isNull);
+    expect(parseUpdateNotes(42), isEmpty);
+    expect(parseUpdateNotes(['x' * 300]).single.length, 200);
+    expect(
+      parseUpdateNotes([for (var i = 0; i < 30; i++) '条目$i']).length,
+      20,
+    );
+  });
+
   test('展示版本号按需附加构建通道', () {
     expect(formatDisplayVersion('2.0.7', channel: ''), '2.0.7');
     expect(

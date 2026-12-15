@@ -44,8 +44,9 @@ class PlaybackPage extends StatefulWidget {
   /// 手机宽视频入页即转横屏全屏，全屏返回直接退页，不落横屏小窗页。
   final bool startFullscreen;
 
-  /// 退页时把句柄交还停靠（供停靠条取回，含暂停态），
-  /// 不受 keepPlayingOnExit 限制。
+  /// 退页时把句柄交还停靠（供停靠条取回，含暂停态）。
+  /// 只放宽暂停/报错态，仍受听书模式总闸限制：
+  /// 开关关时返回即停，不重新停靠。
   final bool returnHandleOnExit;
 
   @override
@@ -191,19 +192,22 @@ class _PlaybackPageState extends State<PlaybackPage> {
     if (_padFullscreen.value) _applyPadFullscreen(false);
     _padFullscreen.dispose();
     unawaited(AppDevice.resetBrightness());
-    // returnHandleOnExit 时无条件交还停靠：不受 keepPlayingOnExit
-    // 限制，暂停/报错态也交回；只保留显式关闭、电视、会话失效、
-    // 资料锁定与无停靠控制器这几道安全闸。
+    // 听书模式默认关：关时返回详情页/主界面直接释放会话
+    // 停止播放，不停靠小条续播；开时播放中返回才停靠。
+    // returnHandleOnExit 只放宽暂停/报错态的交还，
+    // 电视、会话失效、资料锁定与无停靠控制器仍是安全闸。
     final canDock =
-        !_forceDispose &&
-        !_televisionCached &&
-        _session.usable &&
-        !widget.store.locked &&
         _backgroundPlayback != null &&
-        (widget.returnHandleOnExit ||
-            (_session.keepPlayingOnExit &&
-                !_session.paused &&
-                _session.error == null));
+        shouldDockOnExit(
+          listenMode: _session.listenMode,
+          returnHandleOnExit: widget.returnHandleOnExit,
+          paused: _session.paused,
+          hasError: _session.error != null,
+          television: _televisionCached,
+          usable: _session.usable,
+          locked: widget.store.locked,
+          forceDispose: _forceDispose,
+        );
     if (canDock) {
       _backgroundPlayback!.dock(widget.handle, deferNotify: true);
     } else {

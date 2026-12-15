@@ -412,11 +412,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       final locked =
           store == null || store.locked || store.acceptedTerms < termsVersion;
       final profileEpoch = store?.profileEpoch;
+      // 听书模式开关变化时 store 通知触发重建，这里把最新
+      // 开关状态同步给停靠控制器：关掉立即停小条续播。
+      final listenMode = store?.playbackPreferences.listenMode ?? false;
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _backgroundPlayback.syncEnvironment(
           locked: locked,
           television: television,
           profileEpoch: profileEpoch,
+          listenMode: listenMode,
         ),
       );
     }

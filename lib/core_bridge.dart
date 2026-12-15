@@ -894,15 +894,8 @@ class NativeRepository extends AppRepository {
   @override
   Future<AppUpdate?> checkUpdate(String version) async {
     final result = await _call({'action': 'checkUpdate', 'version': version});
-    return result['available'] == true
-        ? AppUpdate(
-            version: result['version'] as String,
-            url: result['url'] as String,
-            downloadUrl: result['downloadUrl'] as String? ?? '',
-            size: (result['size'] as num? ?? 0).toInt(),
-            sha256: result['sha256'] as String? ?? '',
-          )
-        : null;
+    // notes/publishedAt 等新字段宽容解析，旧核心/旧清单缺失不崩。
+    return result['available'] == true ? AppUpdate.fromJson(result) : null;
   }
 
   @override

@@ -1014,7 +1014,7 @@ void main() {
   );
 
   test(
-    'toggling background playback saves preference and keeps playing in background',
+    'listenMode defaults off, toggling saves preference and gates background playback',
     () async {
       final repository = _PlaybackRepository();
       final store = await openStore();
@@ -1036,10 +1036,19 @@ void main() {
       var notifications = 0;
       session.addListener(() => notifications++);
 
-      expect(session.backgroundPlayback, isFalse);
-      await session.setBackgroundPlayback(true);
-      expect(session.backgroundPlayback, isTrue);
-      expect(store.playbackPreferences.backgroundPlayback, isTrue);
+      // 默认关：切后台暂停，返回播放页也不会停靠续播。
+      expect(session.listenMode, isFalse);
+      expect(store.playbackPreferences.listenMode, isFalse);
+      session.setForeground(false);
+      expect(session.paused, isTrue);
+      expect(player.state.playing, isFalse);
+
+      session.setForeground(true);
+      session.setPlaying(true);
+      await pumpEventQueue();
+      await session.setListenMode(true);
+      expect(session.listenMode, isTrue);
+      expect(store.playbackPreferences.listenMode, isTrue);
       expect(notifications, greaterThan(0));
 
       session.setForeground(false);
@@ -1047,9 +1056,9 @@ void main() {
       expect(player.state.playing, isTrue);
 
       session.setForeground(true);
-      await session.setBackgroundPlayback(false);
-      expect(session.backgroundPlayback, isFalse);
-      expect(store.playbackPreferences.backgroundPlayback, isFalse);
+      await session.setListenMode(false);
+      expect(session.listenMode, isFalse);
+      expect(store.playbackPreferences.listenMode, isFalse);
 
       session.setForeground(false);
       expect(session.paused, isTrue);

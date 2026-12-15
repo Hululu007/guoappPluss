@@ -9,10 +9,12 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../player/episode_order.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/translated_text.dart';
 import 'poster_glow.dart';
+import 'update_read_chip.dart';
 
 const _background = V3.bgPrimary; // 暖黑氛围底
 const _accent = Colors.white; // 焦点白描边
@@ -70,7 +72,7 @@ TextStyle _text(
   return (stops, colors);
 }
 
-enum _Row { actions, seasons, lines, ranges, grid }
+enum _Row { actions, seasons, order, lines, ranges, grid }
 
 class TelevisionDetail extends StatefulWidget {
   const TelevisionDetail({
@@ -113,6 +115,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int _top = 0;
   int? _cell;
   Object? _located;
+  bool _orderSeen = EpisodeOrder.reversed.value;
   Timer? _repeat;
   LogicalKeyboardKey? _held;
 
@@ -135,8 +138,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _end => math.min(_start + _rangeSize, _episodes.length);
   int get _rows => ((_end - _start) / _columns).ceil();
   int get _maxTop => math.max(0, _rows - 2);
+  UpdateReadInfo get _updateInfo => updateReadInfo(
+    widget.store,
+    dramaId: _details.drama.id,
+    seasonIds: [for (final season in _details.seasons) season.drama.id],
+  );
+
   int get _actionCount =>
       2 +
+      (_updateInfo.hasUpdates ? 1 : 0) +
       (widget.onOtherFollows == null ? 0 : 1) +
       (_details.drama.description.isEmpty ? 0 : 1);
 
@@ -152,10 +162,21 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   List<_Row> get _available => [
     _Row.actions,
     if (_seasoned) _Row.seasons,
+    if (_episodes.length > 1) _Row.order,
     if (_lined) _Row.lines,
     if (_ranged) _Row.ranges,
     if (_episodes.isNotEmpty) _Row.grid,
   ];
+
+  bool get _reversed => EpisodeOrder.reversed.value;
+
+  /// 绝对集下标在其组内的展示偏移（倒序时镜像）。
+  int _offsetOf(int index) =>
+      episodeOffsetOfIndex(_episodes.length, index, _reversed);
+
+  /// 当前组内展示偏移对应的绝对集下标。
+  int _indexAt(int offset) =>
+      episodeIndexAtOffset(_episodes.length, _range, offset, _reversed);
 
   @override
   void initState() {
@@ -219,7 +240,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _keep(int index) {
-    final row = (index - _start) ~/ _columns;
+    final row = _offsetOf(index) ~/ _columns;
     _top =
         (row < _top
                 ? row
@@ -231,7 +252,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   bool _visible(int index) {
     if (index < _start || index >= _end) return false;
-    final row = (index - _start) ~/ _columns;
+    final row = _offsetOf(index) ~/ _columns;
     return row == _top || row == _top + 1;
   }
 
@@ -307,18 +328,24 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   bool _gridStep(int delta) {
-    final cell = _cell!;
-    final row = (cell - _start) ~/ _columns;
+    // delta 是展示行距（±列数）：倒序时展示下一行是更小的集号，
+    // 全部在展示偏移空间里走，最后映射回绝对下标。
+    final offset = _offsetOf(_cell!);
+    final row = offset ~/ _columns;
+    final size = _end - _start;
     if (delta < 0) {
       if (row == 0) return false;
-      _cell = cell + delta;
+      _cell = _indexAt(offset + delta);
     } else if (row + 1 < _rows) {
-      _cell = math.min(cell + delta, _end - 1);
-    } else if (_range + 1 < _rangeCount) {
-      final column = (cell - _start) % _columns;
-      _range++;
+      _cell = _indexAt(math.min(offset + delta, size - 1));
+    } else {
+      // 展示顺序的下一组：倒序时是绝对组号减一。
+      final next = _range + (_reversed ? -1 : 1);
+      if (next < 0 || next >= _rangeCount) return true;
+      final column = offset % _columns;
+      _range = next;
       _top = 0;
-      _cell = math.min(_start + column, _end - 1);
+      _cell = _indexAt(math.min(column, _end - _start - 1));
     }
     _keep(_cell!);
     return true;
@@ -332,14 +359,23 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         _season = (_seasonIndex + delta).clamp(0, _details.seasons.length - 1);
       case _Row.lines:
         _line = (_lineIndex + delta).clamp(0, _details.playLines.length - 1);
+      case _Row.order:
+        break;
       case _Row.ranges:
-        final range = (_range + delta).clamp(0, _rangeCount - 1);
+        // 左右键按展示顺序走：倒序时右键去绝对组号更小的组。
+        final range = (_range + (_reversed ? -delta : delta)).clamp(
+          0,
+          _rangeCount - 1,
+        );
         if (range != _range) {
           _range = range;
           _top = 0;
         }
       case _Row.grid:
-        final cell = (_cell! + delta).clamp(0, _episodes.length - 1);
+        final cell = (_cell! + (_reversed ? -delta : delta)).clamp(
+          0,
+          _episodes.length - 1,
+        );
         final range = cell ~/ _rangeSize;
         if (range != _range) {
           _range = range;
@@ -356,7 +392,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final current = _details.currentIndex;
     _cell = [_cell, current].firstWhere(
       (cell) => cell != null && _visible(cell),
-      orElse: () => _start + _top * _columns,
+      orElse: () => _indexAt(_top * _columns),
     );
   }
 
@@ -368,6 +404,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         widget.onSeason(_details.seasons[_seasonIndex]);
       case _Row.lines:
         widget.onLine(_details.playLines[_lineIndex].id);
+      case _Row.order:
+        EpisodeOrder.toggle();
       case _Row.ranges:
         _move(() => _enter(_Row.grid));
       case _Row.grid:
@@ -385,6 +423,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           _season = index;
         case _Row.lines:
           _line = index;
+        case _Row.order:
+          break;
         case _Row.ranges:
           _range = index;
           _top = 0;
@@ -436,6 +476,12 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   @override
   Widget build(BuildContext context) {
     _locate();
+    if (_orderSeen != _reversed) {
+      _orderSeen = _reversed;
+      // 顺序翻转后焦点集的展示行变了，把它滚回可见两行内。
+      final focus = _cell ?? _details.currentIndex;
+      if (focus != null && focus >= _start && focus < _end) _keep(focus);
+    }
     if (!_available.contains(_row)) _row = _Row.actions;
     _action = _action.clamp(0, _actionCount - 1);
     return PopScope(
@@ -600,6 +646,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           style: _text(15, 22, V3.textTertiary),
         ),
         const Spacer(),
+        if (count > 1)
+          EpisodeOrderToggle(
+            dark: true,
+            focused: _focused(_Row.order),
+            focusable: false,
+            onTap: () => _tap(_Row.order, 0),
+          ),
         if (count > _columns * 2)
           Text(tr('方向键查看更多 ›'), style: _text(14, 20, V3.textTertiary)),
       ],
@@ -846,6 +899,19 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         false,
         _toggleFollow,
       ),
+      if (_updateInfo.hasUpdates)
+        (
+          Icons.done_all_rounded,
+          _updateInfo.label,
+          FontWeight.w500,
+          20.0,
+          false,
+          () => unawaited(
+            widget.store
+                .markUpdatesReadBatch(_updateInfo.ids)
+                .catchError((Object _) {}),
+          ),
+        ),
       if (widget.onOtherFollows case final onOtherFollows?)
         (
           Icons.group_add_outlined,
@@ -1028,8 +1094,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   Widget _rangeTabs() {
     final focusedRow = _focused(_Row.ranges);
-    final first = _start + _top * _columns;
-    final last = math.min(_start + (_top + 2) * _columns, _end) - 1;
+    final first = _indexAt(_top * _columns);
+    final last = _indexAt(
+      math.min((_top + 2) * _columns, _end - _start) - 1,
+    );
     final hint = _text(12, 16, V3.textTertiary);
     Widget arrow(String glyph, bool active) => Opacity(
       opacity: active ? 1 : .25,
@@ -1044,15 +1112,24 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             spacing: V3.chipGapTv,
             trail: 12,
             children: [
-              for (var range = 0; range < _rangeCount; range++)
+              for (var position = 0; position < _rangeCount; position++)
                 Builder(
-                  key: _key(_rangeKeys, range),
+                  key: _key(
+                    _rangeKeys,
+                    episodeGroupAtDisplayPosition(
+                      _episodes.length,
+                      position,
+                      _reversed,
+                    ),
+                  ),
                   builder: (context) {
+                    final range = episodeGroupAtDisplayPosition(
+                      _episodes.length,
+                      position,
+                      _reversed,
+                    );
                     final focused = focusedRow && _range == range;
                     final selected = _range == range;
-                    final start = range * _rangeSize;
-                    final end =
-                        math.min(start + _rangeSize, _episodes.length) - 1;
                     return _Surface(
                       focused: focused,
                       scale: 1.06,
@@ -1063,7 +1140,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                       padding: V3.chipPaddingHTv,
                       onTap: () => _tap(_Row.ranges, range),
                       child: Text(
-                        '${_episodes[start].number}-${_episodes[end].number}',
+                        episodeGroupLabelOrdered(_episodes, range, _reversed),
                         style: _text(
                           V3.fontChipTv,
                           18,
@@ -1134,14 +1211,19 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     children: [
                       for (var column = 0; column < _columns; column++)
                         Expanded(
-                          child: switch (_start + row * _columns + column) {
-                            final index when index < _end => _EpisodeTile(
-                              episode: _episodes[index],
-                              focused: focusedRow && _cell == index,
-                              current: index == current,
-                              watched: current != null && index < current,
-                              onTap: () => _tap(_Row.grid, index),
-                            ),
+                          child: switch (row * _columns + column) {
+                            final offset when offset < _end - _start =>
+                              _EpisodeTile(
+                                episode: _episodes[_indexAt(offset)],
+                                focused:
+                                    focusedRow && _cell == _indexAt(offset),
+                                current: _indexAt(offset) == current,
+                                watched:
+                                    current != null &&
+                                    _indexAt(offset) < current,
+                                onTap: () =>
+                                    _tap(_Row.grid, _indexAt(offset)),
+                              ),
                             _ => const SizedBox.shrink(),
                           },
                         ),

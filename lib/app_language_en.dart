@@ -2313,6 +2313,20 @@ const englishTexts = <String, String>{
   '手势与操作': 'Gestures and controls',
   '全屏显示': 'Fullscreen display',
   '听剧与后台': 'Listening and background',
+  '听书模式': 'Listen mode',
+  '听剧中始终继续播放': 'Always keeps playing while listening',
+  '开：返回详情页或切后台后继续播放；关：返回即停止播放':
+      'On: keeps playing after returning to details or switching apps; off: stops on return',
+  '开：返回详情页、切后台或锁屏后继续播放，底部小条可控制；关：返回即停止播放':
+      'On: keeps playing after returning to details, switching apps or locking, controlled from the bottom bar; off: stops on return',
+  '开：返回详情页或最小化后继续播放，底部小条可控制；关：返回即停止播放':
+      'On: keeps playing after returning to details or minimizing, controlled from the bottom bar; off: stops on return',
+  '开：切到后台后继续播放；关：切后台暂停':
+      'On: keeps playing in the background; off: pauses in the background',
+  '开启听书模式': 'Turn on listen mode',
+  '关闭听书模式': 'Turn off listen mode',
+  '已开启听书模式': 'Listen mode on',
+  '已关闭听书模式': 'Listen mode off',
   '自动画质': 'Auto quality',
   '自动优先选高清；源站无该档位时自动回退至可用清晰度':
       'Automatically prefers HD; falls back to an available quality if the source has no such tier',
@@ -2402,4 +2416,73 @@ const englishTexts = <String, String>{
   '确认设为 {0} · 播至 {1}': 'OK sets {0} · Ends at {1}',
   '左右微调': 'Left/Right adjusts',
   '暂未获取到视频时长': 'Video duration not available yet',
+  '已隐藏': 'hidden',
+  '地址已隐藏': 'address hidden',
+  '本地路径已隐藏': 'local path hidden',
+  '账号已隐藏': 'account hidden',
+  '关（直连）': 'Off (direct)',
+  '开（手动代理）': 'On (manual proxy)',
+  '开（mihomo 内核运行中）': 'On (mihomo core running)',
+  'mihomo 内核未运行': 'mihomo core not running',
+  '自动（跟随系统代理，未配置时直连）': 'Auto (system proxy, direct if none)',
+  '未选择': 'Not selected',
+  '当前源': 'Current source',
+  '代理出口': 'Proxy',
+  '最近错误': 'Latest error',
+  '诊断报告已复制（已脱敏）': 'Diagnostics copied (redacted)',
+  '导出诊断（复制，已脱敏）': 'Export diagnostics (copy, redacted)',
+  '日记已复制（已脱敏）': 'Logs copied (redacted)',
+  '复制全部（已脱敏）': 'Copy all (redacted)',
+  '糖果诊断报告（已脱敏）': 'Candy diagnostics report (redacted)',
+  '版本：{0}': 'Version: {0}',
+  '平台：{0}': 'Platform: {0}',
+  '当前源：{0}': 'Current source: {0}',
+  '代理出口：{0}': 'Proxy: {0}',
+  '最近错误：{0}': 'Latest error: {0}',
+  '日志条数：{0}': 'Log entries: {0}',
+  '{0}（{1}）': '{0} ({1})',
+  '最近未发现明显错误': 'No obvious errors recently',
+  '最近一次问题像是应用崩溃，附上日志可定位':
+      'The latest issue looks like an app crash; attach the log to locate it',
+  '服务器拒绝了请求（403），多为防盗链、地区限制或登录状态失效':
+      'The server refused the request (403) — usually hotlink protection, region limits, or an expired login',
+  '请求的内容不存在（404），多为线路或资源已失效':
+      'The requested content is gone (404) — the line or resource has likely expired',
+  '服务器暂时出错（5xx），可稍后重试或换一条线路':
+      'The server hit a temporary error (5xx); retry later or switch lines',
+  '连接超时，多为网络慢或源站无响应':
+      'Connection timed out — slow network or the source is not responding',
+  '域名解析失败，多为网络或 DNS 问题': 'DNS lookup failed — network or DNS issue',
+  '安全连接（证书）校验失败，多为系统时间不对或网络被拦截':
+      'Secure connection (certificate) check failed — wrong system time or network interception',
+  '连接被中断，多为网络不稳或代理出口问题':
+      'The connection was interrupted — unstable network or proxy issue',
+  '代理出口异常，检查代理模式与内核状态':
+      'Proxy issue — check the proxy mode and core status',
+  '返回数据解析失败，多为接口格式变化':
+      'Failed to parse the response — the interface format may have changed',
+  '本地存储写入失败，检查剩余空间': 'Local storage write failed — check free space',
+  '权限不足，检查应用的存储/文件访问权限':
+      'Permission denied — check the app storage/file access permission',
+  '最近有一次操作失败，详情见下方日志（已脱敏）':
+      'An operation failed recently; see the redacted log below',
+  '清理缓存？': 'Clear cache?',
+  '当前缓存已用 {0}。': 'Cache currently uses {0}. ',
+  '将清理海报图片、目录与榜单缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。':
+      'This clears re-downloadable cache such as poster images, catalog and ranking cache, and staged module packages; they reload on demand.\nWatch history, favorites, follows, downloaded videos, settings and config, and installed modules are kept.',
+  '清理': 'Clear',
+  '缓存已清理，释放 {0}': 'Cache cleared, freed {0}',
+  '正序': 'Ascending',
+  '倒序': 'Descending',
+  '选集顺序，当前{0}，点按切换': 'Episode order: {0}. Tap to switch',
+  '在播': 'Playing',
+  '实际在播': 'Now playing',
+  '已选': 'Selected',
+  '已选，未在播': 'Selected, not playing',
+  '更新 · 标为已读': 'Updates · Mark read',
+  '{0} · 标为已读': '{0} · Mark read',
+  '安装包 {0}': 'Package {0}',
+  '发布于 {0}': 'Released {0}',
+  '更新内容': 'What\'s new',
+  '热搜': 'Trending',
 };

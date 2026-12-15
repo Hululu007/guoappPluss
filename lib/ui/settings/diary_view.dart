@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
+import '../../diagnostics_report.dart';
 import '../../diary_service.dart';
 import '../widgets/focus_ring.dart';
 import '../v3/v3_tokens.dart';
@@ -55,10 +56,14 @@ class _DiaryViewState extends State<DiaryView> {
   }
 
   Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: DiaryService.fullText));
+    // 与诊断导出同一口径：复制出去前先脱敏，地址/令牌/账号不外带。
+    await Clipboard.setData(
+      ClipboardData(text: redactSensitiveText(DiaryService.fullText)),
+    );
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('日记已复制'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('日记已复制（已脱敏）'))));
     }
   }
 
@@ -78,7 +83,7 @@ class _DiaryViewState extends State<DiaryView> {
                 child: TextButton.icon(
                   onPressed: _copy,
                   icon: const Icon(Icons.copy_rounded),
-                  label: Text(tr('复制全部')),
+                  label: Text(tr('复制全部（已脱敏）')),
                 ),
               ),
               FocusRing(

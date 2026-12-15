@@ -15,8 +15,10 @@ import '../ui/widgets/page_header.dart';
 
 /// 听剧页：只留声音播短剧。复用现有音频播放页与后台播放链路——
 /// 会话开启 listenOnly 后关视频轨、锁屏/后台继续、退出音频页
-/// 停靠到后台小条（不依赖全局后台播放开关）；缩小到后台时
-/// 状态栏媒体通知可播放/暂停/上下集/停止（MediaControls）。
+/// 停靠到后台小条；缩小到后台时状态栏媒体通知可播放/暂停/
+/// 上下集/停止（MediaControls）。从这里点剧是用户当次主动
+/// 选择听剧，不受全局「听书模式」开关（默认关）限制；
+/// 正常播放返回详情页是否续播只认那个开关。
 class ListenPage extends StatefulWidget {
   const ListenPage({super.key, required this.store});
 

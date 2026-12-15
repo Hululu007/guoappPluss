@@ -11,6 +11,20 @@ import '../widgets/group_card.dart';
 import 'settings_rows.dart';
 import 'storage_view.dart';
 
+/// 清缓存结果文案：只有清理前后都实测到字节数、且确实变小，
+/// 才报释放量；测不到或没变小就如实说已清理，不编数字。
+String cacheClearedMessage(int? beforeBytes, int? afterBytes) {
+  if (beforeBytes == null ||
+      afterBytes == null ||
+      beforeBytes < 0 ||
+      afterBytes < 0) {
+    return tr('缓存已清理');
+  }
+  final freed = beforeBytes - afterBytes;
+  if (freed <= 0) return tr('缓存已清理');
+  return tr('缓存已清理，释放 {0}', [storageSize(freed)]);
+}
+
 class DataCard extends StatefulWidget {
   const DataCard({super.key, required this.store, required this.onCleared});
   final LocalStore store;
@@ -40,17 +54,73 @@ class _DataCardState extends State<DataCard> {
     if (mounted) setState(() => _cacheBytes = bytes);
   }
 
+  Future<int> _measureBytes() => AppScope.of(
+    context,
+  ).repository.cacheBytes().catchError((Object _) => -1);
+
   Future<void> _clearCache() async {
+    // 先确认再清：说清只清可重新下载的缓存，数据一律保留。
+    // 原生 clearCache 只清缓存目录（海报/目录/榜单/模块暂存包），
+    // 且缓存目录若包含数据或下载目录会直接拒绝，不会误删。
+    final bytes = _cacheBytes;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('清理缓存？')),
+        content: Text(
+          [
+            if (bytes != null && bytes >= 0)
+              tr('当前缓存已用 {0}。', [storageSize(bytes)]),
+            tr(
+              '将清理海报图片、目录与榜单缓存、模块安装包暂存等可重新下载的缓存，之后会按需重新加载。\n不会删除观看历史、收藏、追剧、已下载的视频、设置与配置、已安装模块。',
+            ),
+          ].join(),
+        ),
+        actions: [
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(context, false),
+              child: Text(tr('取消')),
+            ),
+          ),
+          FocusRing(
+            radius: 20,
+            child: FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text(tr('清理')),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _clearing = true);
     final messenger = ScaffoldMessenger.of(context);
-    await saveSetting(context, () async {
-      await AppScope.of(context).repository.clearCache();
-      messenger.showSnackBar(SnackBar(content: Text(tr('缓存已清理'))));
-    });
+    final repository = AppScope.of(context).repository;
+    final before = await _measureBytes();
+    try {
+      await repository.clearCache();
+      // 内存里的海报图一并清掉，否则清完仍占内存、显示旧图。
+      PaintingBinding.instance.imageCache.clear();
+    } catch (failure) {
+      if (mounted) {
+        setState(() => _clearing = false);
+        messenger.showSnackBar(SnackBar(content: Text('$failure')));
+      }
+      return;
+    }
+    final after = await _measureBytes();
     if (!mounted) return;
-    setState(() => _clearing = false);
+    setState(() {
+      _clearing = false;
+      if (after >= 0) _cacheBytes = after;
+    });
+    messenger.showSnackBar(
+      SnackBar(content: Text(cacheClearedMessage(before, after))),
+    );
     widget.onCleared();
-    await _measure();
   }
 
   Future<void> _deleteAll() async {

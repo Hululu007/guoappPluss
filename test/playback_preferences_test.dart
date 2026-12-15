@@ -210,15 +210,33 @@ void main() {
     expect(clampVolume(80, boost: false), 80);
   });
 
-  test('keepPlayingOnExit defaults to false and round trips', () {
+  test('listenMode defaults to false and round trips', () {
     expect(
-      PlaybackPreferences.fromJson(const {'speed': 1}).keepPlayingOnExit,
+      PlaybackPreferences.fromJson(const {'speed': 1}).listenMode,
       isFalse,
     );
-    const enabled = PlaybackPreferences(keepPlayingOnExit: true);
+    expect(const PlaybackPreferences().listenMode, isFalse);
     expect(
-      PlaybackPreferences.fromJson(enabled.toJson()).keepPlayingOnExit,
-      isTrue,
+      const PlaybackPreferences().toJson(),
+      isNot(contains('listenMode')),
     );
+    const enabled = PlaybackPreferences(listenMode: true);
+    expect(PlaybackPreferences.fromJson(enabled.toJson()).listenMode, isTrue);
+    const disabled = PlaybackPreferences(listenMode: false);
+    expect(
+      PlaybackPreferences.fromJson(disabled.toJson()).listenMode,
+      isFalse,
+    );
+  });
+
+  test('legacy background switches no longer enable listenMode', () {
+    // 旧版「后台播放/退出后继续播放」存档升级后默认关，
+    // 必须由用户手动打开听书模式才续播。
+    final migrated = PlaybackPreferences.fromJson(const {
+      'speed': 1,
+      'backgroundPlayback': true,
+      'keepPlayingOnExit': true,
+    });
+    expect(migrated.listenMode, isFalse);
   });
 }

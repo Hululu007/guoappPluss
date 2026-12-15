@@ -1,0 +1,106 @@
+import 'package:duanju_app/ui/app_scope.dart';
+import 'package:duanju_app/ui/settings/data_card.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+class _CacheRepository extends FakeRepository {
+  _CacheRepository({this.measurable = true});
+
+  final bool measurable;
+  int clearCount = 0;
+  bool cleared = false;
+
+  @override
+  Future<int> cacheBytes() async {
+    if (!measurable) throw StateError('measure failed');
+    return cleared ? 2 << 20 : 10 << 20;
+  }
+
+  @override
+  Future<void> clearCache() async {
+    clearCount++;
+    cleared = true;
+  }
+}
+
+Future<void> _pumpCard(
+  WidgetTester tester,
+  _CacheRepository repository,
+) async {
+  final store = await openStore();
+  await tester.pumpWidget(
+    AppScope(
+      repository: repository,
+      formFactor: FormFactor.phone,
+      child: MaterialApp(
+        home: Scaffold(body: DataCard(store: store, onCleared: () {})),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.pump();
+}
+
+void main() {
+  group('cacheClearedMessage', () {
+    test('前后实测变小才报释放量', () {
+      expect(
+        cacheClearedMessage(10 << 20, 2 << 20),
+        '缓存已清理，释放 8.0 MB',
+      );
+    });
+
+    test('测不到或没变小不编数字', () {
+      expect(cacheClearedMessage(-1, 0), '缓存已清理');
+      expect(cacheClearedMessage(10 << 20, -1), '缓存已清理');
+      expect(cacheClearedMessage(null, null), '缓存已清理');
+      expect(cacheClearedMessage(0, 0), '缓存已清理');
+      expect(cacheClearedMessage(2 << 20, 3 << 20), '缓存已清理');
+    });
+  });
+
+  testWidgets('清缓存先确认说明范围，取消不清，确认后报释放量', (tester) async {
+    final repository = _CacheRepository();
+    await _pumpCard(tester, repository);
+    expect(find.textContaining('已用 10.0 MB'), findsOneWidget);
+
+    await tester.tap(find.text('清理缓存'));
+    await tester.pumpAndSettle();
+    expect(find.text('清理缓存？'), findsOneWidget);
+    expect(find.textContaining('当前缓存已用 10.0 MB'), findsOneWidget);
+    expect(find.textContaining('不会删除观看历史、收藏、追剧'), findsOneWidget);
+    expect(repository.clearCount, 0);
+
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(repository.clearCount, 0);
+
+    await tester.tap(find.text('清理缓存'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('清理'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(repository.clearCount, 1);
+    expect(find.text('缓存已清理，释放 8.0 MB'), findsOneWidget);
+    expect(find.textContaining('已用 2.0 MB'), findsOneWidget);
+  });
+
+  testWidgets('测不到大小时只说已清理，不报释放量', (tester) async {
+    final repository = _CacheRepository(measurable: false);
+    await _pumpCard(tester, repository);
+
+    await tester.tap(find.text('清理缓存'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('当前缓存已用'), findsNothing);
+    await tester.tap(find.text('清理'));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(repository.clearCount, 1);
+    expect(find.text('缓存已清理'), findsOneWidget);
+    expect(find.textContaining('释放'), findsNothing);
+  });
+}

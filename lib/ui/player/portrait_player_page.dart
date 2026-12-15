@@ -25,6 +25,7 @@ import 'mini_player.dart';
 import 'playback_sheets.dart';
 import 'playback_handle.dart';
 import 'player_home_button.dart';
+import 'playback_state_badge.dart';
 import 'player_controls.dart';
 import 'player_lock.dart';
 import 'player_season_strip.dart';
@@ -1664,6 +1665,12 @@ class _EpisodeSheetState extends State<EpisodeSheet> {
                               child: _LineChips(
                                 lines: _session.detail.playLines,
                                 currentId: _session.detail.lineId,
+                                selectedId: _session.store.playLineOf(
+                                  _session.detail.drama.id,
+                                ),
+                                playingId: _session.ready
+                                    ? _session.detail.lineId
+                                    : null,
                                 onSelected: _session.switchLine,
                               ),
                             ),
@@ -1800,9 +1807,16 @@ class _LineChips extends StatelessWidget {
     required this.lines,
     required this.currentId,
     required this.onSelected,
+    this.selectedId,
+    this.playingId,
   });
   final List<PlayLine> lines;
+
+  /// 当前会话线路（白底）；[selectedId] 是记住的已选线路，
+  /// [playingId] 是实际在播线路（未就绪为空），回退时三者可不一致。
   final String currentId;
+  final String? selectedId;
+  final String? playingId;
   final ValueChanged<String> onSelected;
 
   @override
@@ -1841,17 +1855,34 @@ class _LineChips extends StatelessWidget {
                         horizontal: V3.chipPaddingH,
                         vertical: V3.chipPaddingV,
                       ),
-                      child: Text(
-                        line.name,
-                        style: TextStyle(
-                          fontSize: V3.fontChip,
-                          fontWeight: line.id == currentId
-                              ? FontWeight.w600
-                              : FontWeight.w600,
-                          color: line.id == currentId
-                              ? V3.onPillWhite
-                              : V3.textPrimary,
-                        ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          Text(
+                            line.name,
+                            style: TextStyle(
+                              fontSize: V3.fontChip,
+                              fontWeight: line.id == currentId
+                                  ? FontWeight.w600
+                                  : FontWeight.w600,
+                              color: line.id == currentId
+                                  ? V3.onPillWhite
+                                  : V3.textPrimary,
+                            ),
+                          ),
+                          if (lineMark(
+                                id: line.id,
+                                selectedId: selectedId,
+                                playingId: playingId,
+                              )
+                              case final mark
+                              when mark != PlaybackMark.none)
+                            PlaybackMarkBadge(
+                              mark: mark,
+                              onLight: line.id == currentId,
+                            ),
+                        ],
                       ),
                     ),
                   ),

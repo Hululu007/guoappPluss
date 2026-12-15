@@ -18,7 +18,6 @@ import '../settings/source_account_view.dart';
 import '../theme/motion.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/motion/motion_widgets.dart';
-import '../widgets/play_line_chips.dart';
 import 'cast_page.dart';
 import 'custom_speed_slider.dart';
 import 'danmaku_overlay.dart';
@@ -26,6 +25,7 @@ import 'episode_grid.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'playback_state_badge.dart';
 import 'player_lock.dart';
 import 'player_season_strip.dart';
 import 'player_status.dart';
@@ -1143,26 +1143,26 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
           ),
         if (showBackground)
           _icon(
-            _session.backgroundPlayback
+            _session.listenMode
                 ? Icons.headphones_rounded
                 : Icons.headphones_outlined,
-            // 听剧把后台播放顶成常开：禁用并说明，不做假开关
+            // 听剧把听书模式顶成常开：禁用并说明，不做假开关
             // （与播放设置表一致）。
             _session.listenOnly
-                ? tr('听剧模式下始终后台播放')
-                : _session.backgroundPlayback
-                ? tr('关闭后台播放')
-                : tr('开启后台播放'),
+                ? tr('听剧中始终继续播放')
+                : _session.listenMode
+                ? tr('关闭听书模式')
+                : tr('开启听书模式'),
             _session.listenOnly
                 ? null
                 : () => unawaited(
                     _change(() async {
-                      final next = !_session.backgroundPlayback;
-                      await _session.setBackgroundPlayback(next);
-                      widget.onSay(next ? tr('已开启后台播放') : tr('已关闭后台播放'));
+                      final next = !_session.listenMode;
+                      await _session.setListenMode(next);
+                      widget.onSay(next ? tr('已开启听书模式') : tr('已关闭听书模式'));
                     }),
                   ),
-            color: _session.backgroundPlayback ? colors.primary : null,
+            color: _session.listenMode ? colors.primary : null,
             animated: true,
           ),
         if (showVolume)
@@ -1284,7 +1284,28 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                     children: [
                       for (final line in session.detail.playLines)
                         ChoiceChip(
-                          label: Text(line.name),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 6,
+                            children: [
+                              Text(line.name),
+                              if (lineMark(
+                                    id: line.id,
+                                    selectedId: session.store.playLineOf(
+                                      session.detail.drama.id,
+                                    ),
+                                    playingId: session.ready
+                                        ? session.detail.lineId
+                                        : null,
+                                  )
+                                  case final mark
+                                  when mark != PlaybackMark.none)
+                                PlaybackMarkBadge(
+                                  mark: mark,
+                                  onLight: line.id == session.detail.lineId,
+                                ),
+                            ],
+                          ),
                           selected: line.id == session.detail.lineId,
                           onSelected: (_) => session.switchLine(line.id),
                         ),
@@ -1411,6 +1432,11 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         values: [..._session.qualities, 0],
         selected: _session.quality,
         label: (value) => value == 0 ? tr('自动') : '${value}P',
+        markOf: (value) => qualityMark(
+          option: value,
+          selected: _session.quality,
+          actual: _session.actualQuality,
+        ),
         onSelected: (value) => _change(() => _session.setQuality(value)),
       ),
       _Popup.fit => _options<VideoFit>(
@@ -1513,6 +1539,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     required T selected,
     required String Function(T) label,
     required void Function(T) onSelected,
+    PlaybackMark Function(T)? markOf,
   }) {
     final colors = Theme.of(context).colorScheme;
     return IntrinsicWidth(
@@ -1530,15 +1557,26 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                 constraints: const BoxConstraints(minWidth: 72),
                 padding: const EdgeInsets.symmetric(horizontal: 14),
                 alignment: Alignment.center,
-                child: Text(
-                  label(value),
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: value == selected
-                        ? FontWeight.w600
-                        : FontWeight.w600,
-                    color: value == selected ? colors.primary : Colors.white,
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 6,
+                  children: [
+                    Text(
+                      label(value),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: value == selected
+                            ? FontWeight.w600
+                            : FontWeight.w600,
+                        color: value == selected
+                            ? colors.primary
+                            : Colors.white,
+                      ),
+                    ),
+                    if (markOf?.call(value) case final mark?
+                        when mark != PlaybackMark.none)
+                      PlaybackMarkBadge(mark: mark),
+                  ],
                 ),
               ),
             ),
@@ -1895,10 +1933,39 @@ class PlaybackFailure extends StatelessWidget {
                 const SizedBox(height: 16),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 420),
-                  child: PlayLineChips(
-                    lines: session.detail.playLines,
-                    currentId: session.detail.lineId,
-                    onSelected: session.switchLine,
+                  child: Wrap(
+                    spacing: 9,
+                    runSpacing: 9,
+                    alignment: WrapAlignment.center,
+                    children: [
+                      for (final line in session.detail.playLines)
+                        ChoiceChip(
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 6,
+                            children: [
+                              Text(line.name),
+                              if (lineMark(
+                                    id: line.id,
+                                    selectedId: session.store.playLineOf(
+                                      session.detail.drama.id,
+                                    ),
+                                    playingId: session.ready
+                                        ? session.detail.lineId
+                                        : null,
+                                  )
+                                  case final mark
+                                  when mark != PlaybackMark.none)
+                                PlaybackMarkBadge(
+                                  mark: mark,
+                                  onLight: line.id == session.detail.lineId,
+                                ),
+                            ],
+                          ),
+                          selected: line.id == session.detail.lineId,
+                          onSelected: (_) => session.switchLine(line.id),
+                        ),
+                    ],
                   ),
                 ),
               ],

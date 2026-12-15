@@ -144,7 +144,7 @@ void main() {
   });
 
   test(
-    'app lifecycle pauses docked session unless backgroundPlayback is enabled',
+    'app lifecycle pauses docked session unless listenMode is enabled',
     () async {
       final store = await openStore();
       final controller = BackgroundPlaybackController();
@@ -159,7 +159,7 @@ void main() {
 
       controller.syncAppLifecycle(AppLifecycleState.resumed);
       await store.setPlaybackPreferences(
-        store.playbackPreferences.copyWith(backgroundPlayback: true),
+        store.playbackPreferences.copyWith(listenMode: true),
       );
       handle.session.setPlaying(true);
       expect(handle.session.paused, isFalse);
@@ -182,6 +182,7 @@ void main() {
         locked: true,
         television: false,
         profileEpoch: store.profileEpoch,
+        listenMode: true,
       );
       await pumpEventQueue();
       expect(controller.active, isFalse);
@@ -193,10 +194,92 @@ void main() {
         locked: false,
         television: true,
         profileEpoch: store.profileEpoch,
+        listenMode: true,
       );
       await pumpEventQueue();
       expect(controller.active, isFalse);
       expect(secondPlayer.disposed, isTrue);
     },
   );
+
+  test(
+    'syncEnvironment stops docked playback when listenMode is off, '
+    'except explicit listen sessions',
+    () async {
+      final store = await openStore();
+      final controller = BackgroundPlaybackController();
+      addTearDown(controller.dispose);
+
+      final (normal, normalPlayer) = await _createHandle(store, id: 'normal');
+      controller.dock(normal);
+      controller.syncEnvironment(
+        locked: false,
+        television: false,
+        profileEpoch: store.profileEpoch,
+        listenMode: false,
+      );
+      await pumpEventQueue();
+      expect(controller.active, isFalse);
+      expect(normalPlayer.disposed, isTrue);
+
+      // 听剧页显式进入的听剧会话不受全局开关影响。
+      final (listen, listenPlayer) = await _createHandle(store, id: 'listen');
+      listen.session.setListenOnly(true);
+      controller.dock(listen);
+      controller.syncEnvironment(
+        locked: false,
+        television: false,
+        profileEpoch: store.profileEpoch,
+        listenMode: false,
+      );
+      await pumpEventQueue();
+      expect(controller.active, isTrue);
+      expect(listenPlayer.disposed, isFalse);
+      controller.stop();
+    },
+  );
+
+  test('shouldDockOnExit gates returning to detail on listenMode', () {
+    bool dock({
+      bool listenMode = false,
+      bool returnHandleOnExit = false,
+      bool paused = false,
+      bool hasError = false,
+      bool television = false,
+      bool usable = true,
+      bool locked = false,
+      bool forceDispose = false,
+    }) => shouldDockOnExit(
+      listenMode: listenMode,
+      returnHandleOnExit: returnHandleOnExit,
+      paused: paused,
+      hasError: hasError,
+      television: television,
+      usable: usable,
+      locked: locked,
+      forceDispose: forceDispose,
+    );
+
+    // 默认关：播放中返回详情页也停止，不停靠续播；
+    // 从停靠小条取回再返回同样不重新停靠。
+    expect(dock(), isFalse);
+    expect(dock(returnHandleOnExit: true), isFalse);
+    expect(dock(returnHandleOnExit: true, paused: true), isFalse);
+
+    // 开：播放中返回停靠续播；暂停/报错不新停靠，
+    // 但从小条取回的会话交还停靠（含暂停态）。
+    expect(dock(listenMode: true), isTrue);
+    expect(dock(listenMode: true, paused: true), isFalse);
+    expect(dock(listenMode: true, hasError: true), isFalse);
+    expect(
+      dock(listenMode: true, returnHandleOnExit: true, paused: true),
+      isTrue,
+    );
+
+    // 安全闸：电视、锁定、会话失效、显式关闭都不停靠。
+    expect(dock(listenMode: true, television: true), isFalse);
+    expect(dock(listenMode: true, locked: true), isFalse);
+    expect(dock(listenMode: true, usable: false), isFalse);
+    expect(dock(listenMode: true, forceDispose: true), isFalse);
+  });
 }

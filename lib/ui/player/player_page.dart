@@ -18,6 +18,7 @@ import 'episode_grid.dart';
 import 'mini_player.dart';
 import 'playback_handle.dart';
 import 'playback_sheets.dart';
+import 'playback_state_badge.dart';
 import 'player_season_strip.dart';
 import 'player_surface.dart';
 import 'player_input.dart';
@@ -555,7 +556,29 @@ class _PlayerPageState extends State<PlayerPage> with WidgetsBindingObserver {
                     children: [
                       for (final line in _playback.detail.playLines)
                         ChoiceChip(
-                          label: Text(line.name),
+                          label: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            spacing: 6,
+                            children: [
+                              Text(line.name),
+                              if (lineMark(
+                                    id: line.id,
+                                    selectedId: _playback.store.playLineOf(
+                                      _playback.detail.drama.id,
+                                    ),
+                                    playingId: _playback.ready
+                                        ? _playback.detail.lineId
+                                        : null,
+                                  )
+                                  case final mark
+                                  when mark != PlaybackMark.none)
+                                PlaybackMarkBadge(
+                                  mark: mark,
+                                  onLight:
+                                      line.id == _playback.detail.lineId,
+                                ),
+                            ],
+                          ),
                           selected: line.id == _playback.detail.lineId,
                           showCheckmark: false,
                           shape: const StadiumBorder(),

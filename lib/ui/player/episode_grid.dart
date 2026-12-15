@@ -8,6 +8,7 @@ import '../../app_language.dart';
 import '../../models.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
+import 'episode_order.dart';
 
 const _cellHeight = 48.0;
 const _cellGap = 8.0;
@@ -67,6 +68,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   int _group = 0;
   int _chipRevealed = -1;
   final _chipKeys = <GlobalKey>[];
+  bool _reversed = EpisodeOrder.reversed.value;
 
   List<Episode> get _episodes => widget.episodes;
 
@@ -145,9 +147,18 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     final rows = (_visibleCount / _columns).ceil();
     final column = (x / pitch).floor().clamp(0, _columns - 1);
     final row = (y / _rowExtent).floor().clamp(0, rows - 1);
-    final index = row * _columns + column;
-    if (index < _visibleCount) return _start + index;
-    return exact ? null : _start + _visibleCount - 1;
+    final offset = row * _columns + column;
+    if (offset < _visibleCount) {
+      return episodeIndexAtOffset(_episodes.length, _group, offset, _reversed);
+    }
+    return exact
+        ? null
+        : episodeIndexAtOffset(
+            _episodes.length,
+            _group,
+            _visibleCount - 1,
+            _reversed,
+          );
   }
 
   void _mark(int index) {
@@ -235,8 +246,14 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   void _reveal({required bool animate}) {
     if (!mounted || !_scroll.hasClients || widget.current < 0) return;
-    final local = widget.current - _start;
-    if (local < 0 || local >= _visibleCount) return;
+    if (widget.current < _start || widget.current >= _start + _visibleCount) {
+      return;
+    }
+    final local = episodeOffsetOfIndex(
+      _episodes.length,
+      widget.current,
+      _reversed,
+    );
     final top = _top + local ~/ _columns * _rowExtent;
     final position = _scroll.position;
     final view = position.viewportDimension;
@@ -261,7 +278,21 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => ValueListenableBuilder<bool>(
+    valueListenable: EpisodeOrder.reversed,
+    builder: (context, reversed, _) {
+      if (reversed != _reversed) {
+        _reversed = reversed;
+        _dragEnd();
+        _chipRevealed = -1;
+        // 顺序翻转后当前集位置变了，重新定位到当前集所在行。
+        _revealed = -1;
+      }
+      return _build(context);
+    },
+  );
+
+  Widget _build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       _gridWidth = constraints.maxWidth;
       _gridHeight = constraints.maxHeight;
@@ -304,7 +335,12 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                       child: local < _visibleCount
                           ? Builder(
                               builder: (context) {
-                                final index = _start + local;
+                                final index = episodeIndexAtOffset(
+                                  _episodes.length,
+                                  _group,
+                                  local,
+                                  _reversed,
+                                );
                                 return _EpisodeCell(
                                   episode: _episodes[index],
                                   named: named,
@@ -339,7 +375,7 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       final list = CustomScrollView(
         controller: _scroll,
         slivers: [
-          if (widget.header != null || _grouped)
+          if (widget.header != null || _grouped || _episodes.length > 1)
             SliverToBoxAdapter(
               child: KeyedSubtree(
                 key: _headerKey,
@@ -347,7 +383,30 @@ class _EpisodeGridState extends State<EpisodeGrid> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     ?widget.header,
-                    if (_grouped) _groupChips(context),
+                    if (_grouped)
+                      Row(
+                        children: [
+                          Expanded(child: _groupChips(context)),
+                          if (_episodes.length > 1)
+                            Padding(
+                              padding: EdgeInsets.only(right: widget.inset),
+                              child: const EpisodeOrderToggle(),
+                            ),
+                        ],
+                      )
+                    else if (_episodes.length > 1)
+                      Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          widget.inset,
+                          8,
+                          widget.inset,
+                          0,
+                        ),
+                        child: const Align(
+                          alignment: Alignment.centerRight,
+                          child: EpisodeOrderToggle(),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -426,9 +485,14 @@ class _EpisodeGridState extends State<EpisodeGrid> {
         padding: EdgeInsets.fromLTRB(widget.inset, 8, widget.inset, 0),
         itemCount: _groupCount,
         separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, group) {
+        itemBuilder: (context, position) {
+          final group = episodeGroupAtDisplayPosition(
+            _episodes.length,
+            position,
+            _reversed,
+          );
           final selected = group == _group;
-          final label = episodeGroupLabel(_episodes, group);
+          final label = episodeGroupLabelOrdered(_episodes, group, _reversed);
           final radius = BorderRadius.circular(999);
           return Semantics(
             button: true,

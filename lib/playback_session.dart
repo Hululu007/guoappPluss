@@ -442,7 +442,7 @@ class PlaybackSession extends ChangeNotifier {
   bool _docked = false;
 
   /// 听剧模式：只留声音。强制走音频页、关视频轨省解码，
-  /// 且不依赖全局后台播放开关即可锁屏/后台继续。
+  /// 且不依赖全局听书模式开关即可锁屏/后台继续。
   bool _listenOnly = false;
   bool _playIntent = true;
   bool _pendingError = false;
@@ -591,6 +591,11 @@ class PlaybackSession extends ChangeNotifier {
   int get sleepMinutes => _sleepMinutes;
   bool get sleepAtEpisodeEnd => _sleepAtEpisodeEnd;
   int get quality => _quality;
+
+  /// 实际在播档位：当前播放计划解析出的真实档位，与已选 [quality]
+  /// 可以不同（已选自动由源决定、已选档位本集没有时回退到邻近档）。
+  /// 未就绪（加载中/报错/尚无计划）返回 0，UI 不得据此标「在播」。
+  int get actualQuality => ready ? _plan?.quality ?? 0 : 0;
   bool get local => _plan?.local == true;
 
   /// 可选清晰度：当前档不在本集档位表里时也补进去，
@@ -615,9 +620,9 @@ class PlaybackSession extends ChangeNotifier {
       );
   bool get skipRemembered =>
       SkipMemory(store.preferences).ruleOf(detail.drama) != null;
-  bool get backgroundPlayback => _backgroundPlayback;
-  bool get keepPlayingOnExit =>
-      _listenOnly || store.playbackPreferences.keepPlayingOnExit;
+  /// 听书模式生效值：全局开关（默认关）或本会话经听剧页
+  /// 显式进入听剧。关时返回播放页即停、切后台暂停。
+  bool get listenMode => _backgroundPlayback;
   bool get volumeBoost => store.playbackPreferences.volumeBoost;
   double get volumeMax => volumeCap(boost: volumeBoost);
   bool get docked => _docked;
@@ -792,7 +797,7 @@ class PlaybackSession extends ChangeNotifier {
   }
 
   bool get _backgroundPlayback =>
-      _listenOnly || store.playbackPreferences.backgroundPlayback;
+      _listenOnly || store.playbackPreferences.listenMode;
 
   bool get _videoHidden =>
       _listenOnly ||
@@ -3696,17 +3701,13 @@ class PlaybackSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> setBackgroundPlayback(bool value) async {
-    // 与存档值比，不与生效值比：听剧模式把生效值顶成开，
-    // 拿生效值守卫会让关开关永远存不进去。
-    if (value == store.playbackPreferences.backgroundPlayback) return;
-    await _savePreferences(_preferences.copyWith(backgroundPlayback: value));
-    _notify();
-  }
-
-  Future<void> setKeepPlayingOnExit(bool value) async {
-    if (value == store.playbackPreferences.keepPlayingOnExit) return;
-    await _savePreferences(_preferences.copyWith(keepPlayingOnExit: value));
+  /// 开关听书模式（持久化）。与存档值比，不与生效值比：
+  /// 听剧会话把生效值顶成开，拿生效值守卫会让关开关
+  /// 永远存不进去。关掉后停靠小条由应用层环境同步停掉，
+  /// 播放页返回也不再停靠。
+  Future<void> setListenMode(bool value) async {
+    if (value == store.playbackPreferences.listenMode) return;
+    await _savePreferences(_preferences.copyWith(listenMode: value));
     _notify();
   }
 

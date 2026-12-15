@@ -107,8 +107,8 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.playback,
   ),
   (
-    title: tr('后台播放'),
-    keywords: '后台 听剧 锁屏 小窗 画中画',
+    title: tr('听书模式'),
+    keywords: '听书 后台 听剧 锁屏 返回 详情 退出播放 继续播放 小窗 画中画',
     group: SettingsGroup.playback,
   ),
   (
@@ -322,11 +322,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     group: SettingsGroup.playback,
   ),
   (title: tr('横屏底部进度线'), keywords: '横屏 进度线 底部', group: SettingsGroup.playback),
-  (
-    title: tr('退出播放页后继续播放'),
-    keywords: '退出播放 后台 继续播放',
-    group: SettingsGroup.playback,
-  ),
   (
     title: tr('离开应用时自动小窗'),
     keywords: '离开应用 自动小窗 画中画',
@@ -766,26 +761,17 @@ class SettingsSection extends StatelessWidget {
         ),
         SettingsCard(
           children: [
-            if (MediaControls.backgroundToggleSupported)
-              SwitchTile(
-                title: tr('后台播放'),
-                subtitle: Platform.isAndroid || Platform.isIOS
-                    ? tr('离开应用或锁屏后继续播放，可在通知栏、锁屏和耳机上控制')
-                    : tr('最小化后继续播放，可用键盘媒体键和系统媒体控件控制'),
-                value: preferences.backgroundPlayback,
-                onChanged: (value) => savePreferences(
-                  (p) => p.copyWith(backgroundPlayback: value),
-                ),
-              ),
-            if (!television)
-              SwitchTile(
-                title: tr('退出播放页后继续播放'),
-                subtitle: tr('播放中返回主界面时保持音频播放，在底部显示控制条'),
-                value: preferences.keepPlayingOnExit,
-                onChanged: (value) => savePreferences(
-                  (p) => p.copyWith(keepPlayingOnExit: value),
-                ),
-              ),
+            SwitchTile(
+              title: tr('听书模式'),
+              subtitle: television
+                  ? tr('开：切到后台后继续播放；关：切后台暂停')
+                  : Platform.isAndroid || Platform.isIOS
+                  ? tr('开：返回详情页、切后台或锁屏后继续播放，底部小条可控制；关：返回即停止播放')
+                  : tr('开：返回详情页或最小化后继续播放，底部小条可控制；关：返回即停止播放'),
+              value: preferences.listenMode,
+              onChanged: (value) =>
+                  savePreferences((p) => p.copyWith(listenMode: value)),
+            ),
             if ((Platform.isAndroid || Platform.isIOS) && !television)
               SwitchTile(
                 title: tr('离开应用时自动小窗'),

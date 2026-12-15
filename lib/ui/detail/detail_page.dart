@@ -17,6 +17,7 @@ import '../search/search_page.dart';
 import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
 import '../player/docked_playback_bar.dart';
+import '../player/episode_order.dart';
 import '../player/playback_handle.dart';
 import '../player/playback_page.dart';
 import '../shell/app_shell.dart';
@@ -36,6 +37,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/translated_text.dart';
 import 'season_strip.dart';
 import 'television_detail.dart';
+import 'update_read_chip.dart';
 
 class _Metrics {
   const _Metrics({
@@ -215,6 +217,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   /// 打开播放的同步闸：VIP 确认等 await 期间连点不能压两个播放页/
   /// 开两个会话。_watching 只在压页后才置位，挡不住 await 窗口。
   bool _opening = false;
+  Listenable? _buildListenable;
+  bool _orderSeen = EpisodeOrder.reversed.value;
+  bool _pagerOrderSeen = EpisodeOrder.reversed.value;
   bool _vipPromptOpen = false;
   bool _followBusy = false;
 
@@ -234,6 +239,11 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       widget.store,
       widget.drama,
     )..addListener(_detailsChanged);
+    // 选集顺序切换也要重建详情（分组/分页/网格映射随之翻转）。
+    _buildListenable ??= Listenable.merge([
+      _details!,
+      EpisodeOrder.reversed,
+    ]);
   }
 
   @override
@@ -631,7 +641,13 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final pager = _groupPager;
     if (pager != null && pager.hasClients) {
       _groupTarget = null;
-      pager.jumpToPage(group);
+      pager.jumpToPage(
+        episodeGroupDisplayPosition(
+          _details!.episodes.length,
+          group,
+          EpisodeOrder.reversed.value,
+        ),
+      );
     }
     _revealGroupChip(group);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -656,9 +672,15 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _details!,
+    listenable: _buildListenable ?? _details!,
     builder: (context, _) {
       final details = _details!;
+      if (_orderSeen != EpisodeOrder.reversed.value) {
+        _orderSeen = EpisodeOrder.reversed.value;
+        _revealedGroup = null;
+        // 顺序翻转后分组胶囊位置变了，把当前组滚回可见区。
+        _revealGroupChip(details.group);
+      }
       _renewKeys(details.drama.id);
       if (!details.allowed) {
         return Scaffold(
@@ -1033,8 +1055,15 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                       ),
                       itemCount: details.groupCount,
                       separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, group) =>
-                          _groupChip(details, m, group),
+                      itemBuilder: (context, position) => _groupChip(
+                        details,
+                        m,
+                        episodeGroupAtDisplayPosition(
+                          details.episodes.length,
+                          position,
+                          EpisodeOrder.reversed.value,
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -1492,8 +1521,26 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 : tr('免费内容'),
             style: sub(m.tag),
           ),
+        if (_updateChip(details) case final chip?)
+          Align(alignment: Alignment.centerLeft, child: chip),
         ...trailing,
       ],
+    );
+  }
+
+  /// 有更新未读才露出「更新·标为已读」chip，无更新不占位、不造假入口。
+  Widget? _updateChip(DramaDetails details) {
+    final info = updateReadInfo(
+      widget.store,
+      dramaId: details.drama.id,
+      seasonIds: [for (final season in details.seasons) season.drama.id],
+    );
+    if (!info.hasUpdates) return null;
+    return UpdateReadChip(
+      store: widget.store,
+      dramaId: details.drama.id,
+      seasonIds: [for (final season in details.seasons) season.drama.id],
+      dark: _v3,
     );
   }
 
@@ -2889,6 +2936,11 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               child: _episodeTitle(details, m),
             ),
           ),
+          if (details.episodes.length > 1)
+            const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: EpisodeOrderToggle(),
+            ),
           if (details.currentIndex case final current?)
             TextButton(
               onPressed: () => _locate(current),
@@ -2911,6 +2963,11 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           ),
         ),
         const Spacer(),
+        if (details.episodes.length > 1)
+          const Padding(
+            padding: EdgeInsets.only(right: 8),
+            child: EpisodeOrderToggle(dark: true),
+          ),
         // 分组只留下方横滑胶囊（与滑动分页同步、自动滚到当前段），
         // 不再另设「全部」选段面板与胶囊重复。
         Semantics(
@@ -2981,8 +3038,16 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         child: Row(
           spacing: 8,
           children: [
-            for (var group = 0; group < details.groupCount; group++)
-              _groupChip(details, m, group),
+            for (var position = 0; position < details.groupCount; position++)
+              _groupChip(
+                details,
+                m,
+                episodeGroupAtDisplayPosition(
+                  details.episodes.length,
+                  position,
+                  EpisodeOrder.reversed.value,
+                ),
+              ),
           ],
         ),
       ),
@@ -2991,7 +3056,11 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   Widget _groupChip(DramaDetails details, _Metrics m, int group) => _GroupChip(
     key: _groupKey(group),
-    label: details.groupLabel(group),
+    label: episodeGroupLabelOrdered(
+      details.episodes,
+      group,
+      EpisodeOrder.reversed.value,
+    ),
     selected: group == details.group,
     metrics: m,
     v3: _v3,
@@ -3008,18 +3077,44 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     _groupPagerDrama = drama;
     _groupTarget = null;
     _groupDragging = false;
-    return _groupPager = PageController(initialPage: details.group);
+    return _groupPager = PageController(
+      initialPage: episodeGroupDisplayPosition(
+        details.episodes.length,
+        details.group,
+        EpisodeOrder.reversed.value,
+      ),
+    );
   }
 
   Widget _swipeGroups(DramaDetails details, _Metrics m, {double gutter = 0}) {
     final pager = _groupPagerFor(details);
     final group = details.group;
     WidgetsBinding.instance.addPostFrameCallback((_) => _followGroup(group));
+    if (_pagerOrderSeen != EpisodeOrder.reversed.value) {
+      _pagerOrderSeen = EpisodeOrder.reversed.value;
+      // 顺序翻转直接跳到当前组的新展示页，不演假滑动。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !pager.hasClients) return;
+        _groupTarget = null;
+        pager.jumpToPage(
+          episodeGroupDisplayPosition(
+            details.episodes.length,
+            group,
+            EpisodeOrder.reversed.value,
+          ),
+        );
+      });
+    }
     final extent = _cellExtent(details, m);
     final body = Builder(
       builder: (context) {
         final columns = _EpisodeColumnsScope.of(context);
-        double heightOf(int group) {
+        double heightOf(int position) {
+          final group = episodeGroupAtDisplayPosition(
+            details.episodes.length,
+            position,
+            EpisodeOrder.reversed.value,
+          );
           final rows = (details.episodesIn(group).length / columns).ceil();
           return rows * extent + math.max(0, rows - 1) * m.cellGap;
         }
@@ -3048,12 +3143,22 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               key: ValueKey(details.drama.id),
               controller: pager,
               itemCount: details.groupCount,
-              itemBuilder: (context, group) => OverflowBox(
+              itemBuilder: (context, position) => OverflowBox(
                 alignment: Alignment.topCenter,
                 maxHeight: double.infinity,
                 child: Padding(
                   padding: EdgeInsets.symmetric(horizontal: gutter),
-                  child: _groupRows(details, m, group, columns, extent),
+                  child: _groupRows(
+                    details,
+                    m,
+                    episodeGroupAtDisplayPosition(
+                      details.episodes.length,
+                      position,
+                      EpisodeOrder.reversed.value,
+                    ),
+                    columns,
+                    extent,
+                  ),
                 ),
               ),
             ),
@@ -3081,7 +3186,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     } else if (notification is ScrollEndNotification && _groupDragging) {
       _groupDragging = false;
       final page = _groupPager?.page?.round();
-      if (page != null && page != details.group) _swipeTo(details, page);
+      if (page != null) {
+        final group = episodeGroupAtDisplayPosition(
+          details.episodes.length,
+          page,
+          EpisodeOrder.reversed.value,
+        );
+        if (group != details.group) _swipeTo(details, group);
+      }
     }
     return false;
   }
@@ -3091,18 +3203,24 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (!mounted || pager == null || !pager.hasClients || _groupDragging) {
       return;
     }
+    // 分页下标是展示位置，group 是绝对组号，倒序时两者镜像。
+    final target = episodeGroupDisplayPosition(
+      _details!.episodes.length,
+      group,
+      EpisodeOrder.reversed.value,
+    );
     final page = pager.page;
-    if (page == null || _groupTarget == group) return;
-    if ((page - group).abs() < .01) return;
+    if (page == null || _groupTarget == target) return;
+    if ((page - target).abs() < .01) return;
     final from = page.round();
-    if ((group - from).abs() > 1) {
-      pager.jumpToPage(group > from ? group - 1 : group + 1);
+    if ((target - from).abs() > 1) {
+      pager.jumpToPage(target > from ? target - 1 : target + 1);
     }
-    _groupTarget = group;
+    _groupTarget = target;
     unawaited(
       pager
           .animateToPage(
-            group,
+            target,
             duration: Motion.of(context, Motion.long),
             curve: Motion.standard,
           )
@@ -3201,12 +3319,16 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     double extent,
   ) {
     final current = details.currentIndex;
-    final start = group * episodeGroupSize;
     final episodes = details.episodesIn(group);
     final named = episodesNamed(details.episodes);
     Widget cell(int offset) {
-      final index = start + offset;
-      final episode = episodes[offset];
+      final index = episodeIndexAtOffset(
+        details.episodes.length,
+        group,
+        offset,
+        EpisodeOrder.reversed.value,
+      );
+      final episode = details.episodes[index];
       return _EpisodeCell(
         key: index == current
             ? _currentEpisode
