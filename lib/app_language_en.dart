@@ -1057,7 +1057,6 @@ const englishTexts = <String, String>{
   '只有标点或空格的词无法匹配弹幕':
       'Words made only of punctuation or spaces can\'t match danmaku',
   '这个词已经在列表里了': 'This word is already in the list',
-  '最多只能添加 {0} 个屏蔽词': 'You can add up to {0} blocked words',
   '弹幕屏蔽词': 'Danmaku blocked words',
   '输入要屏蔽的词': 'Enter a word to block',
   '添加': 'Add',
