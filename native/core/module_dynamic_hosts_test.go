@@ -675,11 +675,10 @@ func TestCloudUpdateSelectsHighestSupportedAPISlotAndChecksMismatch(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 上游新版 api 槽位也选（清单解析做能力降级），
-	// sha256/签名校验不变。
+	// API 封顶：只有未来槽位时不选，保留旧版（2.5.58 稳定性批）。
 	release, selectedAPI, found, err = parseManagedModuleRelease(rawFutureOnly)
-	if err != nil || !found || selectedAPI != 3 || release.Version != "3.0.0" {
-		t.Fatalf("future slot = %+v, api=%d, found=%v, err=%v", release, selectedAPI, found, err)
+	if err != nil || found {
+		t.Fatalf("future slot must be capped = %+v, api=%d, found=%v, err=%v", release, selectedAPI, found, err)
 	}
 }
 
