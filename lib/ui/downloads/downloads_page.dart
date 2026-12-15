@@ -819,6 +819,7 @@ class _DownloadsPageState extends State<DownloadsPage>
                       merges: widget.merges,
                       drama: item.drama,
                     ),
+                    target: ('downloaded', item.drama.id),
                   ),
             onMore: view.selection == null
                 ? () => setState(() => _selection = {item.drama.id})

@@ -163,6 +163,9 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 250));
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住它（CI 实证
+    // disableAnimations 挂满 10 分钟拖死整步）：显式封顶 90 秒。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets(
@@ -216,5 +219,8 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 250));
     },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住它（CI 实证
+    // disableAnimations 挂满 10 分钟拖死整步）：显式封顶 90 秒。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 }

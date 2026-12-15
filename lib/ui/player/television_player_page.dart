@@ -14,6 +14,7 @@ import '../app_scope.dart';
 import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/motion/motion_widgets.dart';
+import 'chip_reveal.dart';
 import 'danmaku_overlay.dart';
 import 'episode_order.dart';
 import 'fade_presence.dart';
@@ -506,6 +507,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       0,
       math.max(0, _groupCount - 1),
     );
+    // 面板重开胶囊行滚动位置已重置，当前组重新滚入可见。
+    _groupChipRevealed = -1;
     final row = _offsetOf(_session.index) ~/ 2;
     final maxTop = math.max(
       0,
@@ -1878,52 +1881,53 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   /// 选集分组胶囊行（1-20 / 21-40…）：遥控上到此行左右切组，
   /// 确认/下回网格；点按同样切换。选中组自动滚入可见区。
+  ///
+  /// 全构建而非懒加载：当前集在远组时屏外胶囊也有 context，
+  /// reveal 才能滚回来；reveal 最小滚动、不居中、首末钳制，
+  /// 左右切组时胶囊行不整排跳动。
   Widget _groupChips(List<Episode> episodes) {
-    if (_groupChipRevealed == _groupIndex) {
-      // 已滚入可见区，避免播放进度刷新时反复滚动胶囊行。
-    } else {
+    if (_groupChipRevealed != _groupIndex) {
       _groupChipRevealed = _groupIndex;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _groupKey(_groupIndex).currentContext;
-        if (!mounted || target == null) return;
-        Scrollable.maybeOf(
-          target,
-          axis: Axis.horizontal,
-        )?.position.ensureVisible(
-          target.findRenderObject()!,
-          alignment: .5,
-          duration: const Duration(milliseconds: 200),
-        );
+        if (mounted) {
+          revealChipMinimally(_groupKey(_groupIndex).currentContext);
+        }
       });
     }
     return SizedBox(
       height: V3.chipRowHeightTv,
-      child: ListView.separated(
+      child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        itemCount: _groupCount,
-        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGapTv),
-        itemBuilder: (context, position) {
-          final group = episodeGroupAtDisplayPosition(
-            episodes.length,
-            position,
-            _reversed,
-          );
-          return KeyedSubtree(
-            key: _groupKey(group),
-            child: _panelChip(
-              episodeGroupLabelOrdered(episodes, group, _reversed),
-              selected: group == _groupIndex,
-              focused: _panelZone == 3 && _groupIndex == group,
-              onTap: () {
-                setState(() {
-                  _panelZone = 3;
-                  _selectGroup(group);
-                });
-                _panelFocus.requestFocus();
-              },
-            ),
-          );
-        },
+        child: Row(
+          spacing: V3.chipGapTv,
+          children: [
+            for (var position = 0; position < _groupCount; position++)
+              Builder(
+                builder: (context) {
+                  final group = episodeGroupAtDisplayPosition(
+                    episodes.length,
+                    position,
+                    _reversed,
+                  );
+                  return KeyedSubtree(
+                    key: _groupKey(group),
+                    child: _panelChip(
+                      episodeGroupLabelOrdered(episodes, group, _reversed),
+                      selected: group == _groupIndex,
+                      focused: _panelZone == 3 && _groupIndex == group,
+                      onTap: () {
+                        setState(() {
+                          _panelZone = 3;
+                          _selectGroup(group);
+                        });
+                        _panelFocus.requestFocus();
+                      },
+                    ),
+                  );
+                },
+              ),
+          ],
+        ),
       ),
     );
   }

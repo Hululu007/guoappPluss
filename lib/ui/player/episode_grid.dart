@@ -8,6 +8,7 @@ import '../../app_language.dart';
 import '../../models.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
+import 'chip_reveal.dart';
 import 'episode_order.dart';
 
 const _cellHeight = 48.0;
@@ -67,6 +68,8 @@ class _EpisodeGridState extends State<EpisodeGrid> {
   int _revealed = -1;
   int _group = 0;
   int _chipRevealed = -1;
+  double? _swipeStartX;
+  double _swipeDx = 0;
   final _chipKeys = <GlobalKey>[];
   bool _reversed = EpisodeOrder.reversed.value;
 
@@ -99,6 +102,10 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     super.didUpdateWidget(oldWidget);
     if (!widget.selecting) _dragEnd();
     _group = _group.clamp(0, max(0, _groupCount - 1));
+    // 换剧/换线集数变了，胶囊行位置作废，重新把当前组滚入可见。
+    if (widget.episodes.length != oldWidget.episodes.length) {
+      _chipRevealed = -1;
+    }
     // 当前集变化（自动下一集/换线/定位）时分组跟随；
     // 用户手动切组不改 current，不会被拽回去。
     if (widget.current != oldWidget.current) {
@@ -114,6 +121,47 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
     });
+  }
+
+  /// 播放选集面板横滑切组：左滑去展示顺序的下一组、右滑回上一组
+  /// （倒序时展示顺序镜像，方向感与胶囊排列一致），首末组钳制不回绕。
+  /// 上下滚集数走纵向滚动竞技场、与横滑天然不冲突；胶囊行自身的
+  /// 横滑由内层滚动优先认领，不切组。边缘起始的横滑留给系统
+  /// 边缘返回/关面板，不触发切组。
+  void _swipeStart(DragStartDetails details) {
+    _swipeStartX = details.localPosition.dx;
+    _swipeDx = 0;
+  }
+
+  void _swipeUpdate(DragUpdateDetails details) => _swipeDx += details.delta.dx;
+
+  void _swipeEnd(DragEndDetails details) {
+    final startX = _swipeStartX;
+    final dx = _swipeDx;
+    _swipeStartX = null;
+    _swipeDx = 0;
+    if (startX == null || !_grouped) return;
+    const edge = 24.0;
+    if (startX < edge || startX > _gridWidth - edge) return;
+    final velocity = details.primaryVelocity ?? 0;
+    final forward = dx <= -48 || (dx < 0 && velocity <= -350)
+        ? 1
+        : dx >= 48 || (dx > 0 && velocity >= 350)
+        ? -1
+        : 0;
+    if (forward == 0) return;
+    final position =
+        episodeGroupDisplayPosition(_episodes.length, _group, _reversed) +
+        forward;
+    if (position < 0 || position >= _groupCount) return;
+    _selectGroup(
+      episodeGroupAtDisplayPosition(_episodes.length, position, _reversed),
+    );
+  }
+
+  void _swipeCancel() {
+    _swipeStartX = null;
+    _swipeDx = 0;
   }
 
   @override
@@ -422,29 +470,37 @@ class _EpisodeGridState extends State<EpisodeGrid> {
           ),
         ],
       );
-      if (widget.touch) {
+      if (selecting && widget.touch) {
         return GestureDetector(
           dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: selecting
-              ? (details) => _dragStart(details.localPosition)
-              : null,
-          onHorizontalDragUpdate: selecting
-              ? (details) => _dragMove(details.localPosition)
-              : null,
-          onHorizontalDragEnd: selecting ? (_) => _dragEnd() : null,
-          onHorizontalDragCancel: selecting ? _dragEnd : null,
+          onHorizontalDragStart: (details) =>
+              _dragStart(details.localPosition),
+          onHorizontalDragUpdate: (details) =>
+              _dragMove(details.localPosition),
+          onHorizontalDragEnd: (_) => _dragEnd(),
+          onHorizontalDragCancel: _dragEnd,
           child: list,
         );
       }
-      return Listener(
-        onPointerDown: selecting
-            ? (event) => _dragStart(event.localPosition)
-            : null,
-        onPointerMove: selecting
-            ? (event) => _dragMove(event.localPosition)
-            : null,
-        onPointerUp: (_) => _dragEnd(),
-        onPointerCancel: (_) => _dragEnd(),
+      if (selecting) {
+        return Listener(
+          onPointerDown: (event) => _dragStart(event.localPosition),
+          onPointerMove: (event) => _dragMove(event.localPosition),
+          onPointerUp: (_) => _dragEnd(),
+          onPointerCancel: (_) => _dragEnd(),
+          child: list,
+        );
+      }
+      // 非多选且有分组才认领横滑切组；单组不装 recognizer，
+      // 边缘返回与面板手势原样透传。
+      if (!_grouped) return list;
+      return GestureDetector(
+        // down 行为让 start 位置是落指点，边缘起始判断才准。
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: _swipeStart,
+        onHorizontalDragUpdate: _swipeUpdate,
+        onHorizontalDragEnd: _swipeEnd,
+        onHorizontalDragCancel: _swipeCancel,
         child: list,
       );
     },
@@ -459,92 +515,94 @@ class _EpisodeGridState extends State<EpisodeGrid> {
 
   /// 分段胶囊行：1-20 / 21-40 …，选中白底黑字（深色）/ 主色容器（浅色），
   /// 横滑切换，当前组自动滚入可见区。遥控/键盘可聚焦确认。
+  ///
+  /// 全构建而非懒加载：续播到远组时屏外胶囊也有 context，
+  /// reveal 才能把当前组滚回来（懒加载时远组未构建、滚不回）；
+  /// reveal 只滚最小距离、不居中，点按相邻胶囊不跳动。
   Widget _groupChips(BuildContext context) {
     if (_chipRevealed != _group) {
       _chipRevealed = _group;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _chipKey(_group).currentContext;
-        if (!mounted || target == null) return;
-        Scrollable.maybeOf(
-          target,
-          axis: Axis.horizontal,
-        )?.position.ensureVisible(
-          target.findRenderObject()!,
-          alignment: .5,
-          duration: const Duration(milliseconds: 200),
-        );
+        if (mounted) revealChipMinimally(_chipKey(_group).currentContext);
       });
     }
+    return SizedBox(
+      height: 44,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(widget.inset, 8, widget.inset, 0),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (var position = 0; position < _groupCount; position++)
+              _groupChip(context, position),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _groupChip(BuildContext context, int position) {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final group = episodeGroupAtDisplayPosition(
+      _episodes.length,
+      position,
+      _reversed,
+    );
+    final selected = group == _group;
+    final label = episodeGroupLabelOrdered(_episodes, group, _reversed);
+    final radius = BorderRadius.circular(999);
     return SizedBox(
-      height: 44,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(widget.inset, 8, widget.inset, 0),
-        itemCount: _groupCount,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, position) {
-          final group = episodeGroupAtDisplayPosition(
-            _episodes.length,
-            position,
-            _reversed,
-          );
-          final selected = group == _group;
-          final label = episodeGroupLabelOrdered(_episodes, group, _reversed);
-          final radius = BorderRadius.circular(999);
-          return Semantics(
-            button: true,
-            selected: selected,
-            label: '${tr('选集分段')} $label',
-            excludeSemantics: true,
-            child: Material(
-              key: _chipKey(group),
-              color: selected
-                  ? dark
-                        ? V3.pillWhite
-                        : colors.primaryContainer
-                  : dark
-                  ? V3.glassCard
-                  : colors.surfaceContainerLowest,
-              shape: RoundedRectangleBorder(
-                borderRadius: radius,
-                side: BorderSide(
-                  color: dark && !selected
-                      ? V3.glassCardBorder
-                      : Colors.transparent,
-                ),
-              ),
-              child: InkWell(
-                borderRadius: radius,
-                onTap: () => _selectGroup(group),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
-                  child: Center(
-                    child: Text(
-                      label,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: selected
-                            ? FontWeight.w600
-                            : FontWeight.w600,
-                        color: selected
-                            ? dark
-                                  ? V3.onPillWhite
-                                  : colors.onPrimaryContainer
-                            : dark
-                            ? V3.textSecondary
-                            : colors.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
+      height: 36,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: '${tr('选集分段')} $label',
+        excludeSemantics: true,
+        child: Material(
+          key: _chipKey(group),
+          color: selected
+              ? dark
+                    ? V3.pillWhite
+                    : colors.primaryContainer
+              : dark
+              ? V3.glassCard
+              : colors.surfaceContainerLowest,
+          shape: RoundedRectangleBorder(
+            borderRadius: radius,
+            side: BorderSide(
+              color: dark && !selected
+                  ? V3.glassCardBorder
+                  : Colors.transparent,
+            ),
+          ),
+          child: InkWell(
+            borderRadius: radius,
+            onTap: () => _selectGroup(group),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Center(
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: selected
+                        ? dark
+                              ? V3.onPillWhite
+                              : colors.onPrimaryContainer
+                        : dark
+                        ? V3.textSecondary
+                        : colors.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

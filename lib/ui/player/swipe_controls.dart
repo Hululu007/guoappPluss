@@ -64,6 +64,37 @@ VerticalSwipeAction verticalSwipeAction({
 
 enum _Level { brightness, volume }
 
+/// 横滑快进给系统边缘返回留的边（逻辑像素）：iOS 左缘返回手势
+/// 区约 20，留 28 让快进拖动根本不进手势竞技场；Android 预测式
+/// 返回左右缘都能滑，两边都留。边缘起滑归返回，稍靠里起滑归快进，
+/// 不再靠竞技场抢赢决定这次滑动算什么。
+const seekBackEdgeInset = 28.0;
+
+/// 横滑快进是否从系统返回边缘起滑（是则快进不接管）。
+bool seekStartsInBackEdge({
+  required double startX,
+  required double width,
+  required TargetPlatform platform,
+}) {
+  if (startX < seekBackEdgeInset) return true;
+  return platform == TargetPlatform.android &&
+      width > 0 &&
+      startX > width - seekBackEdgeInset;
+}
+
+/// 边缘起滑不参加竞技场的横拖识别器：[isPointerAllowed] 直接
+/// 拒绝边缘指针，iOS 左缘返回 / Android 预测返回独占该次滑动。
+@visibleForTesting
+class SeekDragGestureRecognizer extends HorizontalDragGestureRecognizer {
+  SeekDragGestureRecognizer({required this.isEdgeStart});
+
+  final bool Function(Offset localPosition) isEdgeStart;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      !isEdgeStart(event.localPosition) && super.isPointerAllowed(event);
+}
+
 class SwipeControls extends StatefulWidget {
   const SwipeControls({
     super.key,
@@ -370,16 +401,34 @@ class _SwipeControlsState extends State<SwipeControls> {
     return Stack(
       fit: StackFit.expand,
       children: [
-        GestureDetector(
-          onHorizontalDragStart: seek ? _seekStart : null,
-          onHorizontalDragUpdate: seek ? _seekUpdate : null,
-          onHorizontalDragEnd: seek ? _seekEnd : null,
-          onHorizontalDragCancel: seek ? _seekCancel : null,
-          onVerticalDragStart: vertical ? _verticalStart : null,
-          onVerticalDragUpdate: vertical ? _verticalUpdate : null,
-          onVerticalDragEnd: vertical ? _verticalEnd : null,
-          onVerticalDragCancel: vertical ? _verticalCancel : null,
-          child: widget.child,
+        RawGestureDetector(
+          gestures: {
+            if (seek)
+              SeekDragGestureRecognizer:
+                  GestureRecognizerFactoryWithHandlers<
+                    SeekDragGestureRecognizer
+                  >(
+                    () => SeekDragGestureRecognizer(
+                      isEdgeStart: (position) => seekStartsInBackEdge(
+                        startX: position.dx,
+                        width: context.size?.width ?? 0,
+                        platform: defaultTargetPlatform,
+                      ),
+                    ),
+                    (recognizer) => recognizer
+                      ..onStart = _seekStart
+                      ..onUpdate = _seekUpdate
+                      ..onEnd = _seekEnd
+                      ..onCancel = _seekCancel,
+                  ),
+          },
+          child: GestureDetector(
+            onVerticalDragStart: vertical ? _verticalStart : null,
+            onVerticalDragUpdate: vertical ? _verticalUpdate : null,
+            onVerticalDragEnd: vertical ? _verticalEnd : null,
+            onVerticalDragCancel: vertical ? _verticalCancel : null,
+            child: widget.child,
+          ),
         ),
         ValueListenableBuilder<int>(
           valueListenable: _badgeRevision,

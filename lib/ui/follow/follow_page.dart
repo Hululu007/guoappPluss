@@ -20,6 +20,7 @@ import '../widgets/page_header.dart';
 import '../widgets/pull_refresh.dart';
 import '../widgets/search_field.dart';
 import '../widgets/status_view.dart';
+import '../widgets/tab_swipe.dart';
 import '../v3/v3_tokens.dart';
 
 typedef _View = ({
@@ -50,6 +51,7 @@ class FollowPage extends StatefulWidget {
 
 class _FollowPageState extends State<FollowPage> {
   final _query = TextEditingController();
+  final _searchFocus = FocusNode();
   final _refreshButton = FocusNode();
   final _editButton = FocusNode();
   final _entered = <Object>{};
@@ -87,6 +89,17 @@ class _FollowPageState extends State<FollowPage> {
   ]);
 
   @override
+  void initState() {
+    super.initState();
+    // 搜索框聚焦时禁用横向滑切，拖选文字/移光标不误切 tab。
+    _searchFocus.addListener(_searchFocusChanged);
+  }
+
+  void _searchFocusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
   void didUpdateWidget(FollowPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.store != widget.store ||
@@ -97,10 +110,48 @@ class _FollowPageState extends State<FollowPage> {
 
   @override
   void dispose() {
+    _searchFocus.removeListener(_searchFocusChanged);
+    _searchFocus.dispose();
     _query.dispose();
     _refreshButton.dispose();
     _editButton.dispose();
     super.dispose();
+  }
+
+  /// 切换状态 tab 的统一入口（胶囊点按/文字 tab/横向滑切共用）：
+  /// 清除「已看完」过滤并回列表顶部，新 tab 从头看，不停在旧列表深处。
+  void _selectTab(_FollowTab tab) {
+    if (tab == _tab && !_finishedOnly) return;
+    setState(() {
+      _tab = tab;
+      _finishedOnly = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final primary = PrimaryScrollController.maybeOf(context);
+      if (primary == null) return;
+      for (final position in primary.positions) {
+        if (position.pixels > position.minScrollExtent) {
+          position.jumpTo(position.minScrollExtent);
+        }
+      }
+    });
+  }
+
+  TabSwipePreview _swipePreview(int delta) {
+    final next = _tab.index + delta;
+    if (next < 0 || next >= _FollowTab.values.length) {
+      return TabSwipePreview(
+        tr(delta > 0 ? '已是最后一个分类' : '已是第一个分类'),
+        canSwitch: false,
+      );
+    }
+    return TabSwipePreview(tr(switch (_FollowTab.values[next]) {
+      _FollowTab.all => '全部',
+      _FollowTab.want => '想看',
+      _FollowTab.watching => '在看',
+      _FollowTab.updates => '有更新',
+    }));
   }
 
   void _keepFocus(FocusNode target) =>
@@ -272,7 +323,7 @@ class _FollowPageState extends State<FollowPage> {
     hint: tr('搜索追剧'),
     height: height,
     controller: _query,
-    focusNode: focusNode,
+    focusNode: focusNode ?? _searchFocus,
     onSubmitted: (_) {},
     letterKeyboard: widget.store.televisionKeyboard,
     matches: (query) async {
@@ -439,26 +490,24 @@ class _FollowPageState extends State<FollowPage> {
   );
 
   /// 状态 tab 行：全部 / 想看 / 在看 / 有更新，真实过滤列表。
-  Widget _tabsRow({required double inset}) => SingleChildScrollView(
-    scrollDirection: Axis.horizontal,
+  Widget _tabsRow({required double inset}) => CapsuleScrollRow(
+    selectedIndex: _finishedOnly ? -1 : _tab.index,
     padding: EdgeInsets.fromLTRB(inset, 2, inset, 8),
-    child: Row(
-      spacing: 8,
-      children: [
-        for (final (tab, label) in [
-          (_FollowTab.all, tr('全部')),
-          (_FollowTab.want, tr('想看')),
-          (_FollowTab.watching, tr('在看')),
-          (_FollowTab.updates, tr('有更新')),
-        ])
-          _pill(
-            key: ValueKey('follow-tab-${tab.name}'),
-            label: label,
-            selected: _tab == tab,
-            onTap: () => setState(() => _tab = tab),
-          ),
-      ],
-    ),
+    spacing: 8,
+    children: [
+      for (final (tab, label) in [
+        (_FollowTab.all, tr('全部')),
+        (_FollowTab.want, tr('想看')),
+        (_FollowTab.watching, tr('在看')),
+        (_FollowTab.updates, tr('有更新')),
+      ])
+        _pill(
+          key: ValueKey('follow-tab-${tab.name}'),
+          label: label,
+          selected: _tab == tab && !_finishedOnly,
+          onTap: () => _selectTab(tab),
+        ),
+    ],
   );
 
   /// 参考图圆形钮：黑 40% 圆底 + 白图标（返回/刷新）。
@@ -556,8 +605,10 @@ class _FollowPageState extends State<FollowPage> {
 
   /// 文字 tab + 白色下划线（参考图），替代胶囊 tab（仅手机 V3）。
   Widget _textTabs() => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
-    child: Row(
+    padding: const EdgeInsets.fromLTRB(0, 14, 0, 4),
+    child: CapsuleScrollRow(
+      selectedIndex: _finishedOnly ? -1 : _tab.index,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
       spacing: 28,
       children: [
         for (final (tab, label) in [
@@ -570,10 +621,7 @@ class _FollowPageState extends State<FollowPage> {
             color: Colors.transparent,
             child: InkWell(
               key: ValueKey('follow-tab-${tab.name}'),
-              onTap: () => setState(() {
-                _tab = tab;
-                _finishedOnly = false;
-              }),
+              onTap: () => _selectTab(tab),
               splashColor: Colors.transparent,
               highlightColor: Colors.transparent,
               child: Column(
@@ -1099,9 +1147,23 @@ class _FollowPageState extends State<FollowPage> {
         ],
       ],
     );
-    return pullable
+    final body = pullable
         ? PullRefresh(onRefresh: () => _refresh(), child: scroll)
         : scroll;
+    // 左右滑切状态 tab：与竖向滚动/下拉刷新按方向分流，
+    // 内部胶囊行横滚优先于滑切；编辑多选、搜索聚焦时禁用，
+    // 左边缘 24dp 不触发防撞系统返回。TV 遥控/PC 鼠标不触发。
+    return HorizontalTabSwipe(
+      enabled: view.selection == null && !_searchFocus.hasFocus,
+      preview: _swipePreview,
+      onSwipe: (delta) {
+        final next = _tab.index + delta;
+        if (next >= 0 && next < _FollowTab.values.length) {
+          _selectTab(_FollowTab.values[next]);
+        }
+      },
+      child: body,
+    );
   }
 
   Widget _poster(

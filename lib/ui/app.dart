@@ -33,6 +33,76 @@ import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
+/// 遥控确认键：DPAD_CENTER 映射为 select，手柄 A 为 gameButtonA。
+/// 键盘回车/空格不是遥控键，不触发自救，PC/平板键盘不受影响。
+@visibleForTesting
+bool remoteConfirmKey(LogicalKeyboardKey key) =>
+    key == LogicalKeyboardKey.select ||
+    key == LogicalKeyboardKey.gameButtonA;
+
+const _arrowKeys = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.arrowLeft,
+  LogicalKeyboardKey.arrowRight,
+};
+
+/// 是否该键证明当前是遥控环境、需要从误判形态切回电视形态：
+/// 确认键在任何安卓设备上都算；方向键只在无触摸的大屏横屏
+/// （盒子）上算，平板/手机外接键盘按方向键不误切。
+@visibleForTesting
+bool remoteRescueKey(
+  LogicalKeyboardKey key, {
+  required bool touchscreen,
+  required Size logicalSize,
+}) {
+  if (remoteConfirmKey(key)) return true;
+  return !touchscreen &&
+      _arrowKeys.contains(key) &&
+      logicalSize.width > logicalSize.height &&
+      logicalSize.width >= 900 &&
+      logicalSize.height >= 500;
+}
+
+const _focusKeys = {
+  LogicalKeyboardKey.arrowUp,
+  LogicalKeyboardKey.arrowDown,
+  LogicalKeyboardKey.arrowLeft,
+  LogicalKeyboardKey.arrowRight,
+  LogicalKeyboardKey.enter,
+  LogicalKeyboardKey.numpadEnter,
+  LogicalKeyboardKey.space,
+  LogicalKeyboardKey.select,
+  LogicalKeyboardKey.gameButtonA,
+};
+
+/// 非电视形态是否吞掉焦点键：手机（触摸）与 PC（鼠标键盘）
+/// 吞掉，避免焦点环乱跳、方向键抢滚动；安卓平板形态不吞——
+/// 盒子误判成平板时遥控方向键/确认键至少能走焦点，不至于
+/// 完全触发不了只能插鼠标。电视形态永不吞。
+@visibleForTesting
+bool shouldBlockFocusKey({
+  required bool television,
+  required bool desktop,
+  required FormFactor? formFactor,
+  required LogicalKeyboardKey key,
+  required bool textFieldFocused,
+  required bool keyboardControls,
+  Size logicalSize = Size.zero,
+}) {
+  if (television) return false;
+  if (key == LogicalKeyboardKey.tab) return true;
+  if (!_focusKeys.contains(key)) return false;
+  if (textFieldFocused || keyboardControls) return false;
+  // 自动形态（formFactor 为 null）的大屏安卓实际是平板形态，
+  // 同样放行，否则盒子自动判定下遥控还是被吞。
+  final pad =
+      formFactor == FormFactor.pad ||
+      (formFactor == null && logicalSize.shortestSide >= 600);
+  if (!desktop && pad) return false;
+  return true;
+}
+
 class DuanjuApp extends StatefulWidget {
   const DuanjuApp({
     super.key,
@@ -41,6 +111,7 @@ class DuanjuApp extends StatefulWidget {
     this.bootstrapError,
     this.onRetry,
     this.television = false,
+    this.touchscreen = true,
     this.version = '',
   });
   final AppRepository repository;
@@ -48,6 +119,7 @@ class DuanjuApp extends StatefulWidget {
   final String? bootstrapError;
   final VoidCallback? onRetry;
   final bool television;
+  final bool touchscreen;
   final String version;
 
   @override
@@ -65,6 +137,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   int? _profileEpoch;
   var _television = false;
   var _phone = false;
+
+  /// 遥控自救：盒子被误判成平板/手机形态时，用户按下遥控
+  /// 确认键（或无触摸大屏横屏上按方向键）即证明这是遥控
+  /// 环境，切回电视形态并持久化，不让他对着鼠标界面发呆。
+  var _remoteRescued = false;
+  FormFactor? _formFactor;
   (Color, bool, bool, bool)? _themeKey;
   CoverBlur? _coverBlur;
   (bool, int)? _coverBlurKey;
@@ -126,28 +204,53 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     }
   }
 
-  static final _focusKeys = {
-    LogicalKeyboardKey.arrowUp,
-    LogicalKeyboardKey.arrowDown,
-    LogicalKeyboardKey.arrowLeft,
-    LogicalKeyboardKey.arrowRight,
-    LogicalKeyboardKey.enter,
-    LogicalKeyboardKey.numpadEnter,
-    LogicalKeyboardKey.space,
-    LogicalKeyboardKey.select,
-    LogicalKeyboardKey.gameButtonA,
-  };
-
   KeyEventResult _blockKeyboardFocus(KeyEvent event) {
     if (PlayerKeyClaim.isClaimed(event)) return KeyEventResult.handled;
     if (_television) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    return key == LogicalKeyboardKey.tab ||
-            focusedTextField() == null &&
-                !keyboardControlsFocused(event) &&
-                _focusKeys.contains(key)
+    if (event is KeyDownEvent && _rescueRemote(key)) {
+      // 自救的这一下只负责切形态，不顺带触发当前焦点，
+      // 切完初始焦点落在顶栏，下一键起遥控全通。
+      return KeyEventResult.handled;
+    }
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    return shouldBlockFocusKey(
+          television: _television,
+          desktop: desktopPlatform,
+          formFactor: _formFactor,
+          key: key,
+          textFieldFocused: focusedTextField() != null,
+          keyboardControls: keyboardControlsFocused(event),
+          logicalSize: view == null
+              ? Size.zero
+              : view.physicalSize / view.devicePixelRatio,
+        )
         ? KeyEventResult.handled
         : KeyEventResult.ignored;
+  }
+
+  bool _rescueRemote(LogicalKeyboardKey key) {
+    if (desktopPlatform || isTelevisionFlavor || widget.television) {
+      return false;
+    }
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    final size = view == null
+        ? Size.zero
+        : view.physicalSize / view.devicePixelRatio;
+    if (!remoteRescueKey(
+      key,
+      touchscreen: widget.touchscreen,
+      logicalSize: size,
+    )) {
+      return false;
+    }
+    _remoteRescued = true;
+    final store = widget.store;
+    if (store != null && store.displayMode != 'television') {
+      unawaited(store.setDisplayMode('television').catchError((_) {}));
+    }
+    if (mounted) setState(() {});
+    return true;
   }
 
   KeyEventResult _leaveTextField(KeyEvent event) {
@@ -368,15 +471,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       );
     }
     _resetRoutes(store);
-    final formFactor = isTelevisionFlavor
-        ? FormFactor.television
-        : switch (store?.displayMode) {
-            'television' => FormFactor.television,
-            'phone' => FormFactor.phone,
-            'pad' => FormFactor.pad,
-            'window' => desktopPlatform ? FormFactor.window : FormFactor.pad,
-            _ => widget.television ? FormFactor.television : null,
-          };
+    final formFactor = resolveFormFactor(
+      televisionFlavor: isTelevisionFlavor,
+      deviceTelevision: widget.television || _remoteRescued,
+      displayMode: store?.displayMode,
+      desktop: desktopPlatform,
+    );
+    _formFactor = formFactor;
     final television = formFactor == FormFactor.television;
     if (television != _television) {
       unawaited(AppDevice.setTelevisionMode(television));
@@ -507,6 +608,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                 repository: widget.repository,
                 backgroundPlayback: _backgroundPlayback,
                 formFactor: formFactor,
+                deviceTelevision: widget.television,
                 systemColorAvailable: _systemColor != null,
                 version: widget.version,
                 child: CoverBlurScope(

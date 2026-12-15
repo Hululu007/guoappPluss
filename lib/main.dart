@@ -212,6 +212,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     final detected = await AppDevice.detect(fallback: device);
     if (!mounted ||
         (device.television == detected.television &&
+            device.touchscreen == detected.touchscreen &&
             device.version == detected.version)) {
       return;
     }
@@ -278,6 +279,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     bootstrapError: error?.toString(),
     onRetry: _initialize,
     television: device.television,
+    touchscreen: device.touchscreen,
     version: device.version,
   );
 }

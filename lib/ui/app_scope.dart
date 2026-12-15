@@ -8,6 +8,27 @@ enum FormFactor { phone, pad, window, television }
 
 const televisionInset = 58.0;
 
+/// 形态判定（手机触摸 / PC 鼠标键盘 / TV 遥控是三套环境，不能串）：
+/// 电视包或设备本身是电视时固定电视形态，存档/同步来的
+/// pad/window/phone 显示模式不得把盒子降级成 PC 形态——降级后
+/// 方向键会被当键盘焦点键吞掉，遥控完全触发不了（真机反馈）。
+/// 返回 null 表示自动（按窗口尺寸分 phone/pad/window）。
+FormFactor? resolveFormFactor({
+  required bool televisionFlavor,
+  required bool deviceTelevision,
+  required String? displayMode,
+  required bool desktop,
+}) {
+  if (televisionFlavor || deviceTelevision) return FormFactor.television;
+  return switch (displayMode) {
+    'television' => FormFactor.television,
+    'phone' => FormFactor.phone,
+    'pad' => FormFactor.pad,
+    'window' => desktop ? FormFactor.window : FormFactor.pad,
+    _ => null,
+  };
+}
+
 bool get desktopPlatform => switch (defaultTargetPlatform) {
   TargetPlatform.windows ||
   TargetPlatform.macOS ||
@@ -112,6 +133,7 @@ class AppScope extends InheritedWidget {
     required this.repository,
     this.backgroundPlayback,
     this.formFactor,
+    this.deviceTelevision = false,
     this.systemColorAvailable = false,
     this.version = '',
     required super.child,
@@ -119,6 +141,10 @@ class AppScope extends InheritedWidget {
   final AppRepository repository;
   final BackgroundPlaybackController? backgroundPlayback;
   final FormFactor? formFactor;
+
+  /// 设备本身是电视（原生判定），与用户手动选的显示模式区分：
+  /// 设置页据此锁定界面模式，避免误切后遥控失效又切不回来。
+  final bool deviceTelevision;
   final bool systemColorAvailable;
   final String version;
 
@@ -174,6 +200,7 @@ class AppScope extends InheritedWidget {
       repository != oldWidget.repository ||
       backgroundPlayback != oldWidget.backgroundPlayback ||
       formFactor != oldWidget.formFactor ||
+      deviceTelevision != oldWidget.deviceTelevision ||
       systemColorAvailable != oldWidget.systemColorAvailable ||
       version != oldWidget.version;
 }

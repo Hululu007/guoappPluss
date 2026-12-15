@@ -64,13 +64,24 @@ class _FadeScalePageTransitionsBuilder extends PageTransitionsBuilder {
     if (defaultTargetPlatform != TargetPlatform.android || reduced) {
       return transition();
     }
-    return _BackGesture(route: route, child: transition());
+    // 预测式返回跟手预览：手势期间路由动画被压到接近 0（露出下层页），
+    // 若还套淡入缩放转场，当前页会被淡到几乎透明、预览等于没有。
+    // 手势期间改渲染原始页，只由 _BackGesture 的位移/缩放/圆角跟手。
+    return _BackGesture(route: route, rawChild: child, child: transition());
   }
 }
 
 class _BackGesture extends StatefulWidget {
-  const _BackGesture({required this.route, required this.child});
+  const _BackGesture({
+    required this.route,
+    required this.rawChild,
+    required this.child,
+  });
   final PageRoute<dynamic> route;
+
+  /// 未套转场动画的原始页：预测式返回手势期间用它跟手预览，
+  /// 避免路由动画压到 0 时把当前页淡没。
+  final Widget rawChild;
   final Widget child;
 
   @override
@@ -85,6 +96,9 @@ class _BackGestureState extends State<_BackGesture>
   var _edge = SwipeEdge.left;
   var _active = false;
   var _committed = false;
+
+  /// 提交返回那一刻的进度：退场淡出按剩余行程归一化，不跳变。
+  var _commitFrom = 0.0;
 
   PageRoute<dynamic> get _route => widget.route;
 
@@ -137,16 +151,20 @@ class _BackGestureState extends State<_BackGesture>
     } else {
       animation.addStatusListener(_opened);
     }
-    _active = true;
-    _committed = false;
-    setState(() => _edge = backEvent.swipeEdge);
-    _progress.value = backEvent.progress;
+    setState(() {
+      _active = true;
+      _committed = false;
+      _edge = backEvent.swipeEdge;
+    });
+    _progress.value = backEvent.progress.clamp(0.0, 1.0);
     return true;
   }
 
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
-    if (_active && !_committed) _progress.value = backEvent.progress;
+    if (_active && !_committed) {
+      _progress.value = backEvent.progress.clamp(0.0, 1.0);
+    }
   }
 
   @override
@@ -163,8 +181,12 @@ class _BackGestureState extends State<_BackGesture>
             return;
           }
           _route.animation?.removeStatusListener(_opened);
-          _active = false;
-          _route.handleCancelBackGesture();
+          // 预览已滑回原位：路由动画直接 snap 回 1 再切回转场层，
+          // 不能走 handleCancelBackGesture 的 forward，否则页面会
+          // 从透明再淡入一次（闪一下）。
+          _route.handleUpdateBackGestureProgress(progress: 0);
+          setState(() => _active = false);
+          _route.navigator?.didStopUserGesture();
         });
   }
 
@@ -172,25 +194,36 @@ class _BackGestureState extends State<_BackGesture>
   void handleCommitBackGesture() {
     if (!_active || _committed) return;
     _route.animation?.removeStatusListener(_opened);
-    _committed = true;
     final navigator = _route.navigator!;
-    final animation = _route.animation!;
-    navigator.pop();
-    if (!animation.isAnimating) return navigator.didStopUserGesture();
-    late final AnimationStatusListener closed;
-    closed = (status) {
-      if (status.isAnimating) return;
-      animation.removeStatusListener(closed);
-      navigator.didStopUserGesture();
-    };
-    animation.addStatusListener(closed);
+    setState(() {
+      _committed = true;
+      _commitFrom = _progress.value;
+    });
+    // 跟手位置继续滑出并淡出，动画走完再真正 pop；
+    // 路由动画已被压到接近 0，直接 pop 只会瞬间消失。
+    _progress
+        .animateTo(
+          1,
+          duration: Motion.of(context, Motion.medium),
+          curve: Motion.standard,
+        )
+        .whenCompleteOrCancel(() {
+          if (!mounted) return;
+          navigator.pop();
+          navigator.didStopUserGesture();
+        });
   }
 
   @override
-  Widget build(BuildContext context) => _BackGestureTransition(
-    progress: _progress,
-    edge: _edge,
-    child: widget.child,
+  Widget build(BuildContext context) => IgnorePointer(
+    // 预览/退场期间不接点击，免得另一根手指点中正在退出的页。
+    ignoring: _active,
+    child: _BackGestureTransition(
+      progress: _progress,
+      edge: _edge,
+      fadeFrom: _committed ? _commitFrom : null,
+      child: _active ? widget.rawChild : widget.child,
+    ),
   );
 }
 
@@ -198,17 +231,21 @@ class _BackGestureTransition extends AnimatedWidget {
   const _BackGestureTransition({
     required Animation<double> progress,
     required this.edge,
+    this.fadeFrom,
     required this.child,
   }) : super(listenable: progress);
   final SwipeEdge edge;
+
+  /// 提交返回时的起始进度；非空表示正在退场，按剩余行程淡出。
+  final double? fadeFrom;
   final Widget child;
 
   @override
   Widget build(BuildContext context) {
-    final progress = (listenable as Animation<double>).value;
+    final progress = (listenable as Animation<double>).value.clamp(0.0, 1.0);
     final width = MediaQuery.sizeOf(context).width;
     final shift = (width / 20 - 8) * progress;
-    return Transform.translate(
+    Widget page = Transform.translate(
       offset: Offset(edge == SwipeEdge.left ? shift : -shift, 0),
       child: Transform.scale(
         scale: 1 - 0.1 * progress,
@@ -219,6 +256,14 @@ class _BackGestureTransition extends AnimatedWidget {
         ),
       ),
     );
+    if (fadeFrom case final from?) {
+      final remaining = (1 - from).clamp(0.01, 1.0);
+      page = Opacity(
+        opacity: ((1 - progress) / remaining).clamp(0.0, 1.0),
+        child: page,
+      );
+    }
+    return page;
   }
 }
 

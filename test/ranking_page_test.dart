@@ -1,0 +1,251 @@
+import 'package:duanju_app/core_bridge.dart';
+import 'package:duanju_app/local_store.dart';
+import 'package:duanju_app/models.dart';
+import 'package:duanju_app/ranking_models.dart';
+import 'package:duanju_app/ui/app_scope.dart';
+import 'package:duanju_app/ui/ranking/ranking_page.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'support/fakes.dart';
+
+RankingBoard _board(String group, String groupName, String name) =>
+    RankingBoard(
+      id: 'hongguo-rank:$group:$name',
+      source: 'hongguo',
+      name: name,
+      group: group,
+      groupName: groupName,
+    );
+
+class _RankingRepository extends FakeRepository {
+  int itemCount = 3;
+  final requests = <String>[];
+
+  @override
+  Future<RankingPage> rankings(
+    RankingBoard board, {
+    int page = 1,
+    bool force = false,
+  }) async {
+    requests.add('${board.id}|$page');
+    if (board.name == '坏榜') throw AppFailure('榜单接口挂了');
+    if (board.name == '空榜') {
+      return RankingPage(items: const [], page: page, hasMore: false);
+    }
+    final start = page == 1 ? 1 : itemCount + 1;
+    final count = page == 1 ? itemCount : 5;
+    return RankingPage(
+      items: [
+        for (var i = 0; i < count; i++)
+          RankingItem(
+            start + i,
+            Drama(
+              id: 'hongguo:${board.id}-${start + i}',
+              source: 'hongguo',
+              title: '${board.groupName}${board.name}第${start + i}名',
+              category: '真人剧',
+              episodes: 80,
+            ),
+          ),
+      ],
+      page: page,
+      hasMore: page < 2,
+    );
+  }
+}
+
+Widget _app(
+  _RankingRepository repository,
+  LocalStore store, {
+  FormFactor formFactor = FormFactor.phone,
+}) => AppScope(
+  repository: repository,
+  formFactor: formFactor,
+  child: MaterialApp(home: RankingsPage(store: store)),
+);
+
+Future<void> _settle(WidgetTester tester) async {
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 350));
+  await tester.pump();
+}
+
+/// 内容左右滑切榜：fling 后等分页落定 + 胶囊滚入动画。
+Future<void> _swipePage(WidgetTester tester, double dx) async {
+  await tester.fling(find.byType(PageView), Offset(dx, 0), 1000);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 650));
+  await tester.pump();
+}
+
+/// 当前可见榜单的纵向列表（邻页列表在屏外不可命中）。
+Finder _visibleList() => find
+    .byWidgetPredicate(
+      (widget) =>
+          widget is ListView && widget.scrollDirection == Axis.vertical,
+    )
+    .hitTestable();
+
+void main() {
+  testWidgets('点胶囊与左右滑只切第二级榜单，切组停同名榜/第一榜', (tester) async {
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        _board('all', '全部', '新剧'),
+        _board('all', '全部', '热搜'),
+        _board('human', '真人', '热播'),
+        _board('human', '真人', '新剧'),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.byType(PageView), findsOneWidget);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+
+    // 点胶囊跨榜 animateToPage，途经的新剧榜不误拉。
+    await tester.tap(find.text('热搜'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump();
+    expect(find.text('全部热搜第1名').hitTestable(), findsOneWidget);
+    expect(repository.requests.where((r) => r.contains(':新剧|')), isEmpty);
+
+    // 左右滑切榜，第一级内容组不动。
+    await _swipePage(tester, 500);
+    expect(find.text('全部新剧第1名').hitTestable(), findsOneWidget);
+    await _swipePage(tester, -500);
+    expect(find.text('全部热搜第1名').hitTestable(), findsOneWidget);
+    // 末榜再左滑不越界。
+    await _swipePage(tester, -500);
+    expect(find.text('全部热搜第1名').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 切内容组：真人组没有热搜，落第一榜热播，分页直接跳页。
+    await tester.tap(find.text('真人'));
+    await _settle(tester);
+    expect(find.text('真人热播第1名').hitTestable(), findsOneWidget);
+    // 切回全部组停在同名热播榜。
+    await tester.tap(find.text('全部'));
+    await _settle(tester);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('切榜回顶：滚过的榜滑走再回来从榜首看，触底独立翻页', (tester) async {
+    final repository = _RankingRepository()
+      ..itemCount = 30
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        _board('all', '全部', '新剧'),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+
+    // 热播榜滚下去，榜首离开屏幕。
+    await tester.drag(_visibleList(), const Offset(0, -1200));
+    await _settle(tester);
+    expect(find.text('全部热播第1名').hitTestable(), findsNothing);
+
+    // 点胶囊切到新剧：从榜首看。
+    await tester.tap(find.text('新剧'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump();
+    expect(find.text('全部新剧第1名').hitTestable(), findsOneWidget);
+
+    // 滑回热播：已回顶，不停在刚才滚到的位置。
+    await _swipePage(tester, 500);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+
+    // 触底只给当前榜翻第二页并追加。
+    for (var i = 0; i < 6; i++) {
+      await tester.drag(_visibleList(), const Offset(0, -2000));
+      await _settle(tester);
+      if (repository.requests.contains('hongguo-rank:all:热播|2')) break;
+    }
+    expect(repository.requests, contains('hongguo-rank:all:热播|2'));
+    expect(
+      repository.requests.where((r) => r.endsWith('|2')),
+      everyElement(contains('热播')),
+    );
+  });
+
+  testWidgets('空榜与坏榜进分页器，状态页上仍可左右滑走', (tester) async {
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        _board('all', '全部', '空榜'),
+        _board('all', '全部', '坏榜'),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+
+    await _swipePage(tester, -500);
+    expect(find.text('这个榜单还没有内容').hitTestable(), findsOneWidget);
+
+    await _swipePage(tester, -500);
+    expect(find.text('榜单加载失败').hitTestable(), findsOneWidget);
+    expect(find.text('重试').hitTestable(), findsOneWidget);
+    // 坏榜只请求一次，不自动重试打转。
+    expect(repository.requests.where((r) => r.contains('坏榜')), hasLength(1));
+
+    await _swipePage(tester, 500);
+    expect(find.text('这个榜单还没有内容').hitTestable(), findsOneWidget);
+    await _swipePage(tester, 500);
+    expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('窄屏多榜：滑到末榜时选中胶囊自动滚入可见', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const names = [
+      '推荐榜',
+      '热播榜',
+      '臻果榜',
+      '预约榜',
+      '新剧榜',
+      '热搜榜',
+      '追更榜',
+      '必看榜',
+      '收藏榜',
+    ];
+    final repository = _RankingRepository()
+      ..boardList = [for (final name in names) _board('all', '全部', name)];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+
+    for (var i = 0; i < names.length - 1; i++) {
+      await _swipePage(tester, -500);
+    }
+    expect(find.text('全部收藏榜第1名').hitTestable(), findsOneWidget);
+    final chipCenter = tester.getCenter(find.text('收藏榜'));
+    expect(chipCenter.dx, inInclusiveRange(0, 360));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV 不分页：胶囊点选切榜', (tester) async {
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        _board('all', '全部', '新剧'),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(
+      _app(repository, store, formFactor: FormFactor.television),
+    );
+    await _settle(tester);
+    expect(find.byType(PageView), findsNothing);
+    expect(find.text('全部热播第1名'), findsOneWidget);
+    await tester.tap(find.text('新剧'));
+    await _settle(tester);
+    expect(find.text('全部新剧第1名'), findsOneWidget);
+  });
+}

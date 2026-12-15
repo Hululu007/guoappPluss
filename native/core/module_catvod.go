@@ -459,14 +459,19 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 		}
 		return moduleError(ctx, err)
 	}
+	// idleRounds 连续「看似无进展」轮数：fetch goroutine 先把完成
+	// 回调投进 completions 再释放 semaphore，两步之间泵若恰好排空
+	// 完毕又查到 semaphore 已空，会把已完成的任务误判为永不落定
+	// （CI 上即时返回的假接口站 + race 调度下稳定复现）。判定必须
+	// 连 completions 队列一起看，且第一轮先有界等一小段时间收
+	// 在途完成、再跑一轮 noop 排微任务，仍无进展才报错。
+	idleRounds := 0
 	for !settled {
 		// 先排空已完成回调与到期定时器，并借 noop 调用触发 goja 微任务队列。
-		progressed := false
 		for {
 			select {
 			case completion := <-runtime.completions:
 				completion.deliver()
-				progressed = true
 			default:
 				goto drained
 			}
@@ -483,7 +488,6 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 				if _, err := timer.fire(goja.Undefined()); err != nil {
 					return moduleError(ctx, err)
 				}
-				progressed = true
 			}
 		}
 		if _, err := noop(goja.Undefined()); err != nil {
@@ -512,11 +516,31 @@ func pumpAsync(ctx context.Context, instance *jsInstance,
 		runtime.wsMu.Lock()
 		wsActive := len(runtime.wsSockets)
 		runtime.wsMu.Unlock()
-		if !progressed && len(runtime.semaphore) == 0 &&
-			len(runtime.timers) == 0 && wsActive == 0 {
-			instance.broken = true
-			return errors.New("脚本异步任务无进展（等待的 Promise 永不落定）")
+		// 本轮投递/定时器推进后微任务已排空，若仍无在途 fetch/
+		// 定时器/WS/待投递完成且未落定，等待的 Promise 永不落定，
+		// 走无进展判定（否则下面的 select 会一直堵到 ctx 超时）。
+		if len(runtime.semaphore) == 0 &&
+			len(runtime.timers) == 0 && wsActive == 0 &&
+			len(runtime.completions) == 0 {
+			idleRounds++
+			if idleRounds >= 2 {
+				instance.broken = true
+				return errors.New("脚本异步任务无进展（等待的 Promise 永不落定）")
+			}
+			// 第一轮无进展先有界等在途完成投递（见 idleRounds 注释），
+			// 等到就投递并继续下一轮排微任务；等不到也继续下一轮，
+			// 让 noop 再排一次微任务链后才下结论。
+			select {
+			case completion := <-runtime.completions:
+				completion.deliver()
+			case <-time.After(50 * time.Millisecond):
+			case <-ctx.Done():
+				instance.broken = true
+				return ctx.Err()
+			}
+			continue
 		}
+		idleRounds = 0
 		select {
 		case completion := <-runtime.completions:
 			completion.deliver()

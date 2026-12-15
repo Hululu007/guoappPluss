@@ -51,18 +51,64 @@ enum AppTab {
   final IconData selectedIcon;
 }
 
-DateTime? _lastPagePush;
+/// 二级页连点闸：只挡 400ms 内打开同一目标的重复触发
+/// （卡片连点/遥控连发确认键曾叠出两个详情页，返回要退两次）；
+/// 不同目标的点击不吞，快速点另一张卡/另一个入口照常打开。
+@visibleForTesting
+class PagePushGate {
+  static const window = Duration(milliseconds: 400);
 
-/// 打开二级页。400ms 内的重复触发直接忽略：卡片连点/遥控连发确认键
-/// 曾叠出两个详情页，返回要退两次，用户感觉「点一次进两层」。
-Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) {
-  final now = DateTime.now();
-  final last = _lastPagePush;
-  if (last != null &&
-      now.difference(last) < const Duration(milliseconds: 400)) {
+  Object? _target;
+  DateTime? _at;
+
+  /// 返回 true 表示放行并记录本次目标；同目标在窗口内返回 false。
+  bool tryAcquire(Object target, DateTime now) {
+    final at = _at;
+    if (at != null && _target == target && now.difference(at) < window) {
+      return false;
+    }
+    _target = target;
+    _at = now;
+    return true;
+  }
+
+  void reset() {
+    _target = null;
+    _at = null;
+  }
+}
+
+final _pagePushGate = PagePushGate();
+
+@visibleForTesting
+void resetPagePushGate() => _pagePushGate.reset();
+
+/// 目标身份：详情页按剧（+自动播放/集号）、分类页按 tab 区分，
+/// 其余按页面类型+key；同类型不同参数的页面可传 [openPage] 的
+/// target 显式区分。
+@visibleForTesting
+Object pageTargetOf(Widget page) => switch (page) {
+  DetailPage(:final drama, :final autoplay, :final initialEpisode) => (
+    DetailPage,
+    drama.id,
+    autoplay,
+    initialEpisode,
+  ),
+  ExplorePage(:final initialTabId) => (ExplorePage, initialTabId),
+  _ => (page.runtimeType, page.key),
+};
+
+/// 打开二级页。[target] 为目标身份，缺省按构建出的页面推导
+/// （见 [pageTargetOf]）；400ms 内同目标重复触发直接忽略。
+Future<T?> openPage<T>(
+  BuildContext context,
+  WidgetBuilder builder, {
+  Object? target,
+}) {
+  final identity = target ?? _probeTarget(context, builder);
+  if (!_pagePushGate.tryAcquire(identity, DateTime.now())) {
     return Future<T?>.value(null);
   }
-  _lastPagePush = now;
   return Navigator.of(
     context,
     rootNavigator: switch (AppScope.formFactorOf(context)) {
@@ -70,6 +116,17 @@ Future<T?> openPage<T>(BuildContext context, WidgetBuilder builder) {
       FormFactor.pad || FormFactor.window => false,
     },
   ).push(MaterialPageRoute<T>(builder: builder));
+}
+
+/// 预构建一次页面只为取目标身份，构建结果丢弃、正式打开仍走
+/// 原 builder（转场重建时页面能跟随主题/尺寸更新）。
+/// builder 抛错时用唯一身份，宁可放行也不能吞点击。
+Object _probeTarget(BuildContext context, WidgetBuilder builder) {
+  try {
+    return pageTargetOf(builder(context));
+  } catch (_) {
+    return Object();
+  }
 }
 
 class ShellForeground extends InheritedWidget {

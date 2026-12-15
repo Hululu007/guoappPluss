@@ -43,6 +43,13 @@ import 'portrait_player_page.dart';
 
 enum _Panel { episodes, settings, skip, speed, quality, fit }
 
+/// 横屏全屏系统返回（边缘滑/返回键）一次到位直接退页，不再先
+/// 转竖屏小窗、再滑一次才退出（曾要滑 2–3 次）。只有面板打开
+/// （先关面板）与锁定（防误退）仍拦截；顶栏箭头保留「退出全屏」
+/// 转竖屏，两条路各一次到位。
+bool landscapePlayerCanPop({required bool panelOpen, required bool locked}) =>
+    !panelOpen && !locked;
+
 class LandscapePlayerPage extends StatefulWidget {
   const LandscapePlayerPage({
     super.key,
@@ -381,7 +388,9 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           ),
   );
 
-  void _back(bool full) {
+  /// 系统返回被拦截时（面板开着/锁定）才走到这里：关面板或提示，
+  /// 其余情况 PopScope 直接放行退页，一次到位。
+  void _back() {
     if (_session.locked) {
       _say(tr('已锁定，点屏幕显示锁图标'));
       return;
@@ -389,9 +398,23 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     if (_panel != null) {
       setState(() => _panel = null);
       _scheduleHide();
-    } else if (full && widget.startFullscreen) {
+    }
+  }
+
+  /// 顶栏箭头：入页即全屏时是「返回」退页，否则「退出全屏」
+  /// 转回竖屏小窗继续看（与系统返回退页分工，见
+  /// [landscapePlayerCanPop]）。
+  void _toolbarBack() {
+    if (_session.locked) {
+      _say(tr('已锁定，点屏幕显示锁图标'));
+      return;
+    }
+    if (_panel != null) {
+      setState(() => _panel = null);
+      _scheduleHide();
+    } else if (widget.startFullscreen) {
       unawaited(Navigator.maybePop(context));
-    } else if (full) {
+    } else {
       _rotate(true);
     }
   }
@@ -478,12 +501,12 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       controller: _inputs,
       repeatSeek: false,
       child: PopScope(
-        canPop:
-            _panel == null &&
-            !_session.locked &&
-            (!full || widget.startFullscreen),
+        canPop: landscapePlayerCanPop(
+          panelOpen: _panel != null,
+          locked: _session.locked,
+        ),
         onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) _back(full);
+          if (!didPop) _back();
         },
         child: AnnotatedRegion<SystemUiOverlayStyle>(
           value: full
@@ -942,7 +965,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               _icon(
                 Icons.arrow_back_rounded,
                 widget.startFullscreen ? tr('返回') : tr('退出全屏'),
-                () => _back(true),
+                _toolbarBack,
               ),
               if (PlayerHomeButton.available(context))
                 const PlayerHomeButton(size: 44),

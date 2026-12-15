@@ -23,9 +23,23 @@ env.setdefault('GOSUMDB', 'off')
 flutter = shutil.which('flutter')
 if not flutter:
     raise SystemExit('请先将 Flutter SDK 的 bin 目录加入 PATH。')
-abi_args = [item for abi in options.abi or [] for item in ['--abi', abi]]
-subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'), '--platform', 'android', *abi_args],
-               cwd=root, env=env, check=True)
+# 原生核心里埋了更新包 slug（guoapp / guoapp-tv），靠环境变量
+# GUOAPP_FLAVOR 在编译期注入。只编一次且不带 flavor 时，电视包
+# 应用内更新会下到手机包覆盖自己，遥控形态随之丢失；故按
+# device 分别编原生库，切换 device 时重编。
+_native_flavor = None
+
+
+def build_native(device, abis):
+    global _native_flavor
+    if _native_flavor == device:
+        return
+    native_env = dict(env, GUOAPP_FLAVOR=device)
+    args = [item for abi in abis for item in ['--abi', abi]]
+    subprocess.run([sys.executable, str(root / 'scripts' / 'build_native.py'),
+                    '--platform', 'android', *args],
+                   cwd=root, env=native_env, check=True)
+    _native_flavor = device
 subprocess.run([flutter, 'pub', 'get'], cwd=root, env=env, check=True)
 targets = {'arm64-v8a': 'android-arm64', 'armeabi-v7a': 'android-arm', 'x86_64': 'android-x64'}
 # Chaquopy 要求 ndk.abiFilters，而 Flutter 的 --split-per-abi 注入的
@@ -42,6 +56,7 @@ try:
         # 电视端不需要模拟器包，只出两种真机架构。
         abis = [abi for abi in (options.abi or ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
                 if not (device == 'tv' and abi == 'x86_64')]
+        build_native(device, abis)
         for abi in abis:
             abi_filter_file.parent.mkdir(parents=True, exist_ok=True)
             abi_filter_file.write_text(f'{device}:{abi}', encoding='utf-8')

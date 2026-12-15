@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,58 @@ import '../widgets/pill_button.dart';
 import '../widgets/translated_text.dart';
 
 const _shade = V3.bgPrimary; // 暖黑氛围底，与首页一致
+
+/// Hero 轮播时钟：定时换页，手指按住海报时暂停（正在看标题/
+/// 简介不被换走），松手后重新计满一个间隔再换。多指按住按
+/// 计数处理，全部松开才恢复。换页回调里可再 [schedule] 决定
+/// 下一拍（不可见/焦点停留时延后重试等）。
+class HeroCarouselClock {
+  HeroCarouselClock({required this.interval, required this.onAdvance});
+
+  final Duration interval;
+  final void Function() onAdvance;
+
+  Timer? _timer;
+  var _presses = 0;
+  var _disposed = false;
+
+  bool get pressed => _presses > 0;
+
+  /// 排下一拍（默认一个间隔后）；按住期间排的拍子到点也不换页，
+  /// 改为稍后重试，松手时再重新计满。
+  void schedule([Duration? delay]) {
+    if (_disposed) return;
+    _timer?.cancel();
+    _timer = Timer(delay ?? interval, _tick);
+  }
+
+  void _tick() {
+    if (_disposed) return;
+    if (pressed) {
+      schedule(const Duration(seconds: 1));
+      return;
+    }
+    onAdvance();
+  }
+
+  void press() {
+    _presses++;
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  void release() {
+    if (_presses == 0) return;
+    _presses--;
+    if (_presses == 0) schedule();
+  }
+
+  void dispose() {
+    _disposed = true;
+    _timer?.cancel();
+    _timer = null;
+  }
+}
 
 typedef _HeroMetrics = ({
   double design,

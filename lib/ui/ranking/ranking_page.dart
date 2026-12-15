@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -12,6 +13,7 @@ import '../../reserve/reservation_book.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
@@ -44,7 +46,18 @@ class _RankingsPageState extends State<RankingsPage> {
   final _boardErrors = <String, String>{};
   final _loadingBoards = <String>{};
 
-  final _scroll = ScrollController();
+  // 内容分页（照发现页范式）：手机/平板 PageView 只滑第二级
+  // 榜单，第一级内容组点选；TV/PC 不分页，遥控焦点不落入
+  // 离屏页。每榜独立滚动控制器，触底加载互不串扰。
+  PageController? _pager;
+  int? _pagerTarget;
+  bool _pagerDragging = false;
+  List<RankingBoard> _pagerBoards = const [];
+  String? _pagerGroupKey;
+  bool _pagerJumpPending = false;
+  int _pagerDesiredIndex = 0;
+  String? _pendingTopResetId;
+  final _boardScrolls = <String, ScrollController>{};
 
   AppRepository get _repository => AppScope.of(context).repository;
 
@@ -67,23 +80,40 @@ class _RankingsPageState extends State<RankingsPage> {
     super.didChangeDependencies();
     if (_started) return;
     _started = true;
-    _scroll.addListener(_onScroll);
     unawaited(_load());
   }
 
   @override
   void dispose() {
-    _scroll.dispose();
+    _pager?.dispose();
+    for (final scroll in _boardScrolls.values) {
+      scroll.dispose();
+    }
     super.dispose();
   }
 
-  void _onScroll() {
-    final board = _board;
-    if (board == null || !_scroll.hasClients) return;
-    if (_scroll.position.pixels < _scroll.position.maxScrollExtent - 600) {
-      return;
-    }
-    unawaited(_loadBoard(board, more: true));
+  /// 每榜一个滚动控制器：触底只给本榜翻页，滑走再回来
+  /// 位置由切榜回顶统一收敛（见 _resetNonCurrentBoards）。
+  ScrollController _boardScroll(RankingBoard board) {
+    return _boardScrolls.putIfAbsent(board.id, () {
+      final scroll = ScrollController();
+      scroll.addListener(() {
+        if (!scroll.hasClients) return;
+        if (scroll.position.pixels <
+            scroll.position.maxScrollExtent - 600) {
+          return;
+        }
+        // 刷新后榜单对象可能换批，按 id 取当前声明再翻页。
+        var current = board;
+        for (final group in _groups) {
+          for (final item in group.boards) {
+            if (item.id == board.id) current = item;
+          }
+        }
+        unawaited(_loadBoard(current, more: true));
+      });
+      return scroll;
+    });
   }
 
   Future<void> _load({bool force = false}) async {
@@ -188,6 +218,7 @@ class _RankingsPageState extends State<RankingsPage> {
   }
 
   void _selectGroup(int index) {
+    if (index < 0 || index >= _groups.length) return;
     final currentName = _board?.name;
     setState(() {
       _groupIndex = index;
@@ -199,16 +230,182 @@ class _RankingsPageState extends State<RankingsPage> {
           ?.id;
     });
     final board = _board;
-    if (board != null && !_pages.containsKey(board.id)) {
-      unawaited(_loadBoard(board));
+    if (board != null) {
+      // 切组即切榜：新榜回顶，分页器由 _afterBuild 按组
+      // 标识变化直接跳页，不跨组逐页滑。
+      _pendingTopResetId = board.id;
+      if (!_pages.containsKey(board.id)) {
+        unawaited(_loadBoard(board));
+      }
     }
   }
 
-  void _selectBoard(RankingBoard board) {
+  /// 点第二级胶囊切榜：先落选中态再 animateToPage，途经榜
+  /// 不改选中（_pagerTarget 守卫）；距离远时先跳到目标邻页
+  /// 再滑入，与发现页 _follow 同口径。重选当前榜回顶。
+  void _selectBoardIndex(int index, List<RankingBoard> boards) {
+    if (index < 0 || index >= boards.length) return;
+    final board = boards[index];
+    if (board.id == _board?.id) {
+      final scroll = _boardScrolls[board.id];
+      if (scroll != null && scroll.hasClients && scroll.offset > 0) {
+        unawaited(
+          scroll.animateTo(
+            0,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.enter,
+          ),
+        );
+      }
+      return;
+    }
     setState(() => _boardId = board.id);
-    if (!_pages.containsKey(board.id)) {
+    _pendingTopResetId = board.id;
+    if (!_pages.containsKey(board.id) && !_boardErrors.containsKey(board.id)) {
       unawaited(_loadBoard(board));
     }
+    final pager = _pager;
+    if (pager == null || !pager.hasClients || _pagerDragging) return;
+    final page = pager.page;
+    if (page == null || (page - index).abs() < .01) return;
+    final from = page.round();
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    _pagerTarget = index;
+    unawaited(
+      pager
+          .animateToPage(
+            index,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.standard,
+          )
+          .whenComplete(() {
+            if (_pagerTarget == index) _pagerTarget = null;
+          }),
+    );
+  }
+
+  bool _swipes(FormFactor form) =>
+      form == FormFactor.phone || form == FormFactor.pad;
+
+  PageController _pagerFor(int index) =>
+      _pager ??= PageController(initialPage: math.max(index, 0));
+
+  /// 手指滑切榜：页码落定即切榜（胶囊同步滚入由胶囊行负责），
+  /// 新榜未加载则由 build 后 _afterBuild 补拉；animateToPage
+  /// 途经页被 _pagerTarget 挡住，不闪切、不误拉途经榜。
+  void _pageChanged(int index) {
+    final target = _pagerTarget;
+    if (target != null) {
+      if (index == target) _pagerTarget = null;
+      return;
+    }
+    final boards = _pagerBoards;
+    if (index < 0 || index >= boards.length) return;
+    final board = boards[index];
+    if (board.id == _board?.id) return;
+    setState(() => _boardId = board.id);
+    _pendingTopResetId = board.id;
+  }
+
+  bool _pageScrolled(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.horizontal) {
+      return false;
+    }
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      // 手指接管：作废在途 animate 的目标守卫，滑到哪榜算哪榜。
+      _pagerDragging = true;
+      _pagerTarget = null;
+    } else if (notification is ScrollEndNotification) {
+      _pagerDragging = false;
+      // 分页落定后统一回顶收敛：非当前榜重置，下次滑入
+      // 从榜首看；当前榜若还有待回顶标记一并处理。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _resetNonCurrentBoards();
+        _consumeTopReset(clearIfDetached: true);
+      });
+    }
+    return false;
+  }
+
+  void _resetNonCurrentBoards() {
+    final currentId = _board?.id;
+    for (final entry in _boardScrolls.entries) {
+      if (entry.key == currentId) continue;
+      final scroll = entry.value;
+      if (scroll.hasClients && scroll.offset != 0) scroll.jumpTo(0);
+    }
+  }
+
+  void _consumeTopReset({bool clearIfDetached = false}) {
+    final id = _pendingTopResetId;
+    if (id == null || id != _board?.id) return;
+    final scroll = _boardScrolls[id];
+    if (scroll == null || !scroll.hasClients) {
+      // 分页已落定还没建出列表：之后建出时偏移本就为 0，
+      // 标记清掉免得日后滚动被迟到的回顶 yank。
+      if (clearIfDetached) _pendingTopResetId = null;
+      return;
+    }
+    if (scroll.offset != 0) scroll.jumpTo(0);
+    _pendingTopResetId = null;
+  }
+
+  /// build 后收敛（读最新期望值，旧帧回调不抢方向）：
+  /// 分页器同步到选中榜（组/榜单表变化直接跳页、榜数变化
+  /// 不越界）、当前榜未加载补拉、落定状态下非当前榜回顶。
+  void _afterBuild() {
+    if (!mounted) return;
+    final board = _board;
+    if (board != null &&
+        !_pages.containsKey(board.id) &&
+        !_loadingBoards.contains(board.id) &&
+        !_boardErrors.containsKey(board.id)) {
+      unawaited(_loadBoard(board));
+    }
+    _consumeTopReset();
+    final pager = _pager;
+    if (pager == null || !pager.hasClients || _pagerDragging) return;
+    final count = _pagerBoards.length;
+    final index = _pagerDesiredIndex;
+    if (count == 0 || index < 0 || index >= count) return;
+    if (_pagerJumpPending) {
+      // 切组/榜单表换批：整组内容已替换，直接跳到选中榜，
+      // 不在新组里逐页滑过途经榜。
+      _pagerJumpPending = false;
+      _pagerTarget = null;
+      pager.jumpToPage(index);
+      _resetNonCurrentBoards();
+      _consumeTopReset();
+      return;
+    }
+    final page = pager.page;
+    if (page == null) return;
+    if ((page - index).abs() < .01) {
+      if (_pagerTarget == null) _resetNonCurrentBoards();
+      return;
+    }
+    if (_pagerTarget == index) return;
+    final from = page.round().clamp(0, count - 1);
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    _pagerTarget = index;
+    unawaited(
+      pager
+          .animateToPage(
+            index,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.standard,
+          )
+          .whenComplete(() {
+            if (_pagerTarget == index) _pagerTarget = null;
+          }),
+    );
   }
 
   void _open(Drama drama) => openPage(
@@ -377,35 +574,6 @@ class _RankingsPageState extends State<RankingsPage> {
     );
   }
 
-  Widget _chipRow(
-    double inset, {
-    required List<String> labels,
-    required int selected,
-    required ValueChanged<int> onTap,
-    bool strong = false,
-  }) {
-    final television = AppScope.of(context).television;
-    return SizedBox(
-      height: (television ? V3.chipRowHeightTv : V3.chipRowHeight) + 12,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(inset, 10, inset, 2),
-        itemCount: labels.length,
-        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
-        itemBuilder: (context, i) => FocusRing(
-          radius: V3.radiusPill,
-          child: _BoardChip(
-            label: labels[i],
-            selected: i == selected,
-            strong: strong,
-            television: television,
-            onTap: () => onTap(i),
-          ),
-        ),
-      ),
-    );
-  }
-
   Widget _rankingBody(double inset) {
     final group = _group;
     final board = _board;
@@ -417,75 +585,207 @@ class _RankingsPageState extends State<RankingsPage> {
       );
     }
     final page = _pages[board.id];
-    final items = page?.items ?? const <RankingItem>[];
     final boardIndex = group.boards.indexWhere((b) => b.id == board.id);
     final showGroups = _groups.length > 1;
+    final paged = _swipes(AppScope.formFactorOf(context));
+    // 分页期望值以最新 build 为准，build 后统一收敛
+    // （同步页码/补拉当前榜/回顶），不在 build 里动控制器。
+    _pagerBoards = group.boards;
+    _pagerDesiredIndex = boardIndex < 0 ? 0 : boardIndex;
+    final groupKey = '${group.id}|${group.boards.map((b) => b.id).join(',')}';
+    if (groupKey != _pagerGroupKey) {
+      _pagerGroupKey = groupKey;
+      _pagerJumpPending = true;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _afterBuild());
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (showGroups)
-          _chipRow(
-            inset,
+          _BoardChipRow(
+            inset: inset,
             labels: [for (final g in _groups) g.name],
             selected: _groupIndex,
             strong: true,
             onTap: _selectGroup,
           ),
-        _chipRow(
-          inset,
+        _BoardChipRow(
+          inset: inset,
           labels: [for (final b in group.boards) b.name],
           selected: boardIndex < 0 ? 0 : boardIndex,
-          onTap: (i) => _selectBoard(group.boards[i]),
+          onTap: (index) => _selectBoardIndex(index, group.boards),
         ),
         _basisLine(board, page, inset),
         Expanded(
-          child: items.isEmpty
-              ? _loadingBoards.contains(board.id)
-                    ? StatusView.loading()
-                    : _boardErrors[board.id] != null
-                    ? StatusView(
-                        title: tr('榜单加载失败'),
-                        message: _boardErrors[board.id],
-                        icon: Icons.leaderboard_outlined,
-                        action: tr('重试'),
-                        autofocus: AppScope.of(context).television,
-                        onAction: () =>
-                            unawaited(_loadBoard(board, force: true)),
-                      )
-                    : StatusView(
-                        title: tr('这个榜单还没有内容'),
-                        icon: Icons.leaderboard_outlined,
-                      )
-              : RefreshIndicator(
-                  color: Colors.white,
-                  backgroundColor: V3.bgCard,
-                  onRefresh: () => _loadBoard(board, force: true),
-                  child: ListView.builder(
-                    controller: _scroll,
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    padding: EdgeInsets.fromLTRB(inset, 6, inset, 32),
-                    itemCount: items.length,
-                    itemBuilder: (context, i) {
-                      final item = items[i];
-                      final upcoming = item.isUpcoming || board.isSubscribe;
-                      return _RankRow(
-                        item: item,
-                        repository: _repository,
-                        television: AppScope.of(context).television,
-                        upcoming: upcoming,
-                        reserved: upcoming && _book.isReserved(item.drama.id),
-                        onTap: () => upcoming
-                            ? unawaited(_reserve(item.drama))
-                            : _open(item.drama),
-                        onReserve: upcoming
-                            ? () => unawaited(_reserve(item.drama))
-                            : null,
-                      );
-                    },
+          child: paged
+              ? NotificationListener<ScrollNotification>(
+                  onNotification: _pageScrolled,
+                  child: PageView.builder(
+                    controller: _pagerFor(_pagerDesiredIndex),
+                    allowImplicitScrolling: true,
+                    itemCount: group.boards.length,
+                    onPageChanged: _pageChanged,
+                    itemBuilder: (context, index) =>
+                        _boardPage(group.boards[index], inset),
                   ),
-                ),
+                )
+              : _boardPage(board, inset),
         ),
       ],
+    );
+  }
+
+  /// 单榜页：空/加载/错误也进分页器，左右滑不被状态页吞；
+  /// 有内容时每榜独立滚动控制器 + 下拉刷新 + 触底翻页。
+  Widget _boardPage(RankingBoard board, double inset) {
+    final page = _pages[board.id];
+    final items = page?.items ?? const <RankingItem>[];
+    if (items.isEmpty) {
+      if (_loadingBoards.contains(board.id) ||
+          (!_pages.containsKey(board.id) &&
+              !_boardErrors.containsKey(board.id))) {
+        return StatusView.loading();
+      }
+      final error = _boardErrors[board.id];
+      if (error != null) {
+        return StatusView(
+          title: tr('榜单加载失败'),
+          message: error,
+          icon: Icons.leaderboard_outlined,
+          action: tr('重试'),
+          autofocus: AppScope.of(context).television,
+          onAction: () => unawaited(_loadBoard(board, force: true)),
+        );
+      }
+      return StatusView(
+        title: tr('这个榜单还没有内容'),
+        icon: Icons.leaderboard_outlined,
+      );
+    }
+    return RefreshIndicator(
+      color: Colors.white,
+      backgroundColor: V3.bgCard,
+      onRefresh: () => _loadBoard(board, force: true),
+      child: ListView.builder(
+        controller: _boardScroll(board),
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: EdgeInsets.fromLTRB(inset, 6, inset, 32),
+        itemCount: items.length,
+        itemBuilder: (context, i) {
+          final item = items[i];
+          final upcoming = item.isUpcoming || board.isSubscribe;
+          return _RankRow(
+            item: item,
+            repository: _repository,
+            television: AppScope.of(context).television,
+            upcoming: upcoming,
+            reserved: upcoming && _book.isReserved(item.drama.id),
+            onTap: () => upcoming
+                ? unawaited(_reserve(item.drama))
+                : _open(item.drama),
+            onReserve: upcoming
+                ? () => unawaited(_reserve(item.drama))
+                : null,
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 横滑胶囊行（照发现页 CategoryTabs 范式）：单行可滚、
+/// 选中自动滚入居中；切组后第二级整行换榜也重新滚入。
+class _BoardChipRow extends StatefulWidget {
+  const _BoardChipRow({
+    required this.inset,
+    required this.labels,
+    required this.selected,
+    required this.onTap,
+    this.strong = false,
+  });
+  final double inset;
+  final List<String> labels;
+  final int selected;
+  final bool strong;
+  final ValueChanged<int> onTap;
+
+  @override
+  State<_BoardChipRow> createState() => _BoardChipRowState();
+}
+
+class _BoardChipRowState extends State<_BoardChipRow> {
+  final _scroll = ScrollController();
+  final _keys = <int, GlobalKey>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  @override
+  void didUpdateWidget(covariant _BoardChipRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected ||
+        !_sameLabels(oldWidget.labels, widget.labels)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  bool _sameLabels(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _reveal() {
+    if (!mounted) return;
+    final context = _keys[widget.selected]?.currentContext;
+    if (context == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: Motion.of(context, Motion.medium),
+        curve: Motion.standard,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final television = AppScope.of(context).television;
+    _keys.removeWhere((index, _) => index >= widget.labels.length);
+    return SizedBox(
+      height: (television ? V3.chipRowHeightTv : V3.chipRowHeight) + 12,
+      child: ListView.separated(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(widget.inset, 10, widget.inset, 2),
+        itemCount: widget.labels.length,
+        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
+        itemBuilder: (context, i) => KeyedSubtree(
+          key: _keys.putIfAbsent(i, GlobalKey.new),
+          child: FocusRing(
+            radius: V3.radiusPill,
+            child: _BoardChip(
+              label: widget.labels[i],
+              selected: i == widget.selected,
+              strong: widget.strong,
+              television: television,
+              onTap: () => widget.onTap(i),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

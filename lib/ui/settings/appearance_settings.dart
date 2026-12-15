@@ -50,6 +50,9 @@ class AppearanceSettings extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final systemColorAvailable = AppScope.of(context).systemColorAvailable;
     final following = systemColorAvailable && store.followSystemColor;
+    // 电视包或电视设备固定电视界面：切走后遥控失效又切不回来。
+    final televisionLocked =
+        isTelevisionFlavor || AppScope.of(context).deviceTelevision;
     return Column(
       spacing: 12,
       children: [
@@ -305,9 +308,11 @@ class AppearanceSettings extends StatelessWidget {
             SettingsTile(
               icon: Icons.devices_rounded,
               title: tr('界面模式'),
-              subtitle: isTelevisionFlavor ? tr('电视版固定使用电视界面') : null,
-              value: displayModes[platformDisplayMode(store.displayMode)],
-              onTap: isTelevisionFlavor
+              subtitle: televisionLocked ? tr('电视版固定使用电视界面') : null,
+              value: displayModes[televisionLocked
+                  ? 'television'
+                  : platformDisplayMode(store.displayMode)],
+              onTap: televisionLocked
                   ? null
                   : () async {
                       final selection = await showOptionDialog(

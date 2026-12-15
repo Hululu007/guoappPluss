@@ -292,7 +292,6 @@ void main() {
   });
 
   test('playback session suppresses history and diary in incognito', () async {
-    await DiaryService.clear();
     final files = MemoryFiles();
     final store = await openStore(
       const {'transformed': true, 'configLoaded': true},
@@ -300,6 +299,9 @@ void main() {
       files,
     );
     await store.setIncognitoBrowse('adult');
+    // arrange 完成后清 Diary：断言只测播放会话期间的写入，
+    // 不被打开 store 时的启动维护日志（旧凭据清理等）污染。
+    await DiaryService.clear();
 
     final repository = _TrackingRepository();
     final adultDrama = drama('a9', source: 'adult1', episodes: 3);

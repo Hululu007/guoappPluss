@@ -6,6 +6,7 @@ import '../../app_language.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
 import '../v3/v3_tokens.dart';
+import 'chip_reveal.dart';
 
 /// 播放页相关季条：不用点开选集，控制层里直接横滑选季切换。
 /// 当前季白底高亮，待上线季不可点；切换中禁用全部胶囊防连点，
@@ -48,14 +49,11 @@ class _PlayerSeasonStripState extends State<PlayerSeasonStrip> {
       _revealedFor = playing;
       // 当前季不在首屏时滚到可见处，不然多季剧看不到自己在哪季。
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        final target = _currentKey.currentContext;
-        if (!mounted || target == null) return;
-        unawaited(
-          Scrollable.ensureVisible(
-            target,
-            alignment: .5,
-            duration: const Duration(milliseconds: 250),
-          ).catchError((Object _) {}),
+        if (!mounted) return;
+        // 最小滚动：当前季已可见不动，不居中、首末钳制。
+        revealChipMinimally(
+          _currentKey.currentContext,
+          duration: const Duration(milliseconds: 250),
         );
       });
     }

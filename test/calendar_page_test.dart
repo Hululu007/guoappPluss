@@ -29,12 +29,35 @@ Drama _dated(String id, String title) => Drama(
   onlineDate: _today(),
 );
 
+String _dateOffset(int days) {
+  final date = DateTime.now().add(Duration(days: days));
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${date.year}-${two(date.month)}-${two(date.day)}';
+}
+
+Drama _entry(
+  String id,
+  String title, {
+  int offset = 0,
+  String category = '真人剧',
+}) => Drama(
+  id: 'hongguo:$id',
+  source: 'hongguo',
+  title: title,
+  category: category,
+  episodes: 80,
+  onlineDate: _dateOffset(offset),
+);
+
 class _CalendarRepository extends FakeRepository {
   _Mode mode = _Mode.dated;
   int catalogCalls = 0;
   int activeCatalog = 0;
   int maxActiveCatalog = 0;
   bool kindCategories = false;
+
+  /// 非空时目录第一页改回这批条目（多段/类型手势用例）。
+  List<Drama> pageOneItems = const [];
   Completer<void>? gate;
   List<RankingItem> subscribeItems = const [];
 
@@ -109,16 +132,18 @@ class _CalendarRepository extends FakeRepository {
     return switch (mode) {
       _Mode.dated => CatalogPage(
         page == 1
-            ? [
-                Drama(
-                  id: '$source:a',
-                  source: source,
-                  title: source == 'hongguo' ? '今日新剧甲' : '新源新剧',
-                  category: '真人剧',
-                  episodes: 80,
-                  onlineDate: _today(),
-                ),
-              ]
+            ? pageOneItems.isNotEmpty
+                  ? pageOneItems
+                  : [
+                      Drama(
+                        id: '$source:a',
+                        source: source,
+                        title: source == 'hongguo' ? '今日新剧甲' : '新源新剧',
+                        category: '真人剧',
+                        episodes: 80,
+                        onlineDate: _today(),
+                      ),
+                    ]
             : const [],
         page: page,
       ),
@@ -146,11 +171,23 @@ class _CalendarRepository extends FakeRepository {
   }
 }
 
-Widget _app(_CalendarRepository repository, LocalStore store) => AppScope(
+Widget _app(
+  _CalendarRepository repository,
+  LocalStore store, {
+  FormFactor formFactor = FormFactor.phone,
+}) => AppScope(
   repository: repository,
-  formFactor: FormFactor.phone,
+  formFactor: formFactor,
   child: MaterialApp(home: CalendarPage(store: store)),
 );
+
+/// 内容左右滑切段：fling 后等分页落定 + 胶囊滚入动画。
+Future<void> _swipePage(WidgetTester tester, double dx) async {
+  await tester.fling(find.byType(PageView), Offset(dx, 0), 1000);
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 650));
+  await tester.pump();
+}
 
 Future<void> _settle(WidgetTester tester) async {
   await tester.pump();
@@ -382,4 +419,149 @@ void main() {
     expect(find.text('新源新剧'), findsOneWidget);
     expect(find.text('今日新剧甲'), findsNothing);
   });
+  testWidgets('段/类型胶囊横滑行，点选与内容左右滑切段互相同步', (tester) async {
+    final repository = _CalendarRepository()
+      ..pageOneItems = [
+        _entry('t1', '今日真人甲'),
+        _entry('t2', '今日漫剧甲', category: '漫剧'),
+        _entry('y1', '昨日真人甲', offset: -1),
+        _entry('f1', '未来真人甲', offset: 3),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+
+    // 胶囊是横滑行不是 Wrap，内容是分页器。
+    expect(find.byType(PageView), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SingleChildScrollView &&
+            widget.scrollDirection == Axis.horizontal,
+      ),
+      findsWidgets,
+    );
+    expect(find.text('今日真人甲').hitTestable(), findsOneWidget);
+
+    // 类型筛选只作用当前段。
+    await tester.tap(find.text('漫剧 · 1'));
+    await _settle(tester);
+    expect(find.text('今日漫剧甲').hitTestable(), findsOneWidget);
+    expect(find.text('今日真人甲').hitTestable(), findsNothing);
+    await tester.tap(find.text('全部'));
+    await _settle(tester);
+    expect(find.text('今日真人甲').hitTestable(), findsOneWidget);
+
+    // 点胶囊 animateToPage 到即将上线。
+    await tester.tap(find.text('即将上线 · 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump();
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+    expect(find.text('即将上线 1 部').hitTestable(), findsOneWidget);
+
+    // 左右滑切段，胶囊选中态跟随。
+    await _swipePage(tester, 500);
+    expect(find.text('昨日真人甲').hitTestable(), findsOneWidget);
+    final weekChip = tester.widget<ChoiceChip>(
+      find.ancestor(
+        of: find.text('近7天上新 · 3'),
+        matching: find.byType(ChoiceChip),
+      ),
+    );
+    expect(weekChip.selected, isTrue);
+
+    await _swipePage(tester, -500);
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+    // 末段再左滑不越界、不崩。
+    await _swipePage(tester, -500);
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('刷新后当前段消失：页码同步不越界并落回有数据的段', (tester) async {
+    final repository = _CalendarRepository()
+      ..pageOneItems = [
+        _entry('t1', '今日真人甲'),
+        _entry('y1', '昨日真人甲', offset: -1),
+        _entry('f1', '未来真人甲', offset: 3),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    await tester.tap(find.text('即将上线 · 1'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump();
+    expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
+
+    // 即将上线段整段消失（段数 3 -> 2，当前页码原本在末页）。
+    repository.pageOneItems = [
+      _entry('t1', '今日真人甲'),
+      _entry('y1', '昨日真人甲', offset: -1),
+    ];
+    await _refresh(tester);
+    await tester.pump(const Duration(milliseconds: 650));
+    await tester.pump();
+    expect(find.textContaining('即将上线'), findsNothing);
+    expect(find.text('今日真人甲').hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 同步后仍可滑切到近7天。
+    await _swipePage(tester, -500);
+    expect(find.text('昨日真人甲').hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('窄屏多段：滑到末段时选中胶囊自动滚入可见', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repository = _CalendarRepository()
+      ..pageOneItems = [
+        _entry('t1', '今日真人甲'),
+        _entry('y1', '昨日真人甲', offset: -1),
+        _entry('d1', '十天前真人甲', offset: -10),
+        _entry('f1', '未来真人甲', offset: 3),
+      ];
+    final store = await openStore();
+    await store.toggleFavorite(_entry('m1', '我的追剧甲'));
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('我的追剧 · 1'), findsOneWidget);
+
+    // 今日 -> 近7天 -> 近14天 -> 即将上线 -> 我的追剧。
+    for (var i = 0; i < 4; i++) {
+      await _swipePage(tester, -500);
+    }
+    expect(find.text('追剧 1 部').hitTestable(), findsOneWidget);
+    final chipCenter = tester.getCenter(find.text('我的追剧 · 1'));
+    expect(chipCenter.dx, inInclusiveRange(0, 360));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('TV 不分页：胶囊点选切段，首胶囊 autofocus', (tester) async {
+    final repository = _CalendarRepository()
+      ..pageOneItems = [
+        _entry('t1', '今日真人甲'),
+        _entry('f1', '未来真人甲', offset: 3),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(
+      _app(repository, store, formFactor: FormFactor.television),
+    );
+    await _settle(tester);
+    expect(find.byType(PageView), findsNothing);
+    final firstChip = tester.widget<ChoiceChip>(
+      find.ancestor(
+        of: find.text('今日上新 · 1'),
+        matching: find.byType(ChoiceChip),
+      ),
+    );
+    expect(firstChip.autofocus, isTrue);
+    await tester.tap(find.text('即将上线 · 1'));
+    await _settle(tester);
+    expect(find.text('未来真人甲'), findsOneWidget);
+  });
+
 }

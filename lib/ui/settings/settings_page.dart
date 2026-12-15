@@ -37,6 +37,7 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
             ],
           ),
         ),
+  target: ('settings', SettingsGroup.users),
 );
 
 Future<void> openProxySettings(BuildContext context, LocalStore store) =>
@@ -98,6 +99,8 @@ void _openFullPage(BuildContext context, String title, WidgetBuilder body) =>
           body: body(context),
         ),
       ),
+      // 同为 Theme 包裹页，按标题区分目标，快速点不同子页不吞。
+      target: ('settings-full', title),
     );
 
 class SettingsPage extends StatefulWidget {
@@ -387,8 +390,11 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  void _openGroup(SettingsGroup group) =>
-      openPage<void>(context, (_) => _groupPage(group));
+  void _openGroup(SettingsGroup group) => openPage<void>(
+    context,
+    (_) => _groupPage(group),
+    target: ('settings-group', group),
+  );
 
   Widget _groupPage(SettingsGroup group, {VoidCallback? onBack}) => Theme(
     data: glassOverlayTheme(context),

@@ -130,6 +130,10 @@ class AbandonableWorkerPool(
     private var liveThreads = 0
     private var activeWorkers = 0
     private var shutdown = false
+    // 必须声明在 init 之前：Kotlin 属性与 init 块按文本顺序初始化，
+    // init 里 spawnLocked 就要 liveThreadSet.add，声明在 init 之后
+    // 时它还是 null，构造即 NPE 闪退（2.5.58 冒烟实证）。
+    private val liveThreadSet = HashSet<Thread>()
 
     init {
         repeat(workerCount) { spawnLocked() }
@@ -178,8 +182,6 @@ class AbandonableWorkerPool(
         queue.clear()
         threads.forEach { it.interrupt() }
     }
-
-    private val liveThreadSet = HashSet<Thread>()
 
     /** 调用方须持有 lock（init 阶段单线程除外）。 */
     private fun spawnLocked() {

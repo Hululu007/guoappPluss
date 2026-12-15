@@ -21,6 +21,7 @@ import '../v3/v3_chips.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/tab_swipe.dart';
 
 /// 刷一刷分类：推荐 / 真人 / 漫剧，各自独立池（条目、位置、分页互不串）。
 enum _SwipeTab { recommend, live, comic }
@@ -239,6 +240,26 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     // 遥控停在胶囊上切换时焦点留在胶囊，可继续左右选分类；
     // 点按/左右键切换时焦点回喂流区，上下键继续刷。
     if (!capsuleFocused) _feedFocus.requestFocus();
+  }
+
+  /// 横向滑切预览：左滑进下一个分类、右滑回上一个；
+  /// 到首/末分类只给边界反馈，不循环跳回另一头。
+  TabSwipePreview _swipePreview(int delta) {
+    final next = _tab.index + delta;
+    if (next < 0 || next >= _SwipeTab.values.length) {
+      return TabSwipePreview(
+        tr(delta > 0 ? '已是最后一个分类' : '已是第一个分类'),
+        canSwitch: false,
+      );
+    }
+    return TabSwipePreview(tr(_SwipeTab.values[next].label));
+  }
+
+  void _swipeToTab(int delta) {
+    final next = _tab.index + delta;
+    if (next >= 0 && next < _SwipeTab.values.length) {
+      _switchTab(_SwipeTab.values[next]);
+    }
   }
 
   /// 某池首拉：推荐池拉推荐/目录；真人/漫剧先解析站源真实分类，
@@ -719,7 +740,16 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         focusNode: _feedFocus,
         autofocus: true,
         onKeyEvent: _onKey,
-        child: _pool.items.isEmpty ? _empty() : _feed(),
+        // 横向阈值拖拽切推荐/真人/漫剧：不嵌套横向 PageView，
+        // 竖向 PageView 上下刷视频靠竞技场分流不受影响；
+        // 左边缘 24dp 不触发，不撞系统返回手势。详情打开时禁用。
+        child: HorizontalTabSwipe(
+          enabled: !_covered,
+          feedbackTop: 76,
+          preview: _swipePreview,
+          onSwipe: _swipeToTab,
+          child: _pool.items.isEmpty ? _empty() : _feed(),
+        ),
       ),
     );
   }

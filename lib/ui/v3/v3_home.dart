@@ -12,6 +12,7 @@ import '../../tmdb.dart';
 import '../app_scope.dart';
 import '../cover_blur.dart';
 import '../detail/detail_page.dart';
+import '../explore/explore_hero.dart';
 import '../explore/explore_page.dart';
 import '../explore/source_actions.dart';
 import '../history/history_page.dart';
@@ -67,7 +68,11 @@ class V3HomeState extends State<V3Home> {
   String? _sectionSourceId;
   bool _sectionPumping = false;
   int _sectionEpoch = 0;
-  Timer? _heroTimer;
+  /// Hero 轮播时钟：按住海报暂停、松手恢复（见 [HeroCarouselClock]）。
+  late final _heroClock = HeroCarouselClock(
+    interval: _heroInterval,
+    onAdvance: _advanceHero,
+  );
   int _heroIndex = 0;
   int _heroCount = 0;
   int _recommendOffset = 0;
@@ -98,16 +103,14 @@ class V3HomeState extends State<V3Home> {
     _scheduleHero();
   }
 
-  void _scheduleHero([Duration delay = _heroInterval]) {
-    _heroTimer?.cancel();
-    _heroTimer = Timer(delay, _advanceHero);
-  }
+  void _scheduleHero([Duration delay = _heroInterval]) =>
+      _heroClock.schedule(delay);
 
   @override
   void dispose() {
     _sectionEpoch++;
     _sectionQueue.clear();
-    _heroTimer?.cancel();
+    _heroClock.dispose();
     _backdropTimer?.cancel();
     _backdrop.dispose();
     _pager.dispose();
@@ -547,6 +550,10 @@ class V3HomeState extends State<V3Home> {
                             // （滑回去）则 8 秒后恢复轮播。
                             onUserDrag: () =>
                                 _scheduleHero(const Duration(seconds: 8)),
+                            // 按住海报暂停轮播，松手重新计满 5 秒。
+                            onPressChanged: (pressed) => pressed
+                                ? _heroClock.press()
+                                : _heroClock.release(),
                             onPlay: (drama) => _open(drama, autoplay: true),
                             onDetail: _open,
                             onToggleFavorite: _toggleFavorite,
@@ -1143,6 +1150,7 @@ class _HeroCard extends StatelessWidget {
     required this.isFavorite,
     required this.onPageChanged,
     required this.onUserDrag,
+    required this.onPressChanged,
     required this.onPlay,
     required this.onDetail,
     required this.onToggleFavorite,
@@ -1163,6 +1171,9 @@ class _HeroCard extends StatelessWidget {
   final bool Function(Drama drama) isFavorite;
   final ValueChanged<int> onPageChanged;
   final VoidCallback onUserDrag;
+
+  /// 手指按下/松开海报：按下暂停轮播，松手恢复。
+  final ValueChanged<bool> onPressChanged;
   final void Function(Drama drama) onPlay;
   final void Function(Drama drama) onDetail;
   final void Function(Drama drama) onToggleFavorite;
@@ -1317,23 +1328,31 @@ class _HeroCard extends StatelessWidget {
               ],
             ),
     );
+    // 按住暂停轮播、松手恢复；Listener 只旁听指针，
+    // 不挡 PageView 滑动与按钮点击。
+    final pressable = Listener(
+      onPointerDown: (_) => onPressChanged(true),
+      onPointerUp: (_) => onPressChanged(false),
+      onPointerCancel: (_) => onPressChanged(false),
+      child: card,
+    );
     final screenHeight = MediaQuery.sizeOf(context).height;
     return switch (form) {
       FormFactor.phone => SizedBox(
         height: (screenHeight * 0.62).clamp(460.0, 600.0),
-        child: card,
+        child: pressable,
       ),
       FormFactor.pad => SizedBox(
         height: (screenHeight * 0.52).clamp(420.0, 600.0),
-        child: card,
+        child: pressable,
       ),
       FormFactor.television => SizedBox(
         height: screenHeight * 0.56,
-        child: card,
+        child: pressable,
       ),
       FormFactor.window => SizedBox(
         height: (screenHeight * 0.58).clamp(440.0, 640.0),
-        child: card,
+        child: pressable,
       ),
     };
   }

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -316,7 +317,9 @@ class LocalStore extends ChangeNotifier {
     await files
         .scrubBackup(_settingsFile, const ['pythonEngine', 'pythonBorrowToken'])
         .catchError((Object _) {});
-    await cleanupLegacySecretVault();
+    // 不 await：凭据库清理是启动维护，不能拖住记录加载（见
+    // legacy_secret_cleanup.dart 的 once-per-process 说明）。
+    unawaited(cleanupLegacySecretVault());
     await preferences.remove('webdav.config');
     await preferences.remove('webdav.lastSyncAt');
     await _loadUser();

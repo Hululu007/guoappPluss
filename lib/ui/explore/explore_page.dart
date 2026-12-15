@@ -34,6 +34,7 @@ import '../widgets/group_card.dart';
 import '../widgets/pill_button.dart';
 import '../widgets/source_bar.dart';
 import '../widgets/status_view.dart';
+import '../widgets/tab_swipe.dart';
 import 'explore_hero.dart';
 import 'source_actions.dart';
 
@@ -64,8 +65,31 @@ class ExplorePageState extends State<ExplorePage> {
   int? _pagerTarget;
   bool _paged = false;
   bool _dragging = false;
+  bool _wasPaged = false;
   String _shown = '';
+
+  /// 各分类滚动位置（非分页模式共用一个控制器时按 tab 存；
+  /// 分页模式每页独立控制器，dispose 后靠此恢复）。
+  final _tabOffsets = <String, double>{};
   bool _initialTabApplied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_recordScrollOffset);
+  }
+
+  void _recordScrollOffset() {
+    if (_paged || _shown.isEmpty || !_scroll.hasClients) return;
+    final position = _scroll.position;
+    final saved = _tabOffsets[_shown] ?? 0;
+    // 内容临时变矮被钳制到底部时不覆盖已存的深处位置。
+    if (position.maxScrollExtent < saved &&
+        position.pixels >= position.maxScrollExtent) {
+      return;
+    }
+    _tabOffsets[_shown] = position.pixels;
+  }
 
   @override
   void didChangeDependencies() {
@@ -81,6 +105,7 @@ class ExplorePageState extends State<ExplorePage> {
   void dispose() {
     _explore?.dispose();
     _pager?.dispose();
+    _scroll.removeListener(_recordScrollOffset);
     _scroll.dispose();
     _search.dispose();
     super.dispose();
@@ -93,6 +118,7 @@ class ExplorePageState extends State<ExplorePage> {
       _paged ? _pages[_explore?.tab.id]?.refresh : _refreshKey;
 
   Future<void> refresh() async {
+    _tabOffsets.remove(_shown);
     final scroll = _activeScroll;
     if (scroll != null && scroll.hasClients) scroll.jumpTo(0);
     await _explore?.refresh();
@@ -176,15 +202,49 @@ class ExplorePageState extends State<ExplorePage> {
     openSearch(context, widget.store, source, query: query);
   }
 
-  void _resetScroll(ExploreFeed explore, {required bool deferred}) {
+  /// 非分页模式（TV/PC）切分类：保存旧分类位置，恢复新分类
+  /// 上次离开的位置（没来过则顶部），切 tab 回来不丢位置。
+  void _resetScroll(
+    ExploreFeed explore, {
+    bool force = false,
+    bool restoreOffset = true,
+  }) {
     final source = '${explore.source?.id}|';
     final shown = '$source${explore.tab.id}';
-    if (shown == _shown) return;
-    final switched = _shown.startsWith(source);
+    if (shown == _shown && !force) return;
+    if (shown != _shown && _shown.isNotEmpty && _scroll.hasClients) {
+      _tabOffsets[_shown] = _scroll.offset;
+    }
     _shown = shown;
-    if (deferred && switched) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) => _toTop());
+    // TV 切分类回顶部：恢复深处位置会把遥控焦点所在的胶囊行滚出屏。
+    final target = restoreOffset ? (_tabOffsets[shown] ?? 0) : 0.0;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _paged || !_scroll.hasClients) return;
+      final position = _scroll.position;
+      _scroll.jumpTo(
+        target.clamp(position.minScrollExtent, position.maxScrollExtent),
+      );
+    });
   }
+
+  /// 顶栏排行榜/日历圆钮的异步探测占位：探测中先占住与圆钮
+  /// 等宽等高的位置，探测为真原地换成圆钮，顶栏其它钮不跳位；
+  /// 探测为假（站源真没有）才收起，不留永久空位。
+  Widget _featureSlot(
+    SourceFeature feature, {
+    required double width,
+    required Widget child,
+  }) => ListenableBuilder(
+    listenable: widget.store,
+    builder: (context, _) => FutureBuilder<bool>(
+      future: probeSourceFeature(context, widget.store, feature),
+      builder: (context, snapshot) {
+        if (snapshot.data == true) return child;
+        if (snapshot.hasData) return const SizedBox.shrink();
+        return SizedBox(width: width, height: V3.headerCircleSize);
+      },
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -208,7 +268,10 @@ class ExplorePageState extends State<ExplorePage> {
       final television = form == FormFactor.television;
       final desktop = form == FormFactor.window;
       _paged = _swipes(form);
-      if (!_paged) _resetScroll(explore, deferred: false);
+      if (!_paged) {
+        _resetScroll(explore, force: _wasPaged, restoreOffset: !television);
+      }
+      _wasPaged = _paged;
       if (source == null) {
         return Scaffold(
           body: SafeArea(
@@ -352,9 +415,9 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                                 ),
                               ),
-                              SourceFeatureGate(
-                                store: widget.store,
-                                feature: SourceFeature.ranking,
+                              _featureSlot(
+                                SourceFeature.ranking,
+                                width: 5 + V3.headerCircleSize,
                                 child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
@@ -373,9 +436,9 @@ class ExplorePageState extends State<ExplorePage> {
                               ),
                               // 有侧栏（平板/PC）时日历只留侧栏一处。
                               if (form == FormFactor.phone)
-                                SourceFeatureGate(
-                                  store: widget.store,
-                                  feature: SourceFeature.calendar,
+                                _featureSlot(
+                                  SourceFeature.calendar,
+                                  width: 5 + V3.headerCircleSize,
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
@@ -449,9 +512,9 @@ class ExplorePageState extends State<ExplorePage> {
                                 ),
                               ),
                             ),
-                            SourceFeatureGate(
-                              store: widget.store,
-                              feature: SourceFeature.ranking,
+                            _featureSlot(
+                              SourceFeature.ranking,
+                              width: V3.headerCircleSize,
                               child: BarButton(
                                 icon: Icons.leaderboard_rounded,
                                 tooltip: tr('排行榜'),
@@ -462,9 +525,9 @@ class ExplorePageState extends State<ExplorePage> {
                               ),
                             ),
                             if (form == FormFactor.phone)
-                              SourceFeatureGate(
-                                store: widget.store,
-                                feature: SourceFeature.calendar,
+                              _featureSlot(
+                                SourceFeature.calendar,
+                                width: V3.headerCircleSize,
                                 child: BarButton(
                                   icon: Icons.calendar_month_rounded,
                                   tooltip: tr('新剧日历'),
@@ -602,8 +665,10 @@ class ExplorePageState extends State<ExplorePage> {
           for (final group in tab.filters)
             SizedBox(
               height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
+              // 选中筛选胶囊自动滚入（组名占首位，下标 +1）；
+              // 已完整可见时不动，点按不跳位。
+              child: CapsuleScrollRow(
+                selectedIndex: _filterSelectedIndex(group, selection),
                 children: [
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
@@ -622,6 +687,16 @@ class ExplorePageState extends State<ExplorePage> {
         ],
       ),
     );
+  }
+
+  int _filterSelectedIndex(
+    CategoryFilter group,
+    Map<String, String> selection,
+  ) {
+    final selected = selection[group.key] ?? '';
+    if (selected.isEmpty) return -1;
+    final index = group.values.indexWhere((value) => value.value == selected);
+    return index < 0 ? -1 : index + 1;
   }
 
   bool _swipes(FormFactor form) =>
@@ -657,10 +732,17 @@ class ExplorePageState extends State<ExplorePage> {
         itemCount: pages.length,
         itemBuilder: (context, index) {
           final tab = pages[index];
+          final offsetKey = '${explore.source?.id}|${tab.id}';
           return _CategoryPage(
             key: ValueKey(tab.id),
             id: tab.id,
             pages: _pages,
+            initialOffset: _tabOffsets[offsetKey] ?? 0,
+            onOffsetChanged: (offset, maxExtent) {
+              final saved = _tabOffsets[offsetKey] ?? 0;
+              if (maxExtent < saved && offset >= maxExtent) return;
+              _tabOffsets[offsetKey] = offset;
+            },
             builder: (context, page) {
               final feed = explore.feedOf(tab);
               return ListenableBuilder(
@@ -726,10 +808,6 @@ class ExplorePageState extends State<ExplorePage> {
             if (_pagerTarget == index) _pagerTarget = null;
           }),
     );
-  }
-
-  void _toTop() {
-    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
   Widget _content(
@@ -977,7 +1055,16 @@ class _HeroCarousel extends StatefulWidget {
 
 class _HeroCarouselState extends State<_HeroCarousel> {
   int _index = 0;
-  Timer? _timer;
+
+  /// 按住海报暂停轮播、松手恢复（见 [HeroCarouselClock]）。
+  late final _clock = HeroCarouselClock(
+    interval: _HeroCarousel.interval,
+    onAdvance: () {
+      if (!mounted || widget.dramas.length < 2) return;
+      setState(() => _index = (_index + 1) % widget.dramas.length);
+      _clock.schedule();
+    },
+  );
 
   @override
   void initState() {
@@ -996,34 +1083,35 @@ class _HeroCarouselState extends State<_HeroCarousel> {
   }
 
   void _restart() {
-    _timer?.cancel();
-    _timer = null;
     if (widget.dramas.length < 2) return;
-    _timer = Timer.periodic(_HeroCarousel.interval, (_) {
-      if (!mounted) return;
-      setState(() => _index = (_index + 1) % widget.dramas.length);
-    });
+    _clock.schedule();
   }
 
   @override
   void dispose() {
-    _timer?.cancel();
+    _clock.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final drama = widget.dramas[math.min(_index, widget.dramas.length - 1)];
-    return ExploreHero(
-      drama: drama,
-      kicker: tr('今日推荐'),
-      meta: [
-        if (drama.category.isNotEmpty) drama.category,
-        if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
-      ].join(' · '),
-      action: tr('立即观看'),
-      onPlay: () => widget.onPlay(drama),
-      onDetail: () => widget.onDetail(drama),
+    // 按住暂停轮播、松手恢复；Listener 只旁听指针，不挡按钮点击。
+    return Listener(
+      onPointerDown: (_) => _clock.press(),
+      onPointerUp: (_) => _clock.release(),
+      onPointerCancel: (_) => _clock.release(),
+      child: ExploreHero(
+        drama: drama,
+        kicker: tr('今日推荐'),
+        meta: [
+          if (drama.category.isNotEmpty) drama.category,
+          if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
+        ].join(' · '),
+        action: tr('立即观看'),
+        onPlay: () => widget.onPlay(drama),
+        onDetail: () => widget.onDetail(drama),
+      ),
     );
   }
 }
@@ -1206,24 +1294,61 @@ class _CategoryPage extends StatefulWidget {
     super.key,
     required this.id,
     required this.pages,
+    required this.initialOffset,
+    required this.onOffsetChanged,
     required this.builder,
   });
   final String id;
   final Map<String, _CategoryPageState> pages;
+
+  /// 上次离开本分类时的滚动位置，页面重建时恢复。
+  final double initialOffset;
+  final void Function(double offset, double maxExtent) onOffsetChanged;
   final Widget Function(BuildContext context, _CategoryPageState page) builder;
 
   @override
   State<_CategoryPage> createState() => _CategoryPageState();
 }
 
-class _CategoryPageState extends State<_CategoryPage> {
-  final scroll = ScrollController();
+class _CategoryPageState extends State<_CategoryPage>
+    with AutomaticKeepAliveClientMixin {
+  late final scroll = ScrollController(
+    initialScrollOffset: widget.initialOffset,
+  );
   final refresh = GlobalKey<PullRefreshState>();
+  late bool _keepAlive = widget.initialOffset > 1;
+
+  /// 滚离顶部才保活：滑过一排分类不把每页网格都留在内存里，
+  /// 真正看过的深处位置切走再切回不丢；回顶部后释放保活。
+  @override
+  bool get wantKeepAlive => _keepAlive;
 
   @override
   void initState() {
     super.initState();
     widget.pages[widget.id] = this;
+    scroll.addListener(_scrollChanged);
+    if (widget.initialOffset > 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !scroll.hasClients) return;
+        final position = scroll.position;
+        if (position.pixels < widget.initialOffset &&
+            position.maxScrollExtent >= widget.initialOffset) {
+          scroll.jumpTo(widget.initialOffset);
+        }
+      });
+    }
+  }
+
+  void _scrollChanged() {
+    if (!scroll.hasClients) return;
+    final position = scroll.position;
+    widget.onOffsetChanged(position.pixels, position.maxScrollExtent);
+    final keep = position.pixels > 1;
+    if (keep != _keepAlive) {
+      _keepAlive = keep;
+      updateKeepAlive();
+    }
   }
 
   @override
@@ -1231,10 +1356,14 @@ class _CategoryPageState extends State<_CategoryPage> {
     if (identical(widget.pages[widget.id], this)) {
       widget.pages.remove(widget.id);
     }
+    scroll.removeListener(_scrollChanged);
     scroll.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, this);
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.builder(context, this);
+  }
 }

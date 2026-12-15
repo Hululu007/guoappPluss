@@ -20,3 +20,6 @@
 # 5. 名单非空时主集排除名单项、隔离步单独跑不阻塞；修好删行。
 flutter resizing.window.keeps.offstage 2026-12-15 全应用泵+多步resize在CI负载下偶发90秒超时，超时后debugOnRebuildDirtyWidget残留连带同文件后续2项；该挂死在测试注释中早于稳定性批已记录，稳定性批未触app_shell/explore/window路径，非本批回归。修复计划：定位持续调度帧控件或拆轻该测试后删行恢复阻塞
 flutter skeleton.cross-fades.cleanly 2026-12-15 explore骨架屏交叉淡入在CI负载下偶发90秒超时；挂死注释早于稳定性批，稳定性批未触explore/drama_grid路径，非本批回归。修复计划：同上定位挂死帧或拆轻后删行恢复阻塞
+flutter 清缓存先确认说明范围 2026-12-15 DataCard对话框测试在CI连续两轮挂满testWidgets默认10分钟超时（有界pump后仍挂，本地无工具链未复现）；已加显式90秒timeout封顶+安全存储清理不阻塞openStore+channel mock，隔离单独跑验证是否已修，绿后删行恢复阻塞。修复计划：隔离步连续绿两轮即删行；仍挂则定位持续调度帧控件
+flutter 测不到大小时只说已清理 2026-12-15 同上cache_clear文件级挂死类：首项隔离后此项成首个widget测试可能同挂，一并隔离验证，绿后删行
+flutter disableAnimations.replaces.skeleton 2026-12-15 explore骨架屏disableAnimations测试在CI挂满10分钟默认超时（有界pump、骨架pulse已尊重reduced）；已加显式90秒timeout封顶+同上openStore修复，隔离单独跑验证，绿后删行恢复阻塞

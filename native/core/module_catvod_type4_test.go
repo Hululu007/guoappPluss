@@ -771,3 +771,21 @@ func TestCatvodType4HomeCacheAndPlayURLDollar(t *testing.T) {
 		t.Fatalf("playUrl $& 媒体 = %+v, want %s, %v", media, want, err)
 	}
 }
+
+// 回归：fetch goroutine 先投递完成回调再释放 semaphore，泵在两步
+// 之间排空并查 semaphore 已空时，曾把已完成任务误判为「Promise
+// 永不落定」（CI race 调度下 TestCatvodType4TolerantJSONAndMissingFields
+// 与 TestCatvodType4ErrorDegrade 稳定中招）。即时返回的假接口站
+// 连跑多轮新鲜实例，放大该竞态窗口，修复后应轮轮成功。
+func TestCatvodType4InstantFetchNoFalseStall(t *testing.T) {
+	ctx := context.Background()
+	for round := range 30 {
+		p, _ := catvodType4Provider(t, nil, func(HTTPRequest) (int, string) {
+			return 200, type4HomeBody
+		})
+		categories, err := p.Categories(ctx, false)
+		if err != nil || len(categories) != 2 {
+			t.Fatalf("round %d categories = %+v, %v", round, categories, err)
+		}
+	}
+}

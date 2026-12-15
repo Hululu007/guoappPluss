@@ -97,7 +97,9 @@ void main() {
     expect(find.textContaining('已用 2.0 MB'), findsOneWidget);
     // 排空 SnackBar 的自动消失定时器，不留 pending timer。
     await tester.pump(const Duration(seconds: 5));
-  });
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住它（CI 实证）：
+    // 显式封顶 90 秒，挂死时快速失败、结果可见，不拖死整步。
+  }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('测不到大小时只说已清理，不报释放量', (tester) async {
     final repository = _CacheRepository(measurable: false);
@@ -114,5 +116,5 @@ void main() {
     expect(find.text('缓存已清理'), findsOneWidget);
     expect(find.textContaining('释放'), findsNothing);
     await tester.pump(const Duration(seconds: 5));
-  });
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

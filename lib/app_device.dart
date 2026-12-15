@@ -10,10 +10,15 @@ import 'core_bridge.dart';
 class AppDevice {
   const AppDevice({
     this.television = false,
+    this.touchscreen = true,
     this.version = '',
     this.usesCompatibleRendering = false,
   });
   final bool television;
+
+  /// 设备声明有触摸屏。盒子误判成平板时，遥控自救靠它区分
+  /// 「无触摸的大屏横屏 = 盒子」与平板外接键盘。
+  final bool touchscreen;
   final String version;
   final bool usesCompatibleRendering;
   static const channel = MethodChannel('duanju/device');
@@ -41,8 +46,10 @@ class AppDevice {
       if (television is! bool) return fallback;
       final version = data?['version'];
       final compatible = data?['compatibleRendering'];
+      final touchscreen = data?['touchscreen'];
       return AppDevice(
         television: television,
+        touchscreen: touchscreen is bool ? touchscreen : fallback.touchscreen,
         version: version is String && version.isNotEmpty
             ? version
             : fallback.version,

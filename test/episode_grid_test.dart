@@ -1,4 +1,5 @@
 import 'package:duanju_app/models.dart';
+import 'package:duanju_app/ui/player/chip_reveal.dart';
 import 'package:duanju_app/ui/player/episode_grid.dart';
 import 'package:duanju_app/ui/player/episode_order.dart';
 import 'package:flutter/material.dart';
@@ -13,19 +14,27 @@ Widget _app({
   required int count,
   required int current,
   required ValueChanged<int> onPick,
+  bool selecting = false,
+  Set<int> selected = const {},
 }) => MaterialApp(
   home: Scaffold(
     body: EpisodeGrid(
       episodes: _episodes(count),
       current: current,
-      selecting: false,
-      selected: const {},
+      selecting: selecting,
+      selected: selected,
       onSelectionChanged: () {},
       onPick: onPick,
       touch: true,
     ),
   ),
 );
+
+void _phoneSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(360, 640);
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+}
 
 void main() {
   setUp(EpisodeOrder.reset);
@@ -157,5 +166,189 @@ void main() {
       tester.getTopLeft(find.text('10')).dx,
       lessThan(tester.getTopLeft(find.text('9')).dx),
     );
+  });
+
+  test('胶囊 reveal 最小滚动：可见不动、只滚到边、首末钳制不居中', () {
+    // 已完整可见（含 margin）不滚。
+    expect(
+      chipRevealTarget(
+        pixels: 100,
+        minExtent: 0,
+        maxExtent: 600,
+        startOffset: 200,
+        endOffset: 50,
+      ),
+      isNull,
+    );
+    // 在右侧屏外：只滚到右缘留 margin，不居中。
+    expect(
+      chipRevealTarget(
+        pixels: 0,
+        minExtent: 0,
+        maxExtent: 600,
+        startOffset: 500,
+        endOffset: 420,
+      ),
+      432,
+    );
+    // 在左侧屏外：只滚到左缘留 margin。
+    expect(
+      chipRevealTarget(
+        pixels: 500,
+        minExtent: 0,
+        maxExtent: 600,
+        startOffset: 200,
+        endOffset: 120,
+      ),
+      188,
+    );
+    // 首胶囊在起始位置不滚出空白。
+    expect(
+      chipRevealTarget(
+        pixels: 0,
+        minExtent: 0,
+        maxExtent: 600,
+        startOffset: 16,
+        endOffset: -300,
+      ),
+      isNull,
+    );
+    // 末胶囊钳制在 maxExtent，不居中。
+    expect(
+      chipRevealTarget(
+        pixels: 0,
+        minExtent: 0,
+        maxExtent: 400,
+        startOffset: 520,
+        endOffset: 440,
+      ),
+      400,
+    );
+  });
+
+  testWidgets('续播远组：当前组胶囊自动滚入可见且不居中', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_app(count: 400, current: 390, onPick: (_) {}));
+    await tester.pumpAndSettle();
+
+    expect(find.text('391'), findsOneWidget);
+    final chip = tester.getRect(find.text('381-400'));
+    expect(chip.left, greaterThanOrEqualTo(0));
+    expect(chip.right, lessThanOrEqualTo(360));
+    // 最小滚动贴右缘，而不是居中到屏幕中间。
+    expect(chip.center.dx, greaterThan(260));
+  });
+
+  testWidgets('首组胶囊不滚、点按已可见相邻胶囊行不跳动', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_app(count: 45, current: 0, onPick: (_) {}));
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('1-20')).dx;
+
+    await tester.tap(find.text('21-40'));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget);
+    expect(tester.getTopLeft(find.text('1-20')).dx, before);
+  });
+
+  testWidgets('播放面板横滑切组：左右滑、首末钳制、上下滚不切组', (
+    tester,
+  ) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_app(count: 45, current: 0, onPick: (_) {}));
+    await tester.pumpAndSettle();
+
+    // 左滑去下一组。
+    await tester.dragFrom(const Offset(300, 300), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget);
+    expect(find.text('1'), findsNothing);
+
+    // 上下滚集数不切组（纵向手势不被横滑认领）。
+    await tester.dragFrom(const Offset(180, 500), const Offset(0, -200));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget, reason: '仍在第二组');
+    await tester.dragFrom(const Offset(180, 200), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget, reason: '仍在第二组');
+
+    // 右滑回上一组，再右滑在首组钳制不回绕。
+    await tester.dragFrom(const Offset(60, 300), const Offset(160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+    await tester.dragFrom(const Offset(60, 300), const Offset(160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+
+    // 滑到末组后继续左滑钳制。
+    await tester.dragFrom(const Offset(300, 300), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    await tester.dragFrom(const Offset(300, 300), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('41'), findsOneWidget);
+    await tester.dragFrom(const Offset(300, 300), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('41'), findsOneWidget);
+  });
+
+  testWidgets('边缘起始横滑不切组（留给边缘返回）', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_app(count: 45, current: 24, onPick: (_) {}));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget);
+
+    await tester.dragFrom(const Offset(8, 300), const Offset(200, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget, reason: '左边缘起始不切组');
+
+    await tester.dragFrom(const Offset(352, 300), const Offset(-200, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('21'), findsOneWidget, reason: '右边缘起始不切组');
+  });
+
+  testWidgets('倒序横滑按展示顺序切组', (tester) async {
+    _phoneSurface(tester);
+    EpisodeOrder.reversed.value = true;
+    await tester.pumpWidget(_app(count: 45, current: 0, onPick: (_) {}));
+    await tester.pumpAndSettle();
+    expect(find.text('20'), findsOneWidget);
+
+    // 倒序时当前组在展示末尾，右滑去展示上一组（21-40 组，组内 40→21）。
+    await tester.dragFrom(const Offset(60, 300), const Offset(160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('40'), findsOneWidget);
+    expect(find.text('20'), findsNothing);
+  });
+
+  testWidgets('胶囊行自身横滑只滚胶囊、不切组', (tester) async {
+    _phoneSurface(tester);
+    await tester.pumpWidget(_app(count: 400, current: 0, onPick: (_) {}));
+    await tester.pumpAndSettle();
+    final before = tester.getTopLeft(find.text('1-20')).dx;
+
+    await tester.dragFrom(const Offset(120, 26), const Offset(-160, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget, reason: '仍在首组');
+    expect(tester.getTopLeft(find.text('1-20')).dx, lessThan(before));
+  });
+
+  testWidgets('多选模式横拖仍是拖选、不切组', (tester) async {
+    _phoneSurface(tester);
+    final selected = <int>{};
+    await tester.pumpWidget(
+      _app(
+        count: 45,
+        current: 0,
+        onPick: (_) {},
+        selecting: true,
+        selected: selected,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.dragFrom(const Offset(46, 82), const Offset(134, 0));
+    await tester.pumpAndSettle();
+    expect(selected, containsAll(<int>[0, 1, 2]));
+    expect(find.text('1'), findsOneWidget, reason: '仍在首组');
   });
 }

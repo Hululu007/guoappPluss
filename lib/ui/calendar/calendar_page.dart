@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -13,6 +14,7 @@ import '../../source_catalog.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../shell/app_shell.dart';
+import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
@@ -64,21 +66,45 @@ class _Entry {
   /// 非预约榜条目为空。
   String metric;
 
+  // 日期解析缓存：分段/排序/行渲染反复读 date/diffDays，
+  // 每次 tryParse + DateTime.now() 是 build 重活的一部分。
+  // drama/reservation 被合并替换时按对象身份失效；跨天按日戳失效。
+  Drama? _dateDrama;
+  WatchReservation? _dateReservation;
+  DateTime? _dateCache;
+  int _dateDay = -1;
+  int _diffDay = -1;
+  int? _diffCache;
+
   DateTime? get date {
+    final now = DateTime.now();
+    final day = now.year * 10000 + now.month * 100 + now.day;
+    if (_dateDay == day &&
+        identical(_dateDrama, drama) &&
+        identical(_dateReservation, reservation)) {
+      return _dateCache;
+    }
     final expected = reservation?.expectedDate;
     final online = DateTime.tryParse(drama.onlineDate);
-    if (expected != null &&
-        (online == null || expected.isAfter(DateTime.now()))) {
-      return expected;
-    }
-    return online;
+    final value =
+        expected != null && (online == null || expected.isAfter(now))
+        ? expected
+        : online;
+    _dateDay = day;
+    _dateDrama = drama;
+    _dateReservation = reservation;
+    _diffDay = -1;
+    return _dateCache = value;
   }
 
   int? get diffDays {
     final value = date;
     if (value == null) return null;
     final now = DateTime.now();
-    return DateTime(
+    final day = now.year * 10000 + now.month * 100 + now.day;
+    if (_diffDay == day) return _diffCache;
+    _diffDay = day;
+    return _diffCache = DateTime(
       value.year,
       value.month,
       value.day,
@@ -120,6 +146,26 @@ class _Semaphore {
   }
 }
 
+/// 一次算齐的日历派生数据（见 _snapshot 的缓存与失效条件）。
+class _CalendarSnapshot {
+  const _CalendarSnapshot({
+    required this.bySegment,
+    required this.segments,
+    required this.reservedIds,
+    required this.kindCounts,
+  });
+  final Map<_Segment, List<_Entry>> bySegment;
+
+  /// 有数据的段（胶囊与分页一一对应）。
+  final List<_Segment> segments;
+
+  /// 已预约剧 id 集合：行渲染查集合，不再每行解析预约账本 JSON。
+  final Set<String> reservedIds;
+
+  /// 每段类型计数（按短剧/真人/漫剧/AI 顺序，只含有数据的类型）。
+  final Map<_Segment, Map<String, int>> kindCounts;
+}
+
 class _CalendarPageState extends State<CalendarPage> {
   bool _started = false;
   bool _loading = true;
@@ -133,6 +179,22 @@ class _CalendarPageState extends State<CalendarPage> {
   List<_Entry> _sourceEntries = const [];
   _Segment? _segment;
   String? _kind;
+
+  // 分段快照缓存：build 不再每帧重算五段（排序/预约账本解析/
+  // 追剧扫描）。源条目换批、store 变更、预约变更、跨天时失效。
+  _CalendarSnapshot? _snapshotCache;
+  List<_Entry>? _snapshotSource;
+  int _snapshotDay = -1;
+  bool _snapshotDirty = true;
+
+  // 内容分页（照发现页范式）：手机/平板 PageView 左右滑切段，
+  // TV/PC 不分页（遥控焦点不落入离屏页，胶囊点选切换）。
+  PageController? _pager;
+  int? _pagerTarget;
+  bool _pagerDragging = false;
+  List<_Segment> _pagerSegments = const [];
+  int _pagerDesiredIndex = 0;
+  final _segmentScrolls = <_Segment, ScrollController>{};
 
   ReservationBook get _book => ReservationBook(
     widget.store.preferences,
@@ -150,6 +212,10 @@ class _CalendarPageState extends State<CalendarPage> {
     widget.store.removeListener(_storeChanged);
     // 在途结果代次失效，回来也不再 setState/合并。
     _generation++;
+    _pager?.dispose();
+    for (final scroll in _segmentScrolls.values) {
+      scroll.dispose();
+    }
     super.dispose();
   }
 
@@ -157,6 +223,9 @@ class _CalendarPageState extends State<CalendarPage> {
   /// 在途目录/推荐请求取消），按新源重新加载，不把旧源
   /// 条目混进新源日历。store 其他变更不触发。
   void _storeChanged() {
+    // 追剧/预约/更新标记都可能变，分段快照先失效（只置旗，
+    // 可能落在 build 期也不 setState）。
+    _snapshotDirty = true;
     if (!_started || !mounted) return;
     if (widget.store.source == _loadedSource) return;
     // store 通知可能落在 build 期，延到 microtask 再 setState/发请求；
@@ -215,7 +284,7 @@ class _CalendarPageState extends State<CalendarPage> {
         !closed &&
         generation == _generation &&
         widget.store.source == source;
-    final hadData = _segments.isNotEmpty;
+    final hadData = _snapshot.segments.isNotEmpty;
     setState(() {
       _loading = !hadData;
       _error = null;
@@ -420,7 +489,9 @@ class _CalendarPageState extends State<CalendarPage> {
         _toast(tr('刷新失败，显示上次数据'));
         return;
       }
-      if (fresh.isEmpty && failure != null && _mineEntries.isEmpty) {
+      if (fresh.isEmpty &&
+          failure != null &&
+          _snapshot.bySegment[_Segment.mine]!.isEmpty) {
         // 首次加载全部请求失败是失败、不是「暂无新剧」。
         setState(() {
           _loading = false;
@@ -460,7 +531,7 @@ class _CalendarPageState extends State<CalendarPage> {
       }
     } catch (error) {
       if (!mounted || generation != _generation) return;
-      if (_segments.isNotEmpty) {
+      if (_snapshot.segments.isNotEmpty) {
         setState(() => _loading = false);
         _toast(tr('刷新失败，显示上次数据'));
       } else {
@@ -505,8 +576,11 @@ class _CalendarPageState extends State<CalendarPage> {
     return byKey.values.toList();
   }
 
-  List<_Entry> _segmentEntries(_Segment segment) {
-    final mine = _mineEntries;
+  List<_Entry> _segmentEntries(
+    _Segment segment,
+    List<_Entry> mine,
+    Set<String> updatedIds,
+  ) {
     final entries = switch (segment) {
       _Segment.today => [
         for (final entry in _sourceEntries)
@@ -547,36 +621,79 @@ class _CalendarPageState extends State<CalendarPage> {
         }
         return byKey.values.toList();
       }(),
-      _Segment.mine => mine,
+      // 复制一份再排序，别把 mine 原表顺序搅掉（其余段还要用）。
+      _Segment.mine => [...mine],
     };
-    entries.sort((a, b) {
+    // 排序键只算一次：比较器里反复 heatValue（正则）/following
+    // 查询是旧 build 的重活，条目越多越卡。
+    final keyed = [
+      for (final entry in entries)
+        (
+          entry: entry,
+          date: entry.date,
+          heat: heatValue(entry.drama),
+          updated: updatedIds.contains(entry.drama.id),
+        ),
+    ];
+    keyed.sort((a, b) {
       if (segment == _Segment.upcoming) {
         final byDate = (a.date ?? DateTime(9999)).compareTo(
           b.date ?? DateTime(9999),
         );
         if (byDate != 0) return byDate;
-        return a.drama.title.compareTo(b.drama.title);
+        return a.entry.drama.title.compareTo(b.entry.drama.title);
       }
-      if (segment == _Segment.mine) {
-        final aUpdate = widget.store.following(a.drama.id)?.hasUpdates == true;
-        final bUpdate = widget.store.following(b.drama.id)?.hasUpdates == true;
-        if (aUpdate != bUpdate) return aUpdate ? -1 : 1;
+      if (segment == _Segment.mine && a.updated != b.updated) {
+        return a.updated ? -1 : 1;
       }
       final byDate = (b.date ?? DateTime(0)).compareTo(a.date ?? DateTime(0));
       if (byDate != 0) return byDate;
-      return heatValue(b.drama).compareTo(heatValue(a.drama));
+      return b.heat.compareTo(a.heat);
     });
-    return entries;
+    return [for (final item in keyed) item.entry];
   }
 
-  /// 只列有数据的段；今日与近7天数据完全相同时不重复列近7天，
+  /// 五段数据一次算齐并缓存：胶囊计数、类型计数、预约集合、
+  /// 各段列表都从快照取，build 只做排版。失效条件见字段注释；
+  /// 只列有数据的段，今日与近7天数据完全相同时不重复列近7天，
   /// 避免「全部与今日重复」式假维度。
-  List<_Segment> get _segments {
+  _CalendarSnapshot get _snapshot {
+    final now = DateTime.now();
+    final day = now.year * 10000 + now.month * 100 + now.day;
+    final cache = _snapshotCache;
+    if (cache != null &&
+        !_snapshotDirty &&
+        identical(_snapshotSource, _sourceEntries) &&
+        _snapshotDay == day) {
+      return cache;
+    }
+    final mine = _mineEntries;
+    final reservedIds = {
+      for (final entry in mine)
+        if (entry.reservation != null) entry.drama.id,
+    };
+    // 即将上线叠加过的预约标记，取消预约后要清掉，
+    // 不能让站源条目一直挂着「已预约」。
+    for (final entry in _sourceEntries) {
+      if (entry.reservation != null &&
+          !reservedIds.contains(entry.drama.id)) {
+        entry.reservation = null;
+      }
+    }
+    final updatedIds = {
+      for (final entry in mine)
+        if (widget.store.following(entry.drama.id)?.hasUpdates == true)
+          entry.drama.id,
+    };
+    final bySegment = {
+      for (final segment in _Segment.values)
+        segment: _segmentEntries(segment, mine, updatedIds),
+    };
     final counts = {
       for (final segment in _Segment.values)
-        segment: _segmentEntries(segment).length,
+        segment: bySegment[segment]!.length,
     };
-    return [
+    final segments = [
       for (final segment in _Segment.values)
         if (counts[segment]! > 0 &&
             !(segment == _Segment.week &&
@@ -585,6 +702,30 @@ class _CalendarPageState extends State<CalendarPage> {
                 counts[_Segment.days14] == counts[_Segment.week]))
           segment,
     ];
+    final kindOrder = [tr('短剧'), tr('真人剧'), tr('漫剧'), tr('AI剧')];
+    final kindCounts = <_Segment, Map<String, int>>{};
+    for (final segment in _Segment.values) {
+      final tally = <String, int>{};
+      for (final entry in bySegment[segment]!) {
+        final kind = entry.kind;
+        if (kind != null) tally[kind] = (tally[kind] ?? 0) + 1;
+      }
+      kindCounts[segment] = {
+        for (final kind in kindOrder)
+          if (tally.containsKey(kind)) kind: tally[kind]!,
+      };
+    }
+    final snapshot = _CalendarSnapshot(
+      bySegment: bySegment,
+      segments: segments,
+      reservedIds: reservedIds,
+      kindCounts: kindCounts,
+    );
+    _snapshotCache = snapshot;
+    _snapshotSource = _sourceEntries;
+    _snapshotDay = day;
+    _snapshotDirty = false;
+    return snapshot;
   }
 
   Future<void> _reserve(_Entry entry) async {
@@ -605,6 +746,8 @@ class _CalendarPageState extends State<CalendarPage> {
       await store.toggleFavorite(drama).catchError((Object _) {});
     }
     if (!mounted) return;
+    // 已是追剧时 toggleFavorite 不通知，预约集合要手动失效快照。
+    _snapshotDirty = true;
     setState(() {});
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(tr('已预约「{0}」，更新后会提醒你', [drama.title]))),
@@ -662,32 +805,143 @@ class _CalendarPageState extends State<CalendarPage> {
     return parts.join(' · ');
   }
 
+  // ---- 分段分页（照发现页范式）----
+
+  bool _swipes(FormFactor form) =>
+      form == FormFactor.phone || form == FormFactor.pad;
+
+  PageController _pagerFor(int index) =>
+      _pager ??= PageController(initialPage: math.max(index, 0));
+
+  /// 点胶囊切段：先落选中态再 animateToPage，途经页不改选中
+  /// （_pagerTarget 守卫）；距离远时先跳到目标邻页再滑入，
+  /// 与发现页 _follow 同口径，不逐页长滑。
+  void _selectSegment(_Segment segment, List<_Segment> segments) {
+    final index = segments.indexOf(segment);
+    if (index < 0) return;
+    setState(() {
+      _segment = segment;
+      _kind = null;
+    });
+    final pager = _pager;
+    if (pager == null || !pager.hasClients || _pagerDragging) return;
+    final page = pager.page;
+    if (page == null || (page - index).abs() < .01) return;
+    final from = page.round();
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    _pagerTarget = index;
+    unawaited(
+      pager
+          .animateToPage(
+            index,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.standard,
+          )
+          .whenComplete(() {
+            if (_pagerTarget == index) _pagerTarget = null;
+          }),
+    );
+  }
+
+  /// 手指滑切：页码落定即切段（胶囊同步滚入由胶囊行负责），
+  /// 类型筛选随段重置，与点胶囊一致。animateToPage 途经页
+  /// 被 _pagerTarget 挡住，不闪切。
+  void _pageChanged(int index) {
+    final target = _pagerTarget;
+    if (target != null) {
+      if (index == target) _pagerTarget = null;
+      return;
+    }
+    final segments = _pagerSegments;
+    if (index < 0 || index >= segments.length) return;
+    final segment = segments[index];
+    if (segment == _segment && _kind == null) return;
+    setState(() {
+      _segment = segment;
+      _kind = null;
+    });
+  }
+
+  bool _pageScrolled(ScrollNotification notification) {
+    if (notification.depth != 0 ||
+        notification.metrics.axis != Axis.horizontal) {
+      return false;
+    }
+    if (notification is ScrollStartNotification &&
+        notification.dragDetails != null) {
+      // 手指接管：作废在途 animate 的目标守卫，滑到哪段算哪段。
+      _pagerDragging = true;
+      _pagerTarget = null;
+    } else if (notification is ScrollEndNotification) {
+      _pagerDragging = false;
+    }
+    return false;
+  }
+
+  /// 段数动态变化（刷新后段增减/当前段消失）后把页码同步回
+  /// 选中段且不越界：手指拖动中不抢，落定后由 _pageChanged
+  /// 与下一帧同步收敛。
+  void _followPager() {
+    // 读最新期望值：旧帧排队的回调不把页码抢回旧段。
+    final index = _pagerDesiredIndex;
+    final count = _pagerSegments.length;
+    final pager = _pager;
+    if (!mounted || pager == null || !pager.hasClients || _pagerDragging) {
+      return;
+    }
+    if (index < 0 || index >= count) return;
+    final page = pager.page;
+    if (page == null || _pagerTarget == index) return;
+    if ((page - index).abs() < .01) return;
+    final from = page.round().clamp(0, count - 1);
+    if ((index - from).abs() > 1) {
+      pager.jumpToPage(index > from ? index - 1 : index + 1);
+    }
+    _pagerTarget = index;
+    unawaited(
+      pager
+          .animateToPage(
+            index,
+            duration: Motion.of(context, Motion.long),
+            curve: Motion.standard,
+          )
+          .whenComplete(() {
+            if (_pagerTarget == index) _pagerTarget = null;
+          }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.of(context).television;
-    final inset = television
-        ? televisionInset
-        : V3.pageInset(AppScope.formFactorOf(context));
+    final form = AppScope.formFactorOf(context);
+    final television = form == FormFactor.television;
+    final inset = television ? televisionInset : V3.pageInset(form);
+    final paged = _swipes(form);
     // 刷新/失败时胶囊与旧列表保留，只在顶部显示刷新指示；
     // 只有首次加载无数据时才进加载/错误/空状态。
-    final segments = _segments;
+    final snapshot = _snapshot;
+    final segments = snapshot.segments;
+    _pagerSegments = segments;
     final segment = segments.contains(_segment)
         ? _segment!
         : segments.firstOrNull;
-    final allEntries = segment == null
-        ? const <_Entry>[]
-        : _segmentEntries(segment);
-    final kinds = <String>[
-      for (final kind in [tr('短剧'), tr('真人剧'), tr('漫剧'), tr('AI剧')])
-        if (allEntries.any((entry) => entry.kind == kind)) kind,
-    ];
+    final segmentIndex = segment == null ? -1 : segments.indexOf(segment);
+    final kindCounts = segment == null
+        ? const <String, int>{}
+        : snapshot.kindCounts[segment]!;
+    final kinds = kindCounts.keys.toList();
     final kind = kinds.contains(_kind) ? _kind : null;
-    final entries = kind == null
-        ? allEntries
-        : [
-            for (final entry in allEntries)
-              if (entry.kind == kind) entry,
-          ];
+    // 类型行占位：任一段有类型筛选时全段预留同高，
+    // 滑切时分页器不上下跳、手指手势不被布局变化吞。
+    final reserveKindRow = segments.any(
+      (item) => snapshot.kindCounts[item]!.length > 1,
+    );
+    _pagerDesiredIndex = segmentIndex;
+    if (paged && segment != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _followPager());
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(tr('新剧日历')),
@@ -709,57 +963,41 @@ class _CalendarPageState extends State<CalendarPage> {
             const LinearProgressIndicator(minHeight: 2),
           if (segments.isNotEmpty)
             Padding(
-              padding: EdgeInsets.fromLTRB(inset, 8, inset, 4),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final (index, item) in segments.indexed)
-                    FocusRing(
-                      radius: 999,
-                      child: ChoiceChip(
-                        label: Text(
-                          '${item.label} · ${_segmentEntries(item).length}',
-                        ),
-                        selected: segment == item,
-                        autofocus: television && index == 0,
-                        onSelected: (_) => setState(() {
-                          _segment = item;
-                          _kind = null;
-                        }),
-                      ),
-                    ),
+              padding: const EdgeInsets.only(top: 8, bottom: 4),
+              child: _ChipRow(
+                labels: [
+                  for (final item in segments)
+                    '${item.label} · ${snapshot.bySegment[item]!.length}',
                 ],
+                selected: segmentIndex,
+                inset: inset,
+                television: television,
+                autofocusFirst: television,
+                onTap: (index) => _selectSegment(segments[index], segments),
               ),
             ),
-          if (kinds.length > 1)
+          if (segments.isNotEmpty && reserveKindRow)
             Padding(
-              padding: EdgeInsets.fromLTRB(inset, 4, inset, 8),
-              child: Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  FocusRing(
-                    radius: 999,
-                    child: ChoiceChip(
-                      label: Text(tr('全部')),
-                      selected: kind == null,
-                      onSelected: (_) => setState(() => _kind = null),
-                    ),
-                  ),
-                  for (final item in kinds)
-                    FocusRing(
-                      radius: 999,
-                      child: ChoiceChip(
-                        label: Text(
-                          '$item · ${allEntries.where((e) => e.kind == item).length}',
-                        ),
-                        selected: kind == item,
-                        onSelected: (_) => setState(() => _kind = item),
+              padding: const EdgeInsets.only(top: 4, bottom: 8),
+              child: kinds.length > 1
+                  ? _ChipRow(
+                      labels: [
+                        tr('全部'),
+                        for (final item in kinds)
+                          '$item · ${kindCounts[item]}',
+                      ],
+                      selected: kind == null ? 0 : kinds.indexOf(kind) + 1,
+                      inset: inset,
+                      television: television,
+                      onTap: (index) => setState(
+                        () => _kind = index == 0 ? null : kinds[index - 1],
                       ),
+                    )
+                  : SizedBox(
+                      height: television
+                          ? V3.chipRowHeightTv
+                          : V3.chipRowHeight,
                     ),
-                ],
-              ),
             ),
           Expanded(
             child: _loading && segments.isEmpty
@@ -773,7 +1011,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     autofocus: television,
                     onAction: () => unawaited(_load(force: true)),
                   )
-                : segment == null || entries.isEmpty
+                : segment == null
                 ? StatusView(
                     title: tr('当前站源暂无带上线日期的新剧'),
                     message: tr('换个站源看看，或追剧后在这里看上线日历'),
@@ -781,10 +1019,34 @@ class _CalendarPageState extends State<CalendarPage> {
                     action: tr('刷新'),
                     onAction: () => unawaited(_load(force: true)),
                   )
-                : _body(
+                : paged
+                ? NotificationListener<ScrollNotification>(
+                    onNotification: _pageScrolled,
+                    child: PageView.builder(
+                      controller: _pagerFor(segmentIndex),
+                      allowImplicitScrolling: true,
+                      itemCount: segments.length,
+                      onPageChanged: _pageChanged,
+                      itemBuilder: (context, index) {
+                        final item = segments[index];
+                        return _segmentPage(
+                          context,
+                          snapshot: snapshot,
+                          segment: item,
+                          // 类型筛选只作用于当前段：邻页是滑切预览，
+                          // 落定即重置筛选，不让邻页先闪空。
+                          kind: item == segment ? kind : null,
+                          inset: inset,
+                          television: television,
+                        );
+                      },
+                    ),
+                  )
+                : _segmentPage(
                     context,
+                    snapshot: snapshot,
                     segment: segment,
-                    entries: entries,
+                    kind: kind,
                     inset: inset,
                     television: television,
                   ),
@@ -796,13 +1058,23 @@ class _CalendarPageState extends State<CalendarPage> {
 
   /// 排行榜同款纵向列表：汇总行 + 列表行（封面带集数角标、
   /// 标题、类型/上线日期），不再用首推大卡+卡片墙。
-  Widget _body(
+  /// 每段独立滚动控制器，滑走再回来位置不丢；上下滚与
+  /// 分页器左右滑、行点击、边缘返回手势互不吞。
+  Widget _segmentPage(
     BuildContext context, {
+    required _CalendarSnapshot snapshot,
     required _Segment segment,
-    required List<_Entry> entries,
+    required String? kind,
     required double inset,
     required bool television,
   }) {
+    final allEntries = snapshot.bySegment[segment]!;
+    final entries = kind == null
+        ? allEntries
+        : [
+            for (final entry in allEntries)
+              if (entry.kind == kind) entry,
+          ];
     final summary = switch (segment) {
       _Segment.today => tr('今日已更新 {0} 部', [entries.length]),
       _Segment.week => tr('近7天上新 {0} 部', [entries.length]),
@@ -813,6 +1085,7 @@ class _CalendarPageState extends State<CalendarPage> {
     return RefreshIndicator(
       onRefresh: () => _load(force: true),
       child: ListView.builder(
+        controller: _segmentScrolls.putIfAbsent(segment, ScrollController.new),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
         itemCount: entries.length + 1,
@@ -839,7 +1112,9 @@ class _CalendarPageState extends State<CalendarPage> {
                           context,
                           (_) => ReservePage(store: widget.store),
                         ).then((_) {
-                          if (mounted) setState(() {});
+                          if (!mounted) return;
+                          _snapshotDirty = true;
+                          setState(() {});
                         }),
                   ),
               ],
@@ -852,12 +1127,110 @@ class _CalendarPageState extends State<CalendarPage> {
             status: _statusLine(entry, segment),
             reserved:
                 entry.reservation != null ||
-                _book.isReserved(entry.drama.id),
+                snapshot.reservedIds.contains(entry.drama.id),
             television: television,
             store: widget.store,
             onReserve: () => unawaited(_reserve(entry)),
           );
         },
+      ),
+    );
+  }
+}
+
+/// 横滑胶囊行（照发现页 CategoryTabs 范式）：单行可滚、
+/// 选中自动滚入居中；TV 首胶囊可 autofocus，遥控左右移
+/// 焦点时滚动行跟随焦点露出（Scrollable 默认行为）。
+class _ChipRow extends StatefulWidget {
+  const _ChipRow({
+    required this.labels,
+    required this.selected,
+    required this.inset,
+    required this.television,
+    required this.onTap,
+    this.autofocusFirst = false,
+  });
+  final List<String> labels;
+  final int selected;
+  final double inset;
+  final bool television;
+  final bool autofocusFirst;
+  final ValueChanged<int> onTap;
+
+  @override
+  State<_ChipRow> createState() => _ChipRowState();
+}
+
+class _ChipRowState extends State<_ChipRow> {
+  final _scroll = ScrollController();
+  final _keys = <int, GlobalKey>{};
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ChipRow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selected != widget.selected ||
+        oldWidget.labels.length != widget.labels.length) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
+    }
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _reveal() {
+    if (!mounted) return;
+    final context = _keys[widget.selected]?.currentContext;
+    if (context == null) return;
+    unawaited(
+      Scrollable.ensureVisible(
+        context,
+        alignment: 0.5,
+        duration: Motion.of(context, Motion.medium),
+        curve: Motion.standard,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    _keys.removeWhere((index, _) => index >= widget.labels.length);
+    return SizedBox(
+      height: widget.television ? V3.chipRowHeightTv : V3.chipRowHeight,
+      child: SingleChildScrollView(
+        controller: _scroll,
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.symmetric(horizontal: widget.inset),
+        child: Row(
+          children: [
+            for (final (index, label) in widget.labels.indexed)
+              Padding(
+                padding: EdgeInsets.only(
+                  right: index == widget.labels.length - 1 ? 0 : 8,
+                ),
+                child: KeyedSubtree(
+                  key: _keys.putIfAbsent(index, GlobalKey.new),
+                  child: FocusRing(
+                    radius: 999,
+                    child: ChoiceChip(
+                      label: Text(label),
+                      selected: index == widget.selected,
+                      autofocus: widget.autofocusFirst && index == 0,
+                      onSelected: (_) => widget.onTap(index),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }

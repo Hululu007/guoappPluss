@@ -16,6 +16,7 @@ import '../app_scope.dart';
 import '../search/search_page.dart';
 import '../theme/app_skin.dart';
 import '../downloads/download_picker_page.dart';
+import '../player/chip_reveal.dart';
 import '../player/docked_playback_bar.dart';
 import '../player/episode_order.dart';
 import '../player/playback_handle.dart';
@@ -1043,29 +1044,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                 ),
               if (details.groupCount > 1)
                 SliverToBoxAdapter(
-                  child: SizedBox(
-                    height: m.chip + 12,
-                    child: ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      padding: EdgeInsets.fromLTRB(
-                        (_v3 ? 16 : 20) + left,
-                        10,
-                        (_v3 ? 16 : 20) + right,
-                        0,
-                      ),
-                      itemCount: details.groupCount,
-                      separatorBuilder: (_, _) => const SizedBox(width: 8),
-                      itemBuilder: (context, position) => _groupChip(
-                        details,
-                        m,
-                        episodeGroupAtDisplayPosition(
-                          details.episodes.length,
-                          position,
-                          EpisodeOrder.reversed.value,
-                        ),
-                      ),
-                    ),
-                  ),
+                  child: _phoneGroupBar(details, m, left: left, right: right),
                 ),
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(
@@ -3021,6 +3000,48 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     await details.selectSeason(season);
   }
 
+  /// 手机分组胶囊行：与宽屏同口径全构建（懒加载时续播远组的
+  /// 胶囊未构建、reveal 滚不回），当前组变化时最小滚动滚入可见，
+  /// 已可见不居中、不跳动（含倒序翻转后）。
+  Widget _phoneGroupBar(
+    DramaDetails details,
+    _Metrics m, {
+    required double left,
+    required double right,
+  }) {
+    if (_revealedGroup != details.group) {
+      _revealedGroup = details.group;
+      _revealGroupChip(details.group);
+    }
+    return SizedBox(
+      height: m.chip + 12,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: EdgeInsets.fromLTRB(
+          (_v3 ? 16 : 20) + left,
+          10,
+          (_v3 ? 16 : 20) + right,
+          0,
+        ),
+        child: Row(
+          spacing: 8,
+          children: [
+            for (var position = 0; position < details.groupCount; position++)
+              _groupChip(
+                details,
+                m,
+                episodeGroupAtDisplayPosition(
+                  details.episodes.length,
+                  position,
+                  EpisodeOrder.reversed.value,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _wideGroupBar(DramaDetails details, _Metrics m) {
     // 快速选集恒为单行横排横滑（Jordan 定版），不再平铺换行占
     // 纵向空间；当前段由胶囊高亮标明并自动滚入可见区。
@@ -3250,22 +3271,15 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   }
 
   void _revealGroupChip(int group) {
+    // 最小滚动：已可见不动、首末钳制不居中，横滑切组/点按
+    // 相邻胶囊时胶囊行不跳。首帧胶囊尚未构建，post-frame 再查。
+    final duration = Motion.of(context, Motion.medium);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      final chip = _groupKey(group).currentContext;
-      if (chip == null || !chip.mounted) return;
-      final position = Scrollable.maybeOf(
-        chip,
-        axis: Axis.horizontal,
-      )?.position;
-      final box = chip.findRenderObject();
-      if (position == null || box == null) return;
-      unawaited(
-        position.ensureVisible(
-          box,
-          alignment: .5,
-          duration: Motion.of(chip, Motion.medium),
-          curve: Motion.standard,
-        ),
+      if (!mounted) return;
+      revealChipMinimally(
+        _groupKey(group).currentContext,
+        duration: duration,
+        curve: Motion.standard,
       );
     });
   }

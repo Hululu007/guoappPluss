@@ -100,6 +100,7 @@ class MinePage extends StatelessWidget {
       openPage<void>(
         context,
         (_) => SettingsPage(store: store, initialGroup: group),
+        target: ('settings', group),
       );
 
   void _openMusic(BuildContext context) =>

@@ -9,6 +9,7 @@ import '../../content_translation.dart';
 import '../../drama_details.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../player/chip_reveal.dart';
 import '../player/episode_order.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
@@ -188,6 +189,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         _focus.requestFocus();
       }
     });
+    // 续播到远组时分组胶囊先滚入可见，不等第一次方向键。
+    _reveal();
   }
 
   @override
@@ -199,6 +202,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_focus.hasPrimaryFocus) _focus.requestFocus();
       });
+      _reveal();
     }
   }
 
@@ -445,6 +449,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }),
   );
 
+  /// 横排（季/线路/分组）焦点 reveal：最小滚动、不居中、首末钳制。
+  /// 纵向换行或行内小步移动时已可见的横排不动，不再整排跳到居中。
   void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
     if (!mounted) return;
     for (final key in [
@@ -452,14 +458,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       if (_lined) _key(_lineKeys, _lineIndex),
       if (_ranged) _key(_rangeKeys, _range),
     ]) {
-      final target = key.currentContext;
-      final box = target?.findRenderObject();
-      if (target == null || box == null) continue;
-      unawaited(
-        Scrollable.maybeOf(
-          target,
-          axis: Axis.horizontal,
-        )?.position.ensureVisible(box, alignment: .5, duration: _focusDuration),
+      revealChipMinimally(
+        key.currentContext,
+        margin: 16,
+        duration: _focusDuration,
       );
     }
   });
