@@ -159,9 +159,19 @@ abstract final class _NativeWorkers {
         rethrow;
       }
     }
+    // 等待队列封顶+超时摘除：慢站占满 worker 时不无限排队假死。
+    if (_waiters.length >= 64) {
+      throw AppFailure(tr('站源忙，请稍后再试'));
+    }
     final waiter = Completer<SendPort>();
     _waiters.add(waiter);
-    return waiter.future;
+    return waiter.future.timeout(
+      const Duration(seconds: 20),
+      onTimeout: () {
+        _waiters.remove(waiter);
+        throw AppFailure(tr('站源忙，请稍后再试'));
+      },
+    );
   }
 
   static Future<Map<String, dynamic>> request(String body) async {
@@ -898,15 +908,23 @@ class NativeRepository extends AppRepository {
   @override
   Future<List<String>> suggestions(String source, String query) async {
     _authorize(source, browse: true);
+    final List<String> items;
     if (_androidSpiders.isAndroidSource(source)) {
-      return _androidSpiders.suggestions(source, query);
+      items = await _androidSpiders.suggestions(source, query);
+    } else {
+      final result = await _read('suggestions', {
+        'action': 'suggestions',
+        'source': source,
+        'query': query,
+      });
+      items = (result['items'] as List? ?? []).whereType<String>().toList();
     }
-    final result = await _read('suggestions', {
-      'action': 'suggestions',
-      'source': source,
-      'query': query,
-    });
-    return (result['items'] as List? ?? []).whereType<String>().toList();
+    // 联想统一去空去重限 10，两条路一致。
+    final seen = <String>{};
+    return [
+      for (final item in items)
+        if (item.trim().isNotEmpty && seen.add(item.trim())) item.trim(),
+    ].take(10).toList();
   }
 
   @override

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../aggregate_search.dart';
+import '../../catalog_sort.dart';
 import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../drama_feed.dart';
@@ -44,6 +45,7 @@ RankingBoard? pickHotSearchBoard(List<RankingBoard> boards, String source) {
   }
   return candidates.first;
 }
+
 
 /// 热搜词：榜单条目标题去重限量，空标题不进空态。
 List<String> hotSearchWords(RankingPage page, {int limit = 10}) {
@@ -567,6 +569,24 @@ class _SearchPageState extends State<SearchPage> {
     );
   }
 
+  Widget _suggestionTitle(BuildContext context, String item) {
+    final ranges = suggestionHighlightRanges(item, _controller.text);
+    if (ranges.isEmpty) return Text(item);
+    final highlight = TextStyle(
+      color: Theme.of(context).colorScheme.primary,
+      fontWeight: FontWeight.w800,
+    );
+    final spans = <TextSpan>[];
+    var cursor = 0;
+    for (final (start, end) in ranges) {
+      if (start > cursor) spans.add(TextSpan(text: item.substring(cursor, start)));
+      spans.add(TextSpan(text: item.substring(start, end), style: highlight));
+      cursor = end;
+    }
+    if (cursor < item.length) spans.add(TextSpan(text: item.substring(cursor)));
+    return Text.rich(TextSpan(children: spans));
+  }
+
   Widget _body(BuildContext context) {
     if (_aggregate &&
         _submitted.isNotEmpty &&
@@ -601,7 +621,7 @@ class _SearchPageState extends State<SearchPage> {
                 builder: (focusNode) => ListTile(
                   focusNode: focusNode,
                   leading: const Icon(Icons.search_rounded),
-                  title: Text(item),
+                  title: _suggestionTitle(context, item),
                   onTap: () => _submit(item),
                 ),
               ),

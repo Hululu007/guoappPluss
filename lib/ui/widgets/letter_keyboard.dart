@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
+import '../../catalog_sort.dart';
 import '../theme/app_skin.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
@@ -233,13 +234,37 @@ class _LetterKeyboardState extends State<_LetterKeyboard> {
             builder: (focusNode) => ListTile(
               focusNode: focusNode,
               leading: const Icon(Icons.search_rounded),
-              title: Text(item, maxLines: 1, overflow: TextOverflow.ellipsis),
+              title: _highlightedTitle(context, item, _text),
               onTap: () => Navigator.pop(context, item),
             ),
           ),
       ],
     );
   }
+}
+
+Widget _highlightedTitle(BuildContext context, String item, String query) {
+  final ranges = suggestionHighlightRanges(item, query);
+  if (ranges.isEmpty) {
+    return Text(item, maxLines: 1, overflow: TextOverflow.ellipsis);
+  }
+  final style = TextStyle(
+    color: Theme.of(context).colorScheme.primary,
+    fontWeight: FontWeight.w800,
+  );
+  final spans = <TextSpan>[];
+  var cursor = 0;
+  for (final (start, end) in ranges) {
+    if (start > cursor) spans.add(TextSpan(text: item.substring(cursor, start)));
+    spans.add(TextSpan(text: item.substring(start, end), style: style));
+    cursor = end;
+  }
+  if (cursor < item.length) spans.add(TextSpan(text: item.substring(cursor)));
+  return Text.rich(
+    TextSpan(children: spans),
+    maxLines: 1,
+    overflow: TextOverflow.ellipsis,
+  );
 }
 
 class _Key extends StatelessWidget {

@@ -1,3 +1,4 @@
+import 'package:duanju_app/catalog_sort.dart';
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
@@ -62,6 +63,15 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  test('联想高亮只标字面命中，拼音输入不猜汉字', () {
+    expect(suggestionHighlightRanges('霸道总裁爱上我', '总裁'), [(2, 4)]);
+    expect(suggestionHighlightRanges('ABCabc', 'abc'), [(0, 3), (3, 6)]);
+    // 拼音守卫：zongcai 命中中文联想也不乱标。
+    expect(suggestionHighlightRanges('霸道总裁', 'zongcai'), isEmpty);
+    expect(suggestionHighlightRanges('霸道总裁', '  '), isEmpty);
+    expect(suggestionHighlightRanges('', '总裁'), isEmpty);
+  });
+
   test('热搜榜挑选只认当前源声明的热搜榜，优先全部组', () {
     const human = RankingBoard(
       id: 'hongguo-rank:human:human_hot_search',

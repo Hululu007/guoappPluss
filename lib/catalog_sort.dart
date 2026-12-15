@@ -17,8 +17,12 @@ bool matchesTitle(String title, String query) {
   if (term.isEmpty) return true;
   final text = normalizedSearchText(title);
   if (text.contains(term)) return true;
+  // 拼音守卫：单个字母几乎命中所有标题，不走拼音匹配防假命中；
+  // 两字母起查首字母缩写与全拼。
+  if (!RegExp(r'^[a-z]{2,}$').hasMatch(term)) return false;
   try {
-    return PinyinHelper.getShortPinyin(text).toLowerCase().contains(term);
+    return PinyinHelper.getShortPinyin(text).toLowerCase().contains(term) ||
+        PinyinHelper.getPinyin(text, separator: '').toLowerCase().contains(term);
   } on PinyinException {
     return false;
   }
@@ -82,4 +86,22 @@ int naturalTitleCompare(String left, String right) {
     if (comparison != 0) return comparison;
   }
   return a.length.compareTo(b.length);
+}
+
+/// 联想高亮区间：只高亮与输入字面命中的片段（大小写不敏感）。
+/// 拼音守卫：纯拼音/字母输入命中中文联想时字面无命中就整段不高亮，
+/// 不猜拼音对应汉字，避免把无关字标红误导用户。
+List<(int, int)> suggestionHighlightRanges(String suggestion, String query) {
+  final needle = query.trim().toLowerCase();
+  if (needle.isEmpty || suggestion.isEmpty) return const [];
+  final haystack = suggestion.toLowerCase();
+  final ranges = <(int, int)>[];
+  var from = 0;
+  while (true) {
+    final index = haystack.indexOf(needle, from);
+    if (index < 0) break;
+    ranges.add((index, index + needle.length));
+    from = index + needle.length;
+  }
+  return ranges;
 }
