@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
@@ -8,11 +10,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fakes.dart';
+import 'support/source_fixture.dart';
 
-RankingBoard _board(String group, String groupName, String name) =>
-    RankingBoard(
-      id: 'hongguo-rank:$group:$name',
-      source: 'hongguo',
+RankingBoard _board(
+  String group,
+  String groupName,
+  String name, {
+  String source = 'hongguo',
+}) => RankingBoard(
+      id: '$source-rank:$group:$name',
+      source: source,
       name: name,
       group: group,
       groupName: groupName,
@@ -22,6 +29,10 @@ class _RankingRepository extends FakeRepository {
   int itemCount = 3;
   final requests = <String>[];
 
+  /// 在途请求闸门：切源弃旧用例里让旧源榜单迟到。
+  Completer<void>? gate;
+  String? gateSource;
+
   @override
   Future<RankingPage> rankings(
     RankingBoard board, {
@@ -29,6 +40,7 @@ class _RankingRepository extends FakeRepository {
     bool force = false,
   }) async {
     requests.add('${board.id}|$page');
+    if (gate != null && board.source == gateSource) await gate!.future;
     if (board.name == '坏榜') throw AppFailure('榜单接口挂了');
     if (board.name == '空榜') {
       return RankingPage(items: const [], page: page, hasMore: false);
@@ -41,8 +53,8 @@ class _RankingRepository extends FakeRepository {
           RankingItem(
             start + i,
             Drama(
-              id: 'hongguo:${board.id}-${start + i}',
-              source: 'hongguo',
+              id: '${board.source}:${board.id}-${start + i}',
+              source: board.source,
               title: '${board.groupName}${board.name}第${start + i}名',
               category: '真人剧',
               episodes: 80,
@@ -319,6 +331,72 @@ void main() {
     await tester.tap(find.text('新剧'));
     await _settle(tester);
     expect(find.text('全部新剧第1名'), findsOneWidget);
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  testWidgets('切组停同名远榜时选中胶囊自动滚入可见', (tester) async {
+    tester.view.physicalSize = const Size(360, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const others = ['推荐榜', '臻果榜', '预约榜', '新剧榜', '热搜榜', '追更榜', '必看榜', '收藏榜'];
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播榜'),
+        for (final name in others) _board('all', '全部', name),
+        for (final name in others) _board('human', '真人', name),
+        // 真人组同名热播榜在末位：切组后选中胶囊在屏外远处。
+        _board('human', '真人', '热播榜'),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(_app(repository, store));
+    await _settle(tester);
+    expect(find.text('全部热播榜第1名').hitTestable(), findsOneWidget);
+
+    await tester.tap(find.text('真人'));
+    await _settle(tester);
+    // 胶囊滚入动画 220ms 从帧后回调起步，分帧泵等它走完。
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.text('真人热播榜第1名').hitTestable(), findsOneWidget);
+    final chip = tester.getRect(find.text('热播榜'));
+    expect(chip.left, greaterThanOrEqualTo(0));
+    expect(chip.right, lessThanOrEqualTo(360));
+    expect(tester.takeException(), isNull);
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  testWidgets('切源弃旧：在途旧源榜单迟到不串到新源', (tester) async {
+    if (!allSourcesEnabled) return;
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        _board('all', '新源', '热播', source: 'hanxiaoquan'),
+      ]
+      ..gate = Completer<void>()
+      ..gateSource = 'hongguo';
+    final store = await openStore({'transformed': true, 'configLoaded': true});
+    await tester.pumpWidget(_app(repository, store));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    // 旧源榜单还在途时切源：按新源重拉并展示新源数据。
+    await store.setSource('hanxiaoquan');
+    await _settle(tester);
+    await _settle(tester);
+    expect(find.text('新源热播第1名').hitTestable(), findsOneWidget);
+
+    // 旧源在途请求迟到完成：结果弃掉，不覆盖新源榜单。
+    repository.gate!.complete();
+    await _settle(tester);
+    expect(find.text('新源热播第1名').hitTestable(), findsOneWidget);
+    expect(find.text('全部热播第1名'), findsNothing);
+    expect(tester.takeException(), isNull);
   },
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),

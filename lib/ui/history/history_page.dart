@@ -849,7 +849,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
                   : AppScope.formFactorOf(context) == FormFactor.phone &&
                         _v3 &&
                         widget.root
-                  ? 110 + MediaQuery.viewPaddingOf(context).bottom
+                  ? 110 + ShellTabBar.bottomInsetOf(context)
                   : 32,
             ),
           ),

@@ -25,6 +25,7 @@ import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/status_view.dart';
+import '../widgets/tab_swipe.dart';
 import 'focus_memory.dart';
 import 'squircle.dart';
 import 'v3_header.dart';
@@ -807,7 +808,7 @@ class V3HomeState extends State<V3Home> {
                         height: form == FormFactor.phone
                             ? 64 +
                                   10 +
-                                  MediaQuery.viewPaddingOf(context).bottom +
+                                  ShellTabBar.bottomInsetOf(context) +
                                   36
                             : form == FormFactor.television
                             ? 48
@@ -1257,7 +1258,7 @@ class _HeroCard extends StatelessWidget {
                     if (notification.dragDetails != null) onUserDrag();
                     return false;
                   },
-                  child: PageView.builder(
+                  child: PageViewEdgeGuard(child: PageView.builder(
                     controller: pager,
                     itemCount: items.length,
                     onPageChanged: onPageChanged,
@@ -1280,7 +1281,7 @@ class _HeroCard extends StatelessWidget {
                         tmdbScore: tmdbScoreOf?.call(items[i]),
                       ),
                     ),
-                  ),
+                  )),
                 ),
                 if (items.length > 1)
                   Positioned(

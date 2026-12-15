@@ -329,7 +329,7 @@ class MinePage extends StatelessWidget {
         // 虚拟键机型最后一组入口不被底栏遮住（与发现页同式）。
         padding: EdgeInsets.only(
           top: 14,
-          bottom: 110 + MediaQuery.viewPaddingOf(context).bottom,
+          bottom: 110 + ShellTabBar.bottomInsetOf(context),
         ),
         children: [
           Padding(

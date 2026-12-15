@@ -16,16 +16,22 @@ class _ProbeEntry {
   final Future<bool> value;
   final DateTime at;
 
-  /// 真无数据缓存 10 分钟；探测失败（网络瞬时错误）只缓存
-  /// 15 秒就可重试，入口不因一次失败消失 10 分钟。
+  /// 探测到真数据缓存 10 分钟；空成功（接口通了但没数据）
+  /// 只缓存 60 秒——空成功多是瞬时状态（站源刚切换、目录
+  /// 暂时空回），缓存 10 分钟会让入口迟迟不出现；探测
+  /// 失败（网络瞬时错误）只缓存 15 秒就可重试。
   Duration ttl = const Duration(minutes: 10);
 }
 
 const probeFailureTtl = Duration(seconds: 15);
+const probeEmptyTtl = Duration(seconds: 60);
 const probeSuccessTtl = Duration(minutes: 10);
 
-Duration probeTtlFor({required bool failed}) =>
-    failed ? probeFailureTtl : probeSuccessTtl;
+Duration probeTtlFor({required bool failed, bool found = false}) => failed
+    ? probeFailureTtl
+    : found
+    ? probeSuccessTtl
+    : probeEmptyTtl;
 
 final _probeCache = <String, _ProbeEntry>{};
 
@@ -66,12 +72,21 @@ Future<bool> probeSourceFeature(
     return cached.value;
   }
   final repository = AppScope.of(context).repository;
-  final future = () async {
+  // 先落缓存条目再跑探测：完成时按结果给本条目定 TTL，
+  // 不靠事后按 key 回查（期间条目可能已被新一轮替换，
+  // 旧结果的 TTL 不能写到新条目上）。
+  final completer = Completer<bool>();
+  final entry = _ProbeEntry(completer.future, DateTime.now());
+  _probeCache[key] = entry;
+  unawaited(() async {
     try {
       switch (feature) {
         case SourceFeature.ranking:
           final boards = await repository.rankingBoards();
-          return boards.any((board) => board.source == source);
+          final found = boards.any((board) => board.source == source);
+          entry.ttl = probeTtlFor(failed: false, found: found);
+          completer.complete(found);
+          return;
         case SourceFeature.calendar:
           final site = SourceSite.byId(source);
           final requests = <Future<bool>>[
@@ -113,16 +128,18 @@ Future<bool> probeSourceFeature(
           if (!results.any((v) => v) && anyError) {
             throw StateError('probe failed');
           }
-          return results.any((v) => v);
+          final found = results.any((v) => v);
+          entry.ttl = probeTtlFor(failed: false, found: found);
+          completer.complete(found);
+          return;
       }
     } catch (_) {
       // 标记失败：短缓存，15 秒后重新探测。
-      _probeCache[key]?.ttl = probeTtlFor(failed: true);
-      return false;
+      entry.ttl = probeTtlFor(failed: true);
+      completer.complete(false);
     }
-  }();
-  _probeCache[key] = _ProbeEntry(future, DateTime.now());
-  return future;
+  }());
+  return completer.future;
 }
 
 /// 入口显隐门：探测为真才渲染 child，探测中/为假不占位。

@@ -18,6 +18,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
+import '../widgets/tab_swipe.dart';
 
 /// 排行榜：两级分组胶囊（内容组 全部/真人/漫剧/AI × 榜单
 /// 推荐/热播/臻果/预约/新剧/热搜/追更/必看/收藏，站源真实
@@ -36,6 +37,12 @@ class RankingsPage extends StatefulWidget {
 class _RankingsPageState extends State<RankingsPage> {
   bool _started = false;
   bool _loading = true;
+
+  /// 切源弃旧（同日历页口径）：已加载的源与代次。源变了
+  /// 就清掉旧榜胶囊/榜单页、在途请求结果按代次弃掉，
+  /// 按新源重拉，不把旧源榜单串到新源页面上。
+  String? _loadedSource;
+  int _generation = 0;
   bool _busy = false;
   String? _error;
 
@@ -83,6 +90,40 @@ class _RankingsPageState extends State<RankingsPage> {
   }
 
   @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_storeChanged);
+  }
+
+  void _storeChanged() {
+    if (!_started || !mounted) return;
+    if (widget.store.source == _loadedSource) return;
+    // store 通知可能落在 build 期，延到 microtask 再
+    // setState/发请求；连续通知只认最后一次源。
+    scheduleMicrotask(() {
+      if (!mounted || widget.store.source == _loadedSource) return;
+      _generation++;
+      _busy = false;
+      _invalidatePagerTarget();
+      _pagerDragging = false;
+      _pagerGroupKey = null;
+      _pagerJumpPending = false;
+      _pendingTopResetId = null;
+      setState(() {
+        _groups = const [];
+        _groupIndex = 0;
+        _boardId = null;
+        _pages.clear();
+        _boardErrors.clear();
+        _loadingBoards.clear();
+        _loading = true;
+        _error = null;
+      });
+      unawaited(_load(force: true));
+    });
+  }
+
+  @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_started) return;
@@ -92,6 +133,8 @@ class _RankingsPageState extends State<RankingsPage> {
 
   @override
   void dispose() {
+    widget.store.removeListener(_storeChanged);
+    _generation++;
     _pager?.dispose();
     for (final scroll in _boardScrolls.values) {
       scroll.dispose();
@@ -126,19 +169,26 @@ class _RankingsPageState extends State<RankingsPage> {
   Future<void> _load({bool force = false}) async {
     // 防重入：连点刷新不叠发请求。刷新时有旧榜单就保留展示，
     // 只显示刷新指示，失败弹提示，绝不整屏盖掉旧数据。
-    if (_busy) return;
+    if (_busy && widget.store.source == _loadedSource) return;
     _busy = true;
+    final generation = _generation;
+    final source = widget.store.source;
+    final switched = _loadedSource != null && _loadedSource != source;
+    _loadedSource = source;
+    bool alive() =>
+        mounted &&
+        generation == _generation &&
+        widget.store.source == source;
     final hadBoards = _groups.isNotEmpty;
     setState(() {
       _loading = !hadBoards;
       _error = null;
     });
     try {
-      final source = widget.store.source;
       final boards = (await _repository.rankingBoards())
           .where((board) => board.source == source)
           .toList();
-      if (!mounted) return;
+      if (!mounted || !alive()) return;
       final groups = groupRankingBoards(boards);
       if (groups.isEmpty && _groups.isNotEmpty) {
         // 空成功不覆盖旧榜单胶囊（与日历同口径）。
@@ -157,11 +207,12 @@ class _RankingsPageState extends State<RankingsPage> {
         _loading = false;
       });
       final board = _board;
+      if (switched) _pendingTopResetId = board?.id;
       if (board != null) {
         await _loadBoard(board, force: force);
       }
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || !alive()) return;
       if (_groups.isNotEmpty) {
         // 刷新失败保留旧榜单与胶囊，只提示。
         setState(() => _loading = false);
@@ -175,8 +226,11 @@ class _RankingsPageState extends State<RankingsPage> {
         });
       }
     } finally {
-      _busy = false;
-      if (mounted) setState(() {});
+      // 旧代次（已切源）收尾不能清掉新一轮的 busy。
+      if (generation == _generation) {
+        _busy = false;
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -188,6 +242,11 @@ class _RankingsPageState extends State<RankingsPage> {
     final current = _pages[board.id];
     if (more && (current == null || !current.hasMore)) return;
     if (!_loadingBoards.add(board.id)) return;
+    final generation = _generation;
+    bool alive() =>
+        mounted &&
+        generation == _generation &&
+        board.source == widget.store.source;
     if (mounted) setState(() {});
     try {
       final page = await _repository.rankings(
@@ -195,7 +254,7 @@ class _RankingsPageState extends State<RankingsPage> {
         page: more ? (current?.page ?? 1) + 1 : 1,
         force: force,
       );
-      if (!mounted) return;
+      if (!mounted || !alive()) return;
       final keptEmpty =
           page.items.isEmpty && current != null && current.items.isNotEmpty;
       setState(() {
@@ -208,7 +267,7 @@ class _RankingsPageState extends State<RankingsPage> {
         ).showSnackBar(SnackBar(content: Text(tr('刷新失败，显示上次榜单'))));
       }
     } catch (error) {
-      if (mounted && !more) {
+      if (mounted && alive() && !more) {
         // 记下单榜错误：无缓存时正文区显示失败+重试，不伪装
         // 空榜单；已有内容时保留内容，只弹提示。
         setState(() => _boardErrors[board.id] = '$error');
@@ -219,8 +278,11 @@ class _RankingsPageState extends State<RankingsPage> {
         }
       }
     } finally {
-      _loadingBoards.remove(board.id);
-      if (mounted) setState(() {});
+      // 切源后旧榜收尾不能摘掉新源同 id 榜的加载标记。
+      if (generation == _generation) {
+        _loadingBoards.remove(board.id);
+        if (mounted) setState(() {});
+      }
     }
   }
 
@@ -648,14 +710,14 @@ class _RankingsPageState extends State<RankingsPage> {
           child: paged
               ? NotificationListener<ScrollNotification>(
                   onNotification: _pageScrolled,
-                  child: PageView.builder(
+                  child: PageViewEdgeGuard(child: PageView.builder(
                     controller: _pagerFor(_pagerDesiredIndex),
                     allowImplicitScrolling: true,
                     itemCount: group.boards.length,
                     onPageChanged: _pageChanged,
                     itemBuilder: (context, index) =>
                         _boardPage(group.boards[index], inset),
-                  ),
+                  )),
                 )
               : _boardPage(board, inset),
         ),
@@ -722,8 +784,12 @@ class _RankingsPageState extends State<RankingsPage> {
 }
 
 /// 横滑胶囊行（照发现页 CategoryTabs 范式）：单行可滚、
-/// 选中自动滚入居中；切组后第二级整行换榜也重新滚入。
-class _BoardChipRow extends StatefulWidget {
+/// 选中自动滚入居中。用 CapsuleScrollRow 全量建出胶囊，
+/// 不用懒加载 ListView——切组停同名远榜/切源换批时选中
+/// 胶囊可能在屏外远处未建出，ensureVisible 拿不到
+/// context 就滚不进去，选中态留在屏外看不见。
+/// 标签集变化（切组/切源）经 revealToken 触发滚入校正。
+class _BoardChipRow extends StatelessWidget {
   const _BoardChipRow({
     required this.inset,
     required this.labels,
@@ -738,81 +804,28 @@ class _BoardChipRow extends StatefulWidget {
   final ValueChanged<int> onTap;
 
   @override
-  State<_BoardChipRow> createState() => _BoardChipRowState();
-}
-
-class _BoardChipRowState extends State<_BoardChipRow> {
-  final _scroll = ScrollController();
-  final _keys = <int, GlobalKey>{};
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
-  }
-
-  @override
-  void didUpdateWidget(covariant _BoardChipRow oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.selected != widget.selected ||
-        !_sameLabels(oldWidget.labels, widget.labels)) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
-    }
-  }
-
-  bool _sameLabels(List<String> a, List<String> b) {
-    if (a.length != b.length) return false;
-    for (var i = 0; i < a.length; i++) {
-      if (a[i] != b[i]) return false;
-    }
-    return true;
-  }
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  void _reveal() {
-    if (!mounted) return;
-    final context = _keys[widget.selected]?.currentContext;
-    if (context == null) return;
-    unawaited(
-      Scrollable.ensureVisible(
-        context,
-        alignment: 0.5,
-        duration: Motion.of(context, Motion.medium),
-        curve: Motion.standard,
-      ),
-    );
-  }
-
-  @override
   Widget build(BuildContext context) {
     final television = AppScope.of(context).television;
-    _keys.removeWhere((index, _) => index >= widget.labels.length);
     return SizedBox(
       height: (television ? V3.chipRowHeightTv : V3.chipRowHeight) + 12,
-      child: ListView.separated(
-        controller: _scroll,
-        scrollDirection: Axis.horizontal,
-        padding: EdgeInsets.fromLTRB(widget.inset, 10, widget.inset, 2),
-        itemCount: widget.labels.length,
-        separatorBuilder: (_, _) => const SizedBox(width: V3.chipGap),
-        itemBuilder: (context, i) => KeyedSubtree(
-          key: _keys.putIfAbsent(i, GlobalKey.new),
-          child: FocusRing(
-            radius: V3.radiusPill,
-            child: _BoardChip(
-              label: widget.labels[i],
-              selected: i == widget.selected,
-              strong: widget.strong,
-              television: television,
-              onTap: () => widget.onTap(i),
+      child: CapsuleScrollRow(
+        selectedIndex: selected,
+        revealToken: labels.join('|'),
+        padding: EdgeInsets.fromLTRB(inset, 10, inset, 2),
+        spacing: V3.chipGap,
+        children: [
+          for (final (i, label) in labels.indexed)
+            FocusRing(
+              radius: V3.radiusPill,
+              child: _BoardChip(
+                label: label,
+                selected: i == selected,
+                strong: strong,
+                television: television,
+                onTap: () => onTap(i),
+              ),
             ),
-          ),
-        ),
+        ],
       ),
     );
   }

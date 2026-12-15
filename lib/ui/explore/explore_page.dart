@@ -731,7 +731,7 @@ class ExplorePageState extends State<ExplorePage> {
     }
     return NotificationListener<ScrollNotification>(
       onNotification: _pageScrolled,
-      child: PageView.builder(
+      child: PageViewEdgeGuard(child: PageView.builder(
         key: ValueKey(explore.source?.id),
         controller: pager,
         allowImplicitScrolling: true,
@@ -767,7 +767,7 @@ class ExplorePageState extends State<ExplorePage> {
             },
           );
         },
-      ),
+      )),
     );
   }
 

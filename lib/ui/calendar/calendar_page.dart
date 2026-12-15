@@ -19,6 +19,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
+import '../widgets/tab_swipe.dart';
 
 /// 新剧日历：今日上新 / 近7天 / 近14天 / 即将上线 / 我的追剧。
 /// 数据全部来自站源真实上线日期（onlineDate）、站源分类与本机追剧/预约，
@@ -1115,7 +1116,7 @@ class _CalendarPageState extends State<CalendarPage> {
                 : paged
                 ? NotificationListener<ScrollNotification>(
                     onNotification: _pageScrolled,
-                    child: PageView.builder(
+                    child: PageViewEdgeGuard(child: PageView.builder(
                       controller: _pagerFor(segmentIndex),
                       allowImplicitScrolling: true,
                       itemCount: segments.length,
@@ -1133,7 +1134,7 @@ class _CalendarPageState extends State<CalendarPage> {
                           television: television,
                         );
                       },
-                    ),
+                    )),
                   )
                 : _segmentPage(
                     context,

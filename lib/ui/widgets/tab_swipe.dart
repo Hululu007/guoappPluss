@@ -27,6 +27,83 @@ const tabSwipeFlingVelocity = 550.0;
 /// 起手位置是否落在左边缘守卫区。
 bool tabSwipeEdgeGuarded(double startX) => startX <= tabSwipeEdgeGuard;
 
+/// 横向 PageView 的左边缘守卫：从屏幕左边缘 [tabSwipeEdgeGuard]
+/// 内起手的横向拖拽不翻页，让给 Android 全面屏返回 / iOS
+/// 边缘返回，不与系统手势打架；边缘外起手照常滑切。
+/// 只抢横向占主导的拖拽（位移 6dp 即认领，先于 PageView
+/// 拖拽识别器的 touch slop），竖向滚动与点按不吞；
+/// 只认触摸/触控笔，PC 鼠标拖拽、TV 遥控不受影响。
+class PageViewEdgeGuard extends StatelessWidget {
+  const PageViewEdgeGuard({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => RawGestureDetector(
+    behavior: HitTestBehavior.translucent,
+    gestures: {
+      _EdgeGuardRecognizer:
+          GestureRecognizerFactoryWithHandlers<_EdgeGuardRecognizer>(
+            _EdgeGuardRecognizer.new,
+            (_) {},
+          ),
+    },
+    child: child,
+  );
+}
+
+class _EdgeGuardRecognizer extends OneSequenceGestureRecognizer {
+  int? _pointer;
+  Offset? _down;
+  bool _won = false;
+
+  @override
+  void addPointer(PointerDownEvent event) {
+    // 非边缘起手不进竞技场，PageView 照常翻页；已有
+    // 在追指针时第二指不抢，守卫只认第一指的起手点。
+    if (_pointer != null ||
+        !tabSwipeEdgeGuarded(event.position.dx) ||
+        (event.kind != PointerDeviceKind.touch &&
+            event.kind != PointerDeviceKind.stylus &&
+            event.kind != PointerDeviceKind.invertedStylus)) {
+      return;
+    }
+    _pointer = event.pointer;
+    _down = event.position;
+    _won = false;
+    startTrackingPointer(event.pointer, event.transform);
+  }
+
+  @override
+  void handleEvent(PointerEvent event) {
+    if (event.pointer != _pointer) return;
+    if (event is PointerMoveEvent && !_won) {
+      final delta = event.position - _down!;
+      if (delta.dx.abs() > 6 && delta.dx.abs() > delta.dy.abs()) {
+        // 横向占主导：抢先认领，PageView 拖拽被拒不翻页。
+        _won = true;
+        resolve(GestureDisposition.accepted);
+      } else if (delta.dy.abs() > 6 && delta.dy.abs() >= delta.dx.abs()) {
+        // 纵向占主导：主动退出，竖向滚动照常。
+        resolve(GestureDisposition.rejected);
+        stopTrackingPointer(event.pointer);
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      if (!_won) resolve(GestureDisposition.rejected);
+      stopTrackingPointer(event.pointer);
+    }
+  }
+
+  @override
+  void didStopTrackingLastPointer(int pointer) {
+    _pointer = null;
+    _down = null;
+    _won = false;
+  }
+
+  @override
+  String get debugDescription => 'pageViewEdgeGuard';
+}
+
 /// 一次横向拖拽结束时应切换的方向：左滑（dx<0）进下一个 tab（+1），
 /// 右滑（dx>0）回上一个（-1）；未达阈值/斜向拖拽返回 0。
 /// 纵向位移占主导时不切，上下滚/上下刷视频不被横向手势吞掉。
@@ -309,6 +386,7 @@ class CapsuleScrollRow extends StatefulWidget {
     required this.selectedIndex,
     this.padding = EdgeInsets.zero,
     this.spacing = 0,
+    this.revealToken,
   });
   final List<Widget> children;
 
@@ -316,6 +394,11 @@ class CapsuleScrollRow extends StatefulWidget {
   final int selectedIndex;
   final EdgeInsets padding;
   final double spacing;
+
+  /// 胶囊内容换批标记（如切组/切源后标签集变化）：选中下标
+  /// 与数量都没变但胶囊宽度变了、选中可能被挤出可见区时，
+  /// 标记变化也触发滚入校正。已完整可见时仍不动。
+  final Object? revealToken;
 
   @override
   State<CapsuleScrollRow> createState() => _CapsuleScrollRowState();
@@ -336,7 +419,8 @@ class _CapsuleScrollRowState extends State<CapsuleScrollRow> {
   void didUpdateWidget(covariant CapsuleScrollRow oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.selectedIndex != widget.selectedIndex ||
-        oldWidget.children.length != widget.children.length) {
+        oldWidget.children.length != widget.children.length ||
+        oldWidget.revealToken != widget.revealToken) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _reveal());
     }
   }

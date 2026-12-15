@@ -487,4 +487,117 @@ void main() {
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
     timeout: const Timeout(Duration(seconds: 90)),
   );
+
+  group('PageViewEdgeGuard 左边缘守卫', () {
+    testWidgets('边缘起手不翻页，边缘外照常滑切，竖滚与点按不吞', (tester) async {
+      final pager = PageController(initialPage: 1);
+      addTearDown(pager.dispose);
+      var taps = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: PageViewEdgeGuard(
+              child: PageView.builder(
+                controller: pager,
+                itemCount: 3,
+                itemBuilder: (_, index) => ListView(
+                  children: [
+                    SizedBox(
+                      height: 200,
+                      child: Center(child: Text('页$index')),
+                    ),
+                    ElevatedButton(
+                      onPressed: () => taps++,
+                      child: const Text('按钮'),
+                    ),
+                    for (var i = 0; i < 20; i++)
+                      SizedBox(height: 60, child: Text('行$i')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(pager.page, 1);
+
+      // 左边缘右滑（系统返回方向）不回上一页，左滑不进下一页。
+      await tester.flingFrom(const Offset(10, 300), const Offset(500, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(pager.page, 1);
+      await tester.flingFrom(const Offset(10, 300), const Offset(-500, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(pager.page, 1);
+
+      // 边缘外起手照常滑切。
+      await tester.flingFrom(const Offset(400, 300), const Offset(500, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(pager.page, 0);
+      await tester.flingFrom(const Offset(400, 300), const Offset(-500, 0), 1000);
+      await tester.pumpAndSettle();
+      expect(pager.page, 1);
+
+      // 左边缘竖滚不被守卫吞：列表照常滚动。
+      final before = tester.getRect(find.text('按钮').hitTestable()).top;
+      await tester.dragFrom(const Offset(10, 400), const Offset(0, -120));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.text('按钮').hitTestable()).top,
+        lessThan(before),
+      );
+      expect(pager.page, 1);
+
+      // 点按不被吞。
+      await tester.tap(find.text('按钮').hitTestable());
+      await tester.pump();
+      expect(taps, 1);
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+
+    testWidgets('胶囊换批 revealToken 变化时选中被挤出也滚入', (tester) async {
+      Widget app(double chipWidth, Object token) => MaterialApp(
+        home: Scaffold(
+          body: Align(
+            alignment: Alignment.topLeft,
+            child: SizedBox(
+              width: 300,
+              child: CapsuleScrollRow(
+                selectedIndex: 2,
+                revealToken: token,
+                spacing: 8,
+                children: [
+                  for (var i = 0; i < 6; i++)
+                    SizedBox(
+                      width: chipWidth,
+                      height: 34,
+                      child: Center(child: Text('胶囊$i')),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      // 窄胶囊时选中完整可见，不滚。
+      await tester.pumpWidget(app(60, 'a'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      var rect = tester.getRect(find.text('胶囊2'));
+      expect(rect.right, lessThanOrEqualTo(300));
+      // 换批后胶囊变宽（切组/切源标签变长），选中下标与
+      // 数量不变但被挤出屏外：token 变化触发滚入校正。
+      await tester.pumpWidget(app(140, 'b'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      rect = tester.getRect(find.text('胶囊2'));
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(300));
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
+  });
 }

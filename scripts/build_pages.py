@@ -58,9 +58,16 @@ def api(path: str) -> object:
         return json.load(response)
 
 
+def is_prerelease(release: dict) -> bool:
+    """预发布（滚动测试版 app-pre-release）不算正式版：
+    不进版本记录表，也不能冒充最新版进下载页/更新清单
+    （其标题带同版号，排序可能压过正式版）。"""
+    return bool(release.get("prerelease")) or release.get("tag_name") == "app-pre-release"
+
+
 def releases() -> list[dict]:
     data = api("/releases?per_page=40")
-    items = [item for item in data if not item.get("draft")]
+    items = [item for item in data if not item.get("draft") and not is_prerelease(item)]
     # GitHub 的列表顺序偶发把新 Release 排到中间，按语义版本自己排序，避免清单回落旧版。
     return sorted(items, key=release_key, reverse=True)
 
@@ -240,12 +247,13 @@ def render_download(release: dict) -> str:
         for needle, label in DESKTOP_LABELS
         if (asset := pick(assets, needle))
     )
-    # macos 尽力而为（Jordan 2026-12-15 拍板）：缺 dmg 时
-    # 下载页如实标注待补，不留死链接。
-    if not pick(assets, "macos-universal.dmg"):
-        desktop_cards += (
-            '<span class="chip chip-missing">macOS 通用 DMG · 本版待补</span>'
-        )
+    # 安卓先行/macos 尽力而为（Jordan 2026-12-15 拍板）：
+    # 缺失平台下载页如实标注待补，不留死链接。
+    for needle, label in DESKTOP_LABELS:
+        if not pick(assets, needle):
+            desktop_cards += (
+                f'<span class="chip chip-missing">{html.escape(label)} · 本版待补</span>'
+            )
     note_html = "".join(f"<li>{html.escape(line)}</li>" for line in data["notes"])
     return f"""
 <section class="section" id="download">
@@ -268,6 +276,9 @@ def render_download(release: dict) -> str:
 def render_history(items: list[dict]) -> str:
     rows = []
     for release in items:
+        # 防御：调用方直接传未过滤列表时预发布也不进表。
+        if is_prerelease(release):
+            continue
         assets = release.get("assets", [])
         phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(
             assets, "-armeabi-v7a.apk", "mobile"

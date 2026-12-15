@@ -227,4 +227,42 @@ void main() {
     ShellTabBar.sync(pageContext, history, false);
     expect(notifier.value, isEmpty);
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('bottomInsetOf：壳内 viewPadding 被剥时用壳层下传安全区', (tester) async {
+    final notifier = ValueNotifier<Set<Object>>({});
+    addTearDown(notifier.dispose);
+    double? inset;
+    Widget app({required bool shell, required double own}) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(viewPadding: EdgeInsets.only(bottom: own)),
+        child: shell
+            ? ShellTabBar(
+                notifier: notifier,
+                systemBottomInset: 48,
+                child: Builder(
+                  builder: (context) {
+                    inset = ShellTabBar.bottomInsetOf(context);
+                    return const SizedBox.shrink();
+                  },
+                ),
+              )
+            : Builder(
+                builder: (context) {
+                  inset = ShellTabBar.bottomInsetOf(context);
+                  return const SizedBox.shrink();
+                },
+              ),
+      ),
+    );
+    // 壳内 viewPadding.bottom 被剥成 0：虚拟键 48 必须补回来，
+    // 否则追剧/历史/我的列表末行被悬浮底栏压住。
+    await tester.pumpWidget(app(shell: true, own: 0));
+    expect(inset, 48);
+    // 壳层与自身都有值时取大不叠加，同一安全区只算一次。
+    await tester.pumpWidget(app(shell: true, own: 30));
+    expect(inset, 48);
+    // 非根页无壳层祖先：用自身 viewPadding。
+    await tester.pumpWidget(app(shell: false, own: 30));
+    expect(inset, 30);
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

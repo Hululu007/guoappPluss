@@ -1151,7 +1151,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
               bottom: AppScope.of(context).television
                   ? 27
                   : AppScope.formFactorOf(context) == FormFactor.phone && _v3
-                  ? 110 + MediaQuery.viewPaddingOf(context).bottom
+                  ? 110 + ShellTabBar.bottomInsetOf(context)
                   : 32,
             ),
           ),
