@@ -152,7 +152,6 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   Timer? _skipTimer;
   Object? _skipFor;
   bool _covered = false;
-  bool _chromeVisible = true;
 
   AppRepository get _repository => AppScope.of(context).repository;
   _SwipePool get _pool => _pools[_tab]!;
@@ -664,9 +663,6 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
-    // 遥控/键盘操作先呼出菜单：藏菜单时顶栏胶囊不在树上，
-    // 焦点送不过去；呼出后方向/确认照旧。
-    if (!_chromeVisible) setState(() => _chromeVisible = true);
     final key = event.logicalKey;
     // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
     final focusedTab = _SwipeTab.values
@@ -808,7 +804,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           onPageChanged: (index) => _onPageChanged(_tab, index),
           itemBuilder: (context, index) => _page(pool.items[index], index),
         ),
-        if (_chromeVisible) _topBar(),
+        _topBar(),
       ],
     );
   }
@@ -895,12 +891,13 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         ? _handle
         : null;
     final session = handle?.session;
-    // 单击只显隐菜单（顶栏/信息/右侧栏），不暂停；暂停/继续
-    // 点中心按钮（遥控 OK/空格不变）。无双击动作，单击立即生效。
+    // 单击暂停/继续（顶栏/信息/右侧栏常显即菜单，暂停时
+    // 中心按钮出现作继续入口；遥控 OK/空格不变）。
+    // 无双击动作，单击立即生效不加延迟。
     return PlayerTapGestureDetector(
       enabled: current,
       doubleTapEnabled: false,
-      onSingleTap: () => setState(() => _chromeVisible = !_chromeVisible),
+      onSingleTap: () => session?.togglePlayback(),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -932,9 +929,11 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           ),
           if (current && (_loadingDetail || (session?.loading ?? false)))
             const Center(child: CircularProgressIndicator(color: Colors.white)),
+          // 中心按钮只在暂停时出现（继续入口）：信息流播放中
+          // 常驻大按钮会遮画面，暂停入口是单击/遥控 OK。
           if (current &&
-              _chromeVisible &&
               session != null &&
+              session.paused &&
               session.ready &&
               !session.loading)
             Center(
@@ -947,8 +946,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             ),
           if (current && (_error != null || session?.error != null))
             _errorOverlay(session?.error ?? _error!),
-          if (current && _chromeVisible) _info(drama, session?.episode.number),
-          if (current && _chromeVisible) _rail(drama),
+          if (current) _info(drama, session?.episode.number),
+          if (current) _rail(drama),
           if (current && session != null) _progress(session.player),
         ],
       ),

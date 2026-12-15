@@ -92,7 +92,6 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   String _hint = '';
   bool? _full;
   bool _visible = true;
-  bool _dismissed = false;
   bool _holding = false;
   bool _dragging = false;
   // 拖动只动指示器：局部刷新，不整页 setState（见竖屏同口径）。
@@ -215,9 +214,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         if (playing) {
           _scheduleHide();
         } else if (_session.paused) {
-          // 暂停（中心/底栏/空格）呼出菜单且不自动藏；
-          // 手动单击藏掉后不被这条顶回来（无状态变化不触发）。
-          _dismissed = false;
+          // 暂停（单击/中心/底栏/空格）呼出菜单且不自动藏。
           _visible = true;
         }
         _refresh();
@@ -246,15 +243,15 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
       _panel != null ||
       _sheets > 0;
 
-  /// 控制层实际可见：暂停/未就绪默认常显（不自动藏），但单击
-  /// 手动藏掉（[_dismissed]）后尊重手动状态；面板/拖动/弹层
-  /// 强制可见，不受手动藏影响。
+  /// 控制层实际可见：暂停/未就绪常显（不自动藏），
+  /// 面板/拖动/弹层强制可见。
   bool get _controlsVisible =>
       _visible ||
       _dragging ||
       _panel != null ||
       _sheets > 0 ||
-      ((_session.paused || !_session.ready) && !_dismissed);
+      _session.paused ||
+      !_session.ready;
 
   void _scheduleHide() {
     _hideTimer?.cancel();
@@ -265,24 +262,16 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
   }
 
   void _show() {
-    _dismissed = false;
     if (!_visible) setState(() => _visible = true);
     _scheduleHide();
   }
 
-  /// 单击只显隐控制层：播放/暂停状态都不动播放；暂停时
-  /// 菜单不自动藏，但单击可手动藏、再单击呼出。面板开着时
-  /// 点面板外由遮罩关面板，不走这里翻转。
-  void _toggleControls() {
-    if (_controlsVisible && _panel == null && _sheets == 0 && !_dragging) {
-      _hideTimer?.cancel();
-      setState(() {
-        _visible = false;
-        _dismissed = true;
-      });
-    } else {
-      _show();
-    }
+  /// 单击暂停/继续并呼出菜单：暂停后菜单常显不自动藏，
+  /// 继续后按计时自动藏。面板开着时点面板外由遮罩关面板，
+  /// 不走这里（不误暂停）。
+  void _singleTap() {
+    _show();
+    _session.togglePlayback();
   }
 
   void _say(String text) {
@@ -335,7 +324,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   /// 双击保留既有分工：小窗任意位置进横屏全屏；全屏中间
   /// 暂停/继续、两侧快进/快退。单击已由判定器延迟确认，
-  /// 双击不会先触发单击显隐。
+  /// 双击不会先触发单击暂停。
   void _doubleTap(TapUpDetails details, double width, bool full) {
     if (_session.locked) return;
     final side = _tapSide(details.localPosition.dx, width, full);
@@ -629,7 +618,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           child: PlayerTapGestureDetector(
             enabled: !locked,
             isHolding: () => _holding,
-            onSingleTap: _toggleControls,
+            onSingleTap: _singleTap,
             onDoubleTap: (details, width) => _doubleTap(details, width, full),
             onTapIntercept: (details, width) =>
                 _streakIntercept(details, width, full),
@@ -686,7 +675,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               child: IgnorePointer(child: _thinProgress(context)),
             ),
           ),
-        // 中心播放/暂停按钮：菜单呼出时出现，点它才暂停/继续；
+        // 中心播放/暂停按钮：菜单呼出时出现，与单击同为暂停/继续入口；
         // 面板遮罩在更上层，面板开时点不到也不会穿透。
         Center(
           child: FadePresence(

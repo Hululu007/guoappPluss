@@ -90,7 +90,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Timer? _seekTimer;
   Timer? _idleTimer;
   bool _idle = false;
-  bool _chromeDismissed = false;
   bool _quietSwitch = false;
   late bool _lastPaused = _session.paused;
   late int _lastIndex = _session.index;
@@ -201,7 +200,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   void _wake() {
     _idleTimer?.cancel();
     _idle = false;
-    _chromeDismissed = false;
     _quietSwitch = false;
     _idleTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) setState(() => _idle = true);
@@ -210,7 +208,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
 
   bool get _chromeShown =>
       !_session.locked &&
-      !_chromeDismissed &&
       (!_session.store.playbackPreferences.autoHideControls ||
           !_idle ||
           _dragging ||
@@ -232,16 +229,11 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _say(tr('已解锁'));
   }
 
-  /// 单击只显隐控制层（播放/暂停都不动播放状态，暂停/继续走
-  /// 中心按钮/底栏）；双击进全屏（与横屏小窗双击同路）。
-  /// 暂停时菜单不自动藏，但单击可手动藏、再单击呼出。
-  void _toggleChrome() {
-    if (_chromeShown) {
-      _idleTimer?.cancel();
-      setState(() => _chromeDismissed = true);
-    } else {
-      setState(_wake);
-    }
+  /// 单击暂停/继续并呼出菜单：暂停后菜单常显，继续后
+  /// 按 idle 计时自动藏；双击进全屏（与横屏小窗双击同路）。
+  void _singleTap() {
+    setState(_wake);
+    _session.togglePlayback();
   }
 
   void _doubleTap() {
@@ -676,7 +668,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                 enabled: !_pinching && !_session.locked,
                 doubleTapEnabled: widget.onFullscreen != null,
                 isHolding: () => _holding,
-                onSingleTap: _toggleChrome,
+                onSingleTap: _singleTap,
                 onDoubleTap: (_, _) => _doubleTap(),
                 onLongPressStart: (details) =>
                     _pressStart(details, MediaQuery.sizeOf(context).width),
@@ -833,7 +825,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             height: bottom,
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: session.locked ? null : _toggleChrome,
+              onTap: session.locked ? null : _singleTap,
               onVerticalDragStart: session.locked ? null : (_) {},
             ),
           ),

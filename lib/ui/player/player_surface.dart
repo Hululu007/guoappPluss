@@ -99,7 +99,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   int _streakTaps = 0;
   bool _holding = false;
   bool _visible = true;
-  bool _dismissed = false;
   bool _episodesOpen = false;
   bool _overBar = false;
   bool _pointer = false;
@@ -173,7 +172,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
         if (playing) {
           _scheduleHide();
         } else if (_session.paused) {
-          _dismissed = false;
+          // 暂停呼出菜单且不自动藏（单击/中心/底栏/空格同路）。
           _visible = true;
         }
         _refresh();
@@ -207,8 +206,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       !_session.locked &&
       (_visible ||
           _episodesOpen ||
-          ((_session.paused || _session.stalled || !_session.ready) &&
-              !_dismissed));
+          _session.paused ||
+          _session.stalled ||
+          !_session.ready);
 
   bool get _lockable => widget.touch && widget.fullscreen && !desktopPlatform;
 
@@ -258,7 +258,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
 
   void _show() {
     if (!mounted) return;
-    _dismissed = false;
     if (!_visible) setState(() => _visible = true);
     _scheduleHide();
   }
@@ -279,20 +278,6 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     if (!mounted || _popup == null) return;
     setState(() => _popup = null);
     _scheduleHide();
-  }
-
-  /// 单击/鼠标单击只显隐控制层，播放/暂停都不动播放状态；
-  /// 暂停时不自动藏，但可手动藏。选集面板开时点外由遮罩关。
-  void _toggleControls() {
-    if (_controlsVisible && !_episodesOpen && _popup == null) {
-      _hideTimer?.cancel();
-      setState(() {
-        _visible = false;
-        _dismissed = true;
-      });
-    } else {
-      _show();
-    }
   }
 
   int _tapSide(double x, double width) =>
@@ -328,9 +313,12 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
     }
   }
 
+  /// 单击/鼠标单击暂停/继续并呼出菜单：暂停后菜单常显，
+  /// 继续后按计时自动藏。选集/弹窗开时点外由遮罩关，不走这里。
   void _singleTap() {
     widget.onSurface();
-    _toggleControls();
+    _show();
+    _session.togglePlayback();
   }
 
   void _wheel(PointerSignalEvent event) {
@@ -397,8 +385,8 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
       }
       _lastDesktopTap = event.position;
       _tapTimer?.cancel();
-      // PC 鼠标单击只显隐控制层（空格/中心按钮/底栏才暂停），
-      // 双击进/出全屏不变；等双击窗口过完才翻转，不闪烁。
+      // PC 鼠标单击暂停/继续+呼出菜单，双击进/出全屏不变；
+      // 等双击窗口过完才触发，双击不先暂停再翻回来。
       _tapTimer = Timer(kDoubleTapTimeout, () {
         _lastDesktopTap = null;
         if (!mounted) return;
@@ -754,7 +742,7 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
             ),
           ),
         ),
-        if (_session.ready && _popup == null && !_episodesOpen)
+        if (visible && _session.ready && _popup == null && !_episodesOpen)
           Center(
             child: PlayerCenterPlayButton(
               key: const ValueKey('center-play'),
