@@ -92,11 +92,11 @@ class _PlayerSeasonStripState extends State<PlayerSeasonStrip> {
   Widget _capsule(DramaSeason season, {required bool current}) {
     final busy = _switching || widget.session.switchingSeason;
     final enabled = !current && !season.upcoming && !busy;
-    final episodes = season.drama.displayEpisodes;
+    final episodes = season.drama.episodeLabel;
     final label = season.upcoming
         ? tr('{0} · 待上线', [season.label])
-        : episodes > 0
-        ? tr('{0} · {1}集', [season.label, episodes])
+        : episodes.isNotEmpty
+        ? tr('{0} · {1}', [season.label, episodes])
         : season.label;
     return Opacity(
       key: current ? _currentKey : null,

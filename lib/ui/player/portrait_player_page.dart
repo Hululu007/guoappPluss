@@ -1467,7 +1467,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ),
               Expanded(
                 child: Text(
-                  tr('· {0}共 {1} 集', [status, count]),
+                  tr('· {0} {1}', [
+                    status,
+                    episodeCountLabel(
+                      count,
+                      ongoing: drama.releaseStatus == 'ongoing',
+                    ),
+                  ]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(

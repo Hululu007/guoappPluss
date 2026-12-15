@@ -9,6 +9,7 @@ import 'package:media_kit/media_kit.dart';
 import '../../android_exo_player.dart';
 import '../../app_language.dart';
 import '../../media_controls.dart';
+import '../../models.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
 import '../../source_account.dart';
@@ -1239,7 +1240,13 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
                   children: [
                     Expanded(
                       child: Text(
-                        tr('选集 · 共 {0} 集', [session.detail.episodes.length]),
+                        tr('选集 · {0}', [
+                          episodeCountLabel(
+                            session.detail.episodes.length,
+                            ongoing:
+                                session.detail.drama.releaseStatus == 'ongoing',
+                          ),
+                        ]),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

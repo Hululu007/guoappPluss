@@ -1116,13 +1116,18 @@ class _FollowPageState extends State<FollowPage> {
     final String caption;
     String? longCaption;
     if (watch == null) {
-      caption = total > 0 ? tr('未观看 · 共 {0} 集', [total]) : tr('未观看');
+      caption = drama.episodeLabel.isNotEmpty
+          ? tr('未观看 · {0}', [drama.episodeLabel])
+          : tr('未观看');
     } else if (total > 0 && watch.episode >= total && watch.finished) {
       caption = tr('已看完');
     } else {
       caption = tr('看到第 {0} 集', [watch.episode]);
       if (total > 0) {
-        longCaption = tr('看到第 {0} 集 / 共 {1} 集', [watch.episode, total]);
+        longCaption = tr('看到第 {0} 集 / {1}', [
+          watch.episode,
+          drama.episodeLabel,
+        ]);
       }
     }
     final cornerBadge = entry.isSeries

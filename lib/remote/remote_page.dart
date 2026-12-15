@@ -628,8 +628,7 @@ class _RemotePageState extends State<RemotePage> {
               subtitle: Text(
                 [
                   SourceSite.byId(drama.source).name,
-                  if (drama.displayEpisodes > 0)
-                    tr('{0} 集', [drama.displayEpisodes]),
+                  if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
                 ].join(' · '),
                 style: TextStyle(color: colors.onSurfaceVariant),
               ),

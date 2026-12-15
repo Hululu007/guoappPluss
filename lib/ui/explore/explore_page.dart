@@ -917,7 +917,7 @@ class ExplorePageState extends State<ExplorePage> {
         drama: drama,
         kicker: tr('继续观看'),
         meta: total > 0
-            ? tr('看到第 {0} 集 · 共 {1} 集', [entry.episode, total])
+            ? tr('看到第 {0} 集 · {1}', [entry.episode, drama.episodeLabel])
             : tr('看到第 {0} 集', [entry.episode]),
         progress: total > 0 ? entry.episode / total : null,
         action: tr('继续第 {0} 集', [next]),
@@ -944,7 +944,7 @@ class ExplorePageState extends State<ExplorePage> {
         kicker: tr('今日推荐'),
         meta: [
           if (drama.category.isNotEmpty) drama.category,
-          if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
+          if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
         ].join(' · '),
         action: tr('立即观看'),
         onPlay: () => play(drama),
@@ -1019,7 +1019,7 @@ class _HeroCarouselState extends State<_HeroCarousel> {
       kicker: tr('今日推荐'),
       meta: [
         if (drama.category.isNotEmpty) drama.category,
-        if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
+        if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
       ].join(' · '),
       action: tr('立即观看'),
       onPlay: () => widget.onPlay(drama),

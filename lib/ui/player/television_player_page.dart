@@ -1655,7 +1655,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         style: TextStyle(color: Colors.white54, fontSize: 10),
                       ),
                     Text(
-                      tr('共 {0} 集', [episodes.length]),
+                      episodeCountLabel(episodes.length),
                       style: TextStyle(
                         color: Colors.white.withValues(alpha: .65),
                         fontSize: 15,

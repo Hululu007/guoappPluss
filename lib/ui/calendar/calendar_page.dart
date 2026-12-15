@@ -145,7 +145,7 @@ class _CalendarPageState extends State<CalendarPage> {
           final key = '${drama.source}/${drama.id}';
           final kind =
               _kindOf(drama.category) ??
-              drama.tags.map(_kindOf).whereType<String>().firstOrNull ??
+              drama.displayTags.map(_kindOf).whereType<String>().firstOrNull ??
               fetchKind;
           final existing = byKey[key];
           if (existing == null) {
@@ -263,7 +263,7 @@ class _CalendarPageState extends State<CalendarPage> {
           final key = '${drama.source}/${drama.id}';
           final kind =
               _kindOf(drama.category) ??
-              drama.tags.map(_kindOf).whereType<String>().firstOrNull;
+              drama.displayTags.map(_kindOf).whereType<String>().firstOrNull;
           final existing = byKey[key];
           if (existing == null) {
             byKey[key] = _Entry(drama, kind: kind, metric: item.metric);
@@ -349,7 +349,7 @@ class _CalendarPageState extends State<CalendarPage> {
         drama,
         kind:
             _kindOf(drama.category) ??
-            drama.tags.map(_kindOf).whereType<String>().firstOrNull,
+            drama.displayTags.map(_kindOf).whereType<String>().firstOrNull,
       );
     }
     for (final reservation in _book.active) {
@@ -807,7 +807,7 @@ class _CalendarRow extends StatelessWidget {
                         ),
                       ),
                     ),
-                  if (drama.displayEpisodes > 0)
+                  if (drama.episodeLabel.isNotEmpty)
                     Positioned(
                       right: 6,
                       bottom: 6,
@@ -821,7 +821,7 @@ class _CalendarRow extends StatelessWidget {
                           borderRadius: BorderRadius.circular(V3.radiusBadge),
                         ),
                         child: Text(
-                          tr('共 {0} 集', [drama.displayEpisodes]),
+                          drama.episodeLabel,
                           style: const TextStyle(
                             fontSize: V3.fontBadge,
                             fontWeight: FontWeight.w700,

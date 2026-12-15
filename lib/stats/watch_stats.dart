@@ -148,7 +148,7 @@ class WatchStats {
     if (category.isNotEmpty && !_genericGenres.contains(category)) {
       return category;
     }
-    for (final tag in drama.tags) {
+    for (final tag in drama.displayTags) {
       final value = tag.trim();
       if (value.isNotEmpty && !_genericGenres.contains(value)) return value;
     }

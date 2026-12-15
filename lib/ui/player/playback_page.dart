@@ -614,7 +614,7 @@ class _PlaybackPageState extends State<PlaybackPage> {
           );
     final meta = [
       if (drama.category.isNotEmpty) drama.category,
-      if (drama.displayEpisodes > 0) tr('共 {0} 集', [drama.displayEpisodes]),
+      if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
       if (drama.score.isNotEmpty) drama.score,
     ].join(' · ');
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;

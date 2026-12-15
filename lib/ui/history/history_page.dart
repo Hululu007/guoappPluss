@@ -919,7 +919,7 @@ class _HistoryPageState extends State<HistoryPage> {
     final caption = total > 0 && entry.episode >= total && entry.finished
         ? tr('已看完')
         : total > 0
-        ? tr('看到第 {0} 集 / 共 {1} 集', [entry.episode, total])
+        ? tr('看到第 {0} 集 / {1}', [entry.episode, drama.episodeLabel])
         : tr('看到第 {0} 集', [entry.episode]);
     final selected = selection?.contains(drama.id);
     return FocusRing(
@@ -972,7 +972,7 @@ class _HistoryPageState extends State<HistoryPage> {
                               ),
                             ),
                             child: Text(
-                              tr('共 {0} 集', [total]),
+                              drama.episodeLabel,
                               maxLines: 1,
                               style: const TextStyle(
                                 fontSize: 11,
@@ -1095,7 +1095,7 @@ class _HistoryPageState extends State<HistoryPage> {
       progress: total > 0 ? entry.episode / total : 0,
       caption: finished ? tr('已看完') : tr('看到第 {0} 集', [entry.episode]),
       longCaption: !finished && total > 0
-          ? tr('看到第 {0} 集 / 共 {1} 集', [entry.episode, total])
+          ? tr('看到第 {0} 集 / {1}', [entry.episode, drama.episodeLabel])
           : null,
       tag: SourceSite.byId(drama.source).name,
       selected: selection?.contains(drama.id),

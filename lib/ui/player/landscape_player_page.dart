@@ -1455,7 +1455,11 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
                 Expanded(
                   child: Text(
                     episodes
-                        ? tr('共 {0} 集', [session.detail.episodes.length])
+                        ? episodeCountLabel(
+                            session.detail.episodes.length,
+                            ongoing:
+                                session.detail.drama.releaseStatus == 'ongoing',
+                          )
                         : '',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -1665,13 +1669,19 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     final meta = _v3
         ? [
             if (drama.category.isNotEmpty) drama.category,
-            tr('全 {0} 集', [session.detail.episodes.length]),
+            episodeCountLabel(
+              session.detail.episodes.length,
+              ongoing: drama.releaseStatus == 'ongoing',
+            ),
             if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
             SourceSite.byId(drama.source).name,
           ]
         : [
             SourceSite.byId(drama.source).name,
-            tr('共 {0} 集', [session.detail.episodes.length]),
+            episodeCountLabel(
+              session.detail.episodes.length,
+              ongoing: drama.releaseStatus == 'ongoing',
+            ),
             if (drama.releaseLabel != tr('状态未知')) drama.releaseLabel,
             if (drama.category.isNotEmpty) drama.category,
           ];

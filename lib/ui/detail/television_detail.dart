@@ -592,7 +592,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       spacing: 14,
       children: [
         Text(tr('选集'), style: _text(25, 28, Colors.white, FontWeight.w800)),
-        Text(tr('共 {0} 集', [count]), style: _text(15, 22, V3.textTertiary)),
+        Text(
+          episodeCountLabel(
+            count,
+            ongoing: _details.drama.releaseStatus == 'ongoing',
+          ),
+          style: _text(15, 22, V3.textTertiary),
+        ),
         const Spacer(),
         if (count > _columns * 2)
           Text(tr('方向键查看更多 ›'), style: _text(14, 20, V3.textTertiary)),
@@ -611,7 +617,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final meta = [
       if (year != null) year,
       if (drama.category.isNotEmpty) drama.category,
-      if (count > 0) tr('全 {0} 集', [count]),
+      if (count > 0)
+        episodeCountLabel(count, ongoing: drama.releaseStatus == 'ongoing'),
       if (drama.releaseStatus.isNotEmpty && drama.releaseStatus != 'unknown')
         drama.releaseLabel,
       // 站源名只在下方「片源」胶囊显示，元信息行不再重复。
@@ -681,7 +688,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                   style: _text(17, 24, V3.textTertiary),
                 ),
               ],
-              if (drama.tags.any((tag) => tag != drama.category)) ...[
+              if (drama.displayTags.any((tag) => tag != drama.category)) ...[
                 const SizedBox(height: 8),
                 SizedBox(
                   height: 28,
@@ -691,7 +698,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                     clipBehavior: Clip.hardEdge,
                     children: [
                       for (final tag
-                          in drama.tags
+                          in drama.displayTags
                               .where((tag) => tag != drama.category)
                               .take(12))
                         DecoratedBox(

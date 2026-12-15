@@ -1432,7 +1432,11 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     final meta = _v3
         ? [
             if (drama.category.isNotEmpty) drama.category,
-            if (count > 0) tr('全 {0} 集', [count]),
+            if (count > 0)
+              episodeCountLabel(
+                count,
+                ongoing: drama.releaseStatus == 'ongoing',
+              ),
             if (drama.releaseStatus.isNotEmpty &&
                 drama.releaseStatus != 'unknown')
               drama.releaseLabel,
@@ -1440,8 +1444,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           ]
         : [
             SourceSite.byId(drama.source).name,
-            if (drama.displayEpisodes > 0)
-              tr('共 {0} 集', [drama.displayEpisodes]),
+            if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
             if (drama.releaseStatus.isNotEmpty &&
                 drama.releaseStatus != 'unknown')
               drama.releaseLabel,
@@ -1618,7 +1621,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Widget? _tags(Drama drama, _Metrics m) {
     // 题材已在标题元信息里，标签行不再重复同一词。
     final tags = [
-      for (final tag in drama.tags)
+      for (final tag in drama.displayTags)
         if (tag != drama.category) tag,
     ];
     if (tags.isEmpty) return null;
@@ -2440,10 +2443,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                           [
                                             if (item.category.isNotEmpty)
                                               item.category,
-                                            if (item.displayEpisodes > 0)
-                                              tr('共 {0} 集', [
-                                                item.displayEpisodes,
-                                              ]),
+                                            if (item.episodeLabel.isNotEmpty)
+                                              item.episodeLabel,
                                             SourceSite.byId(item.source).name,
                                           ].join(' · '),
                                           maxLines: 1,
@@ -2678,10 +2679,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                         SourceSite.byId(
                                           season.drama.source,
                                         ).name,
-                                        if (season.drama.displayEpisodes > 0)
-                                          tr('共 {0} 集', [
-                                            season.drama.displayEpisodes,
-                                          ]),
+                                        if (season.drama.episodeLabel
+                                            .isNotEmpty)
+                                          season.drama.episodeLabel,
                                         if (season.onlineLabel
                                             case final label?)
                                           label,
@@ -2848,7 +2848,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Widget _episodeTitle(DramaDetails details, _Metrics m) {
     final current = details.currentIndex;
     final summary = [
-      tr('{0} 集', [details.episodes.length]),
+      episodeCountLabel(
+        details.episodes.length,
+        ongoing: details.drama.releaseStatus == 'ongoing',
+      ),
       if (current != null) tr('当前第 {0} 集', [details.episodes[current].number]),
     ].join(' · ');
     return Row(
@@ -2919,7 +2922,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
               child: Text(
-                tr('共 {0} 集', [details.episodes.length]),
+                episodeCountLabel(
+                  details.episodes.length,
+                  ongoing: details.drama.releaseStatus == 'ongoing',
+                ),
                 style: TextStyle(fontSize: m.summary, color: V3.textTertiary),
               ),
             ),

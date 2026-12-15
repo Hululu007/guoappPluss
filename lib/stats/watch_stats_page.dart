@@ -1026,9 +1026,9 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                             ),
                             Text(
                               item.entry.drama.displayEpisodes > 0
-                                  ? tr('看到第 {0} 集 · 共 {1} 集', [
+                                  ? tr('看到第 {0} 集 · {1}', [
                                       item.entry.episode,
-                                      item.entry.drama.displayEpisodes,
+                                      item.entry.drama.episodeLabel,
                                     ])
                                   : tr('看到第 {0} 集', [item.entry.episode]),
                               style: TextStyle(

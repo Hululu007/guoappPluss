@@ -616,7 +616,7 @@ class _RankRow extends StatelessWidget {
     };
     // 集数角标只显可信集数（displayEpisodes 滤掉 1000 这类
     // 占位值），预约榜未上线无集数不显，宁缺勿假。
-    final episodes = drama.displayEpisodes;
+    final episodes = drama.episodeLabel;
     return FocusRing(
       radius: V3.radiusCard,
       child: InkWell(
@@ -656,7 +656,7 @@ class _RankRow extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (episodes > 0)
+                  if (episodes.isNotEmpty)
                     Positioned(
                       right: 6,
                       bottom: 6,
@@ -670,7 +670,7 @@ class _RankRow extends StatelessWidget {
                           borderRadius: BorderRadius.circular(V3.radiusBadge),
                         ),
                         child: Text(
-                          tr('共 {0} 集', [episodes]),
+                          episodes,
                           style: const TextStyle(
                             fontSize: V3.fontBadge,
                             fontWeight: FontWeight.w700,

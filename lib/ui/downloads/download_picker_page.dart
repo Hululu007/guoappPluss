@@ -344,7 +344,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
           ),
         ),
         Text(
-          tr('选集 · 共 {0} 集', [_episodes.length]),
+          tr('选集 · {0}', [episodeCountLabel(_episodes.length)]),
           style: const TextStyle(
             fontSize: 20,
             fontWeight: FontWeight.w600,
@@ -515,7 +515,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
                       ),
                       if (_v3) _qualityRow(),
                       Text(
-                        tr('选集 · 共 {0} 集', [_episodes.length]),
+                        tr('选集 · {0}', [episodeCountLabel(_episodes.length)]),
                         style: const TextStyle(
                           fontSize: 20,
                           fontWeight: FontWeight.w600,

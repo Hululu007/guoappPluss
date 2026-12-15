@@ -231,6 +231,33 @@ Map<String, dynamic> _jsonMap(Object? value) => value is Map<String, dynamic>
     ? value
     : Map<String, dynamic>.from(value as Map);
 
+/// 标签展示口径：付费词与日期/预约文案不是题材标签，过滤。
+bool isDisplayTag(String tag) {
+  final text = tag.trim();
+  if (text.isEmpty) return false;
+  final lower = text.toLowerCase();
+  if (lower == 'vip' ||
+      text == '付费' ||
+      text == '付费短剧' ||
+      lower == 'vip专享' ||
+      lower == 'vip 专享') {
+    return false;
+  }
+  if (text.contains('上线') || text.contains('人预约')) return false;
+  return true;
+}
+
+int _remarkEpisodeCount(String remark) {
+  final match = RegExp(r'(\d+)\s*集').firstMatch(remark);
+  return match == null ? 0 : int.parse(match.group(1)!);
+}
+
+/// 真实分集数文案（详情/播放选集面板）：与卡片同口径。
+String episodeCountLabel(int count, {bool ongoing = false}) {
+  if (count <= 0) return '';
+  return ongoing ? tr('更新至{0}集', [count]) : tr('全{0}集', [count]);
+}
+
 class Drama {
   const Drama({
     required this.id,
@@ -249,6 +276,7 @@ class Drama {
     this.tags = const [],
     this.releaseStatus = '',
     this.badge = '',
+    this.remark = '',
   }) : vipStatus = vip;
   final String id;
   final String source;
@@ -268,12 +296,40 @@ class Drama {
   final String releaseStatus;
   final String badge;
 
+  /// 站源集数文案原文（红果 episode_right_text，如「全80集」
+  /// 「更新至40集」），卡片角标优先展示其规范化结果。
+  final String remark;
+
   /// 展示用集数：目录接口偶有占位/上限值（如红果 episode_cnt
   /// 返回 1000，App 与模块均无截断，系上游灌水），短剧真实集数
   /// 极少过千。不可信时返回 0，卡片/Hero 不显集数；详情页真实
   /// 分集数（details.episodes.length）不走这里，听书章节数可
   /// 真实过千也不走这里。
   int get displayEpisodes => episodes > 0 && episodes < 1000 ? episodes : 0;
+
+  /// 展示标签：过滤付费词（vip/付费/付费短剧/vip专享）与
+  /// 非题材文案（含「上线」「人预约」的日期/预约标签），
+  /// 详情标签行不出现付费词和日期文案。
+  List<String> get displayTags => [
+    for (final tag in tags)
+      if (isDisplayTag(tag)) tag.trim(),
+  ];
+
+  bool get _ongoing =>
+      releaseStatus == 'ongoing' ||
+      remark.contains('更新至') ||
+      remark.contains('未完结') ||
+      remark.contains('连载');
+
+  /// 全站统一集数文案：完结/未知「全N集」，连载中「更新至N集」。
+  /// remark（episode_right_text）优先取数规范化；占位集数
+  /// （≥1000）不展示，无可信集数返回空。
+  String get episodeLabel {
+    final fromRemark = _remarkEpisodeCount(remark);
+    final count = fromRemark > 0 ? fromRemark : displayEpisodes;
+    if (count <= 0 || count >= 1000) return '';
+    return _ongoing ? tr('更新至{0}集', [count]) : tr('全{0}集', [count]);
+  }
 
   String get releaseLabel => switch (releaseStatus) {
     'finished' || 'completed' => tr('已完结'),
@@ -305,6 +361,7 @@ class Drama {
     tags: (json['tags'] as List? ?? const []).whereType<String>().toList(),
     releaseStatus: json['releaseStatus'] as String? ?? '',
     badge: json['badge'] as String? ?? '',
+    remark: json['remark'] as String? ?? '',
   );
   Map<String, dynamic> toJson() => {
     'metadataSchema': 1,
@@ -324,6 +381,7 @@ class Drama {
     'tags': tags,
     'releaseStatus': releaseStatus,
     'badge': badge,
+    'remark': remark,
   };
 
   Drama merge(Drama fresh) {
@@ -367,6 +425,7 @@ class Drama {
           ? releaseStatus
           : fresh.releaseStatus,
       badge: fresh.badge.isEmpty ? badge : fresh.badge,
+      remark: fresh.remark.isEmpty ? remark : fresh.remark,
     );
   }
 }

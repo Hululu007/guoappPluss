@@ -261,9 +261,9 @@ func NativeNormalize(drama Drama) LibraryDrama {
 	source, sourceID, _ := SplitProviderDramaID(drama.ID)
 	return LibraryDrama{MetadataSchema: 1, ID: drama.ID, Source: source, SourceID: sourceID, Title: drama.DisplayTitle(),
 		Description: FirstNonEmpty(drama.Desc, drama.Intro), Cover: cover, Episodes: episodes,
-		Category: nativeDramaCategory(drama), VIP: drama.VIP,
+		Category: nativeDisplayCategory(drama), VIP: drama.VIP,
 		Heat: drama.Heat, Views: drama.Views, OnlineDate: ProviderReleaseDate(drama.OnlineDate), Score: NativeDramaScore(drama.Score),
-		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge}
+		Tags: nativeDisplayTags(drama.Tags), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge, Remark: drama.Remark}
 }
 
 func NativeDramaScore(score string) string {
@@ -981,4 +981,32 @@ func (engine *nativeEngine) nativeResolve(ctx context.Context, input nativeInput
 		}
 	}
 	return engine.nativeOpenPlayback(ctx, choice)
+}
+
+// nativeDisplayTags 标签展示口径：过滤付费词（vip/付费/付费短剧/
+// vip专享）与含「上线」「人预约」的非题材文案，与 Dart
+// isDisplayTag 同规。
+func nativeDisplayTags(tags []string) []string {
+	out := make([]string, 0, len(tags))
+	for _, tag := range tags {
+		text := strings.TrimSpace(tag)
+		lower := strings.ToLower(text)
+		if text == "" || lower == "vip" || text == "付费" || text == "付费短剧" ||
+			lower == "vip专享" || lower == "vip 专享" ||
+			strings.Contains(text, "上线") || strings.Contains(text, "人预约") {
+			continue
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
+// nativeDisplayCategory 分类若是付费/日期文案标签则清空，
+// 不让「付费短剧」之类占题材位。
+func nativeDisplayCategory(drama Drama) string {
+	category := nativeDramaCategory(drama)
+	if len(nativeDisplayTags([]string{category})) == 0 {
+		return ""
+	}
+	return category
 }

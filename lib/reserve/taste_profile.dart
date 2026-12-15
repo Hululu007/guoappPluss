@@ -112,7 +112,7 @@ class TasteProfile {
   /// 一部剧的题材标签（分类拆分 + tags），去掉泛词。
   static List<String> tagsOf(Drama drama) {
     final tags = <String>{};
-    for (final raw in [drama.category, ...drama.tags]) {
+    for (final raw in [drama.category, ...drama.displayTags]) {
       for (final part in raw.split(RegExp(r'[,，、/|·\s]+'))) {
         final tag = part.trim();
         if (!_generic.contains(tag) && tag.length <= 8) tags.add(tag);

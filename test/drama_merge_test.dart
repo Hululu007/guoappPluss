@@ -34,4 +34,50 @@ void main() {
     expect(_episodes(1000).displayEpisodes, 0);
     expect(_episodes(2000).displayEpisodes, 0);
   });
+  test('标签过滤付费词与日期预约文案', () {
+    const drama = Drama(
+      id: 'hongguo:1',
+      source: 'hongguo',
+      title: '剧',
+      tags: [
+        '都市',
+        'vip',
+        'VIP',
+        '付费',
+        '付费短剧',
+        'vip专享',
+        '12月18日上线',
+        '681.9万人预约',
+        '甜宠',
+      ],
+    );
+    expect(drama.displayTags, ['都市', '甜宠']);
+    expect(isDisplayTag('上线'), isFalse);
+    expect(isDisplayTag('逆袭'), isTrue);
+  });
+
+  test('集数文案统一全N集/更新至N集，remark优先，1000占位隐藏', () {
+    Drama make({int episodes = 0, String remark = '', String status = ''}) =>
+        Drama(
+          id: 'hongguo:1',
+          source: 'hongguo',
+          title: '剧',
+          episodes: episodes,
+          remark: remark,
+          releaseStatus: status,
+        );
+    expect(make(episodes: 80).episodeLabel, '全80集');
+    expect(make(episodes: 40, status: 'ongoing').episodeLabel, '更新至40集');
+    expect(make(episodes: 80, remark: '更新至40集').episodeLabel, '更新至40集');
+    expect(make(remark: '共80集').episodeLabel, '全80集');
+    expect(make(episodes: 1000).episodeLabel, '');
+    expect(make(episodes: 1000, remark: '共1000集').episodeLabel, '');
+    expect(make().episodeLabel, '');
+    expect(episodeCountLabel(80), '全80集');
+    expect(episodeCountLabel(40, ongoing: true), '更新至40集');
+    // remark 全链路往返与合并保留。
+    final roundTrip = Drama.fromJson(make(remark: '全80集').toJson());
+    expect(roundTrip.remark, '全80集');
+    expect(make(remark: '全80集').merge(make()).remark, '全80集');
+  });
 }

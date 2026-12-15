@@ -33,3 +33,20 @@ func TestRankingResponseItemMetricType(t *testing.T) {
 		t.Fatalf("空 metricType 不应输出: %s", body)
 	}
 }
+
+// 标签过滤与 remark 透传：付费/日期文案不进展示标签，
+// episode_right_text 原文进 LibraryDrama.remark。
+func TestNativeNormalizeRemarkAndTags(t *testing.T) {
+	got := NativeNormalize(Drama{
+		ID:     "hongguo:1",
+		Title:  "剧",
+		Remark: "更新至40集",
+		Tags:   []string{"都市", "vip", "付费短剧", "12月18日上线", "681.9万人预约", "甜宠"},
+	})
+	if got.Remark != "更新至40集" {
+		t.Fatalf("remark 未透传: %q", got.Remark)
+	}
+	if len(got.Tags) != 2 || got.Tags[0] != "都市" || got.Tags[1] != "甜宠" {
+		t.Fatalf("标签未过滤: %v", got.Tags)
+	}
+}

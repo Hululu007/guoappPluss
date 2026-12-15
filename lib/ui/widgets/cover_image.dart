@@ -125,14 +125,15 @@ class DramaCover extends StatelessWidget {
                 ),
               ),
             ),
-          if (details && (drama.badge.isNotEmpty || drama.displayEpisodes > 0))
+          if (details &&
+              (drama.episodeLabel.isNotEmpty || drama.badge.isNotEmpty))
             Positioned(
               left: 9,
               bottom: 9,
               child: Text(
-                drama.badge.isNotEmpty
-                    ? drama.badge
-                    : tr('共 {0} 集', [drama.displayEpisodes]),
+                drama.episodeLabel.isNotEmpty
+                    ? drama.episodeLabel
+                    : drama.badge,
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: V3.fontCardSub,
