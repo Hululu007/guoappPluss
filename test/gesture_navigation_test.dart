@@ -115,7 +115,10 @@ void main() {
       tester.state<NavigatorState>(find.byType(Navigator).first).pop();
       await tester.pumpAndSettle();
       expect(find.text('页面A'), findsOneWidget);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 
   group('预测式返回跟手预览', () {
@@ -164,7 +167,9 @@ void main() {
               matching: find.byType(Transform),
             ),
           )
-          .map((transform) => transform.transform.getMaxScaleOnAxis());
+          // 不能用 getMaxScaleOnAxis：它含 z 轴（恒 1），缩放 .95
+          // 也测不出来；storage[0] 是 x 轴缩放分量。
+          .map((transform) => transform.transform.storage[0]);
       expect(scales.any((scale) => (scale - .95).abs() < .01), isTrue);
 
       // 取消：回到原页，且下一次手势还能接（userGesture 已释放）。
@@ -178,7 +183,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('第二页'), findsNothing);
       expect(find.text('打开'), findsOneWidget);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 
   group('横屏全屏返回一次到位', () {
@@ -224,7 +232,10 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       expect(advances, 2);
       clock.dispose();
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 
   group('快进手势留边不抢返回', () {
@@ -282,6 +293,9 @@ void main() {
       await tester.dragFrom(const Offset(795, 300), const Offset(-200, 0));
       await tester.pumpAndSettle();
       expect(starts, 1);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 }

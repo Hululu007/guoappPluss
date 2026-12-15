@@ -693,7 +693,14 @@ class _EpisodeCell extends StatelessWidget {
                 ),
               )
             else
-              Text('${episode.number}', style: style),
+              // 当前集带均衡器图标时三位数在窄格里会溢出（真机大字体
+              // 同样）：允许等比缩字，格宽够时不缩。
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text('${episode.number}', style: style),
+                ),
+              ),
           ],
         ),
       );

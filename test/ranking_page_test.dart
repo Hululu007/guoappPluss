@@ -129,7 +129,10 @@ void main() {
     await tester.tap(find.text('全部'));
     await _settle(tester);
     expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('切榜回顶：滚过的榜滑走再回来从榜首看，触底独立翻页', (tester) async {
     final repository = _RankingRepository()
@@ -170,7 +173,10 @@ void main() {
       repository.requests.where((r) => r.endsWith('|2')),
       everyElement(contains('热播')),
     );
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('空榜与坏榜进分页器，状态页上仍可左右滑走', (tester) async {
     final repository = _RankingRepository()
@@ -198,7 +204,10 @@ void main() {
     await _swipePage(tester, 500);
     expect(find.text('全部热播第1名').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('窄屏多榜：滑到末榜时选中胶囊自动滚入可见', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
@@ -229,7 +238,10 @@ void main() {
     final chipCenter = tester.getCenter(find.text('收藏榜'));
     expect(chipCenter.dx, inInclusiveRange(0, 360));
     expect(tester.takeException(), isNull);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('TV 不分页：胶囊点选切榜', (tester) async {
     final repository = _RankingRepository()
@@ -247,5 +259,8 @@ void main() {
     await tester.tap(find.text('新剧'));
     await _settle(tester);
     expect(find.text('全部新剧第1名'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

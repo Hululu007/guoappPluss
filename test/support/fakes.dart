@@ -99,6 +99,9 @@ Future<LocalStore> openStore([
   Map<String, Object> initial = const {},
   Future<String> Function(String pin, String salt)? pinHasher,
   LocalFiles? files,
+  // tester.runAsync 真实区里没有 test zone，addTearDown 会抛；
+  // 那种调用传 false 并在测试区自行 addTearDown(store.dispose)。
+  bool registerTearDown = true,
 ]) async {
   SharedPreferences.setMockInitialValues(Map.of(initial));
   final store = await LocalStore.open(
@@ -106,7 +109,7 @@ Future<LocalStore> openStore([
     files ?? MemoryFiles(),
     pinHasher: pinHasher,
   );
-  addTearDown(store.dispose);
+  if (registerTearDown) addTearDown(store.dispose);
   return store;
 }
 

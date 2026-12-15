@@ -215,7 +215,10 @@ void main() {
     expect(find.text('今日新剧甲'), findsOneWidget);
     expect(find.text('刷新失败，显示上次数据'), findsOneWidget);
     expect(find.text('当前站源暂无带上线日期的新剧'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('force 刷新全部报错时保留旧数据并提示', (tester) async {
     final repository = _CalendarRepository();
@@ -230,7 +233,10 @@ void main() {
     expect(find.text('今日新剧甲'), findsOneWidget);
     expect(find.text('刷新失败，显示上次数据'), findsOneWidget);
     expect(find.text('新剧日历加载失败'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('force 刷新只回无日期条目时保留旧数据', (tester) async {
     final repository = _CalendarRepository();
@@ -245,7 +251,10 @@ void main() {
     expect(find.text('今日新剧甲'), findsOneWidget);
     expect(find.text('无日期的剧'), findsNothing);
     expect(find.text('刷新失败，显示上次数据'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('部分页失败时新旧合并，旧条目不被刷掉', (tester) async {
     final repository = _CalendarRepository();
@@ -260,7 +269,10 @@ void main() {
     expect(find.text('今日新剧甲'), findsOneWidget);
     expect(find.text('今日新剧乙'), findsOneWidget);
     expect(find.text('部分刷新失败，已保留上次数据'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('刷新中保留胶囊与旧列表，连点不叠发请求', (tester) async {
     final repository = _CalendarRepository();
@@ -291,7 +303,10 @@ void main() {
     await _settle(tester);
     expect(find.text('今日新剧甲'), findsOneWidget);
     expect(find.text('刷新失败，显示上次数据'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('即将上线接预约榜真数据：预计日期与预约人数，去重优先', (tester) async {
     final repository = _CalendarRepository();
@@ -337,7 +352,10 @@ void main() {
     // 无确切日期的预约条目也进即将上线，保留预计文案不硬凑日期。
     expect(find.text('模糊预计新剧'), findsOneWidget);
     expect(find.textContaining('预计2月上线'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('首次加载真无数据才进空状态', (tester) async {
     final repository = _CalendarRepository()..mode = _Mode.empty;
@@ -346,7 +364,10 @@ void main() {
     await _settle(tester);
 
     expect(find.text('当前站源暂无带上线日期的新剧'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('首次加载全部失败进错误页而不是空状态', (tester) async {
     final repository = _CalendarRepository()..mode = _Mode.error;
@@ -356,7 +377,10 @@ void main() {
 
     expect(find.text('新剧日历加载失败'), findsOneWidget);
     expect(find.text('当前站源暂无带上线日期的新剧'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('日历请求限并发 4，多页多分类不全量齐发', (tester) async {
     final repository = _CalendarRepository()
@@ -380,7 +404,10 @@ void main() {
     expect(repository.catalogCalls, 17);
     expect(repository.maxActiveCatalog, lessThanOrEqualTo(4));
     expect(find.text('今日新剧甲'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('日历总超时 20 秒截止，保留旧数据不无限转圈', (tester) async {
     final repository = _CalendarRepository();
@@ -403,7 +430,10 @@ void main() {
     repository.gate!.complete();
     repository.gate = null;
     await _settle(tester);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('切源后日历弃旧源数据按新源重载', (tester) async {
     if (!allSourcesEnabled) return;
@@ -418,7 +448,10 @@ void main() {
     await _settle(tester);
     expect(find.text('新源新剧'), findsOneWidget);
     expect(find.text('今日新剧甲'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
   testWidgets('段/类型胶囊横滑行，点选与内容左右滑切段互相同步', (tester) async {
     final repository = _CalendarRepository()
       ..pageOneItems = [
@@ -477,7 +510,10 @@ void main() {
     await _swipePage(tester, -500);
     expect(find.text('未来真人甲').hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('刷新后当前段消失：页码同步不越界并落回有数据的段', (tester) async {
     final repository = _CalendarRepository()
@@ -510,7 +546,10 @@ void main() {
     // 同步后仍可滑切到近7天。
     await _swipePage(tester, -500);
     expect(find.text('昨日真人甲').hitTestable(), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('窄屏多段：滑到末段时选中胶囊自动滚入可见', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
@@ -538,7 +577,10 @@ void main() {
     final chipCenter = tester.getCenter(find.text('我的追剧 · 1'));
     expect(chipCenter.dx, inInclusiveRange(0, 360));
     expect(tester.takeException(), isNull);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('TV 不分页：胶囊点选切段，首胶囊 autofocus', (tester) async {
     final repository = _CalendarRepository()
@@ -562,6 +604,9 @@ void main() {
     await tester.tap(find.text('即将上线 · 1'));
     await _settle(tester);
     expect(find.text('未来真人甲'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
 }

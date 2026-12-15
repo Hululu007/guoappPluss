@@ -22,6 +22,17 @@ class _ModuleRepository extends FakeRepository {
 }
 
 void main() {
+  // flutter_test_config 全局初始化 TestWidgetsFlutterBinding 后，
+  // binding 顺带装了 mock HttpClient（所有请求回 400）；本文件测的
+  // 是真实回环服务，必须恢复真实 HTTP，测完还原不影响同进程其它
+  // 断言口径。
+  HttpOverrides? previousOverrides;
+  setUpAll(() {
+    previousOverrides = HttpOverrides.current;
+    HttpOverrides.global = null;
+  });
+  tearDownAll(() => HttpOverrides.global = previousOverrides);
+
   test('local resources only scan Candy/py and Candy/js', () async {
     final root = await Directory.systemTemp.createTemp('local-resources');
     addTearDown(() => root.delete(recursive: true));

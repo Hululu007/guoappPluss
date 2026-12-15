@@ -79,8 +79,12 @@ void main() {
     'skeleton cross-fades cleanly into loading-cover grid without blank flash',
     (tester) async {
       final repository = _ExploreTestRepository();
-      final store = await openStore();
-      await store.setExploreBanner(false);
+      // 同 television_remote_test：store 通道操作放真实区，
+      // FakeAsync 里 await 可能挂死（desktop 项 CI 挂满 90 秒）。
+      final store =
+          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setExploreBanner(false));
 
       await tester.pumpWidget(
         _buildExploreApp(repository: repository, store: store),
@@ -139,8 +143,12 @@ void main() {
     'disableAnimations replaces skeleton with grid immediately on first frame',
     (tester) async {
       final repository = _ExploreTestRepository();
-      final store = await openStore();
-      await store.setExploreBanner(false);
+      // 同 television_remote_test：store 通道操作放真实区，
+      // FakeAsync 里 await 可能挂死（desktop 项 CI 挂满 90 秒）。
+      final store =
+          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setExploreBanner(false));
 
       await tester.pumpWidget(
         _buildExploreApp(
@@ -176,8 +184,12 @@ void main() {
       addTearDown(tester.view.reset);
 
       final repository = _ExploreTestRepository();
-      final store = await openStore();
-      await store.setExploreBanner(false);
+      // 同 television_remote_test：store 通道操作放真实区，
+      // FakeAsync 里 await 可能挂死（desktop 项 CI 挂满 90 秒）。
+      final store =
+          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setExploreBanner(false));
 
       await tester.pumpWidget(
         _buildExploreApp(

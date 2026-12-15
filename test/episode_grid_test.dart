@@ -89,7 +89,10 @@ void main() {
 
     await tester.tap(find.text('25'));
     expect(picked, 24, reason: '分组内点选仍回全量绝对下标');
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('打开时落在当前集所在组，当前集跨组变化时跟随', (tester) async {
     await tester.pumpWidget(_app(count: 45, current: 24, onPick: (_) {}));
@@ -101,14 +104,20 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('42'), findsOneWidget);
     expect(find.text('25'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('不超过 20 集不显示分组胶囊', (tester) async {
     await tester.pumpWidget(_app(count: 20, current: 0, onPick: (_) {}));
     await tester.pumpAndSettle();
     expect(find.text('1-20'), findsNothing);
     expect(find.text('20'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('倒序：末组在前、组内从大到小，点选仍回绝对下标', (tester) async {
     int? picked;
@@ -148,7 +157,10 @@ void main() {
     expect(find.text('21'), findsOneWidget);
     await tester.tap(find.text('21'));
     expect(picked, 20);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('倒序打开落在当前集所在组，顺序跨面板会话一致', (tester) async {
     EpisodeOrder.reversed.value = true;
@@ -166,7 +178,10 @@ void main() {
       tester.getTopLeft(find.text('10')).dx,
       lessThan(tester.getTopLeft(find.text('9')).dx),
     );
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   test('胶囊 reveal 最小滚动：可见不动、只滚到边、首末钳制不居中', () {
     // 已完整可见（含 margin）不滚。
@@ -235,9 +250,18 @@ void main() {
     final chip = tester.getRect(find.text('381-400'));
     expect(chip.left, greaterThanOrEqualTo(0));
     expect(chip.right, lessThanOrEqualTo(360));
-    // 最小滚动贴右缘，而不是居中到屏幕中间。
-    expect(chip.center.dx, greaterThan(260));
-  });
+    // 最小滚动贴胶囊行右缘，而不是居中：胶囊行右缘是正倒序按钮
+    // 左侧（按钮占宽 + 测试字体胶囊宽，中心不可能到 260），贴右
+    // 即文字右缘距按钮左缘只剩胶囊内边距+行尾 inset（约 30）。
+    final toggle = tester.getRect(
+      find.byKey(const ValueKey('episode-order-toggle')),
+    );
+    expect(chip.right, greaterThan(toggle.left - 40));
+    expect(chip.center.dx, greaterThan(180));
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('首组胶囊不滚、点按已可见相邻胶囊行不跳动', (tester) async {
     _phoneSurface(tester);
@@ -249,7 +273,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('21'), findsOneWidget);
     expect(tester.getTopLeft(find.text('1-20')).dx, before);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('播放面板横滑切组：左右滑、首末钳制、上下滚不切组', (
     tester,
@@ -289,7 +316,10 @@ void main() {
     await tester.dragFrom(const Offset(300, 300), const Offset(-160, 0));
     await tester.pumpAndSettle();
     expect(find.text('41'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('边缘起始横滑不切组（留给边缘返回）', (tester) async {
     _phoneSurface(tester);
@@ -304,7 +334,10 @@ void main() {
     await tester.dragFrom(const Offset(352, 300), const Offset(-200, 0));
     await tester.pumpAndSettle();
     expect(find.text('21'), findsOneWidget, reason: '右边缘起始不切组');
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('倒序横滑按展示顺序切组', (tester) async {
     _phoneSurface(tester);
@@ -318,7 +351,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('40'), findsOneWidget);
     expect(find.text('20'), findsNothing);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('胶囊行自身横滑只滚胶囊、不切组', (tester) async {
     _phoneSurface(tester);
@@ -330,7 +366,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('1'), findsOneWidget, reason: '仍在首组');
     expect(tester.getTopLeft(find.text('1-20')).dx, lessThan(before));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('多选模式横拖仍是拖选、不切组', (tester) async {
     _phoneSurface(tester);
@@ -350,5 +389,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, containsAll(<int>[0, 1, 2]));
     expect(find.text('1'), findsOneWidget, reason: '仍在首组');
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

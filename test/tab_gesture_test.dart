@@ -91,7 +91,10 @@ void main() {
       await tester.pump();
       expect(find.text('当前:推荐'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 800));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('小幅拖拽不切换', (tester) async {
       await tester.pumpWidget(const _SwipeHarness());
@@ -99,7 +102,10 @@ void main() {
       await tester.pump();
       expect(find.text('当前:推荐'), findsOneWidget);
       expect(_feedback, findsNothing);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('左边缘起手不触发，不撞系统返回', (tester) async {
       await tester.pumpWidget(const _SwipeHarness(initial: 1));
@@ -112,7 +118,10 @@ void main() {
       await tester.pump();
       expect(find.text('当前:推荐'), findsOneWidget);
       await tester.pump(const Duration(milliseconds: 800));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('首个分类右滑只给边界反馈不切换', (tester) async {
       await tester.pumpWidget(const _SwipeHarness());
@@ -124,7 +133,10 @@ void main() {
         findsOneWidget,
       );
       await tester.pump(const Duration(milliseconds: 800));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('竖向 PageView 上下刷不受影响，横滑仍切分类', (tester) async {
       final pager = PageController();
@@ -152,7 +164,10 @@ void main() {
       );
       expect(pager.page, 1);
       await tester.pump(const Duration(milliseconds: 800));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('点按内部按钮不被横向手势吞', (tester) async {
       var taps = 0;
@@ -170,7 +185,10 @@ void main() {
       await tester.pump();
       expect(taps, 1);
       expect(_feedback, findsNothing);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('内部横向胶囊行横滚优先，不误切 tab', (tester) async {
       final rowScroll = ScrollController();
@@ -209,7 +227,10 @@ void main() {
         findsOneWidget,
       );
       await tester.pump(const Duration(milliseconds: 800));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 
   group('胶囊行选中自动滚入', () {
@@ -250,7 +271,10 @@ void main() {
       rect = tester.getRect(find.text('胶囊0'));
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(300));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('选中已完整可见时不滚动', (tester) async {
       await tester.pumpWidget(rowApp(1));
@@ -263,7 +287,10 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       expect(scroll.controller!.offset, 0);
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
 
     testWidgets('CategoryTabs 直达深分类首帧滚入选中胶囊', (tester) async {
       await tester.pumpWidget(
@@ -290,7 +317,10 @@ void main() {
       final rect = tester.getRect(find.text('分类名称11'));
       expect(rect.right, lessThanOrEqualTo(800));
       expect(rect.left, greaterThanOrEqualTo(0));
-    });
+    },
+      // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+      timeout: const Timeout(Duration(seconds: 90)),
+    );
   });
 
   testWidgets('追剧页左右滑切状态 tab，左边缘与竖滑不误切', (tester) async {
@@ -338,7 +368,10 @@ void main() {
     await tester.pump();
     expect(_feedback, findsNothing);
     await tester.pump(const Duration(milliseconds: 800));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 
   testWidgets('发现页切分类回来恢复滚动位置（非分页模式）', (tester) async {
     tester.view.physicalSize = const Size(1280, 800);
@@ -383,5 +416,8 @@ void main() {
         .offset;
     expect(restored, closeTo(scrolled, 1));
     await tester.pump(const Duration(milliseconds: 800));
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }

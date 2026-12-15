@@ -173,9 +173,14 @@ void main() {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final store = await openStore();
-      await store.setAcceptedTerms(termsVersion);
-      await store.setDisplayMode('pad');
+      // store 打开/落盘走平台通道（shared_preferences/凭据库），
+      // 在 FakeAsync 区 await 通道回复可能永不达而挂死（CI 实证
+      // 本项挂满 10 分钟）；放真实区执行。
+      final store =
+          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
+      await tester.runAsync(() => store.setDisplayMode('pad'));
       await tester.pumpWidget(
         DuanjuApp(
           repository: FakeRepository(),
@@ -204,6 +209,9 @@ void main() {
       expect(FocusManager.instance.primaryFocus, isNot(same(before)));
       await tester.pump(const Duration(seconds: 3));
     },
+
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets(
@@ -213,10 +221,15 @@ void main() {
       tester.view.physicalSize = const Size(1920, 1080);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      final store = await openStore();
-      await store.setAcceptedTerms(termsVersion);
+      // store 打开/落盘走平台通道（shared_preferences/凭据库），
+      // 在 FakeAsync 区 await 通道回复可能永不达而挂死（CI 实证
+      // 本项挂满 10 分钟）；放真实区执行。
+      final store =
+          (await tester.runAsync(() => openStore({}, null, null, false)))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
       // 存档模式是 pad 也不能把电视设备降级。
-      await store.setDisplayMode('pad');
+      await tester.runAsync(() => store.setDisplayMode('pad'));
       await tester.pumpWidget(
         DuanjuApp(
           repository: FakeRepository(),
@@ -238,6 +251,9 @@ void main() {
       expect(FocusManager.instance.primaryFocus, isNot(same(before)));
       await tester.pump(const Duration(seconds: 3));
     },
+
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
   );
 
   testWidgets('TV 排行榜：初始焦点在返回键，方向键进胶囊、确认键切榜', (tester) async {
@@ -245,7 +261,9 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final repository = _RankingRepository();
-    final store = await openStore();
+    final store =
+        (await tester.runAsync(() => openStore({}, null, null, false)))!;
+    addTearDown(store.dispose);
     await tester.pumpWidget(
       AppScope(
         repository: repository,
@@ -291,7 +309,10 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     await tester.pump();
     expect(find.text('全部新剧第1名'), findsOneWidget);
-  });
+  },
+    // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
 }
 
 class _RankingRepository extends FakeRepository {
