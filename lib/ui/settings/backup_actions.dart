@@ -50,7 +50,7 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   final content = await store.exportBackup(modules: modules);
   final fileName =
       '$appSlug-backup-${DateTime.now().toIso8601String().substring(0, 10)}.json';
-  String? saved;
+  Uri? saved;
   try {
     saved = await _runFilePicker(
       () => FilePicker.saveFile(
@@ -151,7 +151,7 @@ Future<String?> recoverBackupFile(
 
 Future<String?> exportRecoveryFile(LocalStore store) async {
   final content = await store.exportRecoveryData();
-  String? saved;
+  Uri? saved;
   try {
     saved = await _runFilePicker(
       () => FilePicker.saveFile(
