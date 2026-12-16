@@ -297,7 +297,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('启动时检查更新'), keywords: '更新 启动 提示 版本', group: SettingsGroup.about),
   (title: tr('忽略此版本'), keywords: '忽略 更新 版本 不再提醒', group: SettingsGroup.about),
   (title: tr('红果模块自动更新'), keywords: '红果 模块 更新 热更新', group: SettingsGroup.about),
-  (title: tr('匿名使用统计'), keywords: '统计 匿名 隐私 使用人数', group: SettingsGroup.about),
   (title: tr('崩溃上报'), keywords: '崩溃 上报 闪退 堆栈', group: SettingsGroup.about),
   (
     title: tr('兼容渲染模式'),
@@ -1453,13 +1452,6 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
-          SwitchTile(
-            title: tr('匿名使用统计'),
-            subtitle: tr('启动时发送随机编号、版本号、平台和所属版本，用于统计使用人数'),
-            value: store.shareUsage,
-            onChanged: (value) =>
-                saveSetting(context, () => store.setShareUsage(value)),
-          ),
           SwitchTile(
             title: tr('追剧更新提醒'),
             subtitle: tr('追的剧更新新集或上线新季时发系统通知提醒，同一集只提醒一次'),

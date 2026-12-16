@@ -246,33 +246,6 @@ func TestNativeUpdateManifestServersFallbackAndPrecedence(t *testing.T) {
 	}
 }
 
-func TestNativeUsageServersNeverStaticManifest(t *testing.T) {
-	saveUpdateConfig(t)
-
-	// 未配置：统计目标为空，绝不拿清单兜底的静态源当统计服务器。
-	nativeUpdateServer = ""
-	if got := nativeUsageServers(); len(got) != 0 {
-		t.Fatalf("unconfigured usage servers = %v, want empty", got)
-	}
-
-	// 显式把 UPDATE_SERVER_URL 配成官方 Pages / docs 静态源时，
-	// 清单照读，但统计跳过——静态托管没有 /v1/ping。
-	nativeUpdateServer = "https://jiaguoliang2022.github.io/guoapp,https://raw.githubusercontent.com/jiaguoliang2022/guoapp/main/docs"
-	if got := nativeUsageServers(); len(got) != 0 {
-		t.Fatalf("static usage servers = %v, want empty", got)
-	}
-	if got := nativeUpdateManifestServers(); len(got) != 2 {
-		t.Fatalf("static manifest servers = %v, want both configured", got)
-	}
-
-	// 真正的统计服务器保留，混排时只剔除静态源。
-	nativeUpdateServer = "https://jiaguoliang2022.github.io/guoapp,https://stats.example.com/"
-	got := nativeUsageServers()
-	if len(got) != 1 || got[0] != "https://stats.example.com" {
-		t.Fatalf("mixed usage servers = %v, want only stats server", got)
-	}
-}
-
 func TestNativeEffectiveProjectURLDefault(t *testing.T) {
 	saveUpdateConfig(t)
 
@@ -370,21 +343,5 @@ func TestCheckUpdateDefaultManifestSourceTimeout(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 5*time.Second {
 		t.Fatalf("checkUpdate took %v, hanging source was not cut off", elapsed)
-	}
-}
-
-// 未配置统计服务器时 reportUsage 静默跳过：不发请求、
-// 也不为统计生成 install-id。
-func TestReportUsageUnconfiguredSkipsPing(t *testing.T) {
-	saveUpdateConfig(t)
-	nativeUpdateServer = ""
-
-	dir := t.TempDir()
-	engine := &nativeEngine{directory: dir}
-	if err := engine.reportUsage(context.Background(), "2.5.59+253"); err != nil {
-		t.Fatalf("reportUsage unconfigured failed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(dir, "install-id")); !os.IsNotExist(err) {
-		t.Fatalf("install-id must not be created when usage reporting is unconfigured, stat err = %v", err)
 	}
 }

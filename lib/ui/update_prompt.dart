@@ -14,7 +14,6 @@ import 'modules/module_update_prompt.dart';
 import 'widgets/focus_ring.dart';
 
 var _backgroundStarted = false;
-var _usageReported = false;
 var _checked = false;
 const _manualCooldown = Duration(seconds: 30);
 DateTime? _lastManualCheck;
@@ -42,14 +41,6 @@ void startBackgroundStartupTasks(BuildContext context, LocalStore store) {
     const Duration(hours: 6),
     (_) => unawaited(checkHongguo()),
   );
-  if (store.shareUsage && !_usageReported) {
-    _usageReported = true;
-    unawaited(
-      currentAppVersion()
-          .then((current) => repository.reportUsage(current))
-          .catchError((_) {}),
-    );
-  }
 }
 
 /// 壳子销毁时停掉周期检查：全局 Timer 不取消会跨壳子残留，

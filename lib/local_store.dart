@@ -51,7 +51,6 @@ Map<String, String> get incognitoBrowseModes => {
 const _movedFlags = {
   'followSystemColor': 'followSystemColor',
   'checkUpdates': 'checkUpdates',
-  'shareUsage': 'shareUsage',
   'autoExport': 'exportAfterDownload',
   'deleteAfterAutoExport': 'deleteAfterAutoExport',
   'deleteAfterManualExport': 'deleteAfterManualExport',
@@ -71,7 +70,6 @@ const _backupFlagDefaults = {
   'exportAfterDownload': false,
   'deleteAfterAutoExport': false,
   'deleteAfterManualExport': false,
-  'shareUsage': true,
   'crashReports': true,
   'followNotifications': true,
   'hongguoAutoUpdate': true,
@@ -1050,7 +1048,6 @@ class LocalStore extends ChangeNotifier {
   bool get autoExport => _backupFlag('exportAfterDownload');
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
   bool get deleteAfterManualExport => _backupFlag('deleteAfterManualExport');
-  bool get shareUsage => _backupFlag('shareUsage');
   bool get crashReports => _backupFlag('crashReports');
   bool get followNotifications => _backupFlag('followNotifications');
   bool get hongguoAutoUpdate => _backupFlag('hongguoAutoUpdate');
@@ -1413,7 +1410,6 @@ class LocalStore extends ChangeNotifier {
       _setting('deleteAfterAutoExport', value);
   Future<void> setDeleteAfterManualExport(bool value) =>
       _setting('deleteAfterManualExport', value);
-  Future<void> setShareUsage(bool value) => _setting('shareUsage', value);
   Future<void> setCrashReports(bool value) => _setting('crashReports', value);
   Future<void> setFollowNotifications(bool value) =>
       _setting('followNotifications', value);
