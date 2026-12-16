@@ -1,6 +1,9 @@
 package com.guoapp
 
 import android.content.Context
+import android.content.Intent
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
 import android.os.Handler
 import android.os.Looper
 import android.webkit.RenderProcessGoneDetail
@@ -9,6 +12,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import com.google.gson.Gson
+import com.google.gson.JsonObject
 import com.jiaguoliang.candy.runtime.api.JsSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.PythonSpiderRuntime
 import com.jiaguoliang.candy.runtime.api.SpiderDeadline
@@ -18,6 +22,10 @@ import com.jiaguoliang.candy.runtime.python.PythonSpiderEngine
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
 import java.util.concurrent.Executors
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
@@ -203,6 +211,15 @@ class SpiderBridge(
                 // 还在排队就过期是池子忙，不记站点的超时账；
                 // 真正在跑超时才计数熔断。
                 val wasRunning = executor.abandon(handle)
+                // 独立进程超时直接杀爬虫进程，下次调用自动重启，
+                // 不再废弃线程占 GIL；同进程路径不变。
+                if (wasRunning && request.isolated && request.kind == "python") {
+                    runCatching {
+                        appContext.stopService(
+                            Intent(appContext, PythonSpiderService::class.java),
+                        )
+                    }
+                }
                 if (completed.compareAndSet(false, true)) {
                     if (wasRunning) {
                         circuitBreaker.recordTimeout(breakerKey)
@@ -377,6 +394,10 @@ class SpiderBridge(
     private fun pythonEngine(): PythonSpiderRuntime = bundledPythonEngine
 
     private fun validatePython(request: Request) {
+        if (request.isolated) {
+            isolatedPython(request, validate = true)
+            return
+        }
         try {
             pythonEngine().validate(request.scriptPath)
         } catch (e: SpiderRuntimeException) {
@@ -385,6 +406,9 @@ class SpiderBridge(
     }
 
     private fun callPython(request: Request): String {
+        if (request.isolated) {
+            return isolatedPython(request, validate = false) as String
+        }
         return try {
             pythonEngine().call(
                 // Python 引擎的 siteId 即站点 key（注入 siteKey）。
@@ -399,6 +423,94 @@ class SpiderBridge(
         }
     }
 
+
+    /**
+     * 独立进程调用（spike，默认关）：连不上/启动失败自动回退
+     * 同进程；已连上后进程崩溃明确报错不重跑（防副作用重复），
+     * 下次调用自动重启爬虫进程。
+     */
+    private fun isolatedPython(request: Request, validate: Boolean): Any {
+        val deadlineMs = SpiderDeadline.deadlineMs()
+        val payload = gson.toJson(
+            mapOf(
+                "op" to if (validate) "validate" else "call",
+                "siteKey" to request.siteKey.ifBlank { request.siteId },
+                "scriptPath" to request.scriptPath,
+                "ext" to request.ext,
+                "method" to request.method,
+                "argsJson" to gson.toJson(request.args),
+                "deadlineMs" to deadlineMs,
+            ),
+        )
+        runCatching {
+            appContext.startService(Intent(appContext, PythonSpiderService::class.java))
+        }
+        val socket = connectIsolated()
+        if (socket == null) {
+            // 启动/连接失败回退同进程，不让开关把 py 站全打死。
+            return if (validate) {
+                validatePython(request.copy(isolated = false))
+                true
+            } else {
+                callPython(request.copy(isolated = false))
+            }
+        }
+        try {
+            val remaining = if (deadlineMs > 0) {
+                (deadlineMs - System.currentTimeMillis()).coerceIn(1_000L, 65_000L)
+            } else {
+                65_000L
+            }
+            socket.soTimeout = remaining.toInt()
+            val writer = BufferedWriter(OutputStreamWriter(socket.outputStream, Charsets.UTF_8))
+            writer.write(payload)
+            writer.write("\n")
+            writer.flush()
+            val reader = BufferedReader(InputStreamReader(socket.inputStream, Charsets.UTF_8))
+            val line = reader.readLine()
+                ?: throw SpiderException(
+                    "spider_process_crashed",
+                    "Python 爬虫进程已崩溃，已自动重启，请重试",
+                )
+            val response = gson.fromJson(line, JsonObject::class.java)
+            if (response.get("ok")?.asBoolean != true) {
+                throw SpiderException(
+                    response.get("code")?.asString ?: "spider_error",
+                    response.get("message")?.asString ?: "Python 爬虫调用失败",
+                )
+            }
+            val result = response.get("result")
+            return if (validate) {
+                true
+            } else {
+                result?.takeIf { !it.isJsonNull }?.asString ?: "{}"
+            }
+        } catch (e: SpiderException) {
+            throw e
+        } catch (e: Exception) {
+            throw SpiderException(
+                "spider_process_crashed",
+                "Python 爬虫进程异常（${e.javaClass.simpleName}），请重试",
+            )
+        } finally {
+            runCatching { socket.close() }
+        }
+    }
+
+    private fun connectIsolated(): LocalSocket? {
+        val address = LocalSocketAddress(
+            PythonSpiderService.socketName(appContext.packageName),
+            LocalSocketAddress.Namespace.ABSTRACT,
+        )
+        repeat(50) {
+            try {
+                return LocalSocket().apply { connect(address) }
+            } catch (e: Exception) {
+                Thread.sleep(100)
+            }
+        }
+        return null
+    }
 
     // -------------------------------------------------------------------- JS
 
@@ -437,6 +549,7 @@ class SpiderBridge(
         val ext: String,
         val method: String,
         val args: List<Any?>,
+        val isolated: Boolean = false,
     ) {
         companion object {
             fun parse(call: MethodCall): Request {
@@ -457,6 +570,7 @@ class SpiderBridge(
                     },
                     method = text("method"),
                     args = (map["args"] as? List<*>)?.toList() ?: emptyList(),
+                    isolated = map["isolated"] == true,
                 )
             }
         }

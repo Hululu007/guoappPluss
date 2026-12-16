@@ -1040,6 +1040,10 @@ class AndroidSpiderService {
   /// 时抛错，不让嗅探静默直连。
   Future<String?> Function(String source)? proxyUrlResolver;
 
+  /// 安卓 Python 独立进程开关（spike 默认关，core_bridge 注入
+  /// 设置值）；开启后 py 崩溃只死爬虫进程，连接失败原生回退。
+  bool Function()? isolatedProcessProvider;
+
   File? _file;
   Directory? _directory;
   List<AndroidSpiderSite> _sites = const [];
@@ -1559,6 +1563,7 @@ class AndroidSpiderService {
     'ext': spiderExtText(site.ext),
     'method': method,
     'args': args,
+    'isolated': isolatedProcessProvider?.call() ?? false,
   };
 
   Future<void> _validate(AndroidSpiderSite site) async {

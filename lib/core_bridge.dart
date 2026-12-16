@@ -511,6 +511,8 @@ class NativeRepository extends AppRepository {
   static final _coverInflight = <String, Future<CoverAsset>>{};
   NativeRepository({this.background = false, this.nativeRequest}) {
     _androidSpiders.proxyUrlResolver = _sniffProxyUrl;
+    _androidSpiders.isolatedProcessProvider = () =>
+        access?.spiderIsolatedProcess ?? false;
   }
   final bool background;
   @visibleForTesting

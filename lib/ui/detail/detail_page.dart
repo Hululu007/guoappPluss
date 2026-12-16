@@ -228,6 +228,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   List<Drama> _relatedItems = const [];
   String _probedDrama = '';
 
+  /// 预探结果按剧缓存（进程内有界）：切剧回来不重发请求，
+  /// 也不与详情/起播抢同站串行队列。
+  static final _probeCache = <String, (bool, List<Drama>)>{};
+
   /// VIP 小提示按剧记忆（进程内）：同剧只提示一次，不弹窗拦播放。
   static final _vipHinted = <String>{};
   late final bool _direct =
@@ -246,12 +250,34 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     )..addListener(_detailsChanged);
     // 选集顺序切换也要重建详情（分组/分页/网格映射随之翻转）。
     _buildListenable ??= Listenable.merge([_details!, EpisodeOrder.reversed]);
-    if (_probedDrama != widget.drama.id) {
-      _probedDrama = widget.drama.id;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_probeEntries());
-      });
+    _scheduleProbe();
+  }
+
+  @override
+  void didUpdateWidget(DetailPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.drama.id != widget.drama.id) _scheduleProbe();
+  }
+
+  /// 切剧先清上一部剧的预探结果防串剧；命中缓存直接用，
+  /// 未命中延迟预探让详情/起播先走，不抢同站串行队列。
+  void _scheduleProbe() {
+    if (_probedDrama == widget.drama.id) return;
+    _probedDrama = widget.drama.id;
+    _hasReviews = false;
+    _relatedItems = const [];
+    final cached = _probeCache[widget.drama.id];
+    if (cached != null) {
+      _hasReviews = cached.$1;
+      _relatedItems = cached.$2;
+      return;
     }
+    final dramaId = widget.drama.id;
+    Future<void>.delayed(const Duration(milliseconds: 1200), () {
+      if (mounted && widget.drama.id == dramaId) {
+        unawaited(_probeEntries());
+      }
+    });
   }
 
   /// 剧评/相关入口预探：有真实数据才显示入口，无数据隐藏，
@@ -261,20 +287,25 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   Future<void> _probeEntries() async {
     final drama = widget.drama;
     final repository = AppScope.of(context).repository;
+    var hasReviews = false;
+    var related = const <Drama>[];
     if (dramaHasReviews(drama)) {
       try {
         final page = await repository.reviews(drama);
-        if (mounted && page.items.isNotEmpty) {
-          setState(() => _hasReviews = true);
-        }
+        hasReviews = page.items.isNotEmpty;
       } catch (_) {}
     }
     try {
-      final items = await _loadRelated(drama);
-      if (mounted && items.isNotEmpty) {
-        setState(() => _relatedItems = items);
-      }
+      related = await _loadRelated(drama);
     } catch (_) {}
+    // 异步回来核对剧 id：已切剧绝不把上一部结果贴到当前剧。
+    if (_probeCache.length >= 30) _probeCache.remove(_probeCache.keys.first);
+    _probeCache[drama.id] = (hasReviews, related);
+    if (!mounted || widget.drama.id != drama.id) return;
+    setState(() {
+      _hasReviews = hasReviews;
+      _relatedItems = related;
+    });
   }
 
   Future<List<Drama>> _loadRelated(Drama drama) async {

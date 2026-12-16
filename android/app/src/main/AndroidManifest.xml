@@ -68,6 +68,9 @@
         </activity>
         <service android:name="com.pravera.flutter_foreground_task.service.ForegroundService"
             android:foregroundServiceType="dataSync" android:exported="false" android:stopWithTask="false"/>
+        <!-- Python 爬虫独立进程（spike 默认关，设置里开启）。 -->
+        <service android:name=".PythonSpiderService"
+            android:process=":spider" android:exported="false"/>
         <service android:name=".PlaybackService"
             android:foregroundServiceType="mediaPlayback" android:exported="false"/>
         <meta-data android:name="flutterEmbedding" android:value="2"/>
