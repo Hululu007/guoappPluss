@@ -505,8 +505,24 @@ class SettingsSection extends StatelessWidget {
       PlaybackPreferences Function(PlaybackPreferences current) update,
     ) => saveSetting(context, () => store.updatePlaybackPreferences(update));
     return [
-      _speedCard(preferences, savePreferences),
-      _qualityCard(preferences, savePreferences),
+      // 默认倍速+默认画质小横排：宽屏并排省竖向空间，窄屏自动竖排。
+      LayoutBuilder(
+        builder: (context, constraints) {
+          final speed = _speedCard(preferences, savePreferences);
+          final quality = _qualityCard(preferences, savePreferences);
+          if (constraints.maxWidth < 560) {
+            return Column(spacing: 12, children: [speed, quality]);
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 12,
+            children: [
+              Expanded(child: speed),
+              Expanded(child: quality),
+            ],
+          );
+        },
+      ),
       _enhanceCard(context, preferences, savePreferences),
       SettingsCard(
         children: [
@@ -845,11 +861,11 @@ class SettingsSection extends StatelessWidget {
     PlaybackPreferences preferences,
     void Function(PlaybackPreferences Function(PlaybackPreferences)) save,
   ) => GroupCard(
-    padding: const EdgeInsets.all(14),
+    padding: const EdgeInsets.all(10),
     children: [
       Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 14,
+        spacing: 8,
         children: [
           _PrefHeader(
             icon: Icons.speed_rounded,
@@ -888,11 +904,11 @@ class SettingsSection extends StatelessWidget {
       preferences.quality,
     }.toList()..sort();
     return GroupCard(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(10),
       children: [
         Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 14,
+          spacing: 8,
           children: [
             _PrefHeader(
               icon: Icons.high_quality_rounded,
@@ -1978,13 +1994,13 @@ class _PrefHeader extends StatelessWidget {
       spacing: 12,
       children: [
         Container(
-          width: 38,
-          height: 38,
+          width: 30,
+          height: 30,
           decoration: BoxDecoration(
             color: color.withValues(alpha: dark ? 0.22 : 0.14),
             borderRadius: BorderRadius.circular(11),
           ),
-          child: Icon(icon, size: 20, color: color),
+          child: Icon(icon, size: 17, color: color),
         ),
         Expanded(
           child: Column(
@@ -1994,15 +2010,15 @@ class _PrefHeader extends StatelessWidget {
               Text(
                 title,
                 style: const TextStyle(
-                  fontSize: 17,
+                  fontSize: 15,
                   fontWeight: FontWeight.w700,
                 ),
               ),
               Text(
                 subtitle,
                 style: TextStyle(
-                  fontSize: 13,
-                  height: 1.4,
+                  fontSize: 12,
+                  height: 1.3,
                   color: dark ? V3.textTertiary : null,
                 ),
               ),
