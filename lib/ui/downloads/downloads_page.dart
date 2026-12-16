@@ -15,6 +15,7 @@ import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/drama_tile.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/form_text_field.dart';
 import '../widgets/motion/motion_widgets.dart';
 import '../widgets/status_view.dart';
 import 'download_actions.dart';
@@ -812,9 +813,8 @@ class _DownloadsPageState extends State<DownloadsPage>
           padding: EdgeInsets.fromLTRB(inset, 8, inset, 0),
           child: FocusRing(
             radius: 14,
-            child: TextField(
+            child: FormTextField(
               controller: _searchController,
-              textInputAction: TextInputAction.search,
               onChanged: (value) => setState(() => _downloadedQuery = value),
               decoration: InputDecoration(
                 hintText: tr('搜索已下载的剧名'),

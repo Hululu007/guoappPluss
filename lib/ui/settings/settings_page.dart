@@ -13,6 +13,7 @@ import '../theme/motion.dart';
 import '../users/users_view.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/form_text_field.dart';
 import '../widgets/group_card.dart';
 import '../widgets/page_header.dart';
 import 'appearance_settings.dart';
@@ -79,7 +80,9 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
       appBar: GlassAppBar(title: SettingsGroup.proxy.label),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          16, 6, 16,
+          16,
+          6,
+          16,
           24 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [
@@ -222,7 +225,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _searchField() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
-    child: TextField(
+    child: FormTextField(
       controller: _search,
       onChanged: (value) => setState(() => _query = value),
       decoration: InputDecoration(
@@ -411,7 +414,9 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: GlassAppBar(title: group.label, onBack: onBack),
       body: ListView(
         padding: EdgeInsets.fromLTRB(
-          16, 6, 16,
+          16,
+          6,
+          16,
           24 + MediaQuery.paddingOf(context).bottom,
         ),
         children: [_section(group)],

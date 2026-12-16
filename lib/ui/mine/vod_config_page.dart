@@ -1454,7 +1454,7 @@ class _SubscriptionPickerDialogState extends State<_SubscriptionPickerDialog> {
               style: theme.textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
-            TextField(
+            FormTextField(
               controller: _search,
               decoration: InputDecoration(
                 hintText: tr('搜索名称'),
