@@ -1664,6 +1664,8 @@ const englishTexts = <String, String>{
   '未配置': 'Not configured',
   '选填': 'Optional',
   '统一音频': 'Normalizing audio',
+  '统一格式强制合并': 'Normalizing format for merge',
+  '强制转码合并': 'Force transcoding to merge',
   '第 {0} 集的画面格式和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':
       'Episode {0} has a different video format from the others and can\'t be merged losslessly. Select episodes with the same format, or delete and re-download them.',
   '第 {0} 集的音轨有无状态和其余集不同，无法无损合并。请分开选择格式相同的集，或删除后重新下载这些集。':

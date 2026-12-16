@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/download_merge.dart';
 import 'package:duanju_app/media_pipeline.dart';
 import 'package:duanju_app/models.dart';
@@ -20,9 +19,23 @@ class _Executor implements MediaExecutor {
   final audios = <String, Map<String, dynamic>?>{};
   final runs = <List<String>>[];
   final concatFiles = <String>[];
+  var outputProbes = 0;
+  var failFirstOutputProbe = false;
 
   @override
   Future<MediaProbe> probe(String file) async {
+    if (file == 'out.mp4') {
+      outputProbes++;
+      return MediaProbe({
+        'format': {
+          'duration': failFirstOutputProbe && outputProbes == 1 ? '1' : '24',
+        },
+        'streams': [
+          {'codec_type': 'video', 'codec_name': 'h264'},
+          {'codec_type': 'audio', 'codec_name': 'aac'},
+        ],
+      });
+    }
     final hasCustomAudio = audios.containsKey(file);
     final audio = hasCustomAudio
         ? audios[file]
@@ -39,7 +52,10 @@ class _Executor implements MediaExecutor {
         {
           'codec_type': 'video',
           'codec_name': 'h264',
+          'width': 1920,
           'height': heights[file] ?? 1080,
+          'pix_fmt': 'yuv420p',
+          'avg_frame_rate': '30/1',
           if (sars.containsKey(file)) 'sample_aspect_ratio': sars[file],
         },
         ?audio,
@@ -83,7 +99,7 @@ void main() {
     );
   });
 
-  test('episodes with a different video format are refused', () async {
+  test('different video format force-transcodes minority episodes', () async {
     final executor = _Executor()
       ..heights.addAll({
         '/videos/1.mp4': 1080,
@@ -94,42 +110,58 @@ void main() {
     final merge = DownloadMerge(_LocalRepository(), executor: executor);
     addTearDown(merge.dispose);
 
-    await expectLater(
-      merge.prepare([
-        downloadJob(show, 5),
-        downloadJob(show, 1),
-        downloadJob(show, 2),
-        downloadJob(show, 3),
-      ]),
-      throwsA(
-        isA<AppFailure>().having(
-          (failure) => failure.message,
-          'message',
-          startsWith('第 2、5 集的画面格式和其余集不同'),
-        ),
-      ),
-    );
+    await merge.prepare([
+      downloadJob(show, 5),
+      downloadJob(show, 1),
+      downloadJob(show, 2),
+      downloadJob(show, 3),
+    ]);
+    await merge.write('saf:1.mp4');
+
+    // 2 集转码到多数规格 + 1 次合并，不再报错拒绝。
+    expect(executor.runs, hasLength(3));
+    for (final run in executor.runs.take(2)) {
+      expect(run, containsAllInOrder(['-c:v', 'libx264']));
+      expect(run.join(' '), contains('scale=1920:1080'));
+      expect(run.join(' '), contains('pad=1920:1080'));
+      expect(run, containsAllInOrder(['-c:a', 'aac']));
+    }
+    expect(executor.runs.last.take(4), ['-f', 'concat', '-safe', '0']);
+    expect(merge.status, '合并视频');
   });
 
-  test('episodes mixing audio and silent tracks are refused', () async {
+  test('silent episodes get a silent track instead of refusal', () async {
     final executor = _Executor()..audios['/videos/2.mp4'] = null;
     final merge = DownloadMerge(_LocalRepository(), executor: executor);
     addTearDown(merge.dispose);
 
-    await expectLater(
-      merge.prepare([
-        downloadJob(show, 1),
-        downloadJob(show, 2),
-        downloadJob(show, 3),
-      ]),
-      throwsA(
-        isA<AppFailure>().having(
-          (failure) => failure.message,
-          'message',
-          startsWith('第 2 集的音轨有无状态和其余集不同'),
-        ),
-      ),
-    );
+    await merge.prepare([
+      downloadJob(show, 1),
+      downloadJob(show, 2),
+      downloadJob(show, 3),
+    ]);
+    await merge.write('saf:1.mp4');
+
+    expect(executor.runs, hasLength(2));
+    final silent = executor.runs.first;
+    expect(silent.sublist(0, 2), ['-i', '/videos/2.mp4']);
+    expect(silent.join(' '), contains('anullsrc'));
+    expect(silent, containsAllInOrder(['-c:v', 'copy', '-c:a', 'aac']));
+    expect(executor.runs.last.take(4), ['-f', 'concat', '-safe', '0']);
+  });
+
+  test('duration verify failure retries with full transcode', () async {
+    final executor = _Executor()..failFirstOutputProbe = true;
+    final merge = DownloadMerge(_LocalRepository(), executor: executor);
+    addTearDown(merge.dispose);
+
+    await merge.prepare([downloadJob(show, 1), downloadJob(show, 2)]);
+    await merge.write('out.mp4', file: 'out.mp4');
+
+    // 无损合并 1 次 + 全集转码 2 次 + 强制合并 1 次。
+    expect(executor.runs, hasLength(4));
+    expect(executor.runs.where((run) => run.contains('libx264')), hasLength(2));
+    expect(executor.runs.last.take(4), ['-f', 'concat', '-safe', '0']);
   });
 
   test(
