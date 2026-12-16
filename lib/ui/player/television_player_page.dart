@@ -896,8 +896,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         return KeyEventResult.handled;
       case LogicalKeyboardKey.mediaPlay || LogicalKeyboardKey.mediaPause:
         if (down &&
-            _session.player.state.playing !=
-                (key == LogicalKeyboardKey.mediaPlay)) {
+            !_session.paused != (key == LogicalKeyboardKey.mediaPlay)) {
           _session.togglePlayback();
         }
         return KeyEventResult.handled;
@@ -1119,7 +1118,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   Widget _controls(BuildContext context) {
-    final playing = _session.player.state.playing;
+    // 图标以播放意图为准，缓冲时内核 playing=false 不误画播放键。
+    final playing = !_session.paused;
     final menu = _menu;
     final preferences = _session.preferences;
     return Stack(

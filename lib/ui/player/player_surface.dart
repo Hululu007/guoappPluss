@@ -982,7 +982,9 @@ class _PlayerSurfaceState extends State<PlayerSurface> {
   Widget _toolbar(BuildContext context, double width, bool visible) {
     final colors = Theme.of(context).colorScheme;
     final state = _session.player.state;
-    final playing = state.playing;
+    // 图标以播放意图为准：缓冲时内核 playing=false，
+    // 不能把暂停键画成播放键。
+    final playing = !_session.paused;
     final ready = _session.ready;
     final sleeping = _session.sleepAt != null || _session.sleepAtEpisodeEnd;
     final clockSample = state.duration.inSeconds >= 3600

@@ -155,8 +155,9 @@ class _MiniWindowViewState extends State<MiniWindowView> {
         builder: (context, _) => StreamBuilder<bool>(
           stream: _session.player.stream.playing,
           initialData: _session.player.state.playing,
-          builder: (context, snapshot) =>
-              _body(context, playing: snapshot.data ?? false),
+          builder: (context, _) =>
+              // 图标以播放意图为准，缓冲时不误画播放键。
+              _body(context, playing: !_session.paused),
         ),
       ),
     ),

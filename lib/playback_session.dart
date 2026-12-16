@@ -3393,7 +3393,10 @@ class PlaybackSession extends ChangeNotifier {
       _notify();
       return;
     }
-    _setPlaying(!player.state.playing, toggle: true);
+    // 缓冲/卡顿时 ExoPlayer 的 isPlaying 为 false（playWhenReady
+    // 仍为真），按 player.state.playing 翻转会把「暂停」误判成
+    // 继续播放：单击只呼出菜单不暂停。翻转一律以意图为准。
+    _setPlaying(!_playIntent, toggle: true);
   }
 
   void setPlaying(bool playing) => _setPlaying(playing);
@@ -3446,9 +3449,9 @@ class PlaybackSession extends ChangeNotifier {
       } else {
         unawaited(player.play());
       }
-    } else if (toggle) {
-      unawaited(player.playOrPause());
     } else {
+      // 不用 playOrPause()：它按内核当前 playing 再翻一次，
+      // 缓冲时 playing=false 会把刚下的暂停指令翻回播放。
       unawaited(playing ? player.play() : player.pause());
     }
     if (!_playIntent) unawaited(saveProgress());

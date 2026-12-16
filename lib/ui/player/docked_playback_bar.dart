@@ -150,12 +150,10 @@ class _BarContent extends StatelessWidget {
                       StreamBuilder<bool>(
                         stream: session.player.stream.playing,
                         initialData: session.player.state.playing,
-                        builder: (context, snapshot) {
-                          final active =
-                              !session.paused &&
-                              (session.loading ||
-                                  (snapshot.data ??
-                                      session.player.state.playing));
+                        builder: (context, _) {
+                          // 以播放意图为准：缓冲时内核 playing=false，
+                          // 按钮仍须是暂停，不能点成继续播放。
+                          final active = !session.paused;
                           return IconButton(
                             tooltip: session.error != null
                                 ? tr('重试')
