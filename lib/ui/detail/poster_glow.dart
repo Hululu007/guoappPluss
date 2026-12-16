@@ -78,7 +78,7 @@ class _PosterGlowState extends State<PosterGlow> {
   Future<void> _load() async {
     final drama = widget.drama;
     final background = widget.background.toARGB32();
-    final blur = widget.blur.clamp(0, 80);
+    final blur = widget.blur.clamp(0.0, 80.0);
     final source =
         '${drama.id}\u0000${drama.cover}\u0000$background\u0000$blur';
     if (source == _source) return;
