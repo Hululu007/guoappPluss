@@ -124,7 +124,8 @@ void main() {
       expect(run, containsAllInOrder(['-c:v', 'libx264']));
       expect(run.join(' '), contains('scale=1920:1080'));
       expect(run.join(' '), contains('pad=1920:1080'));
-      expect(run, containsAllInOrder(['-c:a', 'aac']));
+      // 音频已达标直接拷贝，保清晰度又快。
+      expect(run, containsAllInOrder(['-c:a', 'copy']));
     }
     expect(executor.runs.last.take(4), ['-f', 'concat', '-safe', '0']);
     expect(merge.status, '合并视频');

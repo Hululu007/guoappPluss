@@ -241,6 +241,8 @@ class DownloadMerge extends ChangeNotifier {
     double duration = 0,
     bool lowMemory = false,
     int timescale = 0,
+    int bitrate = 0,
+    bool audioCopy = false,
   }) {
     final fpsText = fps == fps.roundToDouble()
         ? '${fps.round()}'
@@ -260,14 +262,21 @@ class DownloadMerge extends ChangeNotifier {
       '-map',
       silent ? '1:a:0' : '0:a:0',
       '-vf',
-      'scale=$width:$height:force_original_aspect_ratio=decrease:flags=${lowMemory ? 'bilinear' : 'bicubic'},'
+      'scale=$width:$height:force_original_aspect_ratio=decrease:flags=${lowMemory ? 'bilinear' : 'lanczos'},'
           'pad=$width:$height:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=$fpsText,format=yuv420p',
       '-c:v',
       'libx264',
       '-preset',
       lowMemory ? 'ultrafast' : 'veryfast',
       '-crf',
-      lowMemory ? '23' : '20',
+      lowMemory ? '20' : '18',
+      // 保原码率档：CRF 保清晰度，maxrate 封顶防体积暴涨。
+      if (bitrate > 0) ...[
+        '-maxrate',
+        '${(bitrate * 3) ~/ 2}',
+        '-bufsize',
+        '${bitrate * 3}',
+      ],
       '-profile:v',
       'high',
       '-pix_fmt',
@@ -283,16 +292,21 @@ class DownloadMerge extends ChangeNotifier {
       '-threads',
       lowMemory ? '2' : '4',
       if (timescale > 0) ...['-video_track_timescale', '$timescale'],
-      '-af',
-      'aresample=async=1000:first_pts=0',
-      '-c:a',
-      'aac',
-      '-profile:a',
-      'aac_low',
-      '-ar',
-      '$sampleRate',
-      '-ac',
-      '$channels',
+      if (audioCopy && !silent) ...[
+        '-c:a',
+        'copy',
+      ] else ...[
+        '-af',
+        'aresample=async=1000:first_pts=0',
+        '-c:a',
+        'aac',
+        '-profile:a',
+        'aac_low',
+        '-ar',
+        '$sampleRate',
+        '-ac',
+        '$channels',
+      ],
       if (silent && duration > 0) ...['-t', duration.toStringAsFixed(3)],
       if (silent && duration <= 0) '-shortest',
       '-f',
@@ -500,6 +514,13 @@ class DownloadMerge extends ChangeNotifier {
           duration: duration,
           lowMemory: AppDevice.lowMemory,
           timescale: _forcedAll ? 0 : _timescale,
+          bitrate: _positiveInt(_probes[index].video['bit_rate'], 0),
+          audioCopy:
+              _isAacLc(_audioStream(_probes[index])) &&
+              _positiveInt(_audioStream(_probes[index])['sample_rate'], 0) ==
+                  _audioSampleRate &&
+              _positiveInt(_audioStream(_probes[index])['channels'], 0) ==
+                  _audioChannels,
         );
       } else if (_silent.contains(index)) {
         args = silentAudioArguments(
