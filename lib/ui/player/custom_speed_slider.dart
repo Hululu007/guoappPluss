@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 import '../../playback_preferences.dart';
+import '../widgets/contained_slider.dart';
 
 /// 自定义倍速滑杆：预设档之外任意调（0.25–4.0，0.01 微调，
 /// 如 1.03；滑杆细调 + 两侧 ±0.01 步进钮 + 数值显示）。
@@ -85,16 +86,18 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
               : () => _apply(_value - customSpeedStep),
         ),
         Expanded(
-          child: Slider(
-            value: _value,
-            min: customSpeedMin,
-            max: customSpeedMax,
-            divisions: ((customSpeedMax - customSpeedMin) / customSpeedStep)
-                .round(),
-            label: speedLabel(_value),
-            onChanged: (value) =>
-                setState(() => _value = clampCustomSpeed(value)),
-            onChangeEnd: _apply,
+          child: SliderFocusEscape(
+            child: Slider(
+              value: _value,
+              min: customSpeedMin,
+              max: customSpeedMax,
+              divisions: ((customSpeedMax - customSpeedMin) / customSpeedStep)
+                  .round(),
+              label: speedLabel(_value),
+              onChanged: (value) =>
+                  setState(() => _value = clampCustomSpeed(value)),
+              onChangeEnd: _apply,
+            ),
           ),
         ),
         IconButton(

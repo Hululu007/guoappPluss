@@ -10,6 +10,7 @@ import '../app_scope.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
+import '../widgets/contained_slider.dart';
 import '../widgets/group_card.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'settings_rows.dart';
@@ -529,17 +530,22 @@ class _TvDetailBlurTileState extends State<_TvDetailBlurTile> {
           ),
           FocusRing(
             radius: 12,
-            child: Slider(
-              value: value.clamp(0, 80),
-              min: 0,
-              max: 80,
-              divisions: 16,
-              label: '${value.round()}',
-              onChanged: (next) => setState(() => _dragging = next),
-              onChangeEnd: (next) {
-                setState(() => _dragging = null);
-                saveSetting(context, () => widget.store.setTvDetailBlur(next));
-              },
+            child: SliderFocusEscape(
+              child: Slider(
+                value: value.clamp(0, 80),
+                min: 0,
+                max: 80,
+                divisions: 16,
+                label: '${value.round()}',
+                onChanged: (next) => setState(() => _dragging = next),
+                onChangeEnd: (next) {
+                  setState(() => _dragging = null);
+                  saveSetting(
+                    context,
+                    () => widget.store.setTvDetailBlur(next),
+                  );
+                },
+              ),
             ),
           ),
         ],

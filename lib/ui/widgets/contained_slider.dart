@@ -1,4 +1,34 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Slider 原生把上下键也当调值，遥控焦点会被滑杆困住
+/// （如设置播放页倍速滑杆下不去默认画质）。上下键改走
+/// 焦点移动，左右键仍调值。
+class SliderFocusEscape extends StatelessWidget {
+  const SliderFocusEscape({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: (node, event) {
+      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      final direction = switch (event.logicalKey) {
+        LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+        LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+        _ => null,
+      };
+      if (direction == null) return KeyEventResult.ignored;
+      final focus = FocusManager.instance.primaryFocus;
+      if (focus != null && focus.focusInDirection(direction)) {
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    },
+    child: child,
+  );
+}
 
 class ContainedSlider extends StatelessWidget {
   const ContainedSlider({super.key, required this.slider});
@@ -51,10 +81,12 @@ class ContainedSlider extends StatelessWidget {
       onIncrease: enabled ? () => _adjust(current + step) : null,
       onDecrease: enabled ? () => _adjust(current - step) : null,
       child: ExcludeSemantics(
-        child: Overlay.wrap(
-          clipBehavior: Clip.none,
-          alwaysSizeToContent: true,
-          child: slider,
+        child: SliderFocusEscape(
+          child: Overlay.wrap(
+            clipBehavior: Clip.none,
+            alwaysSizeToContent: true,
+            child: slider,
+          ),
         ),
       ),
     );
