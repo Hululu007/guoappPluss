@@ -595,9 +595,14 @@ class DownloadMerge extends ChangeNotifier {
     _check();
     // 临时文件放输出同目录：systemTemp 可能在小分区爆盘，
     // 同盘也免跨盘拷贝；finally 必删。
-    final temporary = await Directory(
-      path.dirname(file ?? output),
-    ).createTemp('merge');
+    final outDir = Directory(path.dirname(file ?? output));
+    Directory temporary;
+    try {
+      await outDir.create(recursive: true);
+      temporary = await outDir.createTemp('merge');
+    } catch (_) {
+      temporary = await Directory.systemTemp.createTemp('merge');
+    }
     try {
       final indices = <int>{
         ..._videoTranscode,
