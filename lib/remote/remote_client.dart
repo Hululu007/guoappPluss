@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import '../app_language.dart';
 import '../lan_util.dart' show isPrivateIpv4;
@@ -10,6 +11,21 @@ import 'remote_protocol.dart';
 /// 不靠文案匹配（英文下子串不成立）。
 class RemoteUnauthorized extends StateError {
   RemoteUnauthorized(super.message);
+}
+
+/// 自动连接前身份验证结果。
+enum RemoteVerifyResult {
+  /// 对端证明了持有记住的令牌，可以带令牌连接。
+  ok,
+
+  /// 对端设备 id 与记住的一致，但令牌代次已变（电视解除
+  /// 配对轮换过令牌）：记忆已失效。注意广播可伪造 id，
+  /// 调用方只能对记住的 host:port 主动探测结果据此清记忆。
+  staleToken,
+
+  /// 证明对不上：伪造广播、转发挑战或对端不是记住的电视。
+  /// 不清记忆、不发令牌。
+  mismatch,
 }
 
 /// 手机端遥控客户端：发现电视、配对、轮询状态、发指令。
@@ -80,7 +96,7 @@ class RemoteClient {
     return found.values.toList()..sort((a, b) => a.name.compareTo(b.name));
   }
 
-  /// 手动地址解析：`192.168.1.8:48767`。
+  /// 手动地址解析：`192.168.1.8:48768`。
   static RemoteDevice? parseAddress(String input) {
     final parts = input.trim().split(':');
     if (parts.length != 2) return null;
@@ -103,6 +119,50 @@ class RemoteClient {
     return state is Map
         ? RemoteState.fromJson(Map<String, dynamic>.from(state))
         : const RemoteState(idle: true);
+  }
+
+  /// 自动连接前验证对端身份：只发随机 nonce，不发令牌。
+  /// 对端须回 HMAC(令牌, nonce+设备id+目标host:port)，
+  /// 伪造广播/转发挑战都算不出。网络错误原样抛，调用方
+  /// 当作连不上跳过；旧版电视无 /verify 会抛 StateError。
+  Future<RemoteVerifyResult> verifyRemembered(String expectedId) async {
+    final random = Random.secure();
+    final nonce = List.generate(
+      16,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+    final body = await _post('/verify', {'nonce': nonce}, authorized: false);
+    final id = body['id']?.toString() ?? '';
+    final proof = body['proof']?.toString() ?? '';
+    final epoch = body['epoch']?.toString() ?? '';
+    // 记住的 id 为空（旧记忆）时用对端自报 id 验算：攻击者
+    // 不持有令牌仍算不出证明，host 绑定防转发不变。
+    final deviceId = expectedId.isNotEmpty ? expectedId : id;
+    if (deviceId.isEmpty || (expectedId.isNotEmpty && id != expectedId)) {
+      return RemoteVerifyResult.mismatch;
+    }
+    final expectedProof = remoteVerifyProof(
+      token: _token,
+      nonce: nonce,
+      deviceId: deviceId,
+      host: device.host,
+      port: device.port,
+    );
+    if (remoteProofMatches(proof, expectedProof)) {
+      pairedDeviceId = deviceId;
+      return RemoteVerifyResult.ok;
+    }
+    // id 对得上但令牌代次变了：真电视解除过配对。广播候选
+    // 的 id 可伪造，是否清记忆由调用方按候选来源决定。
+    if (expectedId.isNotEmpty &&
+        epoch.isNotEmpty &&
+        !remoteProofMatches(
+          epoch,
+          remoteTokenEpoch(token: _token, deviceId: deviceId),
+        )) {
+      return RemoteVerifyResult.staleToken;
+    }
+    return RemoteVerifyResult.mismatch;
   }
 
   Future<RemoteState> state() async {
@@ -174,7 +234,16 @@ class RemoteClient {
       throw StateError(tr('配对失败太多次，稍等一分钟再试'));
     }
     if (response.statusCode == HttpStatus.conflict) {
-      throw StateError(tr('电视上还没有在播放，先推一部剧过去'));
+      // 409 不止「没在播放」：同步/载入忙锁也是 409 且带
+      // 服务端文案，必须透传，不能误报成没播放。
+      final message = body['message']?.toString();
+      if (message != null && message.isNotEmpty) {
+        throw StateError(message);
+      }
+      if (body['error'] == 'idle') {
+        throw StateError(tr('电视上还没有在播放，先推一部剧过去'));
+      }
+      throw StateError(tr('遥控失败（{0}）', [response.statusCode]));
     }
     if (response.statusCode != HttpStatus.ok) {
       final message = body['message']?.toString();

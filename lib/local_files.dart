@@ -112,12 +112,86 @@ class LocalFiles {
     }
   }
 
+  /// 记录文件（主文件或 .bak 副本）是否存在。经 [read]
+  /// 判断，内存替身等子类覆写 read 后同样可用、不走真实 IO。
+  Future<bool> hasFile(String name) => _existsViaRead(name);
+
+  /// 该记录是否有损坏隔离原件（[quarantine] 改名的 .corrupt）。
+  Future<bool> hasCorrupt(String name) async =>
+      await _existsViaRead('$name.corrupt') ||
+      await _existsViaRead('$name.bak.corrupt');
+
+  Future<bool> _existsViaRead(String name) async {
+    try {
+      return await read(name) != null;
+    } on FormatException {
+      return true;
+    }
+  }
+
+  /// 下一次 [replaceAll] 是否保留备份外未知文件。做成开关
+  /// 而不是给 replaceAll 加参数：已有子类覆写签名不变。
+  bool preserveUnknownOnNextReplace = false;
+
+  /// 整目录替换。[preserveUnknownOnNextReplace] 开启时把
+  /// 现有目录里不在 [files] 里的文件原样带进新目录（备份
+  /// 外未知文件、旧备份没有的 music.json、损坏隔离原件都
+  /// 不因恢复被删）；被覆盖文件的 .bak 旧副本与 .tmp
+  /// 临时文件不带，避免恢复后又读回旧值。拷贝失败直接
+  /// 抛错且原目录不动，不静默丢文件。
   Future<void> replaceAll(Map<String, Object?> files) async {
+    final preserveUnknown = preserveUnknownOnNextReplace;
+    preserveUnknownOnNextReplace = false;
     if (await _staging.exists()) await _staging.delete(recursive: true);
     for (final entry in files.entries) {
       if (entry.key != marker) await _write(_staging, entry.key, entry.value);
     }
+    if (preserveUnknown) await _copyUnknown(files.keys.toSet());
     await _write(_staging, marker, files[marker]);
+    await _swapStaging();
+  }
+
+  /// 原始文件内容整目录替换（原始配置 recovery 导入用）：
+  /// 值是文件原文，不再 JSON 编码一层。语义同 [replaceAll]。
+  Future<void> replaceAllRaw(
+    Map<String, String> files, {
+    bool preserveUnknown = false,
+  }) async {
+    if (await _staging.exists()) await _staging.delete(recursive: true);
+    for (final entry in files.entries) {
+      if (entry.key == marker) continue;
+      final file = _file(_staging, entry.key);
+      await file.parent.create(recursive: true);
+      await persist(file, entry.value);
+    }
+    if (preserveUnknown) await _copyUnknown(files.keys.toSet());
+    final markerFile = _file(_staging, marker);
+    await markerFile.parent.create(recursive: true);
+    await persist(markerFile, files[marker] ?? '');
+    await _swapStaging();
+  }
+
+  Future<void> _copyUnknown(Set<String> known) async {
+    if (!await root.exists()) return;
+    await for (final entity in root.list(recursive: true)) {
+      if (entity is! File) continue;
+      final name = path
+          .relative(entity.path, from: root.path)
+          .replaceAll(r'\', '/');
+      if (known.contains(name) || name.endsWith('.tmp')) continue;
+      // 被本次替换覆盖的文件，其 .bak 是恢复前旧值：不带进
+      // 新目录，否则新文件损坏时会回退到恢复前记录。
+      if (name.endsWith('.bak') &&
+          known.contains(name.substring(0, name.length - 4))) {
+        continue;
+      }
+      final target = _file(_staging, name);
+      await target.parent.create(recursive: true);
+      await entity.copy(target.path);
+    }
+  }
+
+  Future<void> _swapStaging() async {
     if (await _retired.exists()) await _retired.delete(recursive: true);
     if (await root.exists()) await root.rename(_retired.path);
     await _staging.rename(root.path);

@@ -9,12 +9,32 @@ import 'music_models.dart';
 /// 听歌本机状态：音源脚本、歌单、收藏、音质与播放模式，
 /// 落 `users/<id>/music.json`（串行写入与用户隔离）。
 class MusicStore extends ChangeNotifier {
-  MusicStore(this.store);
+  MusicStore(this.store) {
+    _epoch = store.profileEpoch;
+    store.addListener(_onStoreChanged);
+  }
 
   final LocalStore store;
   bool _loaded = false;
+  bool _disposed = false;
   Future<void> _queue = Future<void>.value();
-  late final int _epoch = store.profileEpoch;
+  late int _epoch;
+
+  /// 备份恢复/同步/换机/切用户后 epoch 变化：重读 music.json，
+  /// 否则页面拿着恢复前的旧歌单，保存时又被 epoch 守卫静默丢弃。
+  void _onStoreChanged() {
+    if (_disposed || store.profileEpoch == _epoch) return;
+    _epoch = store.profileEpoch;
+    _loaded = false;
+    unawaited(load());
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    store.removeListener(_onStoreChanged);
+    super.dispose();
+  }
 
   List<LxSourceScript> scripts = [];
   List<MusicPlaylist> playlists = [];
@@ -27,6 +47,11 @@ class MusicStore extends ChangeNotifier {
   Future<void> load() async {
     if (_loaded) return;
     _loaded = true;
+    scripts = [];
+    playlists = [];
+    favorites = [];
+    quality = '320k';
+    playMode = 'sequence';
     try {
       final raw = await store.files.read(_file);
       if (raw is Map) {
@@ -52,7 +77,7 @@ class MusicStore extends ChangeNotifier {
     } catch (_) {
       // 文件损坏按空状态启动，不阻塞听歌页。
     }
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   void _save() {
@@ -63,10 +88,14 @@ class MusicStore extends ChangeNotifier {
       'quality': quality,
       'playMode': playMode,
     };
+    final epoch = _epoch;
+    final file = _file;
     _queue = _queue.then((_) async {
-      if (store.locked || store.profileEpoch != _epoch) return;
+      // 快照属于保存时的 epoch：恢复/切用户后旧快照不能
+      // 写回覆盖新数据（_epoch 已被重载更新，不能拿它比）。
+      if (store.locked || store.profileEpoch != epoch) return;
       try {
-        await store.files.write(_file, snapshot);
+        await store.files.write(file, snapshot);
       } catch (error) {
         DiaryService.addThrottled(
           'music-store-write',
@@ -74,7 +103,7 @@ class MusicStore extends ChangeNotifier {
         );
       }
     });
-    notifyListeners();
+    if (!_disposed) notifyListeners();
   }
 
   void upsertScript(LxSourceScript script) {

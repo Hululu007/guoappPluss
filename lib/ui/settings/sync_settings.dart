@@ -18,9 +18,10 @@ import 'settings_rows.dart';
 typedef SyncOpenSubpage = void Function(String title, WidgetBuilder body);
 
 String _syncScopeNote() => tr(
-  '同步与备份包含追剧、观看记录、收藏、设置、站源开关和已安装模块清单；'
+  '同步与备份包含追剧、观看记录、收藏、听歌记录、设置、站源开关和已安装模块清单；'
   '不含视频文件、影视配置地址、py/js 脚本、mihomo 订阅，'
-  'WebDAV 密码只存系统凭据库，不进备份和日志。',
+  'WebDAV 密码只存系统凭据库，不进备份和日志。'
+  '备份与同步数据未加密，含观看与搜索历史，请妥善保管、只同步到可信的 WebDAV。',
 );
 
 String _formatTime(DateTime time) {
@@ -102,7 +103,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
     final service = SyncService.instance;
     final admin = store.profile.admin && !store.locked;
     return ListenableBuilder(
-      listenable: service,
+      // store 一并监听：待补装清单变化时补装入口即时显隐。
+      listenable: Listenable.merge([service, store]),
       builder: (context, _) {
         final lastSync = service.lastSyncAt;
         return SettingsCard(
@@ -269,6 +271,16 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 ),
               ],
             ],
+            if (store.hasRestoredModules)
+              SettingsTile(
+                title: tr('补装备份里的模块'),
+                subtitle: tr('还有 {0} 个模块未安装（取消/失败/不在仓库的都在这里）', [
+                  store.restoredModules.length,
+                ]),
+                icon: Icons.extension_rounded,
+                enabled: admin,
+                onTap: () => unawaited(offerRestoredModules(context, store)),
+              ),
             SettingsTile(
               title: tr('换机迁移'),
               subtitle: tr('同 Wi-Fi 下 6 位配对码把记录传到新设备'),
@@ -486,13 +498,23 @@ class _MigrationViewState extends State<MigrationView> {
     try {
       final repository = AppScope.of(context).repository;
       return [for (final module in await repository.modules()) module.id];
-    } catch (_) {
-      return const [];
+    } catch (error) {
+      // 明确报错不静默空清单：空清单会让新设备以为没模块要装。
+      throw StateError(tr('无法读取已安装模块清单，已停止迁移：{0}', [error]));
     }
   }
 
   Future<void> _startSending() async {
     final store = widget.store;
+    try {
+      // 先确认模块清单可读，读不到当场报错，不等新设备
+      // 输完配对码才失败、更不发空清单。
+      await _moduleIds();
+    } catch (failure) {
+      setState(() => _message = '$failure');
+      return;
+    }
+    if (!mounted) return;
     final host = Platform.localHostname.trim();
     final sender = MigrationSender(
       deviceName: host.isEmpty ? tr('糖果设备') : host,
@@ -546,27 +568,37 @@ class _MigrationViewState extends State<MigrationView> {
     });
     final receiver = MigrationReceiver(device);
     try {
-      final envelope = await receiver.fetch(_pin.text);
+      // 确认前置：先拿摘要弹确认，点「接收并恢复」后发送端
+      // 才发载荷；取消时发送端换新配对码、不会误报完成。
+      final envelope = await receiver.fetch(
+        _pin.text,
+        confirm: (summary) async {
+          if (!mounted) return false;
+          return _confirm(
+            context,
+            title: tr('接收迁移数据？'),
+            message: tr(
+              '来自 {0}（{1}），包含 {2} 个用户、{3} 个模块清单。'
+              '将替换本机追剧、记录、收藏、听歌记录、设置和站源开关；'
+              '已下载视频保留，本机显示形态不变，恢复失败自动回滚，'
+              '完成后可选择安装缺少的模块。'
+              '若旧设备设了管理员密码，恢复后用那个密码登录。'
+              '迁移数据未加密，含观看与搜索历史，请确认是自己的设备。',
+              [
+                summary.deviceName,
+                _formatTime(
+                  DateTime.fromMillisecondsSinceEpoch(summary.updatedAt),
+                ),
+                summary.profiles,
+                summary.modules,
+              ],
+            ),
+            action: tr('接收并恢复'),
+          );
+        },
+      );
       if (!mounted) return;
       widget.store.validateBackup(envelope.payload);
-      final accepted = await _confirm(
-        context,
-        title: tr('接收迁移数据？'),
-        message: tr(
-          '来自 {0}（{1}）。将替换本机追剧、记录、收藏、设置和站源开关；'
-          '已下载视频保留，恢复失败自动回滚，完成后可选择安装缺少的模块。'
-          '若旧设备设了管理员密码，恢复后用那个密码登录。',
-          [
-            envelope.deviceName,
-            _formatTime(
-              DateTime.fromMillisecondsSinceEpoch(envelope.updatedAt),
-            ),
-          ],
-        ),
-        action: tr('接收并恢复'),
-      );
-      if (!accepted || !mounted) return;
-      // 换机迁移跨设备：保留本机显示形态（手机迁到电视不切手机版）。
       await widget.store.importBackup(
         envelope.payload,
         preserveDisplayMode: true,
@@ -598,9 +630,13 @@ class _MigrationViewState extends State<MigrationView> {
             SettingsTile(
               title: tr('发送到新设备'),
               subtitle: sender == null || !sender.running
-                  ? tr('在本机显示 6 位配对码，等待新设备拉取')
-                  : sender.sent
-                  ? tr('已发送，迁移完成')
+                  ? sender?.sent == true
+                        ? tr('已发送到新设备')
+                        : tr('在本机显示 6 位配对码，等待新设备拉取')
+                  : sender.awaitingConfirmation
+                  ? tr('新设备已配对，等待对方确认接收')
+                  : sender.receiverCancelled
+                  ? tr('对方已取消接收，已生成新配对码，等待重新接收')
                   : tr('等待新设备输入配对码，10 分钟内有效'),
               icon: Icons.upload_rounded,
               enabled: !_busy,
@@ -617,18 +653,22 @@ class _MigrationViewState extends State<MigrationView> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (sender.running) ...[
-                        Text(
-                          sender.pin,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.displayMedium?.copyWith(letterSpacing: 8),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          tr('在新设备「换机迁移 → 接收」里选这台设备并输入配对码。地址：{0}', [
-                            sender.endpoints.join('、'),
-                          ]),
-                        ),
+                        if (sender.awaitingConfirmation)
+                          Text(tr('新设备已配对，等待对方确认接收；对方取消会生成新配对码'))
+                        else ...[
+                          Text(
+                            sender.pin,
+                            style: Theme.of(context).textTheme.displayMedium
+                                ?.copyWith(letterSpacing: 8),
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            tr(
+                              '在新设备「换机迁移 → 接收」里选这台设备并输入配对码。地址：{0}',
+                              [sender.endpoints.join('、')],
+                            ),
+                          ),
+                        ],
                         const SizedBox(height: 12),
                         FocusRing(
                           radius: 20,
@@ -638,7 +678,11 @@ class _MigrationViewState extends State<MigrationView> {
                           ),
                         ),
                       ] else
-                        Text(sender.sent ? tr('已发送，迁移完成') : tr('发送已停止')),
+                        Text(
+                          sender.sent
+                              ? tr('已发送到新设备，对方恢复后即完成')
+                              : tr('发送已停止'),
+                        ),
                     ],
                   ),
                 ),

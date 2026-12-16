@@ -45,7 +45,13 @@ class RemoteReceiver extends ChangeNotifier {
   // 扫码推送专用令牌（与遥控令牌分开）：二维码只给填配置
   // 页用，推送成功即轮换，拍下旧码不能反复改电视配置。
   String _configToken = '';
+  // /config 与 /sync 共用忙锁：同一时刻只跑一个载入/同步，
+  // 占位必须在读请求体前同步完成（见 _claimBusy）。
   var _configBusy = false;
+  // 代次：解除配对/关接收/锁定即递增。在途请求读完请求体、
+  // 真正执行前复查代次，变了就中止，不拿旧授权继续载入。
+  var _generation = 0;
+  var _wasLocked = false;
   String _configStatus = '';
   String _deviceName = '';
   List<String> _addresses = const [];
@@ -93,6 +99,12 @@ class RemoteReceiver extends ChangeNotifier {
     Future<String> Function({String? vodConfig, String? backup})? onSync,
   }) async {
     _store = store;
+    // 锁定瞬间作废在途任务的授权代次：已读完/正读请求体的
+    // 同步与载入在执行前复查到代次变化即中止。只在转入
+    // 锁定时递增，build 反复 sync 不误杀正常在途任务。
+    final locked = store?.locked ?? false;
+    if (locked && !_wasLocked) _generation++;
+    _wasLocked = locked;
     // 遥控页手动开关不带回调：保留 app 层已接的，防开关
     // 一拨推剧/扫码推送就被清空。
     _openDrama = openDrama ?? _openDrama;
@@ -173,6 +185,7 @@ class RemoteReceiver extends ChangeNotifier {
 
   Future<void> stop() async {
     _desired = false;
+    _generation++;
     _beaconTimer?.cancel();
     _beaconTimer = null;
     _beaconSocket?.close();
@@ -192,9 +205,17 @@ class RemoteReceiver extends ChangeNotifier {
   }
 
   /// 解除配对：轮换持久令牌，已记住的手机全部失效需重新配对。
+  /// 扫码令牌与配对码一并轮换：拍下旧二维码/记下旧配对码
+  /// 的人也不能再推送配置或重新配对。在途任务代次作废。
   Future<void> forgetPairing() async {
-    _token = _newToken(Random.secure());
+    final random = Random.secure();
+    _generation++;
+    _token = _newToken(random);
     await _store?.preferences.setString(pairTokenKey, _token);
+    if (running) {
+      _configToken = _newToken(random);
+      _pin = List.generate(6, (_) => random.nextInt(10)).join();
+    }
     _pairedHost = null;
     _configStatus = tr('已解除配对，手机需重新输入配对码');
     notifyListeners();
@@ -272,6 +293,8 @@ class RemoteReceiver extends ChangeNotifier {
         return;
       }
       switch ((request.method, request.uri.path)) {
+        case ('POST', '/verify'):
+          await _verify(request);
         case ('POST', '/pair'):
           await _pair(request, remote);
         case ('GET', '/state'):
@@ -330,6 +353,39 @@ class RemoteReceiver extends ChangeNotifier {
     }
   }
 
+  /// 自动连接身份挑战：手机发 nonce，本机回 HMAC 证明自己
+  /// 持有配对令牌，手机验证通过才把令牌发过来。证明用连接
+  /// 的 localAddress/localPort 计算（手机拨的目标 host:port），
+  /// 攻击者伪造广播后把挑战转发到真电视，证明里的 host 是
+  /// 真电视地址、与手机拨的攻击者地址不符，转发无效。
+  /// 本端点不收令牌、不改状态，未配对者只能拿到 HMAC 输出。
+  Future<void> _verify(HttpRequest request) async {
+    final body = await _readJson(request);
+    final nonce = body?['nonce'];
+    final info = request.connectionInfo;
+    if (_token.isEmpty ||
+        _deviceId.isEmpty ||
+        info == null ||
+        nonce is! String ||
+        nonce.length < 16 ||
+        nonce.length > 128 ||
+        !RegExp(r'^[0-9a-fA-F]+$').hasMatch(nonce)) {
+      await _respond(request, HttpStatus.badRequest, {'error': 'bad nonce'});
+      return;
+    }
+    await _respond(request, HttpStatus.ok, {
+      'id': _deviceId,
+      'epoch': remoteTokenEpoch(token: _token, deviceId: _deviceId),
+      'proof': remoteVerifyProof(
+        token: _token,
+        nonce: nonce,
+        deviceId: _deviceId,
+        host: info.localAddress.address,
+        port: info.localPort,
+      ),
+    });
+  }
+
   bool _authorized(HttpRequest request) =>
       _token.isNotEmpty &&
       lanTokenMatches(request.headers.value('x-remote-token') ?? '', _token);
@@ -343,6 +399,24 @@ class RemoteReceiver extends ChangeNotifier {
         _configToken,
       );
 
+  /// 原子占忙锁：检查与占位之间无 await，单 isolate 内
+  /// 不会被并发请求插队。必须在读请求体前调用，否则两个
+  /// 请求都能在读体期间通过「不忙」检查后同时执行。
+  bool _claimBusy() {
+    if (_configBusy) return false;
+    _configBusy = true;
+    return true;
+  }
+
+  void _releaseBusy() {
+    _configBusy = false;
+    notifyListeners();
+  }
+
+  /// 在途任务是否已被解除配对/关接收/锁定作废。
+  bool _staleGeneration(int generation) =>
+      generation != _generation || !running;
+
   /// 手机扫码页推送影视接口：校验地址后交 app 层载入，
   /// 结果回手机页并显示在电视遥控页；成功轮换令牌防旧码重放。
   Future<void> _pushConfig(HttpRequest request) async {
@@ -352,34 +426,49 @@ class RemoteReceiver extends ChangeNotifier {
       });
       return;
     }
-    if (_configBusy) {
+    if (!_claimBusy()) {
       await _respond(request, HttpStatus.conflict, {
         'message': tr('电视正在载入上一个接口，请稍等'),
       });
       return;
     }
-    final body = await _readJson(request);
-    final url = body?['url'];
-    if (url is! String || !isValidConfigPushUrl(url)) {
-      await _respond(request, HttpStatus.badRequest, {
-        'message': tr('接口地址不对，填 http 或 https 开头的 json 接口地址'),
-      });
-      return;
-    }
-    final store = _store;
-    final load = _onConfigUrl;
-    if (store == null || store.locked || load == null) {
-      await _respond(request, HttpStatus.forbidden, {
-        'message': tr('电视当前不能载入接口'),
-      });
-      return;
-    }
-    _configBusy = true;
-    _configStatus = tr('手机已推送接口，电视载入中…');
-    notifyListeners();
+    final generation = _generation;
     try {
+      final body = await _readJson(request);
+      final url = body?['url'];
+      if (url is! String || !isValidConfigPushUrl(url)) {
+        await _respond(request, HttpStatus.badRequest, {
+          'message': tr('接口地址不对，填 http 或 https 开头的 json 接口地址'),
+        });
+        return;
+      }
+      final store = _store;
+      final load = _onConfigUrl;
+      // 执行前复查：读体期间被解除配对（扫码令牌已轮换）/
+      // 关接收/锁定/切到非管理员，旧授权一律中止不载入。
+      if (_staleGeneration(generation) || !_configAuthorized(request)) {
+        await _respond(request, HttpStatus.conflict, {
+          'message': tr('电视状态已变化，本次推送已取消，请重新扫码'),
+        });
+        return;
+      }
+      if (store == null ||
+          store.locked ||
+          !store.profile.admin ||
+          load == null) {
+        await _respond(request, HttpStatus.forbidden, {
+          'message': tr('电视当前不能载入接口'),
+        });
+        return;
+      }
+      _configStatus = tr('手机已推送接口，电视载入中…');
+      notifyListeners();
       final message = await load(url.trim());
-      _configToken = _newToken(Random.secure());
+      // 载入期间被解除配对/关接收时令牌已轮换或清空，
+      // 不再覆盖成新令牌让旧二维码复活。
+      if (!_staleGeneration(generation)) {
+        _configToken = _newToken(Random.secure());
+      }
       _configStatus = message;
       notifyListeners();
       await _respond(request, HttpStatus.ok, {'message': message});
@@ -390,42 +479,54 @@ class RemoteReceiver extends ChangeNotifier {
         'message': _configStatus,
       });
     } finally {
-      _configBusy = false;
-      notifyListeners();
+      _releaseBusy();
     }
   }
 
   /// 已配对手机一键同步：接口配置 and/or 记录设置备份。
   Future<void> _syncFromPhone(HttpRequest request) async {
-    if (_configBusy) {
+    if (!_claimBusy()) {
       await _respond(request, HttpStatus.conflict, {
         'message': tr('电视正在处理上一个同步，请稍等'),
       });
       return;
     }
-    // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足，
-    // 否则大记录用户一键同步必失败（已配对+局域网才到这里）。
-    final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
-    final vod = body?['vodConfig'];
-    final backup = body?['backup'];
-    if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||
-        (backup != null && backup is! String) ||
-        (vod == null && backup == null)) {
-      await _respond(request, HttpStatus.badRequest, {'message': tr('同步内容不对')});
-      return;
-    }
-    final store = _store;
-    final sync = _onSync;
-    if (store == null || store.locked || !store.profile.admin || sync == null) {
-      await _respond(request, HttpStatus.forbidden, {
-        'message': tr('电视当前不能同步（需管理员未锁定）'),
-      });
-      return;
-    }
-    _configBusy = true;
-    _configStatus = tr('手机同步中…');
-    notifyListeners();
+    final generation = _generation;
     try {
+      // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足，
+      // 否则大记录用户一键同步必失败（已配对+局域网才到这里）。
+      final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
+      final vod = body?['vodConfig'];
+      final backup = body?['backup'];
+      if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||
+          (backup != null && backup is! String) ||
+          (vod == null && backup == null)) {
+        await _respond(request, HttpStatus.badRequest, {
+          'message': tr('同步内容不对'),
+        });
+        return;
+      }
+      final store = _store;
+      final sync = _onSync;
+      // 执行前复查：读体期间被解除配对（令牌已轮换）/关
+      // 接收/锁定/切到非管理员，旧授权一律中止不同步。
+      if (_staleGeneration(generation) || !_authorized(request)) {
+        await _respond(request, HttpStatus.conflict, {
+          'message': tr('电视状态已变化，本次同步已取消，请重新配对'),
+        });
+        return;
+      }
+      if (store == null ||
+          store.locked ||
+          !store.profile.admin ||
+          sync == null) {
+        await _respond(request, HttpStatus.forbidden, {
+          'message': tr('电视当前不能同步（需管理员未锁定）'),
+        });
+        return;
+      }
+      _configStatus = tr('手机同步中…');
+      notifyListeners();
       final message = await sync(
         vodConfig: vod as String?,
         backup: backup as String?,
@@ -440,8 +541,7 @@ class RemoteReceiver extends ChangeNotifier {
         'message': _configStatus,
       });
     } finally {
-      _configBusy = false;
-      notifyListeners();
+      _releaseBusy();
     }
   }
 
@@ -501,6 +601,14 @@ class RemoteReceiver extends ChangeNotifier {
 
   Future<void> _command(HttpRequest request) async {
     final body = await _readJson(request);
+    // 读体期间解除配对/关接收已轮换或清空令牌：旧令牌
+    // 指令不执行（入口授权检查只覆盖读体前）。
+    if (!_authorized(request)) {
+      await _respond(request, HttpStatus.unauthorized, {
+        'error': 'pair first',
+      });
+      return;
+    }
     final command = body == null ? null : RemoteRequest.fromJson(body);
     if (command == null) {
       await _respond(request, HttpStatus.badRequest, {'error': 'bad cmd'});

@@ -17,6 +17,15 @@ const _height = 230;
 const _opacity = .45;
 const _sampleWidth = 32;
 
+/// 采样宽随虚化强度自适应：虚化越弱采样越细，否则 0/低虚化时
+/// 32px 小图放大到 640 宽仍是一团糊（与「不虚化」不符）；
+/// 36 及以上保持原 32px，渲染与性能不变。目标是采样空间里
+/// sigma≈1.5，放大后正好是设定虚化量，不多糊也不锯齿。
+int _sampleWidthFor(double blur) {
+  if (!blur.isFinite || blur <= 0) return _width;
+  return (960 / blur).round().clamp(_sampleWidth, _width);
+}
+
 class PosterGlow extends StatefulWidget {
   const PosterGlow({
     super.key,
@@ -78,7 +87,9 @@ class _PosterGlowState extends State<PosterGlow> {
   Future<void> _load() async {
     final drama = widget.drama;
     final background = widget.background.toARGB32();
-    final blur = widget.blur.clamp(0.0, 80.0);
+    // NaN/Infinity（脏存档）按默认值 36，不能让 sigma 变 NaN
+    // 把整幅背景算成白雾。
+    final blur = widget.blur.isFinite ? widget.blur.clamp(0.0, 80.0) : 36.0;
     final source =
         '${drama.id}\u0000${drama.cover}\u0000$background\u0000$blur';
     if (source == _source) return;
@@ -96,7 +107,7 @@ class _PosterGlowState extends State<PosterGlow> {
         final bytes = asset.bytes ?? await File(asset.path!).readAsBytes();
         final codec = await ui.instantiateImageCodec(
           bytes,
-          targetWidth: _sampleWidth,
+          targetWidth: _sampleWidthFor(blur),
         );
         final frame = await codec.getNextFrame();
         codec.dispose();
@@ -307,6 +318,9 @@ double _fade(int x, int y) {
 }
 
 Float64List _blur(Float64List values, int width, int height, double sigma) {
+  // sigma=0 时核函数 exp(-0/0)=NaN，整幅像素变 NaN 显示成白雾；
+  // 不虚化就原样返回（清晰显示）。非有限值同理兜底。
+  if (!sigma.isFinite || sigma <= 0) return Float64List.fromList(values);
   final radius = (sigma * 3).ceil();
   final kernel = Float64List(radius * 2 + 1);
   var sum = 0.0;

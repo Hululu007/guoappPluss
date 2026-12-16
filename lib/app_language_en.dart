@@ -887,6 +887,8 @@ const englishTexts = <String, String>{
   '尝试次数过多，请稍后再试': 'Too many attempts. Try again later.',
   '请求来源无效，请从扫码打开的页面操作':
       'Invalid request origin. Use the page opened from the QR code.',
+  '本机没有可用的输入法，已切换到字母键盘':
+      'No input method available on this device. Switched to the letter keyboard.',
   '请先输入设备上显示的 6 位验证码': 'Enter the 6-digit code shown on the device first',
   '电视上显示的 6 位配对码': '6-digit pairing code shown on the TV',
   '传输完成后会在此界面弹出确认，关闭窗口将停止接收。':

@@ -7,7 +7,7 @@ import '../app_language.dart';
 /// 同步信封：备份载荷（[LocalStore.exportBackup] 的 JSON 原文）外包
 /// 一层时间戳 + 设备标识。WebDAV 云端文件与换机迁移共用同一格式。
 ///
-/// 载荷本身只含用户/追剧/记录/收藏/设置/站源开关/已装模块清单，
+/// 载荷本身只含用户/追剧/记录/收藏/听歌记录/设置/站源开关/已装模块清单，未加密（含历史与搜索记录），
 /// 不含视频文件、影视配置地址、py/js 脚本、mihomo 订阅与任何
 /// 密码明文（用户密码在载荷里只有加盐哈希）。
 class SyncEnvelope {
@@ -173,6 +173,13 @@ bool backupPayloadIsEmpty(String payload) {
       }
       final states = library['followStates'];
       if (states is Map && states.isNotEmpty) return false;
+      final music = library['music'];
+      if (music is Map &&
+          const ['scripts', 'playlists', 'favorites'].any(
+            (key) => music[key] is List && (music[key] as List).isNotEmpty,
+          )) {
+        return false;
+      }
     }
     final switches = data['sourceSwitches'];
     if (switches is Map && switches.isNotEmpty) return false;

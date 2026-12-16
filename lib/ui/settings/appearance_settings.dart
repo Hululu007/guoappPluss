@@ -495,7 +495,15 @@ class _TvDetailBlurTileState extends State<_TvDetailBlurTile> {
 
   @override
   Widget build(BuildContext context) {
-    final value = _dragging ?? widget.store.tvDetailBlur;
+    // 步进 4（divisions 20）：0/4/…/36/…/80，默认值 36 正好
+    // 落在格点上；旧版步进 5 存下的 35 等值吸附到最近格点显示，
+    // 遥控左右键一格一格走不会跳过/够不到默认值。脏值（NaN）
+    // 按默认 36，Slider 拿到 NaN 会直接断言崩。
+    final stored = widget.store.tvDetailBlur;
+    final snapped = stored.isFinite
+        ? (stored.clamp(0, 80) / 4).round() * 4.0
+        : 36.0;
+    final value = _dragging ?? snapped;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
       child: Column(
@@ -535,7 +543,7 @@ class _TvDetailBlurTileState extends State<_TvDetailBlurTile> {
                 value: value.clamp(0, 80),
                 min: 0,
                 max: 80,
-                divisions: 16,
+                divisions: 20,
                 label: '${value.round()}',
                 onChanged: (next) => setState(() => _dragging = next),
                 onChangeEnd: (next) {

@@ -89,6 +89,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _panelFocus = FocusNode(debugLabel: 'tv-player-episodes');
   final _retry = FocusNode();
   final _options = <FocusNode>[];
+  final _menuScroll = ScrollController();
   final _links = {for (final menu in _Menu.values) menu: LayerLink()};
   StreamSubscription<bool>? _playing;
   Player? _bound;
@@ -172,6 +173,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _seekCommit?.cancel();
     _seekDisplay?.cancel();
     _seekTarget.dispose();
+    _menuScroll.dispose();
     _noticeTimer?.cancel();
     for (final node in [
       _surface,
@@ -522,6 +524,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menu == menu) {
+        // 上个菜单的滚动位置不带过来；落焦后 onFocusChange
+        // 会把选中档滚入可见区。
+        if (_menuScroll.hasClients) _menuScroll.jumpTo(0);
         _options[index < 0 ? 0 : index].requestFocus();
       }
     });
@@ -686,7 +691,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (down) {
         switch (_panelZone) {
           case 2:
-            EpisodeOrder.toggle();
+            // 单集没有正倒序切换钮（不渲染）：绝不能盲切顺序，
+            // 焦点回选集网格。
+            if (_session.detail.episodes.length > 1) {
+              EpisodeOrder.toggle();
+            } else {
+              setState(() => _panelZone = 0);
+            }
           case 3:
             setState(() => _panelZone = 0);
           case 1:
@@ -700,6 +711,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     final count = _session.detail.episodes.length;
     setState(() {
+      // 不存在的区（单集的正倒序、未分组的分组行）不许停留：
+      // 焦点会落在没渲染的控件上看不见。先归位到选集网格，
+      // 再按本次方向键正常移动。
+      if ((_panelZone == 2 && count <= 1) ||
+          (_panelZone == 3 && !_grouped)) {
+        _panelZone = 0;
+      }
       if (_panelZone == 2) {
         if (key == LogicalKeyboardKey.arrowDown) {
           _panelZone = _grouped ? 3 : 0;
@@ -755,9 +773,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             _panelIndex = _indexAt(offset - 2);
           } else if (_grouped) {
             _panelZone = 3;
-          } else {
+          } else if (count > 1) {
             _panelZone = 2;
           }
+          // 单集：上方没有正倒序区，焦点原地留在这一集上可见。
         case LogicalKeyboardKey.arrowDown:
           if (offset + 2 < size) {
             _panelIndex = _indexAt(offset + 2);
@@ -959,7 +978,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       final delta = key == LogicalKeyboardKey.arrowRight
           ? customSpeedStep
           : -customSpeedStep;
-      unawaited(_change(() => _session.setSpeed(_session.speed + delta)));
+      final next = clampCustomSpeed(_session.speed + delta);
+      unawaited(_change(() => _session.setSpeed(next)));
+      // 焦点跟随到与新倍速最近的档位：微调跨过档位中点后
+      // 焦点还停在旧档，误按确认会跳回旧档倍速。
+      final values = _values(menu);
+      if (values.isNotEmpty && _options.length >= values.length) {
+        _options[nearestMenuIndex(values, next)].requestFocus();
+      }
       return KeyEventResult.handled;
     }
     final values = _values(menu);
@@ -1746,12 +1772,24 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           ),
         ],
       ),
-      child: IntrinsicWidth(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 2,
-          children: [
+      // 档位多（清晰度/倍速）或矮屏时菜单限高滚动：原来整列
+      // 向上溢出屏幕，焦点档在屏外看不见。限高留出底胶囊与
+      // 顶边距，落焦项由 onFocusChange 滚入可见区。
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: math.max(
+            160.0,
+            MediaQuery.sizeOf(context).height - 140,
+          ),
+        ),
+        child: IntrinsicWidth(
+          child: SingleChildScrollView(
+            controller: _menuScroll,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 2,
+              children: [
             for (final (index, value) in values.indexed)
               ListenableBuilder(
                 listenable: _options[index],
@@ -1782,6 +1820,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                     child: InkWell(
                       focusNode: _options[index],
                       onTap: () => _pick(menu, value),
+                      onFocusChange: (focused) {
+                        if (!focused) return;
+                        // 档位多时焦点档必须滚入菜单可见区，
+                        // 最小滚动不居中，上下移动不整列跳。
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          final target = _options[index].context;
+                          final box = target?.findRenderObject();
+                          if (box is RenderBox && box.hasSize) {
+                            box.showOnScreen(
+                              rect: (Offset.zero & box.size).inflate(8),
+                            );
+                          }
+                        });
+                      },
                       borderRadius: BorderRadius.circular(10),
                       focusColor: Colors.transparent,
                       hoverColor: Colors.transparent,
@@ -1829,18 +1881,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   );
                 },
               ),
-            if (menu == _Menu.speed)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                child: Text(
-                  tr('自定义 {0} · ←→ 调节', [speedLabel(_session.speed)]),
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: .72),
-                    fontSize: 14,
+                if (menu == _Menu.speed)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                    child: Text(
+                      tr('自定义 {0} · ←→ 调节', [speedLabel(_session.speed)]),
+                      style: TextStyle(
+                        color: Colors.white.withValues(alpha: .72),
+                        fontSize: 14,
+                      ),
+                    ),
                   ),
-                ),
-              ),
-          ],
+              ],
+            ),
+          ),
         ),
       ),
     );
@@ -2159,7 +2213,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }) {
     final episode = _session.detail.episodes[index];
     final current = index == _session.index;
-    final focused = _panelZone == 0 && _panelIndex == index;
+    // 区失效时（单集停在正倒序区等）按网格显示焦点，
+    // 不能出现面板开着却哪儿都没焦点的状态。
+    final zone =
+        (_panelZone == 2 && _session.detail.episodes.length <= 1) ||
+            (_panelZone == 3 && !_grouped)
+        ? 0
+        : _panelZone;
+    final focused = zone == 0 && _panelIndex == index;
     final watched = index < _session.index;
     return Semantics(
       label: episode.label,

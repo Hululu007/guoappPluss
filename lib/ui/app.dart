@@ -612,7 +612,15 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   if (backup != null) {
                     try {
                       await store.importBackup(
-                        preserveDisplayModeInBackup(backup, store.displayMode),
+                        preserveDisplayModeInBackup(
+                          backup,
+                          // 用当前有效形态：设备是电视/遥控自救
+                          // 后即使存档 displayMode 还是 pad/phone
+                          // 也写 television，不把错误形态写回
+                          // 备份导入结果；非电视保留存档值（含
+                          // auto，不把自动钉死成 phone/pad）。
+                          television ? 'television' : store.displayMode,
+                        ),
                       );
                     } catch (failure) {
                       if (parts.isEmpty) rethrow;

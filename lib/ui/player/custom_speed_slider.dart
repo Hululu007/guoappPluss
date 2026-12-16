@@ -81,12 +81,19 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
           radius: 999,
           child: IconButton(
             icon: const Icon(Icons.remove_rounded, size: 18),
-            color: color,
+            // 到极限只变灰、不禁用：禁用会让正停在按钮上的遥控
+            // 焦点被系统收走（焦点环消失、不知停在哪）。保持可
+            // 聚焦，点按无动作，用户可继续方向键离开。
+            color: _value <= customSpeedMin
+                ? color.withValues(alpha: .35)
+                : color,
             tooltip: tr('减小倍速'),
             visualDensity: VisualDensity.compact,
-            onPressed: _value <= customSpeedMin
-                ? null
-                : () => _apply(_value - customSpeedStep),
+            onPressed: () {
+              if (_value > customSpeedMin) {
+                _apply(_value - customSpeedStep);
+              }
+            },
           ),
         ),
         Expanded(
@@ -112,12 +119,16 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
           radius: 999,
           child: IconButton(
             icon: const Icon(Icons.add_rounded, size: 18),
-            color: color,
+            color: _value >= customSpeedMax
+                ? color.withValues(alpha: .35)
+                : color,
             tooltip: tr('增大倍速'),
             visualDensity: VisualDensity.compact,
-            onPressed: _value >= customSpeedMax
-                ? null
-                : () => _apply(_value + customSpeedStep),
+            onPressed: () {
+              if (_value < customSpeedMax) {
+                _apply(_value + customSpeedStep);
+              }
+            },
           ),
         ),
         SizedBox(

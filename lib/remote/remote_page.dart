@@ -37,6 +37,8 @@ class _RemotePageState extends State<RemotePage> {
   double? _seeking;
   String? _error;
   bool _syncing = false;
+  // 二维码当前选的地址下标（多网卡多地址时可切换）。
+  var _configUrlIndex = 0;
   final _pushUrl = TextEditingController();
   String? _syncResult;
 
@@ -75,30 +77,97 @@ class _RemotePageState extends State<RemotePage> {
     });
     // 配对记忆：记住的电视出现就自动连，免重复输码。
     // 主动点「断开」后不自动连，否则断开按钮点了等于没点。
-    if (autoConnect && _client == null) {
-      final prefs = widget.store.preferences;
-      final token = prefs.getString('remoteRememberedToken') ?? '';
-      final id = prefs.getString('remoteRememberedId') ?? '';
-      final host = prefs.getString('remoteRememberedHost') ?? '';
-      if (token.isNotEmpty) {
-        for (final device in devices) {
-          if ((id.isNotEmpty && device.id == id) ||
-              (id.isEmpty && device.host == host)) {
-            final client = RemoteClient(device)..restoreToken(token);
-            try {
-              final state = await client.state();
-              if (!mounted) {
-                client.close();
-                return;
-              }
-              _attach(client, state);
-              return;
-            } catch (_) {
-              client.close();
-            }
-          }
+    if (!autoConnect || _client != null) return;
+    final prefs = widget.store.preferences;
+    final token = prefs.getString('remoteRememberedToken') ?? '';
+    if (token.isEmpty) return;
+    final id = prefs.getString('remoteRememberedId') ?? '';
+    final host = prefs.getString('remoteRememberedHost') ?? '';
+    final port = prefs.getInt('remoteRememberedPort') ?? 0;
+    final name = prefs.getString('remoteRememberedName') ?? '';
+    // 候选：广播发现的记住电视（按 id，旧记忆无 id 按 host）
+    // + 主动探测记住的 host:port（手动配对/广播被隔离时
+    // 电视不在发现列表里也要能自动连）。remembered 标记
+    // 来源：只有记住地址的失效证据可清记忆，广播可伪造。
+    final candidates = <({RemoteDevice device, bool remembered})>[
+      for (final device in devices)
+        if ((id.isNotEmpty && device.id == id) ||
+            (id.isEmpty && host.isNotEmpty && device.host == host))
+          (device: device, remembered: false),
+    ];
+    // 旧记忆没存端口：电视固定端口兜底，探测失败无害。
+    final probePort = port > 0 ? port : RemoteReceiver.fixedPort;
+    if (host.isNotEmpty &&
+        !candidates.any((c) => c.device.address == '$host:$probePort')) {
+      candidates.add((
+        device: RemoteDevice(
+          id: id,
+          name: name.isEmpty ? tr('糖果电视') : name,
+          host: host,
+          port: probePort,
+        ),
+        remembered: true,
+      ));
+    }
+    var staleHint = false;
+    for (final candidate in candidates) {
+      final client = RemoteClient(candidate.device)..restoreToken(token);
+      try {
+        // 先 HMAC 挑战验证电视身份，验证通过才发持久令牌：
+        // 伪造广播把手机引到攻击者主机也骗不到令牌。
+        final verdict = await client.verifyRemembered(id);
+        if (!mounted) {
+          client.close();
+          return;
         }
+        if (verdict == RemoteVerifyResult.staleToken) {
+          client.close();
+          if (candidate.remembered) {
+            // 记住地址上的真电视已解除配对：清记忆并提示
+            // 重新配对，不停在假自动连接上。
+            await _forgetMemoryOnly();
+            if (mounted) {
+              setState(() => _error = tr('电视已解除配对，请重新输入配对码'));
+            }
+            return;
+          }
+          // 广播候选 id 可伪造：只提示、不清记忆，继续试
+          // 下一个候选（真电视可能也在列表里）。
+          staleHint = true;
+          continue;
+        }
+        if (verdict != RemoteVerifyResult.ok) {
+          client.close();
+          continue;
+        }
+        final state = await client.state();
+        if (!mounted) {
+          client.close();
+          return;
+        }
+        // 记住地址可能已换端口/名称：刷新记忆，下次探测准。
+        await _remember(client);
+        if (!mounted) {
+          client.close();
+          return;
+        }
+        _attach(client, state);
+        return;
+      } on RemoteUnauthorized {
+        // 身份验证已通过却 401：真电视刚解除配对，清记忆
+        // 提示重新配对。伪造广播过不了验证、触发不了这里。
+        client.close();
+        await _forgetMemoryOnly();
+        if (mounted) {
+          setState(() => _error = tr('电视已解除配对，请重新输入配对码'));
+        }
+        return;
+      } catch (_) {
+        client.close();
       }
+    }
+    if (staleHint && mounted && _client == null) {
+      setState(() => _error = tr('记住的电视配对可能已失效，点设备重新输入配对码'));
     }
   }
 
@@ -156,6 +225,9 @@ class _RemotePageState extends State<RemotePage> {
       client.pairedDeviceId.isEmpty ? client.device.id : client.pairedDeviceId,
     );
     await prefs.setString('remoteRememberedHost', client.device.host);
+    // 端口一并记住：手动配对的电视不在广播里时，靠记住的
+    // host:port 主动探测自动连（电视端口可能非固定端口）。
+    await prefs.setInt('remoteRememberedPort', client.device.port);
     await prefs.setString('remoteRememberedName', client.device.name);
   }
 
@@ -165,6 +237,7 @@ class _RemotePageState extends State<RemotePage> {
       'remoteRememberedToken',
       'remoteRememberedId',
       'remoteRememberedHost',
+      'remoteRememberedPort',
       'remoteRememberedName',
     ]) {
       await prefs.remove(key);
@@ -325,7 +398,7 @@ class _RemotePageState extends State<RemotePage> {
             keyboardType: TextInputType.url,
             decoration: InputDecoration(
               labelText: tr('电视地址（IP:端口）'),
-              hintText: '192.168.1.8:48767',
+              hintText: '192.168.1.8:48768',
             ),
             onSubmitted: (value) => Navigator.pop(context, value),
           ),
@@ -396,133 +469,217 @@ class _RemotePageState extends State<RemotePage> {
   Widget _receiverCard(BuildContext context) {
     final receiver = RemoteReceiver.instance;
     final colors = Theme.of(context).colorScheme;
+    // 电视非管理员/锁定：配对码与扫码二维码是能改电视配置
+    // 的凭证，不能展示给当前用户看；接收开关与解除配对也
+    // 禁用并说明，切回管理员未锁定才能管理。手机本机接收
+    // 不受此限（自有设备开关照常）。
+    final canManage =
+        !_television || (widget.store.profile.admin && !widget.store.locked);
     return ListenableBuilder(
       listenable: receiver,
-      builder: (context, _) => GroupCard(
-        padding: const EdgeInsets.all(16),
-        children: [
-          Row(
-            spacing: 12,
-            children: [
-              Icon(Icons.tv_rounded, color: colors.primary),
-              Expanded(
-                child: Text(
-                  _television ? tr('等待手机遥控') : tr('本机接收遥控'),
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              FocusRing(
-                radius: 999,
-                child: Switch(
-                  // TV 进页焦点先落接收开关，遥控上下可达解除配对。
-                  autofocus: _television,
-                  value: receiver.running,
-                  onChanged: (enabled) => unawaited(
-                    receiver.setEnabled(
-                      widget.store,
-                      enabled: enabled,
-                      television: _television,
+      builder: (context, _) {
+        final configUrls = receiver.configUrls;
+        final configIndex = configUrls.isEmpty
+            ? 0
+            : _configUrlIndex.clamp(0, configUrls.length - 1);
+        return GroupCard(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Icon(Icons.tv_rounded, color: colors.primary),
+                Expanded(
+                  child: Text(
+                    _television ? tr('等待手机遥控') : tr('本机接收遥控'),
+                    style: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          if (receiver.running) ...[
-            if (receiver.configUrls.isNotEmpty) ...[
-              Text(
-                tr('手机扫码推送影视配置：扫开后填 json 接口地址，电视自动载入'),
-                textAlign: TextAlign.center,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Center(
-                child: Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: Colors.white,
-                    borderRadius: BorderRadius.circular(16),
+                FocusRing(
+                  radius: 999,
+                  child: Switch(
+                    // TV 进页焦点先落接收开关，遥控上下可达解除配对。
+                    autofocus: _television && canManage,
+                    value: receiver.running,
+                    onChanged: canManage
+                        ? (enabled) => unawaited(
+                            receiver.setEnabled(
+                              widget.store,
+                              enabled: enabled,
+                              television: _television,
+                            ),
+                          )
+                        : null,
                   ),
-                  child: QrImageView(
-                    data: receiver.configUrls.first,
-                    version: QrVersions.auto,
-                    size: 220,
-                    backgroundColor: Colors.white,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                receiver.configUrls.first,
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-              ),
-              if (receiver.configStatus.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Text(
-                  receiver.configStatus,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 13, color: colors.primary),
                 ),
               ],
-              const SizedBox(height: 16),
-            ],
-            Text(
-              tr('在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：'),
-              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 8),
-            Text(
-              receiver.pin,
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 40,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 12,
-              ),
-            ),
-            if (receiver.endpoints.isNotEmpty)
+            if (!canManage) ...[
               Text(
-                tr('地址：{0}', [receiver.endpoints.join(' / ')]),
+                widget.store.locked
+                    ? tr('电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。')
+                    : tr('当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。'),
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+              ),
+              if (receiver.running)
+                Center(
+                  child: TextButton(
+                    // 禁用态明示：解除配对要管理员未锁定才能做。
+                    onPressed: null,
+                    child: Text(tr('解除配对（已记住的手机失效）')),
+                  ),
+                ),
+            ]
+            else if (receiver.running) ...[
+              if (configUrls.isNotEmpty) ...[
+                Text(
+                  tr('手机扫码推送影视配置：扫开后填 json 接口地址，电视自动载入'),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Center(
+                  child: Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: QrImageView(
+                      data: configUrls[configIndex],
+                      version: QrVersions.auto,
+                      size: 220,
+                      backgroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  configUrls[configIndex],
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+                // 多网卡多地址：第一个排错网段时手机扫了也连
+                // 不上，给可切换的备用地址（点选换二维码）。
+                if (configUrls.length > 1) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tr('扫不开就换一个地址再扫：'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (var i = 0; i < configUrls.length; i++)
+                        FocusRing(
+                          radius: 999,
+                          child: ChoiceChip(
+                            label: Text(
+                              Uri.parse(configUrls[i]).authority,
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            selected: i == configIndex,
+                            onSelected: (_) =>
+                                setState(() => _configUrlIndex = i),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    tr('备用地址：{0}', [
+                      [
+                        for (var i = 0; i < configUrls.length; i++)
+                          if (i != configIndex) configUrls[i],
+                      ].join(' / '),
+                    ]),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+                if (receiver.configStatus.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    receiver.configStatus,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: colors.primary),
+                  ),
+                ],
+                const SizedBox(height: 16),
+              ],
+              Text(
+                tr('在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：'),
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                receiver.pin,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 40,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 12,
+                ),
+              ),
+              if (receiver.endpoints.isNotEmpty)
+                Text(
+                  tr('地址：{0}', [receiver.endpoints.join(' / ')]),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              Text(
+                tr('配对一次后手机会记住这台电视，下次自动连接，可一键同步接口、记录与设置。'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               ),
-            Text(
-              tr('配对一次后手机会记住这台电视，下次自动连接，可一键同步接口、记录与设置。'),
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
-            ),
-            Center(
-              child: FocusRing(
-                radius: 20,
-                child: TextButton(
-                  onPressed: () => unawaited(receiver.forgetPairing()),
-                  child: Text(tr('解除配对（已记住的手机失效）')),
+              Center(
+                child: FocusRing(
+                  radius: 20,
+                  child: TextButton(
+                    onPressed: () => unawaited(receiver.forgetPairing()),
+                    child: Text(tr('解除配对（已记住的手机失效）')),
+                  ),
                 ),
               ),
-            ),
-            if (receiver.pairedHost != null)
+              if (receiver.pairedHost != null)
+                Text(
+                  tr('已配对手机：{0}', [receiver.pairedHost]),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 12, color: colors.primary),
+                ),
+            ] else
               Text(
-                tr('已配对手机：{0}', [receiver.pairedHost]),
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 12, color: colors.primary),
+                _television
+                    ? tr('接收已关闭，手机将找不到这台电视。')
+                    : tr('开启后，另一台手机可以遥控这台设备播放。'),
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               ),
-          ] else
-            Text(
-              _television
-                  ? tr('接收已关闭，手机将找不到这台电视。')
-                  : tr('开启后，另一台手机可以遥控这台设备播放。'),
-              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-            ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 

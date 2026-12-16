@@ -8,6 +8,13 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/slider_tile.dart';
 
+/// 弹幕设置行焦点环：开关行/选项胶囊原来没有环，TV 遥控停在
+/// 哪一行看不出来（滑杆行 SliderTile 自带环）。整行不放大
+/// （scale 1），只描边，避免行与行重叠；手机点按不受影响
+/// （环只在键盘/遥控高亮模式出现）。
+Widget _focusRing(Widget child, {double radius = 12}) =>
+    FocusRing(radius: radius, scale: 1, child: child);
+
 List<String> get _colorLabels => [
   tr('白色'),
   tr('黄色'),
@@ -40,11 +47,13 @@ class DanmakuSettingsList extends StatelessWidget {
     builder: (context, _) => ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
       children: [
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(tr('显示弹幕')),
-          value: session.danmakuEnabled,
-          onChanged: (_) => _toggle(),
+        _focusRing(
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('显示弹幕')),
+            value: session.danmakuEnabled,
+            onChanged: (_) => _toggle(),
+          ),
         ),
         DanmakuSettings(session: session, onFailure: onFailure, dense: true),
       ],
@@ -207,15 +216,17 @@ class DanmakuSettings extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _section(context, tr('弹幕屏蔽')),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(tr('屏蔽弹幕')),
-          subtitle: Text(tr('隐藏含屏蔽词的弹幕，关闭后保留屏蔽词')),
-          value: preferences.danmakuBlockEnabled,
-          onChanged: (value) => _apply(
-            () =>
-                session?.setDanmakuBlockEnabled(value) ??
-                _asyncSave(blockEnabled: value),
+        _focusRing(
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('屏蔽弹幕')),
+            subtitle: Text(tr('隐藏含屏蔽词的弹幕，关闭后保留屏蔽词')),
+            value: preferences.danmakuBlockEnabled,
+            onChanged: (value) => _apply(
+              () =>
+                  session?.setDanmakuBlockEnabled(value) ??
+                  _asyncSave(blockEnabled: value),
+            ),
           ),
         ),
         Text(
@@ -255,28 +266,33 @@ class DanmakuSettings extends StatelessWidget {
             runSpacing: 9,
             children: [
               for (final (index, color) in danmakuColors.indexed)
-                ChoiceChip(
-                  avatar: CircleAvatar(backgroundColor: Color(color)),
-                  label: Text(_colorLabels[index]),
-                  selected: preferences.danmakuColor == color,
-                  showCheckmark: false,
-                  shape: const StadiumBorder(),
-                  onSelected: (_) => _apply(
-                    () =>
-                        session?.setDanmakuColor(color) ??
-                        _asyncSave(color: color),
+                _focusRing(
+                  ChoiceChip(
+                    avatar: CircleAvatar(backgroundColor: Color(color)),
+                    label: Text(_colorLabels[index]),
+                    selected: preferences.danmakuColor == color,
+                    showCheckmark: false,
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => _apply(
+                      () =>
+                          session?.setDanmakuColor(color) ??
+                          _asyncSave(color: color),
+                    ),
                   ),
+                  radius: 999,
                 ),
             ],
           ),
         ),
         _opacityTile(),
-        SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(tr('加粗')),
-          value: preferences.danmakuBold,
-          onChanged: (value) => _apply(
-            () => session?.setDanmakuBold(value) ?? _asyncSave(bold: value),
+        _focusRing(
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: Text(tr('加粗')),
+            value: preferences.danmakuBold,
+            onChanged: (value) => _apply(
+              () => session?.setDanmakuBold(value) ?? _asyncSave(bold: value),
+            ),
           ),
         ),
         _strokeTile(),
@@ -297,16 +313,19 @@ class DanmakuSettings extends StatelessWidget {
             runSpacing: 9,
             children: [
               for (final merge in DanmakuMerge.values)
-                ChoiceChip(
-                  label: Text(merge.label),
-                  selected: preferences.danmakuMerge == merge,
-                  showCheckmark: false,
-                  shape: const StadiumBorder(),
-                  onSelected: (_) => _apply(
-                    () =>
-                        session?.setDanmakuMerge(merge) ??
-                        _asyncSave(merge: merge),
+                _focusRing(
+                  ChoiceChip(
+                    label: Text(merge.label),
+                    selected: preferences.danmakuMerge == merge,
+                    showCheckmark: false,
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => _apply(
+                      () =>
+                          session?.setDanmakuMerge(merge) ??
+                          _asyncSave(merge: merge),
+                    ),
                   ),
+                  radius: 999,
                 ),
             ],
           ),
@@ -319,16 +338,19 @@ class DanmakuSettings extends StatelessWidget {
             runSpacing: 9,
             children: [
               for (final coverage in DanmakuCoverage.values)
-                ChoiceChip(
-                  label: Text(coverage.label),
-                  selected: preferences.danmakuCoverage == coverage,
-                  showCheckmark: false,
-                  shape: const StadiumBorder(),
-                  onSelected: (_) => _apply(
-                    () =>
-                        session?.setDanmakuCoverage(coverage) ??
-                        _asyncSave(coverage: coverage),
+                _focusRing(
+                  ChoiceChip(
+                    label: Text(coverage.label),
+                    selected: preferences.danmakuCoverage == coverage,
+                    showCheckmark: false,
+                    shape: const StadiumBorder(),
+                    onSelected: (_) => _apply(
+                      () =>
+                          session?.setDanmakuCoverage(coverage) ??
+                          _asyncSave(coverage: coverage),
+                    ),
                   ),
+                  radius: 999,
                 ),
             ],
           ),
@@ -418,7 +440,10 @@ class _WordsDialogState extends State<_WordsDialog> {
                       onSubmitted: (_) => _add(),
                     ),
                   ),
-                  FilledButton(onPressed: _add, child: Text(tr('添加'))),
+                  _focusRing(
+                    FilledButton(onPressed: _add, child: Text(tr('添加'))),
+                    radius: 20,
+                  ),
                 ],
               ),
               const SizedBox(height: 8),
@@ -476,18 +501,21 @@ class _WordsDialogState extends State<_WordsDialog> {
                                     ),
                                   ),
                                 ),
-                                IconButton(
-                                  tooltip: tr('删除屏蔽词'),
-                                  icon: const Icon(
-                                    Icons.close_rounded,
-                                    size: 20,
+                                _focusRing(
+                                  IconButton(
+                                    tooltip: tr('删除屏蔽词'),
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      size: 20,
+                                    ),
+                                    onPressed: () => setState(
+                                      () => _words = [
+                                        for (final entry in _words)
+                                          if (entry != word) entry,
+                                      ],
+                                    ),
                                   ),
-                                  onPressed: () => setState(
-                                    () => _words = [
-                                      for (final entry in _words)
-                                        if (entry != word) entry,
-                                    ],
-                                  ),
+                                  radius: 999,
                                 ),
                               ],
                             ),

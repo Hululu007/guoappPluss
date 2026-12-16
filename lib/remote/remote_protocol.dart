@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
+import '../lan_util.dart' show lanTokenMatches;
 import '../models.dart';
 
 /// 手机遥控电视的局域网协议（借鉴唐三果 PhoneConsole 的思路，全新实现）。
@@ -9,8 +12,42 @@ import '../models.dart';
 /// 配对：电视屏幕显示 6 位配对码，手机 POST /pair 换取令牌；
 /// 之后 GET /state、POST /cmd 都带 x-remote-token 头。
 /// 仅限局域网私网地址，配对失败多次会短暂锁定。
+///
+/// 自动连接（配对记忆）不能一上来就把持久令牌发给广播里自称
+/// 是电视的地址：伪造广播可把手机引到攻击者主机骗走令牌。
+/// 手机先 POST /verify 发随机 nonce，电视回 HMAC 证明（密钥
+/// 即令牌本身，手机不发送令牌）；证明绑定 nonce+设备 id+
+/// 目标 host:port，服务端用连接的 localAddress/localPort
+/// 计算，攻击者把挑战转发给真电视也会因 host 不符被识破。
+/// 验证通过后才带令牌请求。
 const remoteBeaconPort = 48766;
 const remoteAppTag = 'candy-remote';
+
+/// 电视身份证明：HMAC-SHA256(key=配对令牌)。
+String remoteVerifyProof({
+  required String token,
+  required String nonce,
+  required String deviceId,
+  required String host,
+  required int port,
+}) => Hmac(sha256, utf8.encode(token))
+    .convert(
+      utf8.encode('candy-remote-verify:v1:$nonce:$deviceId:$host:$port'),
+    )
+    .toString();
+
+/// 令牌代次指纹：电视解除配对轮换令牌后指纹随之变化，手机
+/// 据此区分「真电视令牌已轮换」与「对端根本不是那台电视」。
+/// 截断到 16 位十六进制，只作代次标识不作凭证。
+String remoteTokenEpoch({required String token, required String deviceId}) =>
+    Hmac(sha256, utf8.encode(token))
+        .convert(utf8.encode('candy-remote-epoch:v1:$deviceId'))
+        .toString()
+        .substring(0, 16);
+
+/// 常量时间比较证明/指纹（长度不同直接不等）。
+bool remoteProofMatches(String submitted, String expected) =>
+    lanTokenMatches(submitted, expected);
 
 /// 遥控指令。open 携带 drama（手机选剧推到电视播）。
 enum RemoteCommand {

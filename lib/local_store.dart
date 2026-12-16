@@ -230,6 +230,7 @@ class LocalStore extends ChangeNotifier {
   );
 
   Future<void> _initialize() async {
+    _loadRestoredModules();
     try {
       await _load();
     } on FileSystemException catch (error) {
@@ -776,13 +777,56 @@ class LocalStore extends ChangeNotifier {
     });
   }
 
+  /// 恢复/同步/换机后待补装的模块清单。持久化在偏好里：
+  /// 当场取消、安装失败、仓库里没有的模块都保留，重启后
+  /// 还能在备份设置里补装，不因进程结束丢失。
+  static const _restoredModulesKey = 'restoredModules.pending.v1';
   List<String> _restoredModules = const [];
+  bool _restoredModulesLoaded = false;
 
   bool get hasRestoredModules => _restoredModules.isNotEmpty;
 
+  /// 待补装清单（只读副本，不消费）。
+  List<String> get restoredModules => List.unmodifiable(_restoredModules);
+
+  void _loadRestoredModules() {
+    if (_restoredModulesLoaded) return;
+    _restoredModulesLoaded = true;
+    final saved = preferences.getStringList(_restoredModulesKey) ?? const [];
+    _restoredModules = [
+      for (final id in saved.toSet())
+        if (validSourceId(id)) id,
+    ].take(1000).toList();
+  }
+
+  Future<void> _persistRestoredModules() async {
+    if (_restoredModules.isEmpty) {
+      await preferences.remove(_restoredModulesKey);
+    } else {
+      await preferences.setStringList(_restoredModulesKey, _restoredModules);
+    }
+  }
+
+  /// 更新待补装清单并持久化（补装取消/失败/未知模块保留时用）。
+  void retainRestoredModules(Iterable<String> modules) {
+    _restoredModules = [
+      for (final id in modules.toSet())
+        if (validSourceId(id)) id,
+    ].take(1000).toList();
+    unawaited(
+      _persistRestoredModules().catchError(
+        (Object error) => DiaryService.addThrottled(
+          'restored-modules-persist',
+          '[存储] 待补装模块清单持久化失败：$error',
+        ),
+      ),
+    );
+    _notify();
+  }
+
   List<String> takeRestoredModules() {
     final modules = _restoredModules;
-    _restoredModules = const [];
+    retainRestoredModules(const []);
     return modules;
   }
 
@@ -2136,25 +2180,116 @@ class LocalStore extends ChangeNotifier {
     return _exportBackup(modules: modules);
   }
 
+  /// 导出专用严格读取：本地记录损坏时明确报错并停止导出，
+  /// 绝不把损坏记录当空记录生成空备份（会覆盖云端/旧的好
+  /// 备份）。启动时已被隔离的损坏原件（.corrupt）且现行
+  /// 文件缺失时同样报错；用户已重新产生记录后不再阻拦。
+  Future<Object?> _exportRead(String name) async {
+    if (await files.hasCorrupt(name) && !await files.hasFile(name)) {
+      throw StateError(
+        tr(
+          '本地记录已损坏（{0}），已停止导出，避免生成空备份覆盖好备份；'
+          '损坏原件已保留，请先从备份恢复，或导出原始配置排查',
+          [name],
+        ),
+      );
+    }
+    try {
+      return await files.read(name);
+    } on FormatException {
+      throw StateError(
+        tr(
+          '本地记录已损坏（{0}），已停止导出，避免生成空备份覆盖好备份；'
+          '原件已保留，请先从备份恢复，或导出原始配置排查',
+          [name],
+        ),
+      );
+    } on FileSystemException catch (error) {
+      throw StateError(tr('读取本地记录失败（{0}），已停止导出：{1}', [name, error]));
+    }
+  }
+
   /// 不等写队列的导出：importBackup 在队列内给自己拍回滚快照时用，
   /// 等 _writes 会等到自己头上死锁。
   Future<String> _exportBackup({Iterable<String> modules = const []}) async {
+    if (_configurationError != null) {
+      throw StateError(
+        tr('本地用户配置已损坏，无法导出正常备份；请从备份恢复，或导出原始配置留证排查'),
+      );
+    }
     _requireAdmin();
+    await _exportRead(_settingsFile);
     final libraries = <String, Object?>{};
     for (final profile in _profiles) {
       Future<Object?> read(String name) =>
-          _readFile(_userFile(profile.id, name));
-      final settings = _map(await read('settings'));
-      final collection = await _readFavorites(profile.id);
-      final favorites = collection.favorites;
+          _exportRead(_userFile(profile.id, name));
+      final rawSettings = await read('settings');
+      if (rawSettings != null && rawSettings is! Map) {
+        throw StateError(
+          tr('本地记录已损坏（users/{0}/settings.json），已停止导出，避免生成空备份', [
+            profile.id,
+          ]),
+        );
+      }
+      final settings = _map(rawSettings);
+      final rawHistory = await read('history');
+      if (rawHistory != null && rawHistory is! List) {
+        throw StateError(
+          tr('本地记录已损坏（users/{0}/history.json），已停止导出，避免生成空备份', [
+            profile.id,
+          ]),
+        );
+      }
+      // 收藏严格读（不走 _readFavorites 的损坏按空兜底）。
+      final rawFavorites = await read('favorites');
+      final List<Object?> favorites;
+      final Map<String, Object?> followStates;
+      if (rawFavorites is Map) {
+        if (rawFavorites['favorites'] is! List ||
+            (rawFavorites.containsKey('followStates') &&
+                rawFavorites['followStates'] is! Map)) {
+          throw StateError(
+            tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [
+              profile.id,
+            ]),
+          );
+        }
+        favorites = _list(rawFavorites['favorites']);
+        followStates = _map(rawFavorites['followStates']);
+      } else if (rawFavorites is List || rawFavorites == null) {
+        favorites = _list(rawFavorites);
+        final rawStates = await read('followStates');
+        if (rawStates != null && rawStates is! Map) {
+          throw StateError(
+            tr('本地记录已损坏（users/{0}/followStates.json），已停止导出', [profile.id]),
+          );
+        }
+        followStates = _map(rawStates);
+      } else {
+        throw StateError(
+          tr('本地记录已损坏（users/{0}/favorites.json），已停止导出，避免生成空备份', [
+            profile.id,
+          ]),
+        );
+      }
       final ids = {
         for (final row in favorites)
           if (row is Map) row['id'],
       };
+      // 听歌数据随备份走：文件不存在才不带（恢复旧备份时
+      // 保留本机听歌数据）；存在但损坏明确报错不静默丢。
+      final rawMusic = await read('music');
+      if (rawMusic != null && rawMusic is! Map) {
+        throw StateError(
+          tr('本地听歌记录已损坏（users/{0}/music.json），已停止导出，避免备份丢听歌数据', [
+            profile.id,
+          ]),
+        );
+      }
       libraries[profile.id] = {
-        'history': _list(await read('history')),
+        'history': _list(rawHistory),
         'favorites': favorites,
-        'followStates': collection.states
+        'followStates': followStates
           ..removeWhere((id, _) => !ids.contains(id)),
         'source': settings['source'] is String ? settings['source'] : '',
         if (settings['incognitoBrowse'] case final String mode
@@ -2168,6 +2303,7 @@ class LocalStore extends ChangeNotifier {
         'downloadPreferences': _map(settings['downloadPreferences']),
         'recentSearches': _list(settings['recentSearches']),
         'dramaSkips': _cleanDramaSkips(settings['dramaSkips']),
+        if (rawMusic is Map) 'music': _map(rawMusic),
       };
     }
     final content = jsonEncode({
@@ -2180,16 +2316,26 @@ class LocalStore extends ChangeNotifier {
       'language': language,
       'themeColor': themeColor.name,
       'blurCoversLaunch': blurCoversLaunch,
+      'tvDetailBlur': tvDetailBlur,
       'forceLogin': forceLogin,
       'sourceSwitches': _map(_settings['sourceSwitches']),
       'sourceOrder': sourceOrder,
-      'modules': modules.where(validSourceId).toSet().toList(),
+      // 上限与校验的 1000 一致，清单再长也不让导出自校验失败。
+      'modules': modules.where(validSourceId).toSet().take(1000).toList(),
       'libraries': libraries,
     });
     if (utf8.encode(content).length > 8 * 1024 * 1024) {
       throw StateError(tr('备份超过 8 MiB 保存上限，请先整理记录；尚未写出备份文件'));
     }
-    validateBackup(content);
+    try {
+      validateBackup(content);
+    } on FormatException catch (error) {
+      // 本地记录有损坏行时自校验会拦下：明确说是本机记录
+      // 问题并停止导出，不生成一份恢复不了的坏备份。
+      throw StateError(
+        tr('本地记录校验未通过，已停止导出，避免生成坏备份：{0}', [error.message]),
+      );
+    }
     return content;
   }
 
@@ -2232,6 +2378,13 @@ class LocalStore extends ChangeNotifier {
         !coverBlurLaunchModes.containsKey(data['blurCoversLaunch'])) {
       throw FormatException(tr('备份封面模糊设置无效'));
     }
+    if (data.containsKey('tvDetailBlur') &&
+        (data['tvDetailBlur'] is! num ||
+            !(data['tvDetailBlur'] as num).isFinite ||
+            (data['tvDetailBlur'] as num) < 0 ||
+            (data['tvDetailBlur'] as num) > 80)) {
+      throw FormatException(tr('备份电视详情虚化设置无效'));
+    }
     if (data.containsKey('forceLogin') && data['forceLogin'] is! bool) {
       throw FormatException(tr('备份登录设置无效'));
     }
@@ -2264,7 +2417,7 @@ class LocalStore extends ChangeNotifier {
     }
     if (data['modules'] case final Object modules) {
       if (modules is! List ||
-          modules.length > 100 ||
+          modules.length > 1000 ||
           modules.any((id) => id is! String || !validSourceId(id))) {
         throw FormatException(tr('备份模块列表无效'));
       }
@@ -2274,7 +2427,9 @@ class LocalStore extends ChangeNotifier {
       final library = libraries[profile.id] as Map;
       final history = library['history'] as List,
           favorites = library['favorites'] as List;
-      if (history.length > 300 || favorites.length > 20000) {
+      // 历史上限与实际保存上限一致：每模块 300、总量 900，
+      // 301-900 条不能在导出自校验/恢复校验时被拒。
+      if (history.length > _maxHistoryTotal || favorites.length > 20000) {
         throw FormatException(tr('备份记录过多'));
       }
       for (final row in history) {
@@ -2316,6 +2471,29 @@ class LocalStore extends ChangeNotifier {
           )) {
         throw FormatException(tr('备份搜索记录无效'));
       }
+      if (library.containsKey('music')) {
+        final music = library['music'];
+        if (music is! Map) {
+          throw FormatException(tr('备份听歌记录无效'));
+        }
+        for (final entry in const {
+          'scripts': 200,
+          'playlists': 1000,
+          'favorites': 20000,
+        }.entries) {
+          final rows = music[entry.key];
+          if (rows != null &&
+              (rows is! List ||
+                  rows.length > entry.value ||
+                  rows.any((row) => row is! Map))) {
+            throw FormatException(tr('备份听歌记录无效'));
+          }
+        }
+        if ((music['quality'] != null && music['quality'] is! String) ||
+            (music['playMode'] != null && music['playMode'] is! String)) {
+          throw FormatException(tr('备份听歌记录无效'));
+        }
+      }
       if (library.containsKey('dramaSkips')) {
         final skips = library['dramaSkips'];
         if (skips is! Map || skips.length > dramaSkipMaxEntries) {
@@ -2355,7 +2533,10 @@ class LocalStore extends ChangeNotifier {
         ..._settings,
         // 跨设备同步/迁移保留本机形态：手机备份带 phone，
         // 直接导入会把电视切成手机版（遥控焦点全失效）。
-        'displayMode': preserveDisplayMode
+        'displayMode':
+            preserveDisplayMode &&
+                (_configurationError == null ||
+                    _displayModes.contains(_settings['displayMode']))
             ? displayMode
             : _displayModes.contains(data['displayMode'])
             ? data['displayMode']
@@ -2373,6 +2554,9 @@ class LocalStore extends ChangeNotifier {
           'blurCoversLaunch': mode
         else if (data['blurCoversOnLaunch'] case final bool launch)
           'blurCoversLaunch': launch ? 'all' : 'off',
+        // 旧备份没有 tvDetailBlur 时保留本机值（..._settings 已带）。
+        if (data['tvDetailBlur'] case final num blur)
+          'tvDetailBlur': blur.toDouble().clamp(0, 80),
       },
       _usersFile: {
         'profiles': [for (final profile in profiles) profile.toJson()],
@@ -2391,6 +2575,13 @@ class LocalStore extends ChangeNotifier {
       final localChecks = await _readFile(
         _userFile(profile.id, 'followChecks'),
       ).catchError((Object _) => null);
+      // 旧备份没有听歌数据：保留本机 music.json，不因恢复被删；
+      // 新备份带 music 时以备份为准（换机带走歌单/收藏/音源）。
+      final localMusic = library.containsKey('music')
+          ? null
+          : await _readFile(
+              _userFile(profile.id, 'music'),
+            ).catchError((Object _) => null);
       contents.addAll({
         _userFile(profile.id, 'history'): library['history'],
         _userFile(profile.id, 'favorites'): {
@@ -2417,10 +2608,20 @@ class LocalStore extends ChangeNotifier {
           'recentSearches': library['recentSearches'] ?? [],
           'dramaSkips': _cleanDramaSkips(library['dramaSkips']),
         },
+        if (library['music'] case final Map music)
+          _userFile(profile.id, 'music'): _map(music)
+        else if (localMusic is Map)
+          _userFile(profile.id, 'music'): _map(localMusic),
       });
     }
     try {
-      await files.replaceAll(contents);
+      // 备份外未知文件尽量保留（未知记录文件、损坏隔离原件等）。
+      files.preserveUnknownOnNextReplace = true;
+      try {
+        await files.replaceAll(contents);
+      } finally {
+        files.preserveUnknownOnNextReplace = false;
+      }
     } catch (error) {
       DiaryService.add('[存储] 恢复备份落盘失败：$error');
       throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
@@ -2428,8 +2629,23 @@ class LocalStore extends ChangeNotifier {
     await _removeLegacy();
     await _initialize();
     _restoredModules = [
-      if (data['modules'] case final List modules) ...modules.cast<String>(),
-    ];
+      if (data['modules'] case final List modules)
+        ...modules.cast<String>().toSet(),
+    ].take(1000).toList();
+    await _persistRestoredModules().catchError(
+      (Object error) => DiaryService.addThrottled(
+        'restored-modules-persist',
+        '[存储] 待补装模块清单持久化失败：$error',
+      ),
+    );
+    if (_restoredModules.isNotEmpty) {
+      // 用户主动恢复含模块的备份即视为启用模块：解除
+      // transformed/configLoaded 门控，否则补装完仍被隐藏、
+      // 记录也看不见。只开不开回，恢复无模块备份不关本机状态。
+      await preferences.setBool('transformed', true);
+      await preferences.setBool('configLoaded', true);
+      _cachedSources = null;
+    }
     _epoch++;
     _notify();
   }
@@ -2445,7 +2661,8 @@ class LocalStore extends ChangeNotifier {
     final data = validateBackup(content);
     String? snapshot;
     try {
-      snapshot = await _exportBackup();
+      // 快照带上当前待补装清单：回滚时清单一并还原，不被清掉。
+      snapshot = await _exportBackup(modules: _restoredModules);
     } catch (error) {
       DiaryService.add('[存储] 恢复前快照失败，无回滚副本继续：$error');
     }
@@ -2511,9 +2728,122 @@ class LocalStore extends ChangeNotifier {
     return null;
   }
 
+  /// 是否是「导出原始配置」生成的 recovery 文件（不是普通备份）。
+  static bool isRecoveryData(String content) {
+    try {
+      final data = jsonDecode(content);
+      return data is Map &&
+          data['app'] == 'zhenguojian' &&
+          data['recovery'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 导入原始配置 recovery：只接受本应用导出格式，路径白名单
+  /// 防目录穿越，users.json/settings.json 必须可解析且用户
+  /// 配置合法；管理员密码校验与备份恢复同口径。保留本机
+  /// displayMode，未知文件尽量保留。校验不过明确报错，
+  /// 不把损坏原件原样写回去再次锁死。
+  Future<void> _recoverRawData(String content, {required String pin}) async {
+    if (utf8.encode(content).length > 16 * 1024 * 1024) {
+      throw FormatException(tr('原始配置文件过大，无法直接恢复'));
+    }
+    final decoded = jsonDecode(content);
+    final rawFiles = decoded is Map ? decoded['files'] : null;
+    if (rawFiles is! Map || rawFiles.isEmpty) {
+      throw FormatException(
+        tr('这份原始配置没有可恢复的记录文件，只能人工取证排查，不能直接恢复'),
+      );
+    }
+    if (rawFiles.length > 500) {
+      throw FormatException(tr('原始配置文件过多，无法直接恢复'));
+    }
+    final pathPattern = RegExp(r'^[A-Za-z0-9_][A-Za-z0-9_./-]*$');
+    final contents = <String, String>{};
+    var total = 0;
+    for (final entry in rawFiles.entries) {
+      final name = entry.key;
+      final value = entry.value;
+      if (name is! String ||
+          value is! String ||
+          !pathPattern.hasMatch(name) ||
+          name.contains('..') ||
+          name.split('/').length > 4 ||
+          name.endsWith('.tmp')) {
+        throw FormatException(tr('原始配置含不安全的文件路径，已拒绝恢复'));
+      }
+      total += utf8.encode(value).length;
+      if (total > 16 * 1024 * 1024) {
+        throw FormatException(tr('原始配置文件过大，无法直接恢复'));
+      }
+      contents[name] = value;
+    }
+    final usersRaw = contents[_usersFile];
+    if (usersRaw == null) {
+      throw FormatException(
+        tr('这份原始配置缺用户配置（users.json），只能人工取证排查，不能直接恢复'),
+      );
+    }
+    final List<LocalProfile> profiles;
+    try {
+      final users = jsonDecode(usersRaw);
+      if (users is! Map) throw const FormatException('users');
+      profiles = _readProfiles(users['profiles']);
+    } catch (_) {
+      throw FormatException(
+        tr('原始配置里的用户配置已损坏，无法直接恢复；请改用普通备份恢复，这份文件只可人工取证'),
+      );
+    }
+    // settings.json 损坏就不要写回去：启动会再次隔离并可能
+    // 丢设置；明确报错让用户改用普通备份。
+    final settingsRaw = contents[_settingsFile];
+    if (settingsRaw != null) {
+      try {
+        final settings = jsonDecode(settingsRaw);
+        if (settings is! Map) throw const FormatException('settings');
+        // 保留本机显示形态（本机 settings 已损坏读不到时，
+        // 不拿 auto 覆盖原始配置里的形态）。
+        if (_displayModes.contains(_settings['displayMode'])) {
+          contents[_settingsFile] = jsonEncode({
+            ...Map<String, Object?>.from(settings),
+            'displayMode': displayMode,
+          });
+        }
+      } catch (_) {
+        throw FormatException(
+          tr('原始配置里的 settings.json 已损坏，无法直接恢复；请改用普通备份恢复'),
+        );
+      }
+    }
+    final originalAdmin = await _originalAdmin();
+    final recoveryAdmin = profiles.firstWhere((profile) => profile.admin);
+    final verifier = originalAdmin?.protected == true
+        ? originalAdmin!
+        : recoveryAdmin;
+    if (!verifier.protected) {
+      throw StateError(tr('无法验证管理员身份，请使用包含管理员密码的备份恢复'));
+    }
+    await _checkPin(verifier, pin);
+    try {
+      await files.replaceAllRaw(contents, preserveUnknown: true);
+    } catch (error) {
+      DiaryService.add('[存储] 原始配置恢复落盘失败：$error');
+      throw StateError(tr('未能保存，原有记录已保留；请检查存储空间和权限后重试'));
+    }
+    await _removeLegacy();
+    await _initialize();
+    _epoch++;
+    _notify();
+  }
+
   Future<void> recoverBackup(String content, {required String pin}) =>
       _queue(() async {
         if (_configurationError == null) throw StateError(tr('请从设置中恢复备份'));
+        if (isRecoveryData(content)) {
+          await _recoverRawData(content, pin: pin);
+          return;
+        }
         final data = validateBackup(content);
         final originalAdmin = await _originalAdmin();
         final backupAdmin = _readProfiles(
@@ -2526,7 +2856,9 @@ class LocalStore extends ChangeNotifier {
           throw StateError(tr('无法验证管理员身份，请使用包含管理员密码的备份恢复'));
         }
         await _checkPin(verifier, pin);
-        await _installBackup(data);
+        // 损坏恢复保留本机显示形态：备份来自手机也不能把
+        // 电视切成手机版（遥控焦点失效）。
+        await _installBackup(data, preserveDisplayMode: true);
       });
 
   Future<String> exportRecoveryData() async {

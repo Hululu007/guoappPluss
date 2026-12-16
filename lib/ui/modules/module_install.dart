@@ -118,7 +118,16 @@ Future<String?> applyModuleInstall(
   return null;
 }
 
-Future<({int succeeded, int failed, String message})> installIndexedModules(
+Future<
+  ({
+    int succeeded,
+    int failed,
+    String message,
+    List<String> succeededIds,
+    List<String> failedIds,
+  })
+>
+installIndexedModules(
   AppRepository repository,
   LocalStore store,
   List<ModuleIndexEntry> entries, {
@@ -129,6 +138,8 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
 }) async {
   final failures = <String>[];
   final notices = <String>[];
+  final succeededIds = <String>[];
+  final failedIds = <String>[];
   var succeeded = 0;
   for (final entry in entries) {
     if (canContinue != null && !canContinue()) break;
@@ -144,8 +155,10 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
         enable: enable,
       );
       succeeded++;
+      succeededIds.add(entry.id);
       if (warning != null) notices.add(warning);
     } catch (failure) {
+      failedIds.add(entry.id);
       failures.add(tr('{0}：{1}', [entry.name, failure]));
     }
   }
@@ -157,22 +170,34 @@ Future<({int succeeded, int failed, String message})> installIndexedModules(
             tr('{0} 个失败：{1}', [failures.length, failures.join(tr('；'))]),
           ...notices,
         ].join(tr('，'));
-  return (succeeded: succeeded, failed: failures.length, message: message);
+  return (
+    succeeded: succeeded,
+    failed: failures.length,
+    message: message,
+    succeededIds: succeededIds,
+    failedIds: failedIds,
+  );
 }
 
 Future<void> offerRestoredModules(
   BuildContext context,
   LocalStore store,
 ) async {
-  // 锁定/非管理员时不消费清单：登录后进备份设置还能补问，
-  // 消费掉就再也找不回备份里要装的模块。
+  // 锁定/非管理员时不消费清单：登录后进备份设置还能补装，
+  // 清单已持久化，重启也不会丢。
   if (!store.hasRestoredModules || !store.profile.admin || store.locked) {
     return;
   }
-  final wanted = store.takeRestoredModules();
+  final wanted = store.restoredModules;
   final epoch = store.profileEpoch;
   final repository = AppScope.of(context).repository;
   final messenger = ScaffoldMessenger.of(context);
+  void snack(String message) {
+    if (context.mounted) {
+      messenger.showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   final List<ModuleIndexEntry> entries;
   final List<String> unknown;
   try {
@@ -196,14 +221,32 @@ Future<void> offerRestoredModules(
       for (final id in missing)
         if (!latest.containsKey(id)) id,
     ];
+    // 已装好的从清单移除；未知模块保留并明确提示，不静默丢。
+    store.retainRestoredModules([
+      for (final entry in entries) entry.id,
+      ...unknown,
+    ]);
   } catch (failure) {
-    messenger.showSnackBar(
-      SnackBar(content: Text(tr('无法读取模块仓库，备份里的模块未安装：{0}', [failure]))),
+    snack(
+      tr('无法读取模块仓库，备份里的 {0} 个模块未安装，清单已保留，可在「设置-备份」补装：{1}', [
+        wanted.length,
+        failure,
+      ]),
     );
     return;
   }
-  if (entries.isEmpty ||
-      !context.mounted ||
+  if (entries.isEmpty) {
+    if (unknown.isNotEmpty) {
+      snack(
+        tr('备份里有 {0} 个模块不在仓库里（{1}），需要手动安装；清单已保留，可在「设置-备份」查看', [
+          unknown.length,
+          unknown.take(5).join('、'),
+        ]),
+      );
+    }
+    return;
+  }
+  if (!context.mounted ||
       !store.profile.admin ||
       store.locked ||
       store.profileEpoch != epoch) {
@@ -216,12 +259,25 @@ Future<void> offerRestoredModules(
       title: tr('安装备份里的模块？'),
       message: [
         tr('备份里有 {0} 个模块本机还没有安装，安装后按备份里的站源开关启用。', [entries.length]),
-        if (unknown.isNotEmpty) tr('另有 {0} 个模块不在仓库里，需要手动安装。', [unknown.length]),
+        if (unknown.isNotEmpty)
+          tr(
+            '另有 {0} 个模块不在仓库里（{1}），需要手动安装，清单会保留。',
+            [unknown.length, unknown.take(5).join('、')],
+          ),
+        tr('现在取消也不会丢，之后可在「设置-备份-补装备份里的模块」再装。'),
       ].join(''),
     ),
   );
-  if (accepted != true ||
-      !context.mounted ||
+  if (accepted != true) {
+    // 取消保留清单并明确告知补装入口，不假装已处理完。
+    snack(
+      tr('已取消安装，{0} 个模块清单已保留，可在「设置-备份-补装备份里的模块」补装', [
+        entries.length + unknown.length,
+      ]),
+    );
+    return;
+  }
+  if (!context.mounted ||
       !store.profile.admin ||
       store.locked ||
       store.profileEpoch != epoch) {
@@ -238,8 +294,25 @@ Future<void> offerRestoredModules(
     canContinue: () =>
         store.profile.admin && !store.locked && store.profileEpoch == epoch,
   );
+  // 只有装成功的移出清单；失败与未知模块保留，可再次补装。
+  final remaining = [
+    ...result.failedIds,
+    for (final entry in entries)
+      if (!result.succeededIds.contains(entry.id) &&
+          !result.failedIds.contains(entry.id))
+        entry.id,
+    ...unknown,
+  ];
+  store.retainRestoredModules(remaining);
   if (context.mounted && store.profileEpoch == epoch) {
-    messenger.showSnackBar(SnackBar(content: Text(result.message)));
+    snack(
+      remaining.isEmpty
+          ? result.message
+          : tr('{0}；还有 {1} 个模块未装上，清单已保留，可在「设置-备份」补装', [
+              result.message,
+              remaining.length,
+            ]),
+    );
   }
 }
 

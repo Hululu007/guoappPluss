@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../app_scope.dart';
+
 /// Slider 原生把上下键也当调值，遥控焦点会被滑杆困住
 /// （如设置播放页倍速滑杆下不去默认画质）。上下键改走
 /// 焦点移动，左右键仍调值。Slider 自己先处理按键，
@@ -16,6 +18,7 @@ class SliderFocusEscape extends StatefulWidget {
 
 class _SliderFocusEscapeState extends State<SliderFocusEscape> {
   var _focused = false;
+  var _television = false;
 
   @override
   void initState() {
@@ -38,16 +41,23 @@ class _SliderFocusEscapeState extends State<SliderFocusEscape> {
     };
     if (direction == null) return false;
     final focus = FocusManager.instance.primaryFocus;
-    return focus != null && focus.focusInDirection(direction);
+    final moved = focus != null && focus.focusInDirection(direction);
+    // TV 边界（该方向没有可聚焦项）必须吞键：放行的话 Slider
+    // 原生把上下当调值，用户只是想移焦点却改了设置。焦点留在
+    // 滑杆上可见。手机/PC 键盘保持原行为（边界上下调值）。
+    return moved || _television;
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
-    canRequestFocus: false,
-    skipTraversal: true,
-    onFocusChange: (focused) => _focused = focused,
-    child: widget.child,
-  );
+  Widget build(BuildContext context) {
+    _television = AppScope.televisionOf(context);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) => _focused = focused,
+      child: widget.child,
+    );
+  }
 }
 
 class ContainedSlider extends StatelessWidget {

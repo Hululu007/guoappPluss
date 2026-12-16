@@ -462,9 +462,12 @@ class SyncService extends ChangeNotifier {
   Future<List<String>> _modules() async {
     try {
       return await _moduleIds?.call() ?? const [];
-    } catch (_) {
-      // 读不到模块清单不挡同步记录本身，清单留空下次补。
-      return const [];
+    } catch (error) {
+      // 模块清单读不到就明确报错停同步：静默空清单会让其他
+      // 设备恢复后以为没有模块要补装，清单被空覆盖丢失。
+      throw StateError(
+        tr('无法读取已安装模块清单，已停止同步（避免空清单覆盖云端）：{0}', [error]),
+      );
     }
   }
 
