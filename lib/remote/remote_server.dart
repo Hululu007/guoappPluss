@@ -26,6 +26,11 @@ class RemoteReceiver extends ChangeNotifier {
 
   /// 偏好键：null=自动（电视开、其它关），true/false=手动指定。
   static const enabledKey = 'remoteReceiverEnabled';
+  // 配对记忆：令牌与设备 id 持久化，手机配对一次后记住，
+  // 电视重启/IP 变化免重复扫码输码；解除配对即轮换令牌。
+  static const pairTokenKey = 'remotePairToken';
+  static const deviceIdKey = 'remoteDeviceId';
+  static const fixedPort = 48768;
 
   HttpServer? _server;
   RawDatagramSocket? _beaconSocket;
@@ -33,6 +38,8 @@ class RemoteReceiver extends ChangeNotifier {
   LocalStore? _store;
   Future<void> Function(Drama drama)? _openDrama;
   Future<String> Function(String url)? _onConfigUrl;
+  Future<String> Function({String? vodConfig, String? backup})? _onSync;
+  String _deviceId = '';
   String _pin = '';
   String _token = '';
   // 扫码推送专用令牌（与遥控令牌分开）：二维码只给填配置
@@ -83,12 +90,14 @@ class RemoteReceiver extends ChangeNotifier {
     required bool television,
     required Future<void> Function(Drama drama)? openDrama,
     Future<String> Function(String url)? onConfigUrl,
+    Future<String> Function({String? vodConfig, String? backup})? onSync,
   }) async {
     _store = store;
     // 遥控页手动开关不带回调：保留 app 层已接的，防开关
     // 一拨推剧/扫码推送就被清空。
     _openDrama = openDrama ?? _openDrama;
     _onConfigUrl = onConfigUrl ?? _onConfigUrl;
+    _onSync = onSync ?? _onSync;
     final want = store != null && shouldRun(store, television: television);
     _desired = want;
     if (want && !running) {
@@ -114,7 +123,12 @@ class RemoteReceiver extends ChangeNotifier {
     _starting = true;
     try {
       _addresses = await localLanAddresses();
-      final server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      HttpServer server;
+      try {
+        server = await HttpServer.bind(InternetAddress.anyIPv4, fixedPort);
+      } catch (_) {
+        server = await HttpServer.bind(InternetAddress.anyIPv4, 0);
+      }
       if (!_desired) {
         await server.close(force: true);
         return;
@@ -122,7 +136,17 @@ class RemoteReceiver extends ChangeNotifier {
       _server = server;
       final random = Random.secure();
       _pin = List.generate(6, (_) => random.nextInt(10)).join();
-      _token = _newToken(random);
+      final prefs = _store?.preferences;
+      _token = prefs?.getString(pairTokenKey) ?? '';
+      if (_token.length < 16) {
+        _token = _newToken(random);
+        await prefs?.setString(pairTokenKey, _token);
+      }
+      _deviceId = prefs?.getString(deviceIdKey) ?? '';
+      if (_deviceId.isEmpty) {
+        _deviceId = _newToken(random);
+        await prefs?.setString(deviceIdKey, _deviceId);
+      }
       _configToken = _newToken(random);
       _configStatus = '';
       _pairedHost = null;
@@ -167,6 +191,15 @@ class RemoteReceiver extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 解除配对：轮换持久令牌，已记住的手机全部失效需重新配对。
+  Future<void> forgetPairing() async {
+    _token = _newToken(Random.secure());
+    await _store?.preferences.setString(pairTokenKey, _token);
+    _pairedHost = null;
+    _configStatus = tr('已解除配对，手机需重新输入配对码');
+    notifyListeners();
+  }
+
   static String _newToken(Random random) => List.generate(
     24,
     (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[random.nextInt(36)],
@@ -189,6 +222,7 @@ class RemoteReceiver extends ChangeNotifier {
             'v': 1,
             'name': _deviceName,
             'port': port,
+            'id': _deviceId,
           }),
         );
         try {
@@ -262,6 +296,14 @@ class RemoteReceiver extends ChangeNotifier {
           await request.response.close();
         case ('POST', '/config'):
           await _pushConfig(request);
+        case ('POST', '/sync'):
+          if (!_authorized(request)) {
+            await _respond(request, HttpStatus.unauthorized, {
+              'error': 'pair first',
+            });
+            return;
+          }
+          await _syncFromPhone(request);
         case ('POST', '/cmd'):
           if (!_authorized(request)) {
             await _respond(request, HttpStatus.unauthorized, {
@@ -347,6 +389,54 @@ class RemoteReceiver extends ChangeNotifier {
     }
   }
 
+  /// 已配对手机一键同步：接口配置 and/or 记录设置备份。
+  Future<void> _syncFromPhone(HttpRequest request) async {
+    if (_configBusy) {
+      await _respond(request, HttpStatus.conflict, {
+        'message': tr('电视正在处理上一个同步，请稍等'),
+      });
+      return;
+    }
+    final body = await _readJson(request, maxBytes: 10 * 1024 * 1024);
+    final vod = body?['vodConfig'];
+    final backup = body?['backup'];
+    if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||
+        (backup != null && backup is! String) ||
+        (vod == null && backup == null)) {
+      await _respond(request, HttpStatus.badRequest, {'message': tr('同步内容不对')});
+      return;
+    }
+    final store = _store;
+    final sync = _onSync;
+    if (store == null || store.locked || !store.profile.admin || sync == null) {
+      await _respond(request, HttpStatus.forbidden, {
+        'message': tr('电视当前不能同步（需管理员未锁定）'),
+      });
+      return;
+    }
+    _configBusy = true;
+    _configStatus = tr('手机同步中…');
+    notifyListeners();
+    try {
+      final message = await sync(
+        vodConfig: vod as String?,
+        backup: backup as String?,
+      );
+      _configStatus = message;
+      notifyListeners();
+      await _respond(request, HttpStatus.ok, {'message': message});
+    } catch (failure) {
+      _configStatus = tr('同步失败：{0}', [failure]);
+      notifyListeners();
+      await _respond(request, HttpStatus.badRequest, {
+        'message': _configStatus,
+      });
+    } finally {
+      _configBusy = false;
+      notifyListeners();
+    }
+  }
+
   bool _pairLocked(String remote) {
     final lockedUntil = _pairLockedUntil[remote];
     if (lockedUntil == null) return false;
@@ -396,6 +486,7 @@ class RemoteReceiver extends ChangeNotifier {
     await _respond(request, HttpStatus.ok, {
       'token': _token,
       'name': _deviceName,
+      'id': _deviceId,
       'state': _snapshot().toJson(),
     });
   }
@@ -471,11 +562,14 @@ class RemoteReceiver extends ChangeNotifier {
     await _respond(request, HttpStatus.ok, _snapshot().toJson());
   }
 
-  Future<Map<String, dynamic>?> _readJson(HttpRequest request) async {
+  Future<Map<String, dynamic>?> _readJson(
+    HttpRequest request, {
+    int maxBytes = 64 * 1024,
+  }) async {
     final bytes = <int>[];
-    await for (final chunk in request.timeout(const Duration(seconds: 15))) {
+    await for (final chunk in request.timeout(const Duration(seconds: 60))) {
       bytes.addAll(chunk);
-      if (bytes.length > 64 * 1024) return null;
+      if (bytes.length > maxBytes) return null;
     }
     try {
       final decoded = jsonDecode(utf8.decode(bytes));

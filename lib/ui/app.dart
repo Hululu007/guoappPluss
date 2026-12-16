@@ -16,6 +16,7 @@ import '../content_translation.dart';
 import '../core_bridge.dart';
 import '../local_store.dart';
 import '../models.dart';
+import '../remote/remote_protocol.dart' show preserveDisplayModeInBackup;
 import '../remote/remote_server.dart';
 import '../theme_color.dart';
 import '../window_title_bar.dart';
@@ -577,6 +578,39 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                     store,
                     url,
                   );
+                  final context = _navigator.currentContext;
+                  if (context != null && context.mounted) {
+                    ScaffoldMessenger.maybeOf(
+                      context,
+                    )?.showSnackBar(SnackBar(content: Text(message)));
+                  }
+                  return message;
+                },
+          // 已配对手机一键同步：记录/设置备份（保留电视形态）
+          // + 接口配置，手机快速设置电视免打字。
+          onSync: store == null
+              ? null
+              : ({String? vodConfig, String? backup}) async {
+                  if (store.locked || !store.profile.admin) {
+                    throw AppFailure(tr('电视当前不能同步'));
+                  }
+                  final parts = <String>[];
+                  if (backup != null) {
+                    await store.importBackup(
+                      preserveDisplayModeInBackup(backup, store.displayMode),
+                    );
+                    parts.add(tr('播放记录与设置已同步'));
+                  }
+                  if (vodConfig != null) {
+                    parts.add(
+                      await loadVodConfigUrl(
+                        widget.repository,
+                        store,
+                        vodConfig,
+                      ),
+                    );
+                  }
+                  final message = parts.join(tr('；'));
                   final context = _navigator.currentContext;
                   if (context != null && context.mounted) {
                     ScaffoldMessenger.maybeOf(

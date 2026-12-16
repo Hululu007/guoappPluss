@@ -15,6 +15,11 @@ class RemoteClient {
   final _http = HttpClient()..connectionTimeout = const Duration(seconds: 4);
 
   bool get paired => _token.isNotEmpty;
+  String get token => _token;
+  String pairedDeviceId = '';
+
+  /// 恢复记住的配对令牌，免重复输码。
+  void restoreToken(String token) => _token = token;
 
   Uri _uri(String path) => Uri.parse('http://${device.address}$path');
 
@@ -44,7 +49,9 @@ class RemoteClient {
           final port = (decoded['port'] as num?)?.toInt();
           if (port == null || port <= 0 || port > 65535) return;
           final rawName = decoded['name']?.toString().trim() ?? '';
+          final rawId = decoded['id']?.toString() ?? '';
           final device = RemoteDevice(
+            id: rawId.length > 64 ? rawId.substring(0, 64) : rawId,
             name: rawName.isEmpty
                 ? tr('糖果电视')
                 : rawName.substring(
@@ -85,6 +92,7 @@ class RemoteClient {
       throw StateError(tr('配对失败，请核对电视上的配对码'));
     }
     _token = token;
+    pairedDeviceId = body['id']?.toString() ?? device.id;
     final state = body['state'];
     return state is Map
         ? RemoteState.fromJson(Map<String, dynamic>.from(state))
@@ -100,6 +108,20 @@ class RemoteClient {
     return RemoteState.fromJson(body);
   }
 
+  /// 一键同步到电视：接口配置 and/or 记录设置备份。
+  Future<String> syncToTv({String? vodConfig, String? backup}) async {
+    final body = await _post(
+      '/sync',
+      {
+        if (vodConfig != null) 'vodConfig': vodConfig,
+        if (backup != null) 'backup': backup,
+      },
+      authorized: true,
+      timeout: const Duration(seconds: 180),
+    );
+    return body['message']?.toString() ?? tr('同步完成');
+  }
+
   Future<RemoteState> send(RemoteRequest command) async {
     final body = await _post('/cmd', command.toJson(), authorized: true);
     return RemoteState.fromJson(body);
@@ -109,6 +131,7 @@ class RemoteClient {
     String path,
     Map<String, dynamic> payload, {
     required bool authorized,
+    Duration timeout = const Duration(seconds: 8),
   }) async {
     final request = await _http.postUrl(_uri(path));
     // 不跟随重定向：防冒充电视把带令牌的请求转去第三方。
@@ -116,14 +139,17 @@ class RemoteClient {
     request.headers.contentType = ContentType.json;
     if (authorized) request.headers.set('x-remote-token', _token);
     request.write(jsonEncode(payload));
-    final response = await request.close().timeout(const Duration(seconds: 8));
-    return _decode(response);
+    final response = await request.close().timeout(timeout);
+    return _decode(response, timeout: timeout);
   }
 
-  Future<Map<String, dynamic>> _decode(HttpClientResponse response) async {
+  Future<Map<String, dynamic>> _decode(
+    HttpClientResponse response, {
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
     // 限长读取：冒充设备返回超大响应不能撑爆内存。
     final bytes = <int>[];
-    await for (final chunk in response.timeout(const Duration(seconds: 8))) {
+    await for (final chunk in response.timeout(timeout)) {
       bytes.addAll(chunk);
       if (bytes.length > 256 * 1024) {
         throw StateError(tr('遥控失败（{0}）', [response.statusCode]));
@@ -145,7 +171,12 @@ class RemoteClient {
       throw StateError(tr('电视上还没有在播放，先推一部剧过去'));
     }
     if (response.statusCode != HttpStatus.ok) {
-      throw StateError(tr('遥控失败（{0}）', [response.statusCode]));
+      final message = body['message']?.toString();
+      throw StateError(
+        message == null || message.isEmpty
+            ? tr('遥控失败（{0}）', [response.statusCode])
+            : message,
+      );
     }
     return body;
   }

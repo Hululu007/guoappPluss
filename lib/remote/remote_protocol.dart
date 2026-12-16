@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../models.dart';
 
 /// 手机遥控电视的局域网协议（借鉴唐三果 PhoneConsole 的思路，全新实现）。
@@ -145,9 +147,12 @@ class RemoteDevice {
     required this.name,
     required this.host,
     required this.port,
+    this.id = '',
   });
 
   final String name;
+  // 电视持久设备 id：IP/端口变了也能认出是同一台，配对免重扫。
+  final String id;
   final String host;
   final int port;
 
@@ -199,3 +204,18 @@ const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'推送�
 catch(e){msg.textContent='连不上电视：确认手机和电视同一 Wi-Fi，再扫一次电视上的二维码。';}
 go.disabled=false;};
 </script></body></html>''';
+
+/// 手机同步备份到电视前保留电视自己的显示形态：手机备份带
+/// displayMode=phone，直接导入会把电视切成手机版。只改这一项，
+/// 其余设置/记录原样；解析失败原样返回让导入校验报错。
+String preserveDisplayModeInBackup(String backup, String displayMode) {
+  try {
+    final decoded = jsonDecode(backup);
+    if (decoded is! Map) return backup;
+    final data = Map<String, dynamic>.from(decoded);
+    data['displayMode'] = displayMode;
+    return jsonEncode(data);
+  } catch (_) {
+    return backup;
+  }
+}
