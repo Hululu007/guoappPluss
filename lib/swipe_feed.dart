@@ -42,3 +42,53 @@ int reshufflePool(List<Drama> pool, Random random) {
   pool.addAll(batch);
   return batch.length;
 }
+
+/// 刷一刷分类池：推荐不限；真人只收真人拍摄；漫剧只收动画漫剧；
+/// AI 剧/AI 漫剧/AI 真人等 AI 生成内容只进 AI 池，不塞漫剧/真人。
+enum SwipePoolKind { recommend, live, ai, comic }
+
+String _swipeCategoryName(String raw) =>
+    raw.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+
+bool swipeCategoryMatches(SwipePoolKind kind, String rawCategory) {
+  final name = _swipeCategoryName(rawCategory);
+  if (name.isEmpty) return kind == SwipePoolKind.recommend;
+  final ai = name.contains('AI');
+  return switch (kind) {
+    SwipePoolKind.recommend => true,
+    SwipePoolKind.live => name.contains('真人') && !name.contains('漫') && !ai,
+    SwipePoolKind.comic =>
+      (name.contains('漫剧') || name.contains('动漫')) &&
+          !name.contains('真人') &&
+          !ai,
+    SwipePoolKind.ai => ai,
+  };
+}
+
+int swipeCategoryRank(SwipePoolKind kind, String rawCategory) {
+  final name = _swipeCategoryName(rawCategory);
+  return switch (kind) {
+    SwipePoolKind.recommend => 0,
+    SwipePoolKind.live => name == '真人剧' ? 0 : (name == '真人' ? 1 : 2),
+    SwipePoolKind.comic => name == '漫剧' ? 0 : (name == '动漫' ? 1 : 2),
+    SwipePoolKind.ai => name == 'AI剧'
+        ? 0
+        : (name == 'AI短剧' ? 1 : (name == 'AI漫剧' ? 2 : 3)),
+  };
+}
+
+/// 分类源拉回的条目二次核对：条目分类明确指向某一类时必须与池一致，
+/// 题材名（如霸总/重生）不带类型信号时信任站源分类本身。
+bool swipeItemBelongs(SwipePoolKind kind, String rawCategory) {
+  if (kind == SwipePoolKind.recommend) return true;
+  final name = _swipeCategoryName(rawCategory);
+  if (name.isEmpty) return true;
+  final explicit =
+      name.contains('真人') ||
+      name.contains('漫剧') ||
+      name.contains('动漫') ||
+      name.contains('AI') ||
+      name == '短剧';
+  if (!explicit) return true;
+  return swipeCategoryMatches(kind, rawCategory);
+}

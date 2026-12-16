@@ -24,49 +24,22 @@ import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/tab_swipe.dart';
 
-/// 刷一刷分类：推荐 / 真人 / 漫剧，各自独立池（条目、位置、分页互不串）。
-enum _SwipeTab { recommend, live, comic }
-
-extension on _SwipeTab {
+/// 刷一刷分类：推荐 / 真人 / AI剧 / 漫剧，各自独立池（条目、位置、分页互不串）。
+/// 口径见 swipe_feed.dart：AI 生成不塞漫剧/真人，漫剧只动画、真人只真人拍摄。
+extension on SwipePoolKind {
   String get label => switch (this) {
-    _SwipeTab.recommend => '推荐',
-    _SwipeTab.live => '真人',
-    _SwipeTab.comic => '漫剧',
+    SwipePoolKind.recommend => '推荐',
+    SwipePoolKind.live => '真人',
+    SwipePoolKind.ai => 'AI剧',
+    SwipePoolKind.comic => '漫剧',
   };
 }
 
-/// 分类口径（站源分类名与 drama.category 共用同一套关键词）：
-/// - 真人：名称含「真人」且不含「漫」（真人漫剧归漫剧，AI真人归真人）；
-/// - 漫剧：名称含「漫剧」/「动漫」（含 AI漫剧），外加 AI剧/AI短剧——
-///   AI 生成剧不是真人拍摄，画面形态更接近漫剧，归漫剧池，
-///   保证真人池纯度；AI换脸/AI魔改是真人素材加工，不归漫剧。
-bool _categoryMatches(_SwipeTab tab, String rawCategory) {
-  final name = categoryName(rawCategory).replaceAll(' ', '');
-  return switch (tab) {
-    _SwipeTab.recommend => true,
-    _SwipeTab.live => name.contains('真人') && !name.contains('漫'),
-    _SwipeTab.comic =>
-      name.contains('漫剧') ||
-          name.contains('动漫') ||
-          name == 'AI剧' ||
-          name == 'AI短剧',
-  };
-}
+bool _categoryMatches(SwipePoolKind tab, String rawCategory) =>
+    swipeCategoryMatches(tab, rawCategory);
 
-/// 站源有多个命中分类时的优先序： canonical 名靠前（如「漫剧」先于「AI漫剧」）。
-int _categoryRank(_SwipeTab tab, String rawCategory) {
-  final name = categoryName(rawCategory).replaceAll(' ', '');
-  return switch (tab) {
-    _SwipeTab.recommend => 0,
-    _SwipeTab.live => name == '真人剧' ? 0 : (name == '真人' ? 1 : 2),
-    _SwipeTab.comic =>
-      name == '漫剧'
-          ? 0
-          : (name.contains('漫剧') && !name.contains('AI')
-                ? 1
-                : (name == '动漫' ? 2 : 3)),
-  };
-}
+int _categoryRank(SwipePoolKind tab, String rawCategory) =>
+    swipeCategoryRank(tab, rawCategory);
 
 /// 站源真实分类的一条分页游标；一个分类池最多并行拉 3 个命中分类。
 class _CategoryFeed {
@@ -81,8 +54,8 @@ class _CategoryFeed {
 class _SwipePool {
   _SwipePool(this.tab, [List<Drama> seed = const []])
     : items = [...seed],
-      page = tab == _SwipeTab.recommend ? 1 : 0;
-  final _SwipeTab tab;
+      page = tab == SwipePoolKind.recommend ? 1 : 0;
+  final SwipePoolKind tab;
   final List<Drama> items;
   int index = 0;
 
@@ -98,7 +71,7 @@ class _SwipePool {
   int page;
   bool hasMore = true;
 
-  /// 真人/漫剧池的数据模式：null=尚未解析站源分类；
+  /// 真人/AI剧/漫剧池的数据模式：null=尚未解析站源分类；
   /// 非空=站源真实分类分页；空=站源无此分类，走 drama.category 过滤兜底。
   List<_CategoryFeed>? feeds;
 
@@ -111,7 +84,7 @@ class _SwipePool {
   }
 }
 
-/// 刷一刷：抖音式上下滑随机看。顶栏推荐/真人/漫剧三分类独立池，
+/// 刷一刷：抖音式上下滑随机看。顶栏推荐/真人/AI剧/漫剧四分类独立池，
 /// 一条一条全屏预览播放（不写历史、不连播下一集），
 /// 不合适上滑换下一条，合适点「看全集」进详情播全集。
 class SwipeFeedPage extends StatefulWidget {
@@ -129,22 +102,23 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     with WidgetsBindingObserver {
   final _random = Random();
   final _details = <String, Future<DramaDetail>>{};
-  late final Map<_SwipeTab, _SwipePool> _pools = {
-    _SwipeTab.recommend: _SwipePool(
-      _SwipeTab.recommend,
+  late final Map<SwipePoolKind, _SwipePool> _pools = {
+    SwipePoolKind.recommend: _SwipePool(
+      SwipePoolKind.recommend,
       shuffledDramas(widget.seed, _random),
     )..started = widget.seed.isNotEmpty,
-    _SwipeTab.live: _SwipePool(_SwipeTab.live),
-    _SwipeTab.comic: _SwipePool(_SwipeTab.comic),
+    SwipePoolKind.live: _SwipePool(SwipePoolKind.live),
+    SwipePoolKind.ai: _SwipePool(SwipePoolKind.ai),
+    SwipePoolKind.comic: _SwipePool(SwipePoolKind.comic),
   };
-  _SwipeTab _tab = _SwipeTab.recommend;
+  SwipePoolKind _tab = SwipePoolKind.recommend;
   PageController _pager = PageController();
   final _feedFocus = FocusNode();
-  final _tabFocus = {for (final tab in _SwipeTab.values) tab: FocusNode()};
+  final _tabFocus = {for (final tab in SwipePoolKind.values) tab: FocusNode()};
   Future<List<CatalogCategory>>? _categoriesFuture;
   bool _categoriesFailed = false;
   PlaybackHandle? _handle;
-  _SwipeTab? _handleTab;
+  SwipePoolKind? _handleTab;
   int _handleIndex = -1;
   bool _started = false;
   bool _loadingDetail = false;
@@ -210,7 +184,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
 
   /// 切换分类：换池不串池，各池位置/分页保留；切回已有条目的池直接续播，
   /// 首次切到的分类池才发起首拉。
-  void _switchTab(_SwipeTab tab) {
+  void _switchTab(SwipePoolKind tab) {
     if (tab == _tab) {
       _feedFocus.requestFocus();
       return;
@@ -247,23 +221,23 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   /// 到首/末分类只给边界反馈，不循环跳回另一头。
   TabSwipePreview _swipePreview(int delta) {
     final next = _tab.index + delta;
-    if (next < 0 || next >= _SwipeTab.values.length) {
+    if (next < 0 || next >= SwipePoolKind.values.length) {
       return TabSwipePreview(
         tr(delta > 0 ? '已是最后一个分类' : '已是第一个分类'),
         canSwitch: false,
       );
     }
-    return TabSwipePreview(tr(_SwipeTab.values[next].label));
+    return TabSwipePreview(tr(SwipePoolKind.values[next].label));
   }
 
   void _swipeToTab(int delta) {
     final next = _tab.index + delta;
-    if (next >= 0 && next < _SwipeTab.values.length) {
-      _switchTab(_SwipeTab.values[next]);
+    if (next >= 0 && next < SwipePoolKind.values.length) {
+      _switchTab(SwipePoolKind.values[next]);
     }
   }
 
-  /// 某池首拉：推荐池拉推荐/目录；真人/漫剧先解析站源真实分类，
+  /// 某池首拉：推荐池拉推荐/目录；真人/AI剧/漫剧先解析站源真实分类，
   /// 拉到够刷（≥6 条）或确认拉不到为止，拉不到给空态+重试，
   /// 不拿推荐池冒充分类池。
   Future<void> _loadPool(_SwipePool pool) async {
@@ -272,7 +246,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     pool.loading = true;
     if (mounted) setState(() {});
     try {
-      if (pool.tab == _SwipeTab.recommend) {
+      if (pool.tab == SwipePoolKind.recommend) {
         await _refill(pool, initial: true);
       } else {
         await _resolveFeeds(pool);
@@ -312,12 +286,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     } else if (_categoriesFailed) {
       pool.feeds = null;
     } else {
-      pool.page = pool.tab == _SwipeTab.recommend ? 1 : 0;
+      pool.page = pool.tab == SwipePoolKind.recommend ? 1 : 0;
     }
     unawaited(_loadPool(pool));
   }
 
-  /// 解析站源真实分类：名称命中真人/漫剧口径的分类（最多 3 个）作为数据源；
+  /// 解析站源真实分类：名称命中该池口径的分类（最多 3 个）作为数据源；
   /// 一个都没有（或分类接口失败）则 feeds 为空，走过滤兜底。
   Future<void> _resolveFeeds(_SwipePool pool) async {
     if (pool.feeds != null) return;
@@ -370,7 +344,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         return;
       }
       final feeds = pool.feeds;
-      if (pool.tab == _SwipeTab.recommend) {
+      if (pool.tab == SwipePoolKind.recommend) {
         await _refillRecommend(pool, source, initial: initial);
       } else if (feeds != null && feeds.isNotEmpty) {
         await _refillCategory(pool, source, feeds);
@@ -409,8 +383,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     appendShuffled(pool.items, page.items, _random);
   }
 
-  /// 真人/漫剧池（站源真实分类）：命中的分类各翻一页并行拉取，
-  /// 条目分类字段可能是题材名，信任站源分类本身，不再二次过滤。
+  /// 真人/AI剧/漫剧池（站源真实分类）：命中的分类各翻一页并行拉取；
+  /// 条目分类明确指向别类时丢弃（如漫剧分类里混入的AI剧），
+  /// 题材名不带类型信号时信任站源分类本身。
   Future<void> _refillCategory(
     _SwipePool pool,
     String source,
@@ -427,7 +402,13 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             );
             feed.page++;
             feed.hasMore = page.hasMore;
-            appendShuffled(pool.items, page.items, _random);
+            appendShuffled(
+              pool.items,
+              page.items.where(
+                (drama) => swipeItemBelongs(pool.tab, drama.category),
+              ),
+              _random,
+            );
           } catch (_) {
             feed.hasMore = false;
           }
@@ -435,13 +416,13 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     ]);
   }
 
-  /// 真人/漫剧池兜底（站源无此分类）：先收割推荐池里分类对得上的，
+  /// 真人/AI剧/漫剧池兜底（站源无此分类）：先收割推荐池里分类对得上的，
   /// 再拉推荐/目录下一批按 drama.category 关键词过滤；
   /// 只收分类命中的条目，绝不整池冒充。
   Future<void> _refillFallback(_SwipePool pool, String source) async {
     appendShuffled(
       pool.items,
-      _pools[_SwipeTab.recommend]!.items.where(
+      _pools[SwipePoolKind.recommend]!.items.where(
         (drama) => _categoryMatches(pool.tab, drama.category),
       ),
       _random,
@@ -619,7 +600,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     );
   }
 
-  void _onPageChanged(_SwipeTab tab, int index) {
+  void _onPageChanged(SwipePoolKind tab, int index) {
     if (tab != _tab) return;
     final pool = _pool;
     setState(() => pool.index = index);
@@ -673,7 +654,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
-    final focusedTab = _SwipeTab.values
+    final focusedTab = SwipePoolKind.values
         .where((tab) => _tabFocus[tab]!.hasPrimaryFocus)
         .firstOrNull;
     if (focusedTab != null) {
@@ -682,8 +663,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         case LogicalKeyboardKey.arrowRight:
           final next =
               focusedTab.index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
-          if (next >= 0 && next < _SwipeTab.values.length) {
-            _tabFocus[_SwipeTab.values[next]]!.requestFocus();
+          if (next >= 0 && next < SwipePoolKind.values.length) {
+            _tabFocus[SwipePoolKind.values[next]]!.requestFocus();
           }
           return KeyEventResult.handled;
         case LogicalKeyboardKey.arrowDown:
@@ -724,8 +705,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       case LogicalKeyboardKey.arrowRight:
         final next =
             _tab.index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
-        if (next >= 0 && next < _SwipeTab.values.length) {
-          _switchTab(_SwipeTab.values[next]);
+        if (next >= 0 && next < SwipePoolKind.values.length) {
+          _switchTab(SwipePoolKind.values[next]);
         }
         return KeyEventResult.handled;
       case LogicalKeyboardKey.space:
@@ -753,7 +734,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         focusNode: _feedFocus,
         autofocus: true,
         onKeyEvent: _onKey,
-        // 横向阈值拖拽切推荐/真人/漫剧：不嵌套横向 PageView，
+        // 横向阈值拖拽切推荐/真人/AI剧/漫剧：不嵌套横向 PageView，
         // 竖向 PageView 上下刷视频靠竞技场分流不受影响；
         // 左边缘 24dp 不触发，不撞系统返回手势。详情打开时禁用。
         child: HorizontalTabSwipe(
@@ -780,9 +761,10 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                   children: [
                     Text(
                       tr(switch (_tab) {
-                        _SwipeTab.recommend => '暂时没有可刷的剧',
-                        _SwipeTab.live => '当前站源暂时没有真人剧可刷',
-                        _SwipeTab.comic => '当前站源暂时没有漫剧可刷',
+                        SwipePoolKind.recommend => '暂时没有可刷的剧',
+                        SwipePoolKind.live => '当前站源暂时没有真人剧可刷',
+                        SwipePoolKind.comic => '当前站源暂时没有漫剧可刷',
+                        SwipePoolKind.ai => '当前站源暂时没有AI剧可刷',
                       }),
                       style: const TextStyle(color: Colors.white, fontSize: 16),
                     ),
@@ -850,9 +832,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                     ),
                   ],
                   const Spacer(),
-                  for (final tab in _SwipeTab.values) ...[
+                  for (final tab in SwipePoolKind.values) ...[
                     _tabCapsule(tab, television: television),
-                    if (tab != _SwipeTab.values.last) const SizedBox(width: 8),
+                    if (tab != SwipePoolKind.values.last) const SizedBox(width: 8),
                   ],
                   const Spacer(),
                   if (wide)
@@ -874,7 +856,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   }
 
   /// 分类胶囊：选中白底黑字；遥控焦点停留时白描边+放大（V3Chip 口径）。
-  Widget _tabCapsule(_SwipeTab tab, {required bool television}) {
+  Widget _tabCapsule(SwipePoolKind tab, {required bool television}) {
     final node = _tabFocus[tab]!;
     // 焦点节点交给 V3Chip 本体：再叠一层 Focus 的话真实
     // 焦点落在内层节点，_onKey 按 _tabFocus 判左右移动
