@@ -30,11 +30,13 @@ function parseReviews(result, seriesId, pageCursor) {
     const comment = nested(row, "comment");
     const common = nested(comment, "common");
     const groupId = mapString(common, "group_id");
-    if (mapString(common, "status") !== "1" || (groupId !== "" && groupId !== seriesId)) {
+    const status = mapString(common, "status");
+    if ((status !== "" && status !== "1") || (groupId !== "" && groupId !== seriesId)) {
       continue;
     }
-    const id = mapString(comment, "comment_id");
-    let text = mapString(nested(common, "content"), "text")
+    const id = mapString(comment, "comment_id") || mapString(common, "comment_id");
+    let text = (mapString(nested(common, "content"), "text") ||
+      mapString(common, "text") || mapString(comment, "text"))
       .replace(/[\p{Cc}\u2028\u2029]/gu, " ")
       .trim();
     if (id === "" || id.length > 120 || text === "" || seen.has(id)) {

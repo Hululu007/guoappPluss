@@ -127,7 +127,7 @@ abstract final class ReserveRecommend {
         () async {
           try {
             final page = await repository
-                .catalog(current.source, category: current.category)
+                .catalog(current.source)
                 .timeout(const Duration(seconds: 8));
             addAll(page.items);
           } catch (_) {}

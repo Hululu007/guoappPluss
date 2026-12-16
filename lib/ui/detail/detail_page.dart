@@ -224,6 +224,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   bool _orderSeen = EpisodeOrder.reversed.value;
   bool _pagerOrderSeen = EpisodeOrder.reversed.value;
   bool _followBusy = false;
+  bool _hasReviews = false;
+  List<Drama> _relatedItems = const [];
+  String _probedDrama = '';
 
   /// VIP 小提示按剧记忆（进程内）：同剧只提示一次，不弹窗拦播放。
   static final _vipHinted = <String>{};
@@ -243,6 +246,75 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     )..addListener(_detailsChanged);
     // 选集顺序切换也要重建详情（分组/分页/网格映射随之翻转）。
     _buildListenable ??= Listenable.merge([_details!, EpisodeOrder.reversed]);
+    if (_probedDrama != widget.drama.id) {
+      _probedDrama = widget.drama.id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_probeEntries());
+      });
+    }
+  }
+
+  /// 剧评/相关入口预探：有真实数据才显示入口，无数据隐藏，
+  /// 不点进去看空白。剧评探首屏（模块侧有缓存），相关走
+  /// 分类名匹配目录 + 推荐兜底（题材标签不是分类 id，
+  /// 直接当 category 传会被校验拒绝导致相关永远为空）。
+  Future<void> _probeEntries() async {
+    final drama = widget.drama;
+    final repository = AppScope.of(context).repository;
+    if (dramaHasReviews(drama)) {
+      try {
+        final page = await repository.reviews(drama);
+        if (mounted && page.items.isNotEmpty) {
+          setState(() => _hasReviews = true);
+        }
+      } catch (_) {}
+    }
+    try {
+      final items = await _loadRelated(drama);
+      if (mounted && items.isNotEmpty) {
+        setState(() => _relatedItems = items);
+      }
+    } catch (_) {}
+  }
+
+  Future<List<Drama>> _loadRelated(Drama drama) async {
+    final repository = AppScope.of(context).repository;
+    var items = const <Drama>[];
+    try {
+      final categories = await repository.categories(drama.source);
+      for (final category in categories) {
+        if (category.id.isNotEmpty && category.name == drama.category) {
+          items = (await repository.catalog(
+            drama.source,
+            category: category.id,
+          )).items;
+          break;
+        }
+      }
+    } catch (_) {}
+    if (items.length < 2 && SourceSite.byId(drama.source).recommends) {
+      try {
+        items = (await repository.recommendations(
+          drama.source,
+          'find_drama',
+        )).items;
+      } catch (_) {}
+    }
+    if (items.length < 2) {
+      try {
+        items = (await repository.catalog(drama.source)).items;
+      } catch (_) {}
+    }
+    final related = [
+      for (final item in items)
+        if (item.id != drama.id) item,
+    ];
+    related.sort((a, b) {
+      final aSame = a.category == drama.category && drama.category.isNotEmpty;
+      final bSame = b.category == drama.category && drama.category.isNotEmpty;
+      return (bSame ? 1 : 0) - (aSame ? 1 : 0);
+    });
+    return related.take(12).toList();
   }
 
   @override
@@ -1322,7 +1394,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
           context: context,
           builder: (_) => _DescriptionDialog(drama: details.drama),
         ),
-        onReviews: dramaHasReviews(details.drama)
+        onReviews: dramaHasReviews(details.drama) && _hasReviews
             ? () => unawaited(_openReviewsSheet(details))
             : null,
         onOtherFollows: widget.store.canManageOtherFollows
@@ -2159,7 +2231,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             ),
           ),
         Expanded(
-          child: dramaHasReviews(details.drama)
+          child: dramaHasReviews(details.drama) && _hasReviews
               ? _circleEntry(
                   key: const ValueKey('reviews-entry'),
                   icon: Icons.mode_comment_outlined,
@@ -2172,13 +2244,14 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                   onTap: () => unawaited(_openRatingSheet(details)),
                 ),
         ),
-        Expanded(
-          child: _circleEntry(
-            icon: Icons.grid_view_rounded,
-            label: tr('相关'),
-            onTap: () => unawaited(_openRelatedSheet(details)),
+        if (_relatedItems.isNotEmpty)
+          Expanded(
+            child: _circleEntry(
+              icon: Icons.grid_view_rounded,
+              label: tr('相关'),
+              onTap: () => unawaited(_openRelatedSheet(details)),
+            ),
           ),
-        ),
       ],
     );
   }
@@ -2412,9 +2485,10 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   /// 相关作品面板：同站同题材目录真实拉取，点选进详情。
   Future<void> _openRelatedSheet(DramaDetails details) async {
     final drama = details.drama;
-    final repository = AppScope.of(context).repository;
-    // future 提前建好：sheet 重建不再重复发目录请求闪 loading。
-    final catalog = repository.catalog(drama.source, category: drama.category);
+    // 入口已预探有数据才显示，面板直接用预探结果不重复请求。
+    final catalog = _relatedItems.isNotEmpty
+        ? Future.value(CatalogPage(_relatedItems))
+        : _loadRelated(drama).then((items) => CatalogPage(items));
     await _sheet<void>(
       (sheet) => SafeArea(
         top: false,
