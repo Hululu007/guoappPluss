@@ -538,11 +538,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       (.62, .72),
       (1, .5),
     ]);
-    final (bottomStops, bottomColors) = _eased(_background, const [
-      (0, 1),
-      (.55, 1),
-      (1, 0),
-    ]);
     return [
       Positioned(
         right: -40,
@@ -556,24 +551,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           child: DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(stops: sideStops, colors: sideColors),
-            ),
-          ),
-        ),
-      ),
-      Positioned(
-        left: 0,
-        right: 0,
-        bottom: 0,
-        height: 300,
-        child: IgnorePointer(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.bottomCenter,
-                end: Alignment.topCenter,
-                stops: bottomStops,
-                colors: bottomColors,
-              ),
             ),
           ),
         ),
