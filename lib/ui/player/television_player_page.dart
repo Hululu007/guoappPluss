@@ -16,6 +16,7 @@ import '../v3/v3_tokens.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'chip_reveal.dart';
 import 'danmaku_overlay.dart';
+import 'danmaku_settings.dart';
 import 'episode_order.dart';
 import 'fade_presence.dart';
 import 'playback_handle.dart';
@@ -26,7 +27,7 @@ import 'player_surface.dart';
 import 'player_video.dart';
 import 'skip_settings.dart';
 
-enum _Menu { speed, quality, fit, skip }
+enum _Menu { speed, quality, fit, skip, sleep, volume }
 
 enum _SkipItem { intro, outro, clear }
 
@@ -64,6 +65,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _quality = FocusNode();
   final _fit = FocusNode();
   final _skip = FocusNode();
+  final _danmakuSettings = FocusNode();
+  final _sleep = FocusNode();
+  final _volume = FocusNode();
   final _episodesButton = FocusNode();
   final _panelFocus = FocusNode(debugLabel: 'tv-player-episodes');
   final _retry = FocusNode();
@@ -163,6 +167,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _quality,
       _fit,
       _skip,
+      _danmakuSettings,
+      _sleep,
+      _volume,
       _episodesButton,
       _panelFocus,
       _retry,
@@ -210,7 +217,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
 
   void _scheduleHide() {
     _hideTimer?.cancel();
-    _hideTimer = Timer(const Duration(seconds: 3), () {
+    _hideTimer = Timer(const Duration(seconds: 8), () {
       if (!mounted ||
           !_visible ||
           _menu != null ||
@@ -359,11 +366,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _previous,
     _play,
     _next,
-    if (_session.danmakuSupported) _danmaku,
+    _danmaku,
+    if (_session.danmakuSupported) _danmakuSettings,
     _skip,
     _speed,
     _quality,
     if (!_session.audio) _fit,
+    _volume,
+    _sleep,
     _episodesButton,
   ];
 
@@ -376,6 +386,9 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _fit ||
       node == _skip ||
       node == _danmaku ||
+      node == _danmakuSettings ||
+      node == _sleep ||
+      node == _volume ||
       node == _episodesButton && _session.detail.episodes.isNotEmpty;
 
   void _moveInRow(FocusNode from, int direction) {
@@ -385,7 +398,22 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       index >= 0 && index < row.length;
       index += direction
     ) {
-      if (_enabled(row[index])) return row[index].requestFocus();
+      if (_enabled(row[index])) {
+        final node = row[index];
+        node.requestFocus();
+        // 右胶囊功能多可横滚：焦点项滚入可见，不溢出屏幕。
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          final context = node.context;
+          if (context != null && context.mounted) {
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.5,
+              duration: const Duration(milliseconds: 150),
+            );
+          }
+        });
+        return;
+      }
     }
   }
 
@@ -398,6 +426,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _SkipItem.outro,
       if (_session.skipRange.enabled) _SkipItem.clear,
     ],
+    _Menu.sleep => const [0, -1, 15, 30, 60, 90],
+    _Menu.volume => const [0, 30, 50, 80, 100, 150, 200],
   };
 
   Object? _selected(_Menu menu) => switch (menu) {
@@ -405,6 +435,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _session.quality,
     _Menu.fit => _session.videoFit,
     _Menu.skip => null,
+    _Menu.sleep => _session.sleepAtEpisodeEnd ? -1 : _session.sleepMinutes,
+    _Menu.volume => _session.player.state.volume.round(),
   };
 
   FocusNode _button(_Menu menu) => switch (menu) {
@@ -412,7 +444,39 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.quality => _quality,
     _Menu.fit => _fit,
     _Menu.skip => _skip,
+    _Menu.sleep => _sleep,
+    _Menu.volume => _volume,
   };
+
+  void _openDanmakuSettings() {
+    _hideTimer?.cancel();
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(tr('弹幕设置')),
+        content: SizedBox(
+          width: 520,
+          height: 420,
+          child: DanmakuSettingsList(
+            session: _session,
+            onFailure: () => _sayNotice(tr('播放偏好未能保存，请重试')),
+          ),
+        ),
+        actions: [
+          TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(tr('关闭')),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      if (mounted) {
+        _danmakuSettings.requestFocus();
+        _scheduleHide();
+      }
+    });
+  }
 
   void _openMenu(_Menu menu) {
     final values = _values(menu);
@@ -455,6 +519,15 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           _Menu.quality => _session.setQuality(value as int),
           _Menu.fit => _session.setVideoFit(value as VideoFit),
           _Menu.skip => Future<void>.value(),
+          _Menu.sleep => Future<void>.sync(
+            () => _session.setSleepTimer(
+              minutes: (value as int) > 0 ? value : 0,
+              episodeEnd: value == -1,
+            ),
+          ),
+          _Menu.volume => Future<void>.sync(
+            () => _session.setVolume((value as int).toDouble()),
+          ),
         },
       ),
     );
@@ -1064,62 +1137,102 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   () => _episode(1),
                 ),
               ]),
-              const Spacer(),
-              _capsule([
-                if (_session.danmakuSupported)
-                  _pill(
-                    _danmaku,
-                    _session.danmakuEnabled ? tr('弹幕 开') : tr('弹幕 关'),
-                    _session.danmakuEnabled ? tr('关闭弹幕') : tr('打开弹幕'),
-                    () => unawaited(_change(_session.toggleDanmaku)),
-                    color: _session.danmakuEnabled ? V3.switchOn : null,
-                  ),
-                CompositedTransformTarget(
-                  link: _links[_Menu.skip]!,
-                  child: _pill(
-                    _skip,
-                    _session.skipRange.enabled ? tr('跳过 开') : tr('片头尾'),
-                    tr('跳过片头片尾'),
-                    () => _openMenu(_Menu.skip),
-                    color: _session.skipRange.enabled ? V3.switchOn : null,
-                  ),
-                ),
-                CompositedTransformTarget(
-                  link: _links[_Menu.speed]!,
-                  child: _pill(
-                    _speed,
-                    speedLabel(_session.speed),
-                    tr('倍速'),
-                    () => _openMenu(_Menu.speed),
-                  ),
-                ),
-                CompositedTransformTarget(
-                  link: _links[_Menu.quality]!,
-                  child: _pill(
-                    _quality,
-                    _session.qualityLabelWithInterpolation,
-                    tr('清晰度'),
-                    () => _openMenu(_Menu.quality),
-                  ),
-                ),
-                if (!_session.audio)
-                  CompositedTransformTarget(
-                    link: _links[_Menu.fit]!,
-                    child: _pill(
-                      _fit,
-                      tr('比例 {0}', [_session.videoFit.label]),
-                      tr('画面比例'),
-                      () => _openMenu(_Menu.fit),
+              const SizedBox(width: 16),
+              Flexible(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: _capsule([
+                    _pill(
+                      _danmaku,
+                      !_session.danmakuSupported
+                          ? tr('弹幕 无')
+                          : _session.danmakuEnabled
+                          ? tr('弹幕 开')
+                          : tr('弹幕 关'),
+                      tr('弹幕开关'),
+                      () => _session.danmakuSupported
+                          ? unawaited(_change(_session.toggleDanmaku))
+                          : _sayNotice(tr('当前站源没有弹幕')),
+                      color:
+                          _session.danmakuSupported && _session.danmakuEnabled
+                          ? V3.switchOn
+                          : null,
                     ),
-                  ),
-                _pill(
-                  _episodesButton,
-                  tr('选集'),
-                  tr('选集'),
-                  _openPanel,
-                  icon: Icons.format_list_bulleted_rounded,
+                    if (_session.danmakuSupported)
+                      _pill(
+                        _danmakuSettings,
+                        tr('弹幕设置'),
+                        tr('弹幕设置'),
+                        _openDanmakuSettings,
+                      ),
+                    CompositedTransformTarget(
+                      link: _links[_Menu.skip]!,
+                      child: _pill(
+                        _skip,
+                        _session.skipRange.enabled ? tr('跳过 开') : tr('片头尾'),
+                        tr('跳过片头片尾'),
+                        () => _openMenu(_Menu.skip),
+                        color: _session.skipRange.enabled ? V3.switchOn : null,
+                      ),
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Menu.speed]!,
+                      child: _pill(
+                        _speed,
+                        speedLabel(_session.speed),
+                        tr('倍速'),
+                        () => _openMenu(_Menu.speed),
+                      ),
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Menu.quality]!,
+                      child: _pill(
+                        _quality,
+                        _session.qualityLabelWithInterpolation,
+                        tr('清晰度'),
+                        () => _openMenu(_Menu.quality),
+                      ),
+                    ),
+                    if (!_session.audio)
+                      CompositedTransformTarget(
+                        link: _links[_Menu.fit]!,
+                        child: _pill(
+                          _fit,
+                          tr('比例 {0}', [_session.videoFit.label]),
+                          tr('画面比例'),
+                          () => _openMenu(_Menu.fit),
+                        ),
+                      ),
+                    CompositedTransformTarget(
+                      link: _links[_Menu.volume]!,
+                      child: _pill(
+                        _volume,
+                        tr('音量 {0}', [_session.player.state.volume.round()]),
+                        tr('音量'),
+                        () => _openMenu(_Menu.volume),
+                      ),
+                    ),
+                    CompositedTransformTarget(
+                      link: _links[_Menu.sleep]!,
+                      child: _pill(
+                        _sleep,
+                        _session.sleepAtEpisodeEnd || _session.sleepMinutes > 0
+                            ? tr('定时 开')
+                            : tr('定时'),
+                        tr('定时停止'),
+                        () => _openMenu(_Menu.sleep),
+                      ),
+                    ),
+                    _pill(
+                      _episodesButton,
+                      tr('选集'),
+                      tr('选集'),
+                      _openPanel,
+                      icon: Icons.format_list_bulleted_rounded,
+                    ),
+                  ]),
                 ),
-              ]),
+              ),
             ],
           ),
         ),
@@ -1583,6 +1696,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _Menu.quality => value == 0 ? tr('自动') : '${value}P',
       _Menu.fit => (value as VideoFit).label,
       _Menu.skip => '',
+      _Menu.sleep => switch (value as int) {
+        0 => tr('关闭'),
+        -1 => tr('播完本集'),
+        final minutes => tr('{0} 分钟', [minutes]),
+      },
+      _Menu.volume => '${value}%',
     };
     return Container(
       padding: const EdgeInsets.all(8),
