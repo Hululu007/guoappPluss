@@ -195,7 +195,17 @@ abstract final class RemoteSwitch {
     DateTime? now,
   }) async {
     final fetch = fetcher ?? _fetch;
-    final prefs = preferences ?? await SharedPreferences.getInstance();
+    // prefs 也在超时内：卡住不能拖启动，拿不到就无缓存放行判定。
+    SharedPreferences? prefs = preferences;
+    if (prefs == null) {
+      try {
+        prefs = await SharedPreferences.getInstance().timeout(
+          const Duration(seconds: 2),
+        );
+      } catch (_) {
+        prefs = null;
+      }
+    }
     final stamp = (now ?? DateTime.now()).millisecondsSinceEpoch;
     final verdicts = <RemoteSwitchVerdict>[];
     final pending = <Future<void>>[
@@ -226,19 +236,21 @@ abstract final class RemoteSwitch {
     final merged = mergeRemoteSwitchVerdicts(verdicts);
     if (merged != null) {
       if (merged.blocked) {
-        await _cacheBlocked(prefs, merged, stamp);
+        if (prefs != null) await _cacheBlocked(prefs, merged, stamp);
         return merged;
       }
       // 明确放行（含双源不一致时恢复优先）：立即清掉旧停用
       // 缓存，恢复不被本地缓存继续拦截。
-      await _clearCache(prefs);
+      if (prefs != null) await _clearCache(prefs);
       return merged;
     }
     // 无明确结论（离线/超时/格式错）：只认未过期的明确停用缓存，
     // 其余一律放行，绝不误杀。
-    final cached = _readCache(prefs, stamp, currentVersion);
+    final cached = prefs == null
+        ? null
+        : _readCache(prefs, stamp, currentVersion);
     if (cached != null) return cached;
-    await _clearCache(prefs);
+    if (prefs != null) await _clearCache(prefs);
     return RemoteSwitchVerdict.allowed;
   }
 
@@ -343,9 +355,7 @@ class RemoteSwitchBlockedApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final text = message.trim().isEmpty
-        ? tr('服务暂时暂停，请稍后再试。')
-        : message.trim();
+    final text = message.trim().isEmpty ? tr('服务暂时暂停，请稍后再试。') : message.trim();
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true),
@@ -411,4 +421,3 @@ class RemoteSwitchBlockedApp extends StatelessWidget {
     );
   }
 }
-

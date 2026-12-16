@@ -174,6 +174,7 @@ class _AppBootstrapState extends State<AppBootstrap>
   RemoteSwitchVerdict? _remoteSwitch;
   bool _remoteSwitchChecking = false;
   Timer? _remoteSwitchTimer;
+  int _remoteSwitchBackoffSeconds = 60;
 
   @override
   void initState() {
@@ -275,19 +276,22 @@ class _AppBootstrapState extends State<AppBootstrap>
     _remoteSwitchChecking = true;
     if (mounted && _remoteSwitch?.blocked == true) setState(() {});
     try {
-      final verdict = await RemoteSwitch.check(
-        currentVersion: device.version,
-      );
+      final verdict = await RemoteSwitch.check(currentVersion: device.version);
       if (!mounted) return;
       setState(() => _remoteSwitch = verdict);
       _remoteSwitchTimer?.cancel();
       if (verdict.blocked) {
         DiaryService.add('[App] 远程服务开关停用${verdict.fromCache ? '（缓存）' : ''}');
-        // 停用期间每分钟自动复查，恢复开关后不用重启也能进。
-        _remoteSwitchTimer = Timer.periodic(
-          const Duration(seconds: 60),
-          (_) => unawaited(_checkRemoteSwitch()),
+        // 停用复查退避 60→120→240→300 秒封顶，不每分钟打服务器；
+        // 手动重新检查仍立即。
+        final wait = _remoteSwitchBackoffSeconds;
+        _remoteSwitchBackoffSeconds = (wait * 2).clamp(60, 300);
+        _remoteSwitchTimer = Timer(
+          Duration(seconds: wait),
+          () => unawaited(_checkRemoteSwitch()),
         );
+      } else {
+        _remoteSwitchBackoffSeconds = 60;
       }
     } catch (_) {
       // 服务开关检查自身异常绝不挡启动：放行。

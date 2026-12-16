@@ -227,6 +227,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
   bool _hasReviews = false;
   List<Drama> _relatedItems = const [];
   String _probedDrama = '';
+  Timer? _probeTimer;
 
   /// 预探结果按剧缓存（进程内有界）：切剧回来不重发请求，
   /// 也不与详情/起播抢同站串行队列。
@@ -273,7 +274,8 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       return;
     }
     final dramaId = widget.drama.id;
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
+    _probeTimer?.cancel();
+    _probeTimer = Timer(const Duration(milliseconds: 1200), () {
       if (mounted && widget.drama.id == dramaId) {
         unawaited(_probeEntries());
       }
@@ -350,6 +352,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _probeTimer?.cancel();
     _handle?.dispose();
     _details?.dispose();
     _groupPager?.dispose();

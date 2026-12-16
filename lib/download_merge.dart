@@ -42,17 +42,18 @@ String _normalizeSar(Object? value) {
   return text.isEmpty || text == '0:1' ? '1:1' : text;
 }
 
-String _videoSignature(MediaProbe probe) => [
-  for (final key in const [
-    'codec_name',
-    'profile',
-    'width',
-    'height',
-    'pix_fmt',
-  ])
-    probe.video[key],
-  _normalizeSar(probe.video['sample_aspect_ratio']),
-].join('|');
+String _videoSignature(MediaProbe probe) {
+  // profile/pix_fmt 抖动（High 缺失、yuvj420p 与 yuv420p 同图）
+  // 不算格式不同，防一集抖动触发全季重编码。
+  final pix = '${probe.video['pix_fmt'] ?? ''}';
+  return [
+    probe.video['codec_name'],
+    probe.video['width'],
+    probe.video['height'],
+    pix == 'yuvj420p' ? 'yuv420p' : pix,
+    _normalizeSar(probe.video['sample_aspect_ratio']),
+  ].join('|');
+}
 
 Map<String, dynamic> _audioStream(MediaProbe probe) => probe.streams.firstWhere(
   (stream) => stream['codec_type'] == 'audio',
@@ -592,7 +593,11 @@ class DownloadMerge extends ChangeNotifier {
 
   Future<void> write(String output, {String? file}) async {
     _check();
-    final temporary = await Directory.systemTemp.createTemp('merge');
+    // 临时文件放输出同目录：systemTemp 可能在小分区爆盘，
+    // 同盘也免跨盘拷贝；finally 必删。
+    final temporary = await Directory(
+      path.dirname(file ?? output),
+    ).createTemp('merge');
     try {
       final indices = <int>{
         ..._videoTranscode,

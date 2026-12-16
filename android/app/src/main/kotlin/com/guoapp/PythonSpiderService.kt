@@ -143,11 +143,33 @@ class PythonSpiderService : Service() {
          *  主进程生成的令牌，其他应用读不到私有文件调不动。 */
         fun token(context: android.content.Context): String {
             val file = File(context.filesDir, "spider-token")
-            val existing = runCatching { file.readText().trim() }.getOrNull()
-            if (!existing.isNullOrEmpty()) return existing
-            val created = java.util.UUID.randomUUID().toString()
-            runCatching { file.writeText(created) }
-            return created
+            // 双进程首启竞态：文件锁内读/建 + 临时文件改名，
+            // 两边拿到同一令牌，不再 spider_invalid。
+            val lockFile = File(context.filesDir, "spider-token.lock")
+            return try {
+                java.io.RandomAccessFile(lockFile, "rw").use { raf ->
+                    raf.channel.lock().use {
+                        val existing = runCatching { file.readText().trim() }.getOrNull()
+                        if (!existing.isNullOrEmpty()) {
+                            existing
+                        } else {
+                            val created = java.util.UUID.randomUUID().toString()
+                            val tmp = File(context.filesDir, "spider-token.tmp")
+                            tmp.writeText(created)
+                            if (!tmp.renameTo(file)) {
+                                runCatching { file.readText().trim() }
+                                    .getOrNull()?.takeIf { it.isNotEmpty() } ?: created
+                            } else {
+                                created
+                            }
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                runCatching { file.readText().trim() }.getOrNull()
+                    ?.takeIf { it.isNotEmpty() }
+                    ?: java.util.UUID.randomUUID().toString()
+            }
         }
     }
 }

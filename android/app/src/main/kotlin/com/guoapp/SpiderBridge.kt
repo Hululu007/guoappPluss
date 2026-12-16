@@ -1,6 +1,8 @@
 package com.guoapp
 
+import android.app.ActivityManager
 import android.content.Context
+import android.os.Process
 import android.content.Intent
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -214,7 +216,16 @@ class SpiderBridge(
                 // 独立进程超时直接杀爬虫进程，下次调用自动重启，
                 // 不再废弃线程占 GIL；同进程路径不变。
                 if (wasRunning && request.isolated && request.kind == "python") {
+                    // stopService 杀不掉 native 死循环：按进程名找
+                    // pid 直接 killProcess，下次调用自动重启。
                     runCatching {
+                        val manager = appContext.getSystemService(
+                            Context.ACTIVITY_SERVICE,
+                        ) as ActivityManager
+                        val spiderName = appContext.packageName + ":spider"
+                        manager.runningAppProcesses
+                            ?.firstOrNull { it.processName == spiderName }
+                            ?.let { Process.killProcess(it.pid) }
                         appContext.stopService(
                             Intent(appContext, PythonSpiderService::class.java),
                         )
