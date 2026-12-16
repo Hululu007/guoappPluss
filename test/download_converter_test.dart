@@ -35,6 +35,7 @@ class _ConvertingRepository extends FakeRepository {
     String id,
     String result, {
     int durationMs = 0,
+    int quality = 0,
   }) async {
     finished.add('$id|$result');
     finishedDurations[id] = durationMs;

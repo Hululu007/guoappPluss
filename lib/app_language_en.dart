@@ -1390,8 +1390,8 @@ const englishTexts = <String, String>{
   '小窗贴边收起时暂停播放，展开后继续':
       'Pauses while the mini player is tucked at the edge and resumes when expanded',
   '默认画质': 'Default quality',
-  '指定画质不可用时，使用源站可用画质':
-      'If the chosen quality isn\'t available, the source\'s available quality is used',
+  '指定画质不可用时换线路重试，不静默降档':
+      'Retries other routes if the chosen quality is unavailable, never silently downgrades',
   '默认包含 VIP 集': 'Include VIP episodes by default',
   'VIP 集可能仅提供试看内容，下载前仍可调整选择':
       'VIP episodes may only provide a preview; you can still adjust the selection before downloading',
@@ -1759,8 +1759,8 @@ const englishTexts = <String, String>{
   '加入下载 · {0} 集': 'Add to downloads · {0} episodes',
   '选集 · 共 {0} 集': 'Episodes · {0} total',
   '画质': 'Quality',
-  '保存源站原始视频；指定画质不可用时使用可用版本。下载时请保持应用运行。':
-      'Saves the original source video; if the chosen quality is unavailable, an available version is used. Keep the app running while downloading.',
+  '保存源站原始视频；指定画质不可用时自动换线路，仍不符会明确提示不静默降档。下载时请保持应用运行。':
+      'Saves the original source video; if the chosen quality is unavailable it retries other routes and warns instead of silently downgrading. Keep the app running while downloading.',
   '包含 VIP 集': 'Include VIP episodes',
   '下载弹幕': 'Download danmaku',
   '清空选择': 'Clear selection',
@@ -2367,8 +2367,8 @@ const englishTexts = <String, String>{
   '已开启听书模式': 'Listen mode on',
   '已关闭听书模式': 'Listen mode off',
   '自动画质': 'Auto quality',
-  '自动优先选高清；源站无该档位时自动回退至可用清晰度':
-      'Automatically prefers HD; falls back to an available quality if the source has no such tier',
+  '自动优先选高清；指定档位不可用时换线路重试，不静默降档':
+      'Automatically prefers HD; retries other routes if the chosen tier is unavailable, never silently downgrades',
   '全部请求走 mihomo 内核；内核未开启时请求会失败':
       'All requests go through the mihomo core; requests fail while the core is off',
   '下载内核、订阅、选节点、测速；开启后选了「mihomo 内核」的站源与模块走内核':

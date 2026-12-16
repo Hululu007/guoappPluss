@@ -369,7 +369,7 @@ class _DownloadPickerPageState extends State<DownloadPickerPage> {
         ),
         _qualityRow(),
         Text(
-          tr('保存源站原始视频；指定画质不可用时使用可用版本。下载时请保持应用运行。'),
+          tr('保存源站原始视频；指定画质不可用时自动换线路，仍不符会明确提示不静默降档。下载时请保持应用运行。'),
           style: const TextStyle(
             fontSize: 14,
             height: 1.55,

@@ -408,6 +408,7 @@ abstract class AppRepository {
     String id,
     String result, {
     int durationMs = 0,
+    int quality = 0,
   }) async {}
   Future<int> cacheDownloadDanmaku(String id, {int durationMs = 0}) async =>
       throw AppFailure(tr('当前环境不支持缓存弹幕'));
@@ -2426,12 +2427,14 @@ class NativeRepository extends AppRepository {
     String id,
     String result, {
     int durationMs = 0,
+    int quality = 0,
   }) async {
     await _call({
       'action': 'finishConversion',
       'jobId': id,
       'command': result,
       if (durationMs > 0) 'durationMs': durationMs,
+      if (quality > 0) 'quality': quality,
     });
     notifyDownloadsChanged();
   }

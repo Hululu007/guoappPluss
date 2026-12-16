@@ -87,6 +87,7 @@ class DownloadConverter extends ChangeNotifier {
     notifyListeners();
     var result = 'cancel';
     var durationMs = 0;
+    var actualQuality = 0;
     try {
       final DownloadConversion work;
       try {
@@ -109,6 +110,13 @@ class DownloadConverter extends ChangeNotifier {
       );
       final outputProbe = await executor.probe(work.output);
       verifyMediaDuration(outputProbe, duration);
+      // 实测实际分辨率（短边）回传校验：选 1080 下到 720
+      // 不静默降档，核心侧明确提示改选清晰度或换线路。
+      final width = int.tryParse('${outputProbe.video['width'] ?? ''}') ?? 0;
+      final height = int.tryParse('${outputProbe.video['height'] ?? ''}') ?? 0;
+      if (width > 0 && height > 0) {
+        actualQuality = width < height ? width : height;
+      }
       final resolvedDuration = outputProbe.duration > 0
           ? outputProbe.duration
           : duration;
@@ -130,6 +138,7 @@ class DownloadConverter extends ChangeNotifier {
           job.id,
           result,
           durationMs: durationMs,
+          quality: actualQuality,
         );
       } catch (_) {}
       _current = null;
@@ -155,8 +164,7 @@ class DownloadConverter extends ChangeNotifier {
   }
 
   void _enqueueDanmakuCache(DownloadJob job, int durationMs) {
-    if (_disposed ||
-        _danmakuQueue.any((entry) => entry.job.id == job.id)) {
+    if (_disposed || _danmakuQueue.any((entry) => entry.job.id == job.id)) {
       return;
     }
     _danmakuQueue.add((job: job, durationMs: durationMs));

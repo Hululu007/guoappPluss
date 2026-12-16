@@ -712,27 +712,76 @@ func (manager *nativeDownloads) run(ctx context.Context, job nativeDownloadJob) 
 	manager.scheduleLocked()
 }
 
+// qualityDowngraded 实际档位明显低于所选档（容忍裁切类小偏差，
+// 如 960 归 1080 档）：选 1080 下到 720 判定降档，不静默接受。
+func qualityDowngraded(selected, actual int) bool {
+	return selected > 0 && actual > 0 && actual*100 < selected*85
+}
+
 func (manager *nativeDownloads) transfer(ctx context.Context, job nativeDownloadJob) (nativeDownloadResult, error) {
 	media, err := manager.resolve(ctx, job)
 	if err != nil {
 		return nativeDownloadResult{}, err
 	}
-	choices := nativePlaybackChoices(media, job.Quality).media
+	// 下载不按播放口径只保留一档线路：全部线路按档位接近程度
+	// 排序逐条试，某条实际分辨率不符所选档自动换下一条，
+	// 不静默降档。自动档（0）按最高档优先。
+	choices := nativePlaybackChoices(media, 0).media
 	if len(choices) == 0 {
 		return nativeDownloadResult{}, errors.New("该集没有可用的下载地址")
 	}
+	if job.Quality > 0 {
+		rank := func(quality int) int {
+			switch {
+			case quality == job.Quality:
+				return 0
+			case quality > job.Quality:
+				return 1
+			case quality == 0:
+				return 2 // 未标档：HLS 主列表实测决定
+			default:
+				return 3
+			}
+		}
+		sort.SliceStable(choices, func(i, j int) bool {
+			ri, rj := rank(choices[i].Quality), rank(choices[j].Quality)
+			if ri != rj {
+				return ri < rj
+			}
+			return choices[i].Quality > choices[j].Quality
+		})
+	}
 	var result nativeDownloadResult
-	for _, option := range choices[:min(3, len(choices))] {
+	bestActual := 0
+	for _, option := range choices[:min(4, len(choices))] {
 		if err = ctx.Err(); err != nil {
 			break
 		}
 		result, err = manager.transferMedia(ctx, job, option)
 		if err == nil {
+			if qualityDowngraded(job.Quality, result.quality) {
+				bestActual = max(bestActual, result.quality)
+				err = fmt.Errorf("quality downgraded")
+				continue
+			}
 			return result, nil
 		}
+		var mismatch *qualityMismatchError
+		if errors.As(err, &mismatch) {
+			bestActual = max(bestActual, mismatch.actual)
+		}
+	}
+	if job.Quality > 0 && bestActual > 0 && ctx.Err() == nil {
+		return nativeDownloadResult{}, fmt.Errorf(
+			"所选 %dP 不可用，源站实际最高 %dP，未静默降档，请改选清晰度或换线路重试",
+			job.Quality, bestActual)
 	}
 	return nativeDownloadResult{}, err
 }
+
+type qualityMismatchError struct{ actual int }
+
+func (e *qualityMismatchError) Error() string { return "实际清晰度低于所选档" }
 
 func (manager *nativeDownloads) danmakuFile(id string) string {
 	return filepath.Join(manager.root, "danmaku", id+".json")

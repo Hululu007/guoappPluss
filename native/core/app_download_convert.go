@@ -183,7 +183,7 @@ func (manager *nativeDownloads) beginConversion(id string) (nativeDownloadConver
 		Output: filepath.Join(directory, nativeConversionFile)}, nil
 }
 
-func (manager *nativeDownloads) finishConversion(id, result string, durationMS int64) error {
+func (manager *nativeDownloads) finishConversion(id, result string, durationMS int64, actualQuality ...int) error {
 	if result != "done" && result != "failed" && result != "cancel" {
 		return errors.New("无效的处理结果")
 	}
@@ -225,6 +225,18 @@ func (manager *nativeDownloads) finishConversion(id, result string, durationMS i
 		manager.mu.Unlock()
 		_ = os.Remove(temporary)
 		return nil
+	}
+	if len(actualQuality) > 0 && actualQuality[0] > 0 {
+		record.ActualQuality = actualQuality[0]
+	}
+	if result == "done" && qualityDowngraded(record.Quality, record.ActualQuality) {
+		record.State, record.Error = "failed", fmt.Sprintf(
+			"所选 %dP 不可用，实际下载 %dP，未静默降档，请改选清晰度或换线路重试",
+			record.Quality, record.ActualQuality)
+		saveErr := manager.saveLocked()
+		manager.mu.Unlock()
+		_ = os.Remove(temporary)
+		return saveErr
 	}
 	if result == "failed" {
 		record.State, record.Error = "failed", "转换失败，点击重试"

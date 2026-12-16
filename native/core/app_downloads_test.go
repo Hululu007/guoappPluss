@@ -610,3 +610,23 @@ func TestDownloadSegmentReuseAcrossSignatureRefresh(t *testing.T) {
 		t.Fatalf("truncated segment not redownloaded size=%d hits=%d err=%v", size, hits, err)
 	}
 }
+
+func TestQualityDowngraded(t *testing.T) {
+	cases := []struct {
+		selected, actual int
+		want             bool
+	}{
+		{1080, 720, true},
+		{1080, 1080, false},
+		{1080, 960, false},
+		{720, 480, true},
+		{0, 480, false},
+		{1080, 0, false},
+		{720, 1080, false},
+	}
+	for _, c := range cases {
+		if got := qualityDowngraded(c.selected, c.actual); got != c.want {
+			t.Errorf("qualityDowngraded(%d,%d)=%v want %v", c.selected, c.actual, got, c.want)
+		}
+	}
+}

@@ -100,12 +100,21 @@ func (manager *nativeDownloads) transferMedia(ctx context.Context, job nativeDow
 	if err != nil || !IsProviderHTTPMediaURL(media.URL) {
 		return nativeDownloadResult{}, errors.New("下载地址无效")
 	}
+	// 下载前校验实际档位：直链标档或 HLS 主列表实测低于所选档
+	// 直接换线路，不下完才发现降档、不静默接受。
+	if !strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8") && media.Playlist == "" &&
+		qualityDowngraded(job.Quality, media.Quality) {
+		return nativeDownloadResult{}, &qualityMismatchError{actual: media.Quality}
+	}
 	hls := media.Playlist != "" || strings.HasSuffix(strings.ToLower(parsed.Path), ".m3u8")
 	entry := "media.mp4"
 	if hls {
 		bundle, err = manager.downloadBundle(ctx, media, job.Quality)
 		if err != nil {
 			return nativeDownloadResult{}, err
+		}
+		if qualityDowngraded(job.Quality, bundle.quality) {
+			return nativeDownloadResult{}, &qualityMismatchError{actual: bundle.quality}
 		}
 		entry = "index.m3u8"
 	} else {

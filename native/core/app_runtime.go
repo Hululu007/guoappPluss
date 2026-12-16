@@ -708,7 +708,7 @@ func nativeDispatch(input nativeInput) (any, error) {
 	case "beginConversion":
 		return engine.downloads.beginConversion(input.JobID)
 	case "finishConversion":
-		return true, engine.downloads.finishConversion(input.JobID, input.Command, input.DurationMS)
+		return true, engine.downloads.finishConversion(input.JobID, input.Command, input.DurationMS, input.Quality)
 	case "cacheDownloadDanmaku":
 		return engine.cacheDownloadDanmaku(ctx, input.JobID, input.DurationMS)
 	case "localPlayback":

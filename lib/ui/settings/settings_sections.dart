@@ -894,7 +894,7 @@ class SettingsSection extends StatelessWidget {
               icon: Icons.high_quality_rounded,
               color: const Color(0xFFBF5AF2),
               title: tr('默认画质'),
-              subtitle: tr('自动优先选高清；源站无该档位时自动回退至可用清晰度'),
+              subtitle: tr('自动优先选高清；指定档位不可用时换线路重试，不静默降档'),
               value: _qualityLabel(preferences.quality),
             ),
             _PrefChips<int>(
@@ -1004,7 +1004,7 @@ class SettingsSection extends StatelessWidget {
         children: [
           ValueTile<int>(
             title: tr('默认画质'),
-            subtitle: canDownload ? tr('指定画质不可用时，使用源站可用画质') : _noDownload,
+            subtitle: canDownload ? tr('指定画质不可用时换线路重试，不静默降档') : _noDownload,
             options: {
               for (final quality in DownloadPreferences.qualities)
                 quality: quality == 0 ? tr('自动（优先高清）') : '${quality}P',
