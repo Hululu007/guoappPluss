@@ -20,6 +20,7 @@ class AppDevice {
     this.usesCompatibleRendering = false,
     this.totalMemoryBytes = 0,
     this.lowMemoryDevice = false,
+    this.signatureSha256 = '',
   });
   final bool television;
 
@@ -34,6 +35,9 @@ class AppDevice {
 
   /// 系统声明低内存设备（Android isLowRamDevice）。
   final bool lowMemoryDevice;
+
+  /// 安卓包签名证书 SHA-256 指纹（小写 hex）；非安卓/调试包/读不到为空。
+  final String signatureSha256;
   static const channel = MethodChannel('duanju/device');
   static var _televisionMode = false;
 
@@ -93,6 +97,7 @@ class AppDevice {
       final touchscreen = data?['touchscreen'];
       final totalMemory = data?['totalMemory'];
       final lowMemory = data?['lowMemoryDevice'];
+      final signature = data?['signatureSha256'];
       return AppDevice(
         television: television,
         touchscreen: touchscreen is bool ? touchscreen : fallback.touchscreen,
@@ -108,6 +113,9 @@ class AppDevice {
         lowMemoryDevice: lowMemory is bool
             ? lowMemory
             : fallback.lowMemoryDevice,
+        signatureSha256: signature is String
+            ? signature
+            : fallback.signatureSha256,
       );
     } on PlatformException {
       return fallback;

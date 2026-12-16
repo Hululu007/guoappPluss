@@ -9,6 +9,7 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../reserve/taste_profile.dart';
 import '../../source_catalog.dart';
 import '../../swipe_feed.dart';
 import '../app_scope.dart';
@@ -101,11 +102,21 @@ class SwipeFeedPage extends StatefulWidget {
 class _SwipeFeedPageState extends State<SwipeFeedPage>
     with WidgetsBindingObserver {
   final _random = Random();
+
+  /// 推荐池口味画像：只读历史/追剧题材加权随机，刷一刷不写历史。
+  late final TasteProfile _taste = TasteProfile.build(
+    favorites: widget.store.favoritesAll,
+    history: widget.store.historyAll,
+  );
+
+  double _tasteScore(Drama drama) =>
+      _taste.isHardAvoid(drama) ? -3 : _taste.score(drama);
+
   final _details = <String, Future<DramaDetail>>{};
   late final Map<SwipePoolKind, _SwipePool> _pools = {
     SwipePoolKind.recommend: _SwipePool(
       SwipePoolKind.recommend,
-      shuffledDramas(widget.seed, _random),
+      weightedDramas(widget.seed, _random, _tasteScore),
     )..started = widget.seed.isNotEmpty,
     SwipePoolKind.live: _SwipePool(SwipePoolKind.live),
     SwipePoolKind.ai: _SwipePool(SwipePoolKind.ai),
@@ -351,6 +362,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       } else {
         await _refillFallback(pool, source);
       }
+      _randomizeTail(pool);
       _maybeReshuffle(pool);
     } catch (_) {
       // 拉取失败标记耗尽，避免反复打站源；池尾靠重洗续刷，空池靠重试。
@@ -380,7 +392,20 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       page = await _repository.catalog(source, page: initial ? 1 : ++pool.page);
     }
     pool.hasMore = page.hasMore;
-    appendShuffled(pool.items, page.items, _random);
+    appendWeighted(pool.items, page.items, _random, _tasteScore);
+  }
+
+  /// 四池都随机刷：未刷尾部整段重洗混批，不按排行榜/目录
+  /// 顺序往下；推荐池按历史题材加权随机，其余池纯随机。
+  /// 当前条与下一条（已预取）不动；还没开播的池整池重洗。
+  void _randomizeTail(_SwipePool pool) {
+    final keepThrough =
+        pool.index == 0 && _handleTab != pool.tab ? -1 : pool.index + 1;
+    if (pool.tab == SwipePoolKind.recommend) {
+      reorderPoolTailWeighted(pool.items, keepThrough, _random, _tasteScore);
+    } else {
+      shufflePoolTail(pool.items, keepThrough, _random);
+    }
   }
 
   /// 真人/AI剧/漫剧池（站源真实分类）：命中的分类各翻一页并行拉取；

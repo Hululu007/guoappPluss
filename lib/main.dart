@@ -25,6 +25,7 @@ import 'picture_in_picture.dart';
 import 'playback_session.dart';
 import 'portable_data.dart';
 import 'remote_switch.dart';
+import 'signature_guard.dart';
 import 'source_modules.dart';
 import 'sync/sync_service.dart';
 import 'ui/app.dart';
@@ -309,7 +310,8 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (!mounted ||
         (device.television == detected.television &&
             device.touchscreen == detected.touchscreen &&
-            device.version == detected.version)) {
+            device.version == detected.version &&
+            device.signatureSha256 == detected.signatureSha256)) {
       return;
     }
     setState(() => device = detected);
@@ -382,6 +384,16 @@ class _AppBootstrapState extends State<AppBootstrap>
 
   @override
   Widget build(BuildContext context) {
+    // 包签名不符（重签名/改包）直接停用页，不进主界面；
+    // 指纹读不到/调试包放行，防误杀。
+    if (signatureBlocked(device.signatureSha256)) {
+      return RemoteSwitchBlockedApp(
+        message: tr('此安装包签名与官方不一致，请从官方下载页重新下载。'),
+        version: device.version,
+        checking: false,
+        onRetry: () => unawaited(_refreshDevice()),
+      );
+    }
     // 首屏先行：结论未到先正常进主界面，明确停用结论
     // 到达后再切停用页，不为检查拖慢启动。
     final verdict = _remoteSwitch;

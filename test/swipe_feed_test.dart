@@ -82,4 +82,28 @@ void main() {
     expect(swipeItemBelongs(SwipePoolKind.ai, 'AI漫剧'), isTrue);
     expect(swipeItemBelongs(SwipePoolKind.ai, '漫剧'), isFalse);
   });
+
+  test('尾部重洗不动当前与下一条，尾部混批不按原顺序', () {
+    final pool = [for (var i = 0; i < 20; i++) drama('$i')];
+    shufflePoolTail(pool, 1, Random(7));
+    expect(pool[0].id, '0');
+    expect(pool[1].id, '1');
+    expect(pool.map((d) => d.id).toSet().length, 20);
+    expect(pool.sublist(2).map((d) => d.id).toList(),
+        isNot([for (var i = 2; i < 20; i++) '$i']));
+  });
+
+  test('推荐加权随机：去重且全收，权重随得分单调', () {
+    final pool = <Drama>[];
+    final added = appendWeighted(
+      pool,
+      [drama('a'), drama('a'), drama('b'), drama('c')],
+      Random(3),
+      (d) => d.id == 'a' ? 3 : 0,
+    );
+    expect(added, 3);
+    expect(pool.map((d) => d.id).toSet(), {'a', 'b', 'c'});
+    expect(swipeWeight(3), greaterThan(swipeWeight(0)));
+    expect(swipeWeight(0), greaterThan(swipeWeight(-3)));
+  });
 }

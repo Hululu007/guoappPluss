@@ -1882,6 +1882,8 @@ const englishTexts = <String, String>{
   '当前站源暂时没有真人剧可刷': 'No live-action dramas on this source yet',
   '当前站源暂时没有漫剧可刷': 'No animated dramas on this source yet',
   '当前站源暂时没有AI剧可刷': 'No AI dramas on this source yet',
+  '此安装包签名与官方不一致，请从官方下载页重新下载。':
+      'This package is not signed by the official key. Please re-download from the official page.',
   '这部剧暂时没有可播放的集数': 'No playable episodes for this title yet',
   '全 {0} 集': '{0} episodes',
   '{0} · {1}': '{0} · {1}',

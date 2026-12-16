@@ -92,3 +92,69 @@ bool swipeItemBelongs(SwipePoolKind kind, String rawCategory) {
   if (!explicit) return true;
   return swipeCategoryMatches(kind, rawCategory);
 }
+
+/// 未刷尾部整段重洗：新一批与剩余旧条目混在一起，
+/// 不按排行榜/目录顺序往下刷。keepThrough 之前的
+/// 当前条与下一条（已预取详情）不动。
+void shufflePoolTail(List<Drama> pool, int keepThrough, Random random) {
+  final start = keepThrough + 1 < 0 ? 0 : keepThrough + 1;
+  if (start >= pool.length - 1) return;
+  final tail = pool.sublist(start)..shuffle(random);
+  pool.replaceRange(start, pool.length, tail);
+}
+
+/// 历史题材得分转随机权重：得分越高越容易排前面，
+/// 但仍是随机抽样，不是按得分/排行榜顺序排队。
+double swipeWeight(double score) => exp(score.clamp(-3.0, 4.0).toDouble());
+
+List<Drama> _weightedOrder(
+  List<Drama> items,
+  Random random,
+  double Function(Drama drama) scoreOf,
+) {
+  final keyed = <(double, Drama)>[
+    for (final drama in items)
+      (
+        pow(1.0 - random.nextDouble(), 1.0 / swipeWeight(scoreOf(drama)))
+            .toDouble(),
+        drama,
+      ),
+  ]..sort((a, b) => b.$1.compareTo(a.$1));
+  return [for (final entry in keyed) entry.$2];
+}
+
+/// 推荐池续批：按历史题材加权随机接上，不按顺序排队。
+int appendWeighted(
+  List<Drama> pool,
+  Iterable<Drama> incoming,
+  Random random,
+  double Function(Drama drama) scoreOf,
+) {
+  final known = {for (final drama in pool) '${drama.source}:${drama.id}'};
+  final batch = [
+    for (final drama in dedupeDramas(incoming))
+      if (known.add('${drama.source}:${drama.id}')) drama,
+  ];
+  pool.addAll(_weightedOrder(batch, random, scoreOf));
+  return batch.length;
+}
+
+/// 推荐池未刷尾部按历史题材加权随机重排（混批+对味）。
+void reorderPoolTailWeighted(
+  List<Drama> pool,
+  int keepThrough,
+  Random random,
+  double Function(Drama drama) scoreOf,
+) {
+  final start = keepThrough + 1 < 0 ? 0 : keepThrough + 1;
+  if (start >= pool.length - 1) return;
+  final tail = _weightedOrder(pool.sublist(start), random, scoreOf);
+  pool.replaceRange(start, pool.length, tail);
+}
+
+/// 推荐池首批：加权随机，不按首页/排行榜顺序。
+List<Drama> weightedDramas(
+  Iterable<Drama> items,
+  Random random,
+  double Function(Drama drama) scoreOf,
+) => _weightedOrder(dedupeDramas(items), random, scoreOf);

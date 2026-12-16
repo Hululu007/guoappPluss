@@ -23,6 +23,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
@@ -49,6 +50,7 @@ import io.flutter.embedding.engine.FlutterShellArgs
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
 import kotlin.math.roundToInt
 
 private const val SURFACE_RESIZE_REDRAW_WAIT_MS = 100L
@@ -189,6 +191,32 @@ class MainActivity : FlutterActivity() {
         }
         return remoteNavigation || packageManager.hasSystemFeature(PackageManager.FEATURE_LIVE_TV)
     }
+
+    // 包签名证书 SHA-256 指纹（小写 hex）：Dart 侧与官方指纹
+    // 比对，重签名/改包拦到停用页。调试包与读取失败返回空
+    // 放行，防误杀开发与官方用户。
+    @Suppress("DEPRECATION")
+    private fun signatureSha256(): String = runCatching {
+        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+            return@runCatching ""
+        }
+        val certs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val info = packageManager.getPackageInfo(
+                packageName,
+                PackageManager.GET_SIGNING_CERTIFICATES,
+            )
+            val signing = info.signingInfo ?: return@runCatching ""
+            signing.apkContentsSigners
+        } else {
+            packageManager.getPackageInfo(
+                packageName,
+                PackageManager.GET_SIGNATURES,
+            ).signatures
+        }
+        val cert = certs?.firstOrNull() ?: return@runCatching ""
+        MessageDigest.getInstance("SHA-256").digest(cert.toByteArray())
+            .joinToString("") { byte -> "%02x".format(byte) }
+    }.getOrDefault("")
 
     private fun renderingPreferences() =
         getSharedPreferences("duanju_rendering", Context.MODE_PRIVATE)
@@ -512,6 +540,7 @@ class MainActivity : FlutterActivity() {
                                             .getMemoryInfo(info)
                                         info.totalMem
                                     }.getOrDefault(0L),
+                                    "signatureSha256" to signatureSha256(),
                                     "lowMemoryDevice" to runCatching {
                                         (getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager)
                                             .isLowRamDevice
