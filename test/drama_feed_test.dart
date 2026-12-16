@@ -175,6 +175,22 @@ void main() {
     expect(feed.loading, isFalse);
   });
 
+  test('context canceled retries extra and never shows English', () async {
+    var calls = 0;
+    final feed = feedOf(
+      DramaFeed(
+        autoRetryDelays: const [Duration.zero, Duration.zero, Duration.zero],
+        load: (page, force) async {
+          calls++;
+          throw StateError('context canceled');
+        },
+      ),
+    );
+    await feed.reload();
+    expect(calls, 4);
+    expect(feed.error, '站源响应被中断，请重试');
+  });
+
   test('clean empty first page does not auto-retry', () async {
     var calls = 0;
     final feed = feedOf(

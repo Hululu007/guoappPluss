@@ -152,6 +152,27 @@ void main() {
     },
   );
 
+  test('identical concurrent catalog reads share one native request', () async {
+    var calls = 0;
+    final repository = NativeRepository(
+      nativeRequest: (body) async {
+        calls++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        return {
+          'ok': true,
+          'data': {'items': <dynamic>[]},
+        };
+      },
+    );
+    final pages = await Future.wait([
+      repository.catalog('hongguo'),
+      repository.catalog('hongguo'),
+      repository.catalog('hongguo'),
+    ]);
+    expect(calls, 1);
+    expect(pages, hasLength(3));
+  });
+
   test('non-android source resolve reaches native core normally', () async {
     final actions = <String>[];
     final repository = NativeRepository(
