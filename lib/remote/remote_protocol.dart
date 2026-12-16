@@ -227,7 +227,7 @@ button{width:100%;margin-top:14px;padding:14px;font-size:17px;border:0;border-ra
 button:disabled{opacity:.5}#msg{margin-top:16px;line-height:1.6;white-space:pre-wrap}.hint{color:#b8a894;font-size:13px;line-height:1.6}</style>
 </head><body>
 <h1>推送影视配置到糖果</h1>
-<p class="hint">粘贴影视 json 接口地址，点推送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。</p>
+<p class="hint">粘贴影视 json 接口地址，点推送后本机自动载入。仅载入信任的接口，换接口后旧接口站点消失。</p>
 <input id="url" type="url" inputmode="url" placeholder="https://…/config.json" autocomplete="off">
 <button id="go">推送到电视</button>
 <div id="msg"></div>
@@ -238,7 +238,7 @@ go.onclick=async()=>{const v=url.value.trim();if(!v){msg.textContent='先填接�
 go.disabled=true;msg.textContent='正在推送，电视载入中…';
 try{const r=await fetch('/config?t='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
 const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'推送成功':'推送失败，请重试');}
-catch(e){msg.textContent='连不上电视：确认手机和电视同一 Wi-Fi，再扫一次电视上的二维码。';}
+catch(e){msg.textContent='连不上：确认手机和接收设备同一 Wi-Fi，再扫一次屏幕上的二维码。';}
 go.disabled=false;};
 </script></body></html>''';
 

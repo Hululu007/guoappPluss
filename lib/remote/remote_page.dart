@@ -20,9 +20,13 @@ import 'remote_server.dart';
 /// 手机上打开：发现同 Wi-Fi 的电视 → 输入配对码 → 控制播放/
 /// 选集/音量，或把追剧/历史里的剧推到电视上播。
 class RemotePage extends StatefulWidget {
-  const RemotePage({super.key, required this.store});
+  const RemotePage({super.key, required this.store, this.configPush = false});
 
   final LocalStore store;
+
+  /// 从影视配置「扫码推送」进入：本机就是接收端（TV/电脑版），
+  /// 进页自动开启接收并把推送二维码放最前，不用先找开关。
+  final bool configPush;
 
   @override
   State<RemotePage> createState() => _RemotePageState();
@@ -49,7 +53,22 @@ class _RemotePageState extends State<RemotePage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && !_television) unawaited(_discover());
+      if (!mounted) return;
+      if (widget.configPush &&
+          widget.store.profile.admin &&
+          !widget.store.locked &&
+          !RemoteReceiver.instance.running) {
+        // 电脑版接收默认关：点「扫码推送」即明确要接收配置，
+        // 自动开启，二维码直接出现；之后可在本页开关关掉。
+        unawaited(
+          RemoteReceiver.instance.setEnabled(
+            widget.store,
+            enabled: true,
+            television: _television,
+          ),
+        );
+      }
+      if (!_television) unawaited(_discover());
     });
   }
 
@@ -447,16 +466,24 @@ class _RemotePageState extends State<RemotePage> {
       child: ListView(
         padding: const EdgeInsets.only(bottom: 32),
         children: [
-          PageHeader(title: tr('手机遥控')),
+          PageHeader(title: tr(widget.configPush ? '扫码推送配置' : '手机遥控')),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: 16,
               children: [
-                if (_television) _receiverCard(context),
+                // TV/电脑版与扫码推送入口：本机接收卡（含推送
+                // 二维码）放最前；手机以遥控电视为主，接收卡在后。
+                if (_television ||
+                    widget.configPush ||
+                    AppScope.formFactorOf(context) != FormFactor.phone)
+                  _receiverCard(context),
                 if (!_television) ..._controller(context),
-                if (!_television) _receiverCard(context),
+                if (!_television &&
+                    !widget.configPush &&
+                    AppScope.formFactorOf(context) == FormFactor.phone)
+                  _receiverCard(context),
               ],
             ),
           ),
@@ -537,7 +564,7 @@ class _RemotePageState extends State<RemotePage> {
             else if (receiver.running) ...[
               if (configUrls.isNotEmpty) ...[
                 Text(
-                  tr('手机扫码推送影视配置：扫开后填 json 接口地址，电视自动载入'),
+                  tr('手机扫码推送影视配置：扫开后填 json 接口地址，本机自动载入'),
                   textAlign: TextAlign.center,
                   style: const TextStyle(
                     fontSize: 15,

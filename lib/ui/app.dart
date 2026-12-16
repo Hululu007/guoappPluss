@@ -571,7 +571,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               ? null
               : (String url) async {
                   if (store.locked || !store.profile.admin) {
-                    throw AppFailure(tr('电视当前不能载入接口'));
+                    throw AppFailure(tr('本机当前不能载入接口（需管理员未锁定）'));
                   }
                   final message = await loadVodConfigUrl(
                     widget.repository,
@@ -592,7 +592,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               ? null
               : ({String? vodConfig, String? backup}) async {
                   if (store.locked || !store.profile.admin) {
-                    throw AppFailure(tr('电视当前不能同步'));
+                    throw AppFailure(tr('本机当前不能同步（需管理员未锁定）'));
                   }
                   // 先校验备份、再载接口、最后导入记录：接口载入
                   // 失败（最常见）时电视原记录原样不动，不半套；

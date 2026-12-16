@@ -955,7 +955,8 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           onPressed: _canManage
                               ? () => Navigator.of(context).push(
                                   MaterialPageRoute<void>(
-                                    builder: (_) => RemotePage(store: _store),
+                                    builder: (_) =>
+                                      RemotePage(store: _store, configPush: true),
                                   ),
                                 )
                               : null,

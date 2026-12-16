@@ -17,6 +17,7 @@ class CustomSpeedSlider extends StatefulWidget {
     required this.speed,
     required this.onSelected,
     this.dark = false,
+    this.compact = false,
   });
 
   final double speed;
@@ -24,6 +25,9 @@ class CustomSpeedSlider extends StatefulWidget {
 
   /// 深色浮层（横屏/桌面倍速面板）上文字图标用白色。
   final bool dark;
+
+  /// 窄卡（手机设置横排半宽）：省「自定义」标签、步进钮收窄。
+  final bool compact;
 
   @override
   State<CustomSpeedSlider> createState() => _CustomSpeedSliderState();
@@ -76,7 +80,8 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
         : Theme.of(context).colorScheme.onSurface;
     return Row(
       children: [
-        Text(tr('自定义'), style: TextStyle(fontSize: 13, color: color)),
+        if (!widget.compact)
+          Text(tr('自定义'), style: TextStyle(fontSize: 13, color: color)),
         FocusRing(
           radius: 999,
           child: IconButton(
@@ -89,6 +94,10 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
                 : color,
             tooltip: tr('减小倍速'),
             visualDensity: VisualDensity.compact,
+            padding: widget.compact ? EdgeInsets.zero : null,
+            constraints: widget.compact
+                ? const BoxConstraints.tightFor(width: 30, height: 36)
+                : null,
             onPressed: () {
               if (_value > customSpeedMin) {
                 _apply(_value - customSpeedStep);
@@ -124,6 +133,10 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
                 : color,
             tooltip: tr('增大倍速'),
             visualDensity: VisualDensity.compact,
+            padding: widget.compact ? EdgeInsets.zero : null,
+            constraints: widget.compact
+                ? const BoxConstraints.tightFor(width: 30, height: 36)
+                : null,
             onPressed: () {
               if (_value < customSpeedMax) {
                 _apply(_value + customSpeedStep);
@@ -132,7 +145,7 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
           ),
         ),
         SizedBox(
-          width: 48,
+          width: widget.compact ? 40 : 48,
           child: Text(
             speedLabel(_value),
             textAlign: TextAlign.end,
