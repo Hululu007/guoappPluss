@@ -106,7 +106,7 @@ void main() {
       return SharedPreferences.getInstance();
     }
 
-    test('双源一停用一放行：停用优先（防单源缓存漏停）', () async {
+    test('双源一停用一放行且无 revision：恢复优先防旧 CDN 误杀', () async {
       final verdict = await RemoteSwitch.check(
         currentVersion: '2.5.62',
         preferences: await prefs(),
@@ -114,8 +114,69 @@ void main() {
             ? '{"enabled":true}'
             : '{"enabled":false,"message":"停"}',
       );
-      expect(verdict.blocked, isTrue);
-      expect(verdict.message, '停');
+      expect(verdict.blocked, isFalse);
+    });
+
+    test('双源都带 revision：以最新为准', () async {
+      final restored = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: await prefs(),
+        fetcher: (url) async => url.host.contains('github.io')
+            ? '{"enabled":true,"revision":200}'
+            : '{"enabled":false,"revision":100,"message":"旧停用"}',
+      );
+      expect(restored.blocked, isFalse);
+      expect(restored.revision, 200);
+
+      final stopped = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: await prefs(),
+        fetcher: (url) async => url.host.contains('github.io')
+            ? '{"enabled":true,"revision":100}'
+            : '{"enabled":false,"revision":200,"message":"新停用"}',
+      );
+      expect(stopped.blocked, isTrue);
+      expect(stopped.message, '新停用');
+      expect(stopped.revision, 200);
+    });
+
+    test('一源缺 revision 时不拿另一源旧 revision 误杀恢复', () async {
+      final verdict = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: await prefs(),
+        fetcher: (url) async => url.host.contains('github.io')
+            ? '{"enabled":true}'
+            : '{"enabled":false,"revision":999,"message":"旧停用"}',
+      );
+      expect(verdict.blocked, isFalse);
+    });
+
+    test('双源不一致恢复优先并立即清停用缓存', () async {
+      final store = await prefs();
+      final t0 = DateTime(2026, 12, 16, 8);
+      final blocked = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: store,
+        now: t0,
+        fetcher: (_) async => '{"enabled":false,"message":"维护"}',
+      );
+      expect(blocked.blocked, isTrue);
+      final restored = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: store,
+        now: t0.add(const Duration(minutes: 5)),
+        fetcher: (url) async => url.host.contains('github.io')
+            ? '{"enabled":true}'
+            : '{"enabled":false,"message":"旧缓存停用"}',
+      );
+      expect(restored.blocked, isFalse);
+      final offline = await RemoteSwitch.check(
+        currentVersion: '2.5.62',
+        preferences: store,
+        now: t0.add(const Duration(minutes: 10)),
+        fetcher: (_) async => null,
+      );
+      expect(offline.blocked, isFalse);
     });
 
     test('离线/格式错/空响应一律放行', () async {

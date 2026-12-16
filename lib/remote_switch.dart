@@ -14,9 +14,11 @@ import 'app_language.dart';
 /// 防误关口径（宁可放行、不可误杀）：
 /// - 字段缺失、类型不对、JSON 格式错、HTTP 非 200、超时、
 ///   断网——一律视为「没有明确结论」，放行进主界面；
-/// - 双源任一明确停用即停用（停用优先，防单源 CDN 缓存
-///   还停在旧的 enabled=true 时漏停）；任一明确放行且
-///   无停用结论即放行；
+/// - 双源不一致时以最新为准：两源都带 revision 时取
+///   revision 大者；任一源缺 revision 无法判新旧时恢复
+///   优先（明确放行盖过明确停用），防恢复后一源 CDN
+///   还停在旧的 enabled=false 把用户继续误杀。代价是
+///   停用生效可能要等双源都更新（CDN 缓存数分钟）；
 /// - 只缓存「网络明确停用」这一种状态（12 小时），防停用后
 ///   断网重启绕过；一旦在线拉到明确放行立即清缓存，
 ///   恢复开关后重启（或点停用页「重新检查」）即恢复，
@@ -28,6 +30,7 @@ class RemoteSwitchVerdict {
     this.message = '',
     this.minVersion = '',
     this.fromCache = false,
+    this.revision = 0,
   });
 
   static const allowed = RemoteSwitchVerdict(blocked: false);
@@ -42,6 +45,10 @@ class RemoteSwitchVerdict {
   final String minVersion;
 
   final bool fromCache;
+
+  /// 开关文件 revision（写入方每次改开关递增，如毫秒时间戳）；
+  /// 0 = 文件没带 revision，双源判新旧时不拿它当最新。
+  final int revision;
 }
 
 /// 解析单个开关文件内容。返回 null = 没有明确结论（放行口径
@@ -52,6 +59,7 @@ RemoteSwitchVerdict? parseRemoteSwitch(
 }) {
   if (decoded is! Map) return null;
   final enabled = decoded['enabled'];
+  final revision = _revision(decoded['revision']);
   final message = _message(decoded['message']);
   final minVersion = decoded['minVersion'];
   final minText = minVersion is String ? minVersion.trim() : '';
@@ -63,16 +71,23 @@ RemoteSwitchVerdict? parseRemoteSwitch(
   if (enabled == false) {
     // 全量停用与版本无关：不记 minVersion，免得升级后
     // 离线读缓存时误判「已达标」把停用放掉。
-    return RemoteSwitchVerdict(blocked: true, message: message);
+    return RemoteSwitchVerdict(
+      blocked: true,
+      message: message,
+      revision: revision,
+    );
   }
   if (belowMin) {
     return RemoteSwitchVerdict(
       blocked: true,
       message: message,
       minVersion: minText,
+      revision: revision,
     );
   }
-  if (enabled == true) return RemoteSwitchVerdict.allowed;
+  if (enabled == true) {
+    return RemoteSwitchVerdict(blocked: false, revision: revision);
+  }
   // enabled 缺失/类型不对且 minVersion 没明确拦下：无结论。
   return null;
 }
@@ -81,6 +96,46 @@ String _message(Object? value) {
   if (value is! String) return '';
   final text = value.trim();
   return text.length > 300 ? text.substring(0, 300) : text;
+}
+
+int _revision(Object? value) {
+  if (value is int && value > 0) return value;
+  if (value is num && value > 0 && value == value.roundToDouble()) {
+    return value.toInt();
+  }
+  if (value is String) {
+    final parsed = int.tryParse(value.trim());
+    if (parsed != null && parsed > 0) return parsed;
+  }
+  return 0;
+}
+
+/// 合并双源结论：以最新为准、恢复优先防误杀。
+///
+/// - 全部结论都带 revision：只认 revision 最大的一组，
+///   同 revision 不一致时恢复优先；
+/// - 任一结论缺 revision：无法可靠判新旧（写入方可能没写
+///   revision，缺字段的那份反而可能是最新），此时明确
+///   放行盖过明确停用——恢复后旧 CDN 的 false 不再误杀；
+/// - 只有停用结论（另一源超时/失败）才停用并缓存。
+RemoteSwitchVerdict? mergeRemoteSwitchVerdicts(
+  List<RemoteSwitchVerdict> verdicts,
+) {
+  if (verdicts.isEmpty) return null;
+  var candidates = verdicts;
+  if (verdicts.every((verdict) => verdict.revision > 0)) {
+    final latest = verdicts
+        .map((verdict) => verdict.revision)
+        .reduce((a, b) => a > b ? a : b);
+    candidates = [
+      for (final verdict in verdicts)
+        if (verdict.revision == latest) verdict,
+    ];
+  }
+  for (final verdict in candidates) {
+    if (!verdict.blocked) return verdict;
+  }
+  return candidates.first;
 }
 
 /// 版本比较：`2.5.62` / `2.5.62+256` 形式，逐段数值比较，
@@ -131,6 +186,7 @@ abstract final class RemoteSwitch {
   static const _cacheMessageKey = 'remote_switch_blocked_message';
   static const _cacheMinVersionKey = 'remote_switch_blocked_min_version';
   static const _cacheAtKey = 'remote_switch_blocked_at_ms';
+  static const _cacheRevisionKey = 'remote_switch_blocked_revision';
 
   static Future<RemoteSwitchVerdict> check({
     required String currentVersion,
@@ -167,16 +223,16 @@ abstract final class RemoteSwitch {
     } on TimeoutException {
       // 用已到达的结论判定；一个都没到就是无结论放行。
     }
-    for (final verdict in verdicts) {
-      if (verdict.blocked) {
-        await _cacheBlocked(prefs, verdict, stamp);
-        return verdict;
+    final merged = mergeRemoteSwitchVerdicts(verdicts);
+    if (merged != null) {
+      if (merged.blocked) {
+        await _cacheBlocked(prefs, merged, stamp);
+        return merged;
       }
-    }
-    if (verdicts.isNotEmpty) {
-      // 明确放行：清掉旧停用缓存，恢复立即生效。
+      // 明确放行（含双源不一致时恢复优先）：立即清掉旧停用
+      // 缓存，恢复不被本地缓存继续拦截。
       await _clearCache(prefs);
-      return RemoteSwitchVerdict.allowed;
+      return merged;
     }
     // 无明确结论（离线/超时/格式错）：只认未过期的明确停用缓存，
     // 其余一律放行，绝不误杀。
@@ -195,6 +251,7 @@ abstract final class RemoteSwitch {
           .timeout(const Duration(milliseconds: 3500));
       request.headers.set('User-Agent', 'CandyRemoteSwitch');
       request.headers.set(HttpHeaders.cacheControlHeader, 'no-cache');
+      request.headers.set(HttpHeaders.pragmaHeader, 'no-cache');
       final response = await request.close().timeout(
         const Duration(milliseconds: 3500),
       );
@@ -225,6 +282,7 @@ abstract final class RemoteSwitch {
       await prefs.setString(_cacheMessageKey, verdict.message);
       await prefs.setString(_cacheMinVersionKey, verdict.minVersion);
       await prefs.setInt(_cacheAtKey, stampMs);
+      await prefs.setInt(_cacheRevisionKey, verdict.revision);
     } catch (_) {}
   }
 
@@ -252,6 +310,7 @@ abstract final class RemoteSwitch {
       message: prefs.getString(_cacheMessageKey) ?? '',
       minVersion: minVersion,
       fromCache: true,
+      revision: prefs.getInt(_cacheRevisionKey) ?? 0,
     );
   }
 
@@ -260,6 +319,7 @@ abstract final class RemoteSwitch {
       await prefs.remove(_cacheMessageKey);
       await prefs.remove(_cacheMinVersionKey);
       await prefs.remove(_cacheAtKey);
+      await prefs.remove(_cacheRevisionKey);
     } catch (_) {}
   }
 }
