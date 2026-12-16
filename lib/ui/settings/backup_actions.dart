@@ -108,7 +108,7 @@ Future<String> _writeBackupFallback(
 }
 
 Future<void> _rememberExportedBackup(LocalStore store, String name) async {
-  final names = [
+  final names = <String>[
     name,
     for (final item
         in store.preferences.getStringList(_exportedBackupsKey) ?? const [])

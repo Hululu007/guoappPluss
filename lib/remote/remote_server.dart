@@ -362,14 +362,22 @@ class RemoteReceiver extends ChangeNotifier {
   Future<void> _verify(HttpRequest request) async {
     final body = await _readJson(request);
     final nonce = body?['nonce'];
+    final host = body?['host'];
+    final claimedPort = body?['port'];
     final info = request.connectionInfo;
+    if (host is String && !_addresses.contains(host)) {
+      _addresses = await localLanAddresses();
+    }
     if (_token.isEmpty ||
         _deviceId.isEmpty ||
         info == null ||
         nonce is! String ||
         nonce.length < 16 ||
         nonce.length > 128 ||
-        !RegExp(r'^[0-9a-fA-F]+$').hasMatch(nonce)) {
+        !RegExp(r'^[0-9a-fA-F]+$').hasMatch(nonce) ||
+        host is! String ||
+        !_addresses.contains(host) ||
+        claimedPort != info.localPort) {
       await _respond(request, HttpStatus.badRequest, {'error': 'bad nonce'});
       return;
     }
@@ -380,7 +388,7 @@ class RemoteReceiver extends ChangeNotifier {
         token: _token,
         nonce: nonce,
         deviceId: _deviceId,
-        host: info.localAddress.address,
+        host: host,
         port: info.localPort,
       ),
     });

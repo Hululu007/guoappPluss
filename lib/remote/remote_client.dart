@@ -131,7 +131,7 @@ class RemoteClient {
       16,
       (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
     ).join();
-    final body = await _post('/verify', {'nonce': nonce}, authorized: false);
+    final body = await _post('/verify', {'nonce': nonce, 'host': device.host, 'port': device.port}, authorized: false);
     final id = body['id']?.toString() ?? '';
     final proof = body['proof']?.toString() ?? '';
     final epoch = body['epoch']?.toString() ?? '';
