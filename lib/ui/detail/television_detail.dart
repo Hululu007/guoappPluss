@@ -544,7 +544,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         top: -40,
         width: 640,
         height: 460,
-        child: PosterGlow(drama: _details.drama, background: _background),
+        child: PosterGlow(
+          drama: _details.drama,
+          background: _background,
+          blur: widget.store.tvDetailBlur,
+        ),
       ),
       Positioned.fill(
         child: IgnorePointer(

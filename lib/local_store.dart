@@ -1045,6 +1045,12 @@ class LocalStore extends ChangeNotifier {
     },
   };
   bool get blurAllCovers => _backupFlag('blurAllCovers');
+
+  /// TV 详情页背景虚化强度（0 不虚化，默认 36 与旧版一致）。
+  double get tvDetailBlur => switch (_settings['tvDetailBlur']) {
+    final num value => value.toDouble().clamp(0, 80),
+    _ => 36,
+  };
   bool get checkUpdates => _backupFlag('checkUpdates');
   bool get autoExport => _backupFlag('exportAfterDownload');
   bool get deleteAfterAutoExport => _backupFlag('deleteAfterAutoExport');
@@ -1405,6 +1411,8 @@ class LocalStore extends ChangeNotifier {
       ? _setting('blurCoversLaunch', value)
       : Future.value();
   Future<void> setBlurAllCovers(bool value) => _setting('blurAllCovers', value);
+  Future<void> setTvDetailBlur(double value) =>
+      _setting('tvDetailBlur', value.clamp(0, 80));
   Future<void> setCheckUpdates(bool value) => _setting('checkUpdates', value);
   Future<void> setAutoExport(bool value) =>
       _setting('exportAfterDownload', value);

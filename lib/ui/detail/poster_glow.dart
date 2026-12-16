@@ -14,14 +14,21 @@ const _boxWidth = 640.0;
 const _boxHeight = 460.0;
 const _width = 320;
 const _height = 230;
-const _sigma = 36.0;
 const _opacity = .45;
 const _sampleWidth = 32;
 
 class PosterGlow extends StatefulWidget {
-  const PosterGlow({super.key, required this.drama, required this.background});
+  const PosterGlow({
+    super.key,
+    required this.drama,
+    required this.background,
+    this.blur = 36,
+  });
   final Drama drama;
   final Color background;
+
+  /// 背景虚化强度（设置滑杆，0 不虚化）。
+  final double blur;
 
   @override
   State<PosterGlow> createState() => _PosterGlowState();
@@ -71,7 +78,9 @@ class _PosterGlowState extends State<PosterGlow> {
   Future<void> _load() async {
     final drama = widget.drama;
     final background = widget.background.toARGB32();
-    final source = '${drama.id}\u0000${drama.cover}\u0000$background';
+    final blur = widget.blur.clamp(0, 80);
+    final source =
+        '${drama.id}\u0000${drama.cover}\u0000$background\u0000$blur';
     if (source == _source) return;
     _source = source;
     final generation = ++_generation;
@@ -104,6 +113,7 @@ class _PosterGlowState extends State<PosterGlow> {
           width,
           height,
           background,
+          blur,
         ));
         _rememberGlowPixels(source, pixels);
       }
@@ -138,12 +148,12 @@ class _PosterGlowState extends State<PosterGlow> {
   };
 }
 
-Uint8List _render((Uint8List, int, int, int) job) {
-  final (source, sourceWidth, sourceHeight, background) = job;
+Uint8List _render((Uint8List, int, int, int, double) job) {
+  final (source, sourceWidth, sourceHeight, background, blur) = job;
   final scale = math.max(_width / sourceWidth, _height / sourceHeight);
   final left = (sourceWidth - _width / scale) / 2;
   final top = (sourceHeight - _height / scale) / 2;
-  final sigma = _sigma * _width / _boxWidth / scale;
+  final sigma = blur * _width / _boxWidth / scale;
   final count = sourceWidth * sourceHeight;
   final rawR = Float64List(count);
   final rawG = Float64List(count);

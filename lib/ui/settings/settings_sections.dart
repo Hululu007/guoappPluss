@@ -135,6 +135,11 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   ),
   (title: tr('模糊封面'), keywords: '模糊 封面 眼睛 隐私', group: SettingsGroup.appearance),
   (
+    title: tr('TV 详情背景虚化'),
+    keywords: '电视 详情 背景 虚化 模糊 滑杆',
+    group: SettingsGroup.appearance,
+  ),
+  (
     title: tr('TMDB 每周趋势'),
     keywords: 'tmdb 趋势 评分 key',
     group: SettingsGroup.appearance,
