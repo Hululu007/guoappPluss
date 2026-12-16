@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../playback_preferences.dart';
 import '../widgets/contained_slider.dart';
+import '../widgets/focus_ring.dart';
 
 /// 自定义倍速滑杆：预设档之外任意调（0.25–4.0，0.01 微调，
 /// 如 1.03；滑杆细调 + 两侧 ±0.01 步进钮 + 数值显示）。
@@ -76,19 +77,25 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
     return Row(
       children: [
         Text(tr('自定义'), style: TextStyle(fontSize: 13, color: color)),
-        IconButton(
-          icon: const Icon(Icons.remove_rounded, size: 18),
-          color: color,
-          tooltip: tr('减小倍速'),
-          visualDensity: VisualDensity.compact,
-          onPressed: _value <= customSpeedMin
-              ? null
-              : () => _apply(_value - customSpeedStep),
+        FocusRing(
+          radius: 999,
+          child: IconButton(
+            icon: const Icon(Icons.remove_rounded, size: 18),
+            color: color,
+            tooltip: tr('减小倍速'),
+            visualDensity: VisualDensity.compact,
+            onPressed: _value <= customSpeedMin
+                ? null
+                : () => _apply(_value - customSpeedStep),
+          ),
         ),
         Expanded(
-          child: SliderFocusEscape(
-            child: Slider(
-              value: _value,
+          child: FocusRing(
+            radius: 12,
+            scale: 1,
+            child: SliderFocusEscape(
+              child: Slider(
+                value: _value,
               min: customSpeedMin,
               max: customSpeedMax,
               divisions: ((customSpeedMax - customSpeedMin) / customSpeedStep)
@@ -97,17 +104,21 @@ class _CustomSpeedSliderState extends State<CustomSpeedSlider> {
               onChanged: (value) =>
                   setState(() => _value = clampCustomSpeed(value)),
               onChangeEnd: _apply,
+              ),
             ),
           ),
         ),
-        IconButton(
-          icon: const Icon(Icons.add_rounded, size: 18),
-          color: color,
-          tooltip: tr('增大倍速'),
-          visualDensity: VisualDensity.compact,
-          onPressed: _value >= customSpeedMax
-              ? null
-              : () => _apply(_value + customSpeedStep),
+        FocusRing(
+          radius: 999,
+          child: IconButton(
+            icon: const Icon(Icons.add_rounded, size: 18),
+            color: color,
+            tooltip: tr('增大倍速'),
+            visualDensity: VisualDensity.compact,
+            onPressed: _value >= customSpeedMax
+                ? null
+                : () => _apply(_value + customSpeedStep),
+          ),
         ),
         SizedBox(
           width: 48,

@@ -115,7 +115,9 @@ class _UnlockPageState extends State<UnlockPage> {
                         style: _buttonStyle,
                         onPressed: _busy
                             ? null
-                            : () => _run(() => exportRecoveryFile(store)),
+                            : () => _run(
+                                () => exportRecoveryFile(context, store),
+                              ),
                         child: Text(tr('导出原始配置')),
                       ),
                     ),

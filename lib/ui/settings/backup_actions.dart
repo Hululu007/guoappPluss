@@ -10,8 +10,17 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../app_scope.dart';
+import '../modules/module_install.dart' show offerRestoredModules;
 import '../users/password_dialog.dart';
 import '../widgets/focus_ring.dart';
+
+/// 文件选择取消与无文件管理器要分开：用户主动取消就什么都不做，
+/// 不能偷偷把备份写进 Download/Candy 或弹目录选择；只有 TV
+/// （常无文件管理器、选择器直接返回空）或选择器报错时才兜底。
+bool backupFallbackNeeded({
+  required bool television,
+  required bool pickerFailed,
+}) => television || pickerFailed;
 
 Future<T> _runFilePicker<T>(Future<T> Function() work) async {
   try {
@@ -34,10 +43,25 @@ Directory _candyDir() => Platform.isAndroid
 Future<String> _writeBackupFallback(String fileName, String content) async {
   final dir = _candyDir();
   await dir.create(recursive: true);
-  final file = File('${dir.path}/$fileName');
+  // 同名已存在不静默覆盖旧备份（同日多次导出）：加时分秒区分。
+  var file = File('${dir.path}/$fileName');
+  if (await file.exists()) {
+    final now = DateTime.now();
+    String two(int value) => value.toString().padLeft(2, '0');
+    final stamp =
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+    final dot = fileName.lastIndexOf('.');
+    final renamed = dot > 0
+        ? '${fileName.substring(0, dot)}-$stamp${fileName.substring(dot)}'
+        : '$fileName-$stamp';
+    file = File('${dir.path}/$renamed');
+  }
   await file.writeAsString(content, flush: true);
   return file.path;
 }
+
+bool _television(BuildContext context) =>
+    AppScope.formFactorOf(context) == FormFactor.television;
 
 Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   final repository = AppScope.of(context).repository;
@@ -51,6 +75,7 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
   final fileName =
       '$appSlug-backup-${DateTime.now().toIso8601String().substring(0, 10)}.json';
   Uri? saved;
+  var pickerFailed = false;
   try {
     saved = await _runFilePicker(
       () => FilePicker.saveFile(
@@ -60,9 +85,16 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
       ),
     );
   } catch (_) {
-    saved = null;
+    pickerFailed = true;
   }
   if (saved != null) return tr('备份已保存：{0}', [saved]);
+  if (!context.mounted ||
+      !backupFallbackNeeded(
+        television: _television(context),
+        pickerFailed: pickerFailed,
+      )) {
+    return null; // 手机/PC 主动取消：不写文件、不弹提示。
+  }
   // TV 常无系统文件管理器，saveFile 返回空/报错：直接写
   // Download/Candy 并报路径，绝不点了没反应、没有备份包。
   final path = await _writeBackupFallback(fileName, content);
@@ -71,6 +103,7 @@ Future<String?> exportBackupFile(BuildContext context, LocalStore store) async {
 
 Future<String?> _pickBackup(BuildContext context) async {
   PlatformFile? file;
+  var pickerFailed = false;
   try {
     file = await _runFilePicker(
       () => FilePicker.pickFile(
@@ -79,11 +112,17 @@ Future<String?> _pickBackup(BuildContext context) async {
       ),
     );
   } catch (_) {
-    file = null;
+    pickerFailed = true;
   }
   if (file == null) {
+    if (!context.mounted ||
+        !backupFallbackNeeded(
+          television: _television(context),
+          pickerFailed: pickerFailed,
+        )) {
+      return null; // 手机/PC 主动取消：不弹目录、不报错。
+    }
     // TV 无文件管理器：扫 Download/Candy 里的备份包让遥控选。
-    if (!context.mounted) return null;
     return _pickBackupFromCandyDir(context);
   }
   final size = await file.length();
@@ -122,6 +161,11 @@ Future<String?> restoreBackupFile(
   if (accepted != true || !context.mounted) return null;
   final navigator = Navigator.of(context);
   await store.importBackup(content);
+  // 恢复后当场询问安装备份里的模块：只 pop 回首页的话清单
+  // 留在内存里，重启就丢，用户以为恢复完模块会自动回来。
+  if (context.mounted) {
+    await offerRestoredModules(context, store);
+  }
   navigator.popUntil((route) => route.isFirst);
   return null;
 }
@@ -149,9 +193,13 @@ Future<String?> recoverBackupFile(
   return null;
 }
 
-Future<String?> exportRecoveryFile(LocalStore store) async {
+Future<String?> exportRecoveryFile(
+  BuildContext context,
+  LocalStore store,
+) async {
   final content = await store.exportRecoveryData();
   Uri? saved;
+  var pickerFailed = false;
   try {
     saved = await _runFilePicker(
       () => FilePicker.saveFile(
@@ -161,9 +209,16 @@ Future<String?> exportRecoveryFile(LocalStore store) async {
       ),
     );
   } catch (_) {
-    saved = null;
+    pickerFailed = true;
   }
   if (saved != null) return tr('原始配置已保存：{0}', [saved]);
+  if (!context.mounted ||
+      !backupFallbackNeeded(
+        television: _television(context),
+        pickerFailed: pickerFailed,
+      )) {
+    return null;
+  }
   final path = await _writeBackupFallback('$appSlug-recovery.json', content);
   return tr('原始配置已保存：{0}', [path]);
 }
@@ -210,7 +265,16 @@ Future<String?> _pickBackupFromCandyDir(BuildContext context) async {
       }
     }
   } catch (_) {}
-  files.sort((a, b) => b.statSync().modified.compareTo(a.statSync().modified));
+  // 备份包排前面（目录里还有配置 json 时不让遥控逐个找），
+  // 同类按修改时间新到旧。
+  int rank(File file) =>
+      file.uri.pathSegments.last.toLowerCase().contains('backup') ? 0 : 1;
+  files.sort((a, b) {
+    final byRank = rank(a).compareTo(rank(b));
+    return byRank != 0
+        ? byRank
+        : b.statSync().modified.compareTo(a.statSync().modified);
+  });
   if (!context.mounted) return null;
   if (files.isEmpty) {
     throw AppFailure(tr('没找到备份包：先点「导出备份」生成，或把备份 json 放到 Download/Candy 再恢复'));
@@ -225,19 +289,25 @@ Future<String?> _pickBackupFromCandyDir(BuildContext context) async {
           shrinkWrap: true,
           children: [
             for (final file in files.take(20))
-              ListTile(
-                autofocus: file == files.first,
-                title: Text(file.uri.pathSegments.last),
-                subtitle: Text(file.path),
-                onTap: () => Navigator.pop(context, file),
+              FocusRing(
+                radius: 12,
+                child: ListTile(
+                  autofocus: file == files.first,
+                  title: Text(file.uri.pathSegments.last),
+                  subtitle: Text(file.path),
+                  onTap: () => Navigator.pop(context, file),
+                ),
               ),
           ],
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(tr('取消')),
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(tr('取消')),
+          ),
         ),
       ],
     ),

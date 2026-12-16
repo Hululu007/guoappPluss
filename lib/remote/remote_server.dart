@@ -281,6 +281,12 @@ class RemoteReceiver extends ChangeNotifier {
             });
             return;
           }
+          // 配对记忆自动连不走 /pair：也记下已配对手机，
+          // 电视页才不会显示没配对、手机却已连上。
+          if (_pairedHost != remote) {
+            _pairedHost = remote;
+            notifyListeners();
+          }
           await _respond(request, HttpStatus.ok, _snapshot().toJson());
         case ('GET', '/config'):
           if (!_configAuthorized(request)) {
@@ -397,7 +403,9 @@ class RemoteReceiver extends ChangeNotifier {
       });
       return;
     }
-    final body = await _readJson(request, maxBytes: 10 * 1024 * 1024);
+    // 备份上限 8MiB，嵌进 JSON 转义后还会变大：上限给足，
+    // 否则大记录用户一键同步必失败（已配对+局域网才到这里）。
+    final body = await _readJson(request, maxBytes: 20 * 1024 * 1024);
     final vod = body?['vodConfig'];
     final backup = body?['backup'];
     if ((vod != null && (vod is! String || !isValidConfigPushUrl(vod))) ||

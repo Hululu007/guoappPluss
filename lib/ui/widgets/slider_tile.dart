@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../v3/v3_tokens.dart';
 import 'contained_slider.dart';
+import 'focus_ring.dart';
 import 'group_card.dart';
 
 class SliderTile extends StatefulWidget {
@@ -94,7 +95,11 @@ class _SliderTileState extends State<SliderTile> {
               child: MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(navigationMode: NavigationMode.directional),
-                child: ContainedSlider(
+                // TV 焦点环：滑杆聚焦必须看得见停在哪一条。
+                child: FocusRing(
+                  radius: 12,
+                  scale: 1,
+                  child: ContainedSlider(
                   slider: Slider(
                     value: value.clamp(widget.min, widget.max),
                     min: widget.min,
@@ -112,6 +117,7 @@ class _SliderTileState extends State<SliderTile> {
                         widget.onChanged(next);
                       }
                     },
+                  ),
                   ),
                 ),
               ),

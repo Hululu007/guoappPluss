@@ -13,6 +13,7 @@ import '../../playback_session.dart';
 import '../app_scope.dart';
 import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'chip_reveal.dart';
 import 'danmaku_overlay.dart';
@@ -26,6 +27,22 @@ import 'player_status.dart';
 import 'player_surface.dart';
 import 'player_video.dart';
 import 'skip_settings.dart';
+
+/// 菜单初始焦点：当前值不在档位表（自定义倍速/音量）时
+/// 落数值最近的档位下标。
+int nearestMenuIndex(List<Object> values, num selected) {
+  var best = 0;
+  var bestDiff = double.infinity;
+  for (final (index, value) in values.indexed) {
+    if (value is! num) continue;
+    final diff = (value - selected).abs().toDouble();
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = index;
+    }
+  }
+  return best;
+}
 
 enum _Menu { speed, quality, fit, skip, sleep, volume }
 
@@ -427,7 +444,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (_session.skipRange.enabled) _SkipItem.clear,
     ],
     _Menu.sleep => const [0, -1, 15, 30, 60, 90],
-    _Menu.volume => const [0, 30, 50, 80, 100, 150, 200],
+    // 未开音量增强时不摆 150/200 假档（选了会被钳回 100）。
+    _Menu.volume => [
+      for (final value in const [0, 30, 50, 80, 100, 150, 200])
+        if (value <= _session.volumeMax) value,
+    ],
   };
 
   Object? _selected(_Menu menu) => switch (menu) {
@@ -463,10 +484,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           ),
         ),
         actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(dialogContext),
-            child: Text(tr('关闭')),
+          FocusRing(
+            radius: 20,
+            child: TextButton(
+              autofocus: true,
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(tr('关闭')),
+            ),
           ),
         ],
       ),
@@ -490,7 +514,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _panel = false;
     });
     final selected = _selected(menu);
-    final index = selected == null ? 0 : values.indexOf(selected);
+    var index = selected == null ? 0 : values.indexOf(selected);
+    if (index < 0 && selected is num) {
+      // 自定义倍速 1.03 / 音量 65 不在档位表：焦点落最近档，
+      // 不能落第一档（倍速第一档 3×，误按确认直接跳 3 倍）。
+      index = nearestMenuIndex(values, selected);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _menu == menu) {
         _options[index < 0 ? 0 : index].requestFocus();

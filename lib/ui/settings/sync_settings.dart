@@ -566,7 +566,11 @@ class _MigrationViewState extends State<MigrationView> {
         action: tr('接收并恢复'),
       );
       if (!accepted || !mounted) return;
-      await widget.store.importBackup(envelope.payload);
+      // 换机迁移跨设备：保留本机显示形态（手机迁到电视不切手机版）。
+      await widget.store.importBackup(
+        envelope.payload,
+        preserveDisplayMode: true,
+      );
       if (!mounted) return;
       _message = tr('迁移完成，记录已恢复');
       unawaited(offerRestoredModules(context, widget.store));

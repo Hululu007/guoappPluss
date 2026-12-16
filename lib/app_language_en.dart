@@ -2593,4 +2593,15 @@ const englishTexts = <String, String>{
   '共 {0} 部 · {1} 集 · 占用 {2}': '{0} titles · {1} episodes · {2}',
   '当前 {0} 部 · 占用 {1}；全部 {2} 部 · 共占用 {3}':
       'Showing {0} titles · {1}; all {2} titles · {3} total',
+  '新打开的视频按此起播，播放页改后同步': 'New videos start at this speed; player changes update it',
+  '指定档位不可用时换线路重试，不静默降档': 'Retries other routes if the chosen tier is unavailable, never silently downgrades',
+  '电视已解除配对，请重新输入配对码': 'The TV unpaired this phone; enter the pairing code again',
+  '与电视的连接已中断，确认电视已开机且同一 Wi-Fi': 'Connection to the TV was lost; check it is on and on the same Wi-Fi',
+  '电视上的用户、播放记录、收藏与设置将被手机的覆盖（电视显示形态保留）；若手机设了管理员密码，电视恢复后用那个密码登录。': 'Users, watch history, favorites and settings on the TV will be replaced by the phone's (TV display mode is kept). If the phone has an admin password, use it on the TV afterwards.',
+  '接口配置也会按手机的载入。': 'The source config will also load from the phone.',
+  '手机当前没有可推送的接口地址，本次只同步记录与设置。': 'The phone has no pushable source address; only history and settings will sync.',
+  '当前用户不是管理员，不能同步记录与设置；可只同步接口，或切到管理员再一键同步。': 'The current user is not an admin, so history and settings cannot sync. Sync the source only, or switch to the admin.',
+  '手机当前是本地文件接口，电视读不到；可先同步播放记录、收藏与设置，或在下方粘贴接口地址推送。': 'The phone uses a local-file source the TV cannot read. Sync history and settings, or paste a source address below.',
+  '备份格式无效，请确认选的是糖果导出的备份包': 'Invalid backup format; make sure this is a backup exported by Candy',
+  '接口已载入，但播放记录与设置同步失败：{0}': 'Source loaded, but history and settings failed to sync: {0}',
 };

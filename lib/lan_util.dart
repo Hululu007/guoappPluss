@@ -27,6 +27,20 @@ bool lanTokenMatches(String submitted, String expected) {
   return difference == 0;
 }
 
+/// 地址排序：家庭 Wi-Fi 常见的 192.168 优先，其次 10、172，
+/// 公网兜底最后。二维码只展示第一个，排错会扫到 VPN 等
+/// 手机不可达的网段。
+List<String> sortLanAddresses(List<String> addresses) {
+  int rank(String host) {
+    if (host.startsWith('192.168.')) return 0;
+    if (host.startsWith('10.')) return 1;
+    if (isPrivateIpv4(host)) return 2;
+    return 3;
+  }
+
+  return [...addresses]..sort((a, b) => rank(a).compareTo(rank(b)));
+}
+
 Future<List<String>> localLanAddresses() async {
   final interfaces = await NetworkInterface.list(
     type: InternetAddressType.IPv4,
@@ -46,5 +60,5 @@ Future<List<String>> localLanAddresses() async {
       }
     }
   }
-  return [...preferred, ...fallback];
+  return sortLanAddresses([...preferred, ...fallback]);
 }

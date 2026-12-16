@@ -59,10 +59,13 @@ class _RemotePageState extends State<RemotePage> {
     super.dispose();
   }
 
-  Future<void> _discover() async {
+  Future<void> _discover({
+    bool autoConnect = true,
+    bool clearError = true,
+  }) async {
     setState(() {
       _discovering = true;
-      _error = null;
+      if (clearError) _error = null;
     });
     final devices = await RemoteClient.discover();
     if (!mounted) return;
@@ -71,7 +74,8 @@ class _RemotePageState extends State<RemotePage> {
       _discovering = false;
     });
     // 配对记忆：记住的电视出现就自动连，免重复输码。
-    if (_client == null) {
+    // 主动点「断开」后不自动连，否则断开按钮点了等于没点。
+    if (autoConnect && _client == null) {
       final prefs = widget.store.preferences;
       final token = prefs.getString('remoteRememberedToken') ?? '';
       final id = prefs.getString('remoteRememberedId') ?? '';
@@ -107,15 +111,37 @@ class _RemotePageState extends State<RemotePage> {
       _error = null;
     });
     var polling = false;
+    var failures = 0;
     _poll = Timer.periodic(const Duration(seconds: 1), (_) async {
       if (_seeking != null || polling) return;
       polling = true;
       try {
         final next = await client.state();
+        failures = 0;
         if (mounted && identical(_client, client)) {
-          setState(() => _state = next);
+          setState(() {
+            _state = next;
+            _error = null;
+          });
         }
-      } catch (_) {
+      } catch (error) {
+        failures++;
+        if (!mounted || !identical(_client, client)) return;
+        // 电视解除配对后令牌失效：清掉记忆并退回设备列表，
+        // 不能停在假面板上一直点不动、也不知道要重新配对。
+        if (error is RemoteUnauthorized) {
+          _poll?.cancel();
+          client.close();
+          setState(() {
+            _client = null;
+            _state = null;
+            _error = tr('电视已解除配对，请重新输入配对码');
+          });
+          unawaited(_forgetMemoryOnly());
+          unawaited(_discover(autoConnect: false, clearError: false));
+        } else if (failures >= 5 && _error == null) {
+          setState(() => _error = tr('与电视的连接已中断，确认电视已开机且同一 Wi-Fi'));
+        }
       } finally {
         polling = false;
       }
@@ -133,7 +159,7 @@ class _RemotePageState extends State<RemotePage> {
     await prefs.setString('remoteRememberedName', client.device.name);
   }
 
-  Future<void> _forget() async {
+  Future<void> _forgetMemoryOnly() async {
     final prefs = widget.store.preferences;
     for (final key in [
       'remoteRememberedToken',
@@ -143,6 +169,10 @@ class _RemotePageState extends State<RemotePage> {
     ]) {
       await prefs.remove(key);
     }
+  }
+
+  Future<void> _forget() async {
+    await _forgetMemoryOnly();
     _poll?.cancel();
     _client?.close();
     if (mounted) {
@@ -154,23 +184,44 @@ class _RemotePageState extends State<RemotePage> {
     }
   }
 
+  /// 手机当前接口能否推给电视：本地文件接口只在本机有效，
+  /// 推过去电视也读不到，还会让整次同步被拒。
+  String get _pushableVodAddress {
+    final address = widget.store.vodConfigAddress;
+    return isValidConfigPushUrl(address) ? address : '';
+  }
+
   Future<void> _syncToTv({required bool vod, required bool backup}) async {
     final client = _client;
     if (client == null || _syncing) return;
+    final address = _pushableVodAddress;
     if (backup) {
       final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
           title: Text(tr('同步到电视？')),
-          content: Text(tr('电视上的播放记录、收藏与设置将被手机的覆盖（电视显示形态保留）。接口配置也会按手机的载入。')),
+          content: Text(
+            [
+              tr('电视上的用户、播放记录、收藏与设置将被手机的覆盖（电视显示形态保留）；若手机设了管理员密码，电视恢复后用那个密码登录。'),
+              if (vod && address.isNotEmpty) tr('接口配置也会按手机的载入。'),
+              if (vod && address.isEmpty) tr('手机当前没有可推送的接口地址，本次只同步记录与设置。'),
+            ].join(),
+          ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: Text(tr('取消')),
+            FocusRing(
+              radius: 20,
+              child: TextButton(
+                autofocus: true,
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(tr('取消')),
+              ),
             ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(tr('同步')),
+            FocusRing(
+              radius: 20,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(tr('同步')),
+              ),
             ),
           ],
         ),
@@ -183,10 +234,23 @@ class _RemotePageState extends State<RemotePage> {
       _error = null;
     });
     try {
-      final address = widget.store.vodConfigAddress;
+      // 备份带模块清单：电视缺的模块之后能在设置「备份」里补装，
+      // 不带清单的话站源开关指向不存在的站、还无从恢复。
+      var modules = const <String>[];
+      if (backup) {
+        try {
+          modules = [
+            for (final module
+                in await AppScope.of(context).repository.modules())
+              module.id,
+          ];
+        } catch (_) {}
+      }
       final message = await client.syncToTv(
         vodConfig: vod && address.isNotEmpty ? address : null,
-        backup: backup ? await widget.store.exportBackup() : null,
+        backup: backup
+            ? await widget.store.exportBackup(modules: modules)
+            : null,
       );
       if (mounted) setState(() => _syncResult = message);
     } catch (error) {
@@ -350,13 +414,18 @@ class _RemotePageState extends State<RemotePage> {
                   ),
                 ),
               ),
-              Switch(
-                value: receiver.running,
-                onChanged: (enabled) => unawaited(
-                  receiver.setEnabled(
-                    widget.store,
-                    enabled: enabled,
-                    television: _television,
+              FocusRing(
+                radius: 999,
+                child: Switch(
+                  // TV 进页焦点先落接收开关，遥控上下可达解除配对。
+                  autofocus: _television,
+                  value: receiver.running,
+                  onChanged: (enabled) => unawaited(
+                    receiver.setEnabled(
+                      widget.store,
+                      enabled: enabled,
+                      television: _television,
+                    ),
                   ),
                 ),
               ),
@@ -431,9 +500,12 @@ class _RemotePageState extends State<RemotePage> {
               style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
             ),
             Center(
-              child: TextButton(
-                onPressed: () => unawaited(receiver.forgetPairing()),
-                child: Text(tr('解除配对（已记住的手机失效）')),
+              child: FocusRing(
+                radius: 20,
+                child: TextButton(
+                  onPressed: () => unawaited(receiver.forgetPairing()),
+                  child: Text(tr('解除配对（已记住的手机失效）')),
+                ),
               ),
             ),
             if (receiver.pairedHost != null)
@@ -575,7 +647,7 @@ class _RemotePageState extends State<RemotePage> {
                   _client = null;
                   _state = null;
                 });
-                unawaited(_discover());
+                unawaited(_discover(autoConnect: false));
               },
               child: Text(tr('断开')),
             ),
@@ -760,7 +832,12 @@ class _RemotePageState extends State<RemotePage> {
 
   Widget _syncCard(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final hasVod = widget.store.vodConfigAddress.isNotEmpty;
+    final hasVod = _pushableVodAddress.isNotEmpty;
+    final localVod =
+        widget.store.vodConfigAddress.isNotEmpty && !hasVod;
+    // 记录设置同步要导出备份，仅管理员可导出：非管理员禁用并说明，
+    // 不留点了才报错的假按钮（只同步接口/粘贴推送不受影响）。
+    final admin = widget.store.profile.admin && !widget.store.locked;
     return GroupCard(
       padding: const EdgeInsets.all(16),
       children: [
@@ -770,14 +847,18 @@ class _RemotePageState extends State<RemotePage> {
         ),
         const SizedBox(height: 4),
         Text(
-          hasVod
+          !admin
+              ? tr('当前用户不是管理员，不能同步记录与设置；可只同步接口，或切到管理员再一键同步。')
+              : hasVod
               ? tr('一键把手机的接口配置、播放记录、收藏与设置同步到电视，电视不用打字。配对已记住，下次自动连。')
+              : localVod
+              ? tr('手机当前是本地文件接口，电视读不到；可先同步播放记录、收藏与设置，或在下方粘贴接口地址推送。')
               : tr('手机还没填接口配置，可先同步播放记录、收藏与设置到电视。配对已记住，下次自动连。'),
           style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: _syncing
+          onPressed: _syncing || !admin
               ? null
               : () => unawaited(_syncToTv(vod: true, backup: true)),
           icon: _syncing
@@ -803,7 +884,7 @@ class _RemotePageState extends State<RemotePage> {
             ),
             Expanded(
               child: OutlinedButton(
-                onPressed: _syncing
+                onPressed: _syncing || !admin
                     ? null
                     : () => unawaited(_syncToTv(vod: false, backup: true)),
                 child: Text(tr('只同步记录设置')),

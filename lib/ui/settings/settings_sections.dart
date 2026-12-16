@@ -513,13 +513,16 @@ class SettingsSection extends StatelessWidget {
           if (constraints.maxWidth < 560) {
             return Column(spacing: 12, children: [speed, quality]);
           }
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 12,
-            children: [
-              Expanded(child: speed),
-              Expanded(child: quality),
-            ],
+          // 等高对齐：倍速卡带自定义滑杆更高，画质卡底边不悬空。
+          return IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 12,
+              children: [
+                Expanded(child: speed),
+                Expanded(child: quality),
+              ],
+            ),
           );
         },
       ),
@@ -871,7 +874,7 @@ class SettingsSection extends StatelessWidget {
             icon: Icons.speed_rounded,
             color: const Color(0xFF0A84FF),
             title: tr('默认倍速'),
-            subtitle: tr('新打开的视频按这个倍速起播；播放页修改后成为新的默认倍速'),
+            subtitle: tr('新打开的视频按此起播，播放页改后同步'),
             value: _speedLabel(preferences.speed),
           ),
           _PrefChips<double>(
@@ -914,7 +917,7 @@ class SettingsSection extends StatelessWidget {
               icon: Icons.high_quality_rounded,
               color: const Color(0xFFBF5AF2),
               title: tr('默认画质'),
-              subtitle: tr('自动优先选高清；指定档位不可用时换线路重试，不静默降档'),
+              subtitle: tr('指定档位不可用时换线路重试，不静默降档'),
               value: _qualityLabel(preferences.quality),
             ),
             _PrefChips<int>(

@@ -2193,7 +2193,19 @@ class LocalStore extends ChangeNotifier {
     return content;
   }
 
+  /// 校验备份：结构损坏（缺字段/类型不对）统一报中文
+  /// FormatException，不把 TypeError 英文原样抛给用户。
   Map<String, dynamic> validateBackup(String content) {
+    try {
+      return _validateBackup(content);
+    } on FormatException {
+      rethrow;
+    } catch (_) {
+      throw FormatException(tr('备份格式无效，请确认选的是糖果导出的备份包'));
+    }
+  }
+
+  Map<String, dynamic> _validateBackup(String content) {
     if (utf8.encode(content).length > 8 * 1024 * 1024) {
       throw FormatException(tr('备份文件过大'));
     }
@@ -2332,13 +2344,20 @@ class LocalStore extends ChangeNotifier {
     return data;
   }
 
-  Future<void> _installBackup(Map<String, dynamic> data) async {
+  Future<void> _installBackup(
+    Map<String, dynamic> data, {
+    bool preserveDisplayMode = false,
+  }) async {
     final profiles = _readProfiles(data['profiles']);
     final libraries = data['libraries'] as Map;
     final contents = <String, Object?>{
       _settingsFile: {
         ..._settings,
-        'displayMode': _displayModes.contains(data['displayMode'])
+        // 跨设备同步/迁移保留本机形态：手机备份带 phone，
+        // 直接导入会把电视切成手机版（遥控焦点全失效）。
+        'displayMode': preserveDisplayMode
+            ? displayMode
+            : _displayModes.contains(data['displayMode'])
             ? data['displayMode']
             : 'auto',
         if (data['themeMode'] case final String mode) 'themeMode': mode,
@@ -2418,7 +2437,10 @@ class LocalStore extends ChangeNotifier {
   /// 恢复备份：先给当前记录拍快照，安装中途失败自动回滚到快照，
   /// 原有记录不丢。快照拍不出来（如超上限）时仍尝试恢复，
   /// replaceAll 的暂存区机制保证落盘失败时原目录不动。
-  Future<void> importBackup(String content) => _queue(() async {
+  Future<void> importBackup(
+    String content, {
+    bool preserveDisplayMode = false,
+  }) => _queue(() async {
     _requireAdmin();
     final data = validateBackup(content);
     String? snapshot;
@@ -2428,11 +2450,14 @@ class LocalStore extends ChangeNotifier {
       DiaryService.add('[存储] 恢复前快照失败，无回滚副本继续：$error');
     }
     try {
-      await _installBackup(data);
+      await _installBackup(data, preserveDisplayMode: preserveDisplayMode);
     } catch (error) {
       if (snapshot != null) {
         try {
-          await _installBackup(validateBackup(snapshot));
+          await _installBackup(
+            validateBackup(snapshot),
+            preserveDisplayMode: preserveDisplayMode,
+          );
           DiaryService.add('[存储] 恢复备份失败，已回滚到恢复前记录');
         } catch (rollbackError) {
           DiaryService.add('[存储] 恢复回滚也失败：$rollbackError');

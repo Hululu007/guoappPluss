@@ -164,8 +164,12 @@ Future<void> offerRestoredModules(
   BuildContext context,
   LocalStore store,
 ) async {
+  // 锁定/非管理员时不消费清单：登录后进备份设置还能补问，
+  // 消费掉就再也找不回备份里要装的模块。
+  if (!store.hasRestoredModules || !store.profile.admin || store.locked) {
+    return;
+  }
   final wanted = store.takeRestoredModules();
-  if (wanted.isEmpty || !store.profile.admin || store.locked) return;
   final epoch = store.profileEpoch;
   final repository = AppScope.of(context).repository;
   final messenger = ScaffoldMessenger.of(context);

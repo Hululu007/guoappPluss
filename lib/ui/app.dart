@@ -594,13 +594,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   if (store.locked || !store.profile.admin) {
                     throw AppFailure(tr('电视当前不能同步'));
                   }
+                  // 先校验备份、再载接口、最后导入记录：接口载入
+                  // 失败（最常见）时电视原记录原样不动，不半套；
+                  // 备份导入自带快照回滚。反序会先覆盖记录再报
+                  // 接口失败，手机以为没同步、电视却已换了记录。
+                  if (backup != null) store.validateBackup(backup);
                   final parts = <String>[];
-                  if (backup != null) {
-                    await store.importBackup(
-                      preserveDisplayModeInBackup(backup, store.displayMode),
-                    );
-                    parts.add(tr('播放记录与设置已同步'));
-                  }
                   if (vodConfig != null) {
                     parts.add(
                       await loadVodConfigUrl(
@@ -609,6 +608,19 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                         vodConfig,
                       ),
                     );
+                  }
+                  if (backup != null) {
+                    try {
+                      await store.importBackup(
+                        preserveDisplayModeInBackup(backup, store.displayMode),
+                      );
+                    } catch (failure) {
+                      if (parts.isEmpty) rethrow;
+                      throw AppFailure(
+                        tr('接口已载入，但播放记录与设置同步失败：{0}', [failure]),
+                      );
+                    }
+                    parts.add(tr('播放记录与设置已同步'));
                   }
                   final message = parts.join(tr('；'));
                   final context = _navigator.currentContext;

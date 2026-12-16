@@ -6,6 +6,12 @@ import '../app_language.dart';
 import '../lan_util.dart' show isPrivateIpv4;
 import 'remote_protocol.dart';
 
+/// 配对令牌失效（电视解除配对）：界面据此清记忆退回配对，
+/// 不靠文案匹配（英文下子串不成立）。
+class RemoteUnauthorized extends StateError {
+  RemoteUnauthorized(super.message);
+}
+
 /// 手机端遥控客户端：发现电视、配对、轮询状态、发指令。
 class RemoteClient {
   RemoteClient(this.device);
@@ -162,7 +168,7 @@ class RemoteClient {
       if (decoded is Map) body = Map<String, dynamic>.from(decoded);
     } catch (_) {}
     if (response.statusCode == HttpStatus.unauthorized) {
-      throw StateError(tr('配对码不对或已失效，请重新配对'));
+      throw RemoteUnauthorized(tr('配对码不对或已失效，请重新配对'));
     }
     if (response.statusCode == HttpStatus.tooManyRequests) {
       throw StateError(tr('配对失败太多次，稍等一分钟再试'));
