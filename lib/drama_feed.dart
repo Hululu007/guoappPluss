@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import 'models.dart';
@@ -5,10 +7,24 @@ import 'models.dart';
 typedef PageLoader = Future<CatalogPage> Function(int page, bool force);
 
 class DramaFeed extends ChangeNotifier {
-  DramaFeed({required this.load, this.cached, this.cumulative = false});
+  DramaFeed({
+    required this.load,
+    this.cached,
+    this.cumulative = false,
+    this.autoRetryDelays = const [
+      Duration(milliseconds: 600),
+      Duration(milliseconds: 1500),
+    ],
+  });
   final PageLoader load;
   final Future<CatalogPage> Function()? cached;
   final bool cumulative;
+
+  /// 换站源首拉常因爬虫冷启动/上游瞬时失败而空手而归，
+  /// 以前要用户点重试才出数据。首拉失败且无任何条目时
+  /// 按此间隔自动重试（force 绕过空缓存）；真空站源
+  /// （无错误空页）不重试，避免无谓请求放大。
+  final List<Duration> autoRetryDelays;
 
   List<Drama> _items = const [];
   bool _loading = false;
@@ -49,6 +65,15 @@ class DramaFeed extends ChangeNotifier {
       } catch (_) {}
     }
     await _fetch(generation, page: 1, force: force, more: false);
+    for (final delay in autoRetryDelays) {
+      if (generation != _generation || _disposed) return;
+      if (_items.isNotEmpty || _error.isEmpty) return;
+      _loading = true;
+      _notify();
+      await Future<void>.delayed(delay);
+      if (generation != _generation || _disposed) return;
+      await _fetch(generation, page: 1, force: true, more: false);
+    }
   }
 
   Future<void> loadMore() async {

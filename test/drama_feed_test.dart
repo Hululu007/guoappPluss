@@ -148,9 +148,7 @@ void main() {
       DramaFeed(
         cumulative: true,
         load: (page, force) async =>
-            page == 1
-                ? CatalogPage([a], hasMore: true)
-                : CatalogPage(const []),
+            page == 1 ? CatalogPage([a], hasMore: true) : CatalogPage(const []),
       ),
     );
     await feed.reload();
@@ -158,10 +156,46 @@ void main() {
     expect(feed.items, [a]);
   });
 
+  test('first load failure auto-retries until data appears', () async {
+    var calls = 0;
+    final feed = feedOf(
+      DramaFeed(
+        autoRetryDelays: const [Duration.zero, Duration.zero],
+        load: (page, force) async {
+          calls++;
+          if (calls < 3) throw StateError('冷启动失败');
+          return CatalogPage([a]);
+        },
+      ),
+    );
+    await feed.reload();
+    expect(calls, 3);
+    expect(feed.items, [a]);
+    expect(feed.error, isEmpty);
+    expect(feed.loading, isFalse);
+  });
+
+  test('clean empty first page does not auto-retry', () async {
+    var calls = 0;
+    final feed = feedOf(
+      DramaFeed(
+        autoRetryDelays: const [Duration.zero, Duration.zero],
+        load: (page, force) async {
+          calls++;
+          return CatalogPage(const []);
+        },
+      ),
+    );
+    await feed.reload();
+    expect(calls, 1);
+    expect(feed.items, isEmpty);
+  });
+
   test('a failure is shown until the next reload succeeds', () async {
     var fail = true;
     final feed = feedOf(
       DramaFeed(
+        autoRetryDelays: const [Duration.zero],
         load: (page, force) async =>
             fail ? throw StateError('网络错误') : CatalogPage([a]),
       ),

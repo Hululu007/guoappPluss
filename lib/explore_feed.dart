@@ -215,7 +215,15 @@ class ExploreFeed extends ChangeNotifier {
   }) async {
     try {
       await catalog.loadCategories(force: force);
-    } catch (_) {}
+    } catch (_) {
+      // 换站源时分类首拉失败会被吞掉，首页只剩空态要点重试；
+      // 自动再试一次（force 绕缓存），仍失败才放弃。
+      await Future<void>.delayed(const Duration(seconds: 1));
+      if (_disposed || catalog != _catalog) return;
+      try {
+        await catalog.loadCategories(force: true);
+      } catch (_) {}
+    }
     if (_disposed || catalog != _catalog) return;
     _tabsCache = null;
     _prefetch();
