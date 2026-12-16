@@ -32,8 +32,14 @@ class RemoteReceiver extends ChangeNotifier {
   Timer? _beaconTimer;
   LocalStore? _store;
   Future<void> Function(Drama drama)? _openDrama;
+  Future<String> Function(String url)? _onConfigUrl;
   String _pin = '';
   String _token = '';
+  // 扫码推送专用令牌（与遥控令牌分开）：二维码只给填配置
+  // 页用，推送成功即轮换，拍下旧码不能反复改电视配置。
+  String _configToken = '';
+  var _configBusy = false;
+  String _configStatus = '';
   String _deviceName = '';
   List<String> _addresses = const [];
   String? _pairedHost;
@@ -55,6 +61,17 @@ class RemoteReceiver extends ChangeNotifier {
       if (port != null) '$host:$port',
   ];
 
+  /// 扫码推送地址（二维码内容）：手机扫开填接口页。
+  List<String> get configUrls => [
+    for (final host in _addresses)
+      if (port != null && _configToken.isNotEmpty)
+        'http://$host:$port/config?t=$_configToken',
+  ];
+
+  /// 最近一次扫码推送结果（电视遥控页显示，傻瓜式不用猜）。
+  String get configStatus => _configStatus;
+  bool get configBusy => _configBusy;
+
   /// 是否应该开启：手动设置优先，否则电视模式自动开。
   static bool shouldRun(LocalStore store, {required bool television}) =>
       store.preferences.getBool(enabledKey) ?? television;
@@ -65,9 +82,13 @@ class RemoteReceiver extends ChangeNotifier {
     required LocalStore? store,
     required bool television,
     required Future<void> Function(Drama drama)? openDrama,
+    Future<String> Function(String url)? onConfigUrl,
   }) async {
     _store = store;
-    _openDrama = openDrama;
+    // 遥控页手动开关不带回调：保留 app 层已接的，防开关
+    // 一拨推剧/扫码推送就被清空。
+    _openDrama = openDrama ?? _openDrama;
+    _onConfigUrl = onConfigUrl ?? _onConfigUrl;
     final want = store != null && shouldRun(store, television: television);
     _desired = want;
     if (want && !running) {
@@ -101,10 +122,9 @@ class RemoteReceiver extends ChangeNotifier {
       _server = server;
       final random = Random.secure();
       _pin = List.generate(6, (_) => random.nextInt(10)).join();
-      _token = List.generate(
-        24,
-        (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[random.nextInt(36)],
-      ).join();
+      _token = _newToken(random);
+      _configToken = _newToken(random);
+      _configStatus = '';
       _pairedHost = null;
       _pairFailures.clear();
       _pairLockedUntil.clear();
@@ -120,6 +140,7 @@ class RemoteReceiver extends ChangeNotifier {
       _server = null;
       _pin = '';
       _token = '';
+      _configToken = '';
       await server?.close(force: true);
     } finally {
       _starting = false;
@@ -138,11 +159,18 @@ class RemoteReceiver extends ChangeNotifier {
     // 停用即作废配对码与令牌，界面不再显示旧码、旧令牌不可复用。
     _pin = '';
     _token = '';
+    _configToken = '';
+    _configStatus = '';
     _pairFailures.clear();
     _pairLockedUntil.clear();
     await server?.close(force: true);
     notifyListeners();
   }
+
+  static String _newToken(Random random) => List.generate(
+    24,
+    (_) => 'abcdefghijklmnopqrstuvwxyz0123456789'[random.nextInt(36)],
+  ).join();
 
   Future<void> _beacon() async {
     try {
@@ -220,6 +248,20 @@ class RemoteReceiver extends ChangeNotifier {
             return;
           }
           await _respond(request, HttpStatus.ok, _snapshot().toJson());
+        case ('GET', '/config'):
+          if (!_configAuthorized(request)) {
+            await _respond(request, HttpStatus.unauthorized, {
+              'error': 'bad token',
+            });
+            return;
+          }
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.html
+            ..write(configPushPageHtml);
+          await request.response.close();
+        case ('POST', '/config'):
+          await _pushConfig(request);
         case ('POST', '/cmd'):
           if (!_authorized(request)) {
             await _respond(request, HttpStatus.unauthorized, {
@@ -243,6 +285,67 @@ class RemoteReceiver extends ChangeNotifier {
   bool _authorized(HttpRequest request) =>
       _token.isNotEmpty &&
       lanTokenMatches(request.headers.value('x-remote-token') ?? '', _token);
+
+  bool _configAuthorized(HttpRequest request) =>
+      _configToken.isNotEmpty &&
+      lanTokenMatches(
+        request.uri.queryParameters['t'] ??
+            request.headers.value('x-config-token') ??
+            '',
+        _configToken,
+      );
+
+  /// 手机扫码页推送影视接口：校验地址后交 app 层载入，
+  /// 结果回手机页并显示在电视遥控页；成功轮换令牌防旧码重放。
+  Future<void> _pushConfig(HttpRequest request) async {
+    if (!_configAuthorized(request)) {
+      await _respond(request, HttpStatus.unauthorized, {
+        'message': tr('二维码已失效，请重新扫电视上的二维码'),
+      });
+      return;
+    }
+    if (_configBusy) {
+      await _respond(request, HttpStatus.conflict, {
+        'message': tr('电视正在载入上一个接口，请稍等'),
+      });
+      return;
+    }
+    final body = await _readJson(request);
+    final url = body?['url'];
+    if (url is! String || !isValidConfigPushUrl(url)) {
+      await _respond(request, HttpStatus.badRequest, {
+        'message': tr('接口地址不对，填 http 或 https 开头的 json 接口地址'),
+      });
+      return;
+    }
+    final store = _store;
+    final load = _onConfigUrl;
+    if (store == null || store.locked || load == null) {
+      await _respond(request, HttpStatus.forbidden, {
+        'message': tr('电视当前不能载入接口'),
+      });
+      return;
+    }
+    _configBusy = true;
+    _configStatus = tr('手机已推送接口，电视载入中…');
+    notifyListeners();
+    try {
+      final message = await load(url.trim());
+      _configToken = _newToken(Random.secure());
+      _configStatus = message;
+      notifyListeners();
+      await _respond(request, HttpStatus.ok, {'message': message});
+    } catch (failure) {
+      _configStatus = tr('推送载入失败：{0}', [failure]);
+      notifyListeners();
+      await _respond(request, HttpStatus.badRequest, {
+        'message': _configStatus,
+      });
+    } finally {
+      _configBusy = false;
+      notifyListeners();
+    }
+  }
 
   bool _pairLocked(String remote) {
     final lockedUntil = _pairLockedUntil[remote];

@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 
 import '../app_language.dart';
 import '../local_store.dart';
@@ -252,6 +253,41 @@ class _RemotePageState extends State<RemotePage> {
           ),
           const SizedBox(height: 8),
           if (receiver.running) ...[
+            if (receiver.configUrls.isNotEmpty) ...[
+              Text(
+                tr('手机扫码推送影视配置：扫开后填 json 接口地址，电视自动载入'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: QrImageView(
+                    data: receiver.configUrls.first,
+                    version: QrVersions.auto,
+                    size: 220,
+                    backgroundColor: Colors.white,
+                  ),
+                ),
+              ),
+              if (receiver.configStatus.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  receiver.configStatus,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 13, color: colors.primary),
+                ),
+              ],
+              const SizedBox(height: 16),
+            ],
             Text(
               tr('在手机糖果「我的 → 手机遥控」里选这台设备，输入配对码：'),
               style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),

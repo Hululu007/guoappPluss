@@ -560,7 +560,7 @@ class MinePage extends StatelessWidget {
                         v3: _v3,
                         color: const Color(0xFF14B8A6),
                         title: tr('手机遥控'),
-                        subtitle: tr('配对码 · 手机控制播放'),
+                        subtitle: tr('扫码推送配置 · 配对码遥控'),
                         onTap: () => _openRemote(context),
                       ),
                     ),

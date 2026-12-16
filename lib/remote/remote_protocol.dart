@@ -160,3 +160,42 @@ class RemoteDevice {
   @override
   int get hashCode => Object.hash(host, port);
 }
+
+/// 扫码推送的影视接口地址校验：只收 http/https 且有主机名，
+/// 长度封顶防把整段 JSON/垃圾塞进来（粘贴 JSON 走配置页）。
+bool isValidConfigPushUrl(String raw) {
+  final input = raw.trim();
+  if (input.isEmpty || input.length > 4096) return false;
+  final uri = Uri.tryParse(input);
+  return uri != null &&
+      (uri.scheme == 'http' || uri.scheme == 'https') &&
+      uri.host.isNotEmpty;
+}
+
+/// 手机扫码打开的推送页（电视局域网服务直接返回，无外部资源）：
+/// 填 json 接口地址点推送，令牌从二维码链接的 t 参数读取，
+/// 不写死在页面里；推送结果在页内显示，成功不用再看电视。
+const configPushPageHtml = r'''<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>推送影视配置到糖果</title>
+<style>body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#14100d;color:#f5efe8}
+h1{font-size:20px}input{width:100%;box-sizing:border-box;padding:14px;font-size:16px;border-radius:12px;border:1px solid #55483c;background:#221b15;color:#fff}
+button{width:100%;margin-top:14px;padding:14px;font-size:17px;border:0;border-radius:12px;background:#ff7a1a;color:#fff}
+button:disabled{opacity:.5}#msg{margin-top:16px;line-height:1.6;white-space:pre-wrap}.hint{color:#b8a894;font-size:13px;line-height:1.6}</style>
+</head><body>
+<h1>推送影视配置到糖果</h1>
+<p class="hint">粘贴影视 json 接口地址，点推送后电视自动载入。仅载入信任的接口，换接口后旧接口站点消失。</p>
+<input id="url" type="url" inputmode="url" placeholder="https://…/config.json" autocomplete="off">
+<button id="go">推送到电视</button>
+<div id="msg"></div>
+<script>
+const t=new URLSearchParams(location.search).get('t')||'';
+const url=document.getElementById('url'),go=document.getElementById('go'),msg=document.getElementById('msg');
+go.onclick=async()=>{const v=url.value.trim();if(!v){msg.textContent='先填接口地址';return;}
+go.disabled=true;msg.textContent='正在推送，电视载入中…';
+try{const r=await fetch('/config?t='+encodeURIComponent(t),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({url:v})});
+const d=await r.json().catch(()=>({}));msg.textContent=d.message||(r.ok?'推送成功':'推送失败，请重试');}
+catch(e){msg.textContent='连不上电视：确认手机和电视同一 Wi-Fi，再扫一次电视上的二维码。';}
+go.disabled=false;};
+</script></body></html>''';

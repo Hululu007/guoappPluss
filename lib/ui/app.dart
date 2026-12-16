@@ -23,6 +23,7 @@ import 'app_scope.dart';
 import 'cover_blur.dart';
 import 'detail/detail_page.dart';
 import 'device_registration.dart';
+import 'mine/vod_config_loader.dart';
 import 'player/player_input.dart';
 import 'shell/app_shell.dart';
 import 'terms_page.dart';
@@ -562,6 +563,27 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       ),
                     ),
                   );
+                },
+          // 扫码推送影视接口：与配置页手输同口径载入，
+          // 非管理员/锁定不载入，结果回手机页并在电视提示。
+          onConfigUrl: store == null
+              ? null
+              : (String url) async {
+                  if (store.locked || !store.profile.admin) {
+                    throw AppFailure(tr('电视当前不能载入接口'));
+                  }
+                  final message = await loadVodConfigUrl(
+                    widget.repository,
+                    store,
+                    url,
+                  );
+                  final context = _navigator.currentContext;
+                  if (context != null && context.mounted) {
+                    ScaffoldMessenger.maybeOf(
+                      context,
+                    )?.showSnackBar(SnackBar(content: Text(message)));
+                  }
+                  return message;
                 },
         ),
       ),
