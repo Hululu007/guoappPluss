@@ -1419,15 +1419,16 @@ class SettingsSection extends StatelessWidget {
             onChanged: (value) =>
                 saveSetting(context, () => store.setHongguoAutoUpdate(value)),
           ),
-          SwitchTile(
-            title: tr('Python 爬虫独立进程'),
-            subtitle: tr('安卓实验：py 脚本崩溃只重启爬虫进程不闪退，默认关，开启后首次调用稍慢'),
-            value: store.spiderIsolatedProcess,
-            onChanged: (value) => saveSetting(
-              context,
-              () => store.setSpiderIsolatedProcess(value),
+          if (Platform.isAndroid)
+            SwitchTile(
+              title: tr('Python 爬虫独立进程'),
+              subtitle: tr('实验：py 脚本崩溃只重启爬虫进程不闪退，默认关，开启后首次调用稍慢'),
+              value: store.spiderIsolatedProcess,
+              onChanged: (value) => saveSetting(
+                context,
+                () => store.setSpiderIsolatedProcess(value),
+              ),
             ),
-          ),
           const _HongguoUpdateTile(),
         ],
       ),

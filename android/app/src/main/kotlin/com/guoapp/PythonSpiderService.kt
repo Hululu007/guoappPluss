@@ -4,6 +4,8 @@ import android.app.Service
 import android.content.Intent
 import android.net.LocalServerSocket
 import android.net.LocalSocket
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 import android.os.IBinder
 import com.google.gson.Gson
 import com.google.gson.JsonObject
@@ -20,7 +22,7 @@ import java.util.concurrent.Executors
  * Python 爬虫独立进程（:spider）宿主，spike 批默认关。
  *
  * py native 段错误/死循环/OOM 只死本进程，主进程播放不受影响；
- * 主进程经本机抽象命名空间 socket + JSON-lines 调用（不用
+ * 主进程经本机 socket + JSON-lines 调用（令牌校验，不用
  * Binder 传大 JSON，1MB 上限 detail/search 易超）。
  * 协议：一行请求 {op,siteKey,scriptPath,ext,method,argsJson,
  * deadlineMs}，一行响应 {ok,result} 或 {ok:false,code,message}。
@@ -31,6 +33,7 @@ class PythonSpiderService : Service() {
     private val engineDelegate = lazy { PythonSpiderEngine().apply { init(applicationContext) } }
     private val engine by engineDelegate
     private var server: LocalServerSocket? = null
+    private val serving = AtomicBoolean(false)
     private val workers = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "guoapp-spider-proc").apply { isDaemon = true }
     }
@@ -38,7 +41,7 @@ class PythonSpiderService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (server == null) {
+        if (serving.compareAndSet(false, true)) {
             workers.execute { serve() }
         }
         return START_NOT_STICKY
@@ -48,6 +51,7 @@ class PythonSpiderService : Service() {
         val socket = try {
             LocalServerSocket(socketName(packageName))
         } catch (e: Exception) {
+            serving.set(false)
             stopSelf()
             return
         }
@@ -86,6 +90,9 @@ class PythonSpiderService : Service() {
         }
         fun text(key: String): String =
             request.get(key)?.takeIf { !it.isJsonNull }?.asString ?: ""
+        if (text("token") != token(applicationContext)) {
+            return failure("spider_invalid", "爬虫进程令牌校验失败")
+        }
         val deadlineMs = request.get("deadlineMs")?.takeIf { !it.isJsonNull }?.asLong ?: 0L
         if (deadlineMs > 0) SpiderDeadline.set(deadlineMs)
         return try {
@@ -131,5 +138,16 @@ class PythonSpiderService : Service() {
 
     companion object {
         fun socketName(packageName: String): String = "guoapp-spider-$packageName"
+
+        /** 私有目录令牌：抽象 socket 任何应用可连，请求必须带
+         *  主进程生成的令牌，其他应用读不到私有文件调不动。 */
+        fun token(context: android.content.Context): String {
+            val file = File(context.filesDir, "spider-token")
+            val existing = runCatching { file.readText().trim() }.getOrNull()
+            if (!existing.isNullOrEmpty()) return existing
+            val created = java.util.UUID.randomUUID().toString()
+            runCatching { file.writeText(created) }
+            return created
+        }
     }
 }

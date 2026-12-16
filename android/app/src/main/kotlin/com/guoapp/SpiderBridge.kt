@@ -440,12 +440,15 @@ class SpiderBridge(
                 "method" to request.method,
                 "argsJson" to gson.toJson(request.args),
                 "deadlineMs" to deadlineMs,
+                "token" to PythonSpiderService.token(appContext),
             ),
         )
-        runCatching {
+        val started = runCatching {
             appContext.startService(Intent(appContext, PythonSpiderService::class.java))
-        }
-        val socket = connectIsolated()
+        }.isSuccess
+        // 后台启动被系统拒绝时不干等 5 秒，短重试后回退同进程；
+        // 进程已在跑时 startService 失败也能连上。
+        val socket = connectIsolated(attempts = if (started) 50 else 5)
         if (socket == null) {
             // 启动/连接失败回退同进程，不让开关把 py 站全打死。
             return if (validate) {
@@ -497,12 +500,12 @@ class SpiderBridge(
         }
     }
 
-    private fun connectIsolated(): LocalSocket? {
+    private fun connectIsolated(attempts: Int): LocalSocket? {
         val address = LocalSocketAddress(
             PythonSpiderService.socketName(appContext.packageName),
             LocalSocketAddress.Namespace.ABSTRACT,
         )
-        repeat(50) {
+        repeat(attempts) {
             try {
                 return LocalSocket().apply { connect(address) }
             } catch (e: Exception) {
