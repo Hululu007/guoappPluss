@@ -37,6 +37,7 @@ class _RemotePageState extends State<RemotePage> {
   double? _seeking;
   String? _error;
   bool _syncing = false;
+  final _pushUrl = TextEditingController();
   String? _syncResult;
 
   bool get _television =>
@@ -54,6 +55,7 @@ class _RemotePageState extends State<RemotePage> {
   void dispose() {
     _poll?.cancel();
     _client?.close();
+    _pushUrl.dispose();
     super.dispose();
   }
 
@@ -386,6 +388,12 @@ class _RemotePageState extends State<RemotePage> {
                     backgroundColor: Colors.white,
                   ),
                 ),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                receiver.configUrls.first,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
               ),
               if (receiver.configStatus.isNotEmpty) ...[
                 const SizedBox(height: 8),
@@ -810,6 +818,57 @@ class _RemotePageState extends State<RemotePage> {
             style: TextStyle(fontSize: 13, color: colors.primary),
           ),
         ],
+        const SizedBox(height: 8),
+        Row(
+          spacing: 8,
+          children: [
+            Expanded(
+              child: TextField(
+                controller: _pushUrl,
+                keyboardType: TextInputType.url,
+                decoration: InputDecoration(
+                  isDense: true,
+                  labelText: tr('或粘贴接口地址推送到电视'),
+                  hintText: 'https://…/config.json',
+                ),
+              ),
+            ),
+            FilledButton(
+              onPressed: _syncing
+                  ? null
+                  : () async {
+                      final url = _pushUrl.text.trim();
+                      if (!isValidConfigPushUrl(url)) {
+                        setState(
+                          () => _error = tr(
+                            '接口地址不对，填 http 或 https 开头的 json 接口地址',
+                          ),
+                        );
+                        return;
+                      }
+                      setState(() {
+                        _syncing = true;
+                        _syncResult = null;
+                        _error = null;
+                      });
+                      try {
+                        final message = await _client!.syncToTv(vodConfig: url);
+                        if (mounted) setState(() => _syncResult = message);
+                      } catch (error) {
+                        if (mounted) setState(() => _error = '$error');
+                      } finally {
+                        if (mounted) setState(() => _syncing = false);
+                      }
+                    },
+              child: Text(tr('推送')),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          tr('反向同步（电视到手机）用设置「备份 → 换机迁移」；备份文件导出/恢复也在设置「备份」。'),
+          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+        ),
         Align(
           alignment: Alignment.centerLeft,
           child: TextButton(
