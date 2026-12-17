@@ -160,7 +160,10 @@ class AppScope extends InheritedWidget {
       false;
 
   static FormFactor formFactorOf(BuildContext context) {
-    if (of(context).formFactor case final form?) return form;
+    if (context.dependOnInheritedWidgetOfExactType<AppScope>()?.formFactor
+        case final form?) {
+      return form;
+    }
     if (_WindowBreakpointsModel.maybeOf(context, _Breakpoint.formFactor)
         case final model?) {
       return model.formFactor;
