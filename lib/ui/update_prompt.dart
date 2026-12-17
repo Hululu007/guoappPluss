@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../announcement.dart';
 import '../app_language.dart';
 import '../app_update.dart';
 import '../app_updater.dart';
@@ -57,6 +58,9 @@ Future<void> runStartupChecks(
   bool checkModules = true,
 }) async {
   startBackgroundStartupTasks(context, store);
+  // 公告先查：有未读公告弹窗一次，关掉再挂更新横幅，不叠窗。
+  await checkAnnouncementAtStartup(context);
+  if (!context.mounted) return;
   // 启动检查不再串行弹窗：App 更新只挂非阻塞横幅、站源静默
   // 自动更新，两边并行跑，用户进首页立刻能用，不被弹窗排队挡。
   await Future.wait([

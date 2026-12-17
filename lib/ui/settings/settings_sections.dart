@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../announcement.dart';
 import '../../app_build.dart';
 import '../../app_device.dart';
 import '../../app_language.dart';
@@ -293,6 +294,7 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('下载完成后自动导出'), keywords: '下载 导出 自动', group: SettingsGroup.download),
   (title: tr('连接方式'), keywords: '连接 代理 直连 自动 网络', group: SettingsGroup.proxy),
   (title: tr('检查更新'), keywords: '更新 版本 升级', group: SettingsGroup.about),
+  (title: tr('公告'), keywords: '公告 通知 免费', group: SettingsGroup.about),
   (title: tr('启动时检查更新'), keywords: '更新 启动 提示 版本', group: SettingsGroup.about),
   (title: tr('忽略此版本'), keywords: '忽略 更新 版本 不再提醒', group: SettingsGroup.about),
   (title: tr('红果模块自动更新'), keywords: '红果 模块 更新 热更新', group: SettingsGroup.about),
@@ -1436,6 +1438,7 @@ class SettingsSection extends StatelessWidget {
         children: [
           _VersionTile(store: store, version: version),
           const _UpdateCheckTile(),
+          const _AnnouncementTile(),
           SwitchTile(
             title: tr('启动时检查更新'),
             subtitle: tr('应用或已安装站源有新版本时启动提示，可忽略指定版本'),
@@ -1601,6 +1604,46 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
     value: _busy ? tr('检查中') : null,
     enabled: !_busy,
     onTap: _check,
+  );
+}
+
+/// 公告回看：拉最新一条公告弹窗展示；没有公告/拉取失败明说，
+/// 不留假入口。看过即记已读，启动不再重复弹同一条。
+class _AnnouncementTile extends StatefulWidget {
+  const _AnnouncementTile();
+
+  @override
+  State<_AnnouncementTile> createState() => _AnnouncementTileState();
+}
+
+class _AnnouncementTileState extends State<_AnnouncementTile> {
+  var _busy = false;
+
+  Future<void> _open() async {
+    setState(() => _busy = true);
+    try {
+      final latest = await Announcements.fetchLatest();
+      if (!mounted) return;
+      if (latest == null || latest.isEmpty) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('暂无公告'))));
+        return;
+      }
+      await showAnnouncementDialog(context, latest);
+      await Announcements.markSeen(latest.revision);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => SettingsTile(
+    title: tr('公告'),
+    subtitle: tr('查看作者发布的最新公告'),
+    value: _busy ? tr('加载中') : null,
+    enabled: !_busy,
+    onTap: _open,
   );
 }
 
