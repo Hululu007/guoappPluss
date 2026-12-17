@@ -160,7 +160,7 @@ class DuanjuApp extends StatefulWidget {
 
 class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
-  final _traversalPolicy = ReadingOrderTraversalPolicy(
+  final _traversalPolicy = NearestTraversalPolicy(
     requestFocusCallback: revealFocus,
   );
   GlobalKey<AppShellState>? _shell;

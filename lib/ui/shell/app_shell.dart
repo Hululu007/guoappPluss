@@ -1690,7 +1690,9 @@ class _SideBarState extends State<_SideBar> {
               12,
             ),
             child: FocusTraversalGroup(
-              policy: OrderedTraversalPolicy(),
+              policy: OrderedNearestTraversalPolicy(
+                requestFocusCallback: revealFocus,
+              ),
               child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: metrics.spacing,

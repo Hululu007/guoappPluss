@@ -88,6 +88,137 @@ void revealFocus(
   }
 }
 
+/// 方向键最近邻遍历：上下左右落到几何上最近的控件。
+///
+/// Flutter 默认方向算法按「带」分组打分，宽控件（顶栏搜索框）
+/// 会抢走同行相邻胶囊的右键——分类行焦点在「推荐」按右跳到
+/// 上方搜索框，而不是右边的「全部」。遥控口径就是最近一个：
+/// 主轴间隙 + 横轴错位加权，同行相邻必然胜过跨行远控件，
+/// 网格里同列正下方胜过斜下方。Tab 顺序仍走父类
+/// （ReadingOrder / Ordered），只换方向键落点。
+bool focusNearestInDirection(
+  FocusNode current,
+  TraversalDirection direction,
+  TraversalRequestFocusCallback? requestFocusCallback,
+) {
+  final currentContext = current.context;
+  if (currentContext == null) return false;
+  final currentBox = currentContext.findRenderObject();
+  if (currentBox is! RenderBox || !currentBox.attached || !currentBox.hasSize) {
+    return false;
+  }
+  final from = currentBox.localToGlobal(Offset.zero) & currentBox.size;
+  FocusNode? best;
+  var bestScore = double.infinity;
+  for (final node in current.nearestScope.traversalDescendants) {
+    if (node == current || !node.canRequestFocus || node.skipTraversal) {
+      continue;
+    }
+    final context = node.context;
+    if (context == null || !context.mounted) continue;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) continue;
+    var hidden = false;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if ((widget is ExcludeFocus && widget.excluding) ||
+          (widget is Offstage && widget.offstage) ||
+          (widget is Visibility && !widget.visible)) {
+        hidden = true;
+        return false;
+      }
+      return true;
+    });
+    if (hidden) continue;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+    if (box.size.isEmpty) continue;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    // 主轴间隙：候选在方向一侧的边与当前边距离；负值是
+    // 主轴投影重叠（错行排布），重叠过半的容器类候选排除，
+    // 免得包住当前控件的大卡抢走相邻小控件。
+    // 横轴错位：两矩形横轴投影的间隙，同行/同列为 0。
+    final (primaryGap, crossGap, crossCenter) = switch (direction) {
+      TraversalDirection.right => (
+        rect.left - from.right,
+        _axisGap(from.top, from.bottom, rect.top, rect.bottom),
+        (rect.center.dy - from.center.dy).abs(),
+      ),
+      TraversalDirection.left => (
+        from.left - rect.right,
+        _axisGap(from.top, from.bottom, rect.top, rect.bottom),
+        (rect.center.dy - from.center.dy).abs(),
+      ),
+      TraversalDirection.down => (
+        rect.top - from.bottom,
+        _axisGap(from.left, from.right, rect.left, rect.right),
+        (rect.center.dx - from.center.dx).abs(),
+      ),
+      TraversalDirection.up => (
+        from.top - rect.bottom,
+        _axisGap(from.left, from.right, rect.left, rect.right),
+        (rect.center.dx - from.center.dx).abs(),
+      ),
+    };
+    final primarySize = switch (direction) {
+      TraversalDirection.right ||
+      TraversalDirection.left => math.min(from.width, rect.width),
+      TraversalDirection.down ||
+      TraversalDirection.up => math.min(from.height, rect.height),
+    };
+    if (primaryGap < -primarySize / 2) continue;
+    // 中心必须在方向一侧，避免同行左侧宽控件被右键选中。
+    final centerDelta = switch (direction) {
+      TraversalDirection.right => rect.center.dx - from.center.dx,
+      TraversalDirection.left => from.center.dx - rect.center.dx,
+      TraversalDirection.down => rect.center.dy - from.center.dy,
+      TraversalDirection.up => from.center.dy - rect.center.dy,
+    };
+    if (centerDelta <= 1) continue;
+    final score =
+        math.max(primaryGap, 0) +
+        math.max(-primaryGap, 0) * 0.5 +
+        crossGap * 2 +
+        crossCenter * 0.05;
+    if (score < bestScore) {
+      bestScore = score;
+      best = node;
+    }
+  }
+  if (best == null) return false;
+  if (requestFocusCallback != null) {
+    requestFocusCallback(best);
+  } else {
+    best.requestFocus();
+  }
+  return true;
+}
+
+double _axisGap(double aStart, double aEnd, double bStart, double bEnd) {
+  if (bStart > aEnd) return bStart - aEnd;
+  if (aStart > bEnd) return aStart - bEnd;
+  return 0;
+}
+
+/// 全局方向遍历：Tab 走阅读序，方向键走最近邻。
+class NearestTraversalPolicy extends ReadingOrderTraversalPolicy {
+  NearestTraversalPolicy({super.requestFocusCallback});
+
+  @override
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
+      focusNearestInDirection(currentNode, direction, requestFocusCallback);
+}
+
+/// 侧栏等显式顺序组：Tab 走 NumericFocusOrder，方向键走最近邻，
+/// 与全局口径一致，不再由默认算法跨行乱跳。
+class OrderedNearestTraversalPolicy extends OrderedTraversalPolicy {
+  OrderedNearestTraversalPolicy({super.requestFocusCallback});
+
+  @override
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
+      focusNearestInDirection(currentNode, direction, requestFocusCallback);
+}
+
 class FocusOutlineScrollBehavior extends MaterialScrollBehavior {
   const FocusOutlineScrollBehavior();
 
