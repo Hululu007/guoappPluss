@@ -26,7 +26,7 @@ abstract final class V3 {
   static const accentEnd = Color(0xFF3B82F6);
   static const accentSolid = Color(0xFF8B5CF6);
   static const borderDefault = Color(0xFF3A322B);
-  static const borderFocus = Color(0xFF8B5CF6);
+  static const borderFocus = Color(0xFFFFFFFF);
   static const rating = Color(0xFFF5B544);
   static const warning = Color(0xFFE8A33D); // 口径行/部分失败提示
   static const rankGold = Color(0xFFF5C544);

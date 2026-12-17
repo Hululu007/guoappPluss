@@ -5,7 +5,9 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../../models.dart';
 import '../../review_models.dart';
+import '../app_scope.dart';
 import '../v3/v3_tokens.dart';
+import '../widgets/focus_ring.dart';
 
 /// 剧评面板内容：真实评论列表（游标分页），与评分信息合并在
 /// 同一面板（[summary] 为评分/热度/播放 pills），不重复控件。
@@ -223,7 +225,7 @@ class _ReviewsSheetState extends State<ReviewsSheet> {
             const Divider(height: 1, thickness: .5, color: V3.glassCardBorder),
         itemBuilder: (context, index) {
           if (index == _items.length) return _footer();
-          return _ReviewRow(review: _items[index]);
+          return _ReviewRow(review: _items[index], autofocus: index == 0);
         },
       ),
     );
@@ -276,7 +278,9 @@ class _ReviewsSheetState extends State<ReviewsSheet> {
     );
   }
 
-  Widget _actionButton(String label, VoidCallback onTap) => Material(
+  Widget _actionButton(String label, VoidCallback onTap) => FocusRing(
+    radius: 999,
+    child: Material(
     color: V3.glassCard,
     borderRadius: BorderRadius.circular(999),
     clipBehavior: Clip.antiAlias,
@@ -294,12 +298,14 @@ class _ReviewsSheetState extends State<ReviewsSheet> {
         ),
       ),
     ),
+    ),
   );
 }
 
 class _ReviewRow extends StatefulWidget {
-  const _ReviewRow({required this.review});
+  const _ReviewRow({required this.review, this.autofocus = false});
   final DramaReview review;
+  final bool autofocus;
 
   @override
   State<_ReviewRow> createState() => _ReviewRowState();
@@ -337,6 +343,9 @@ class _ReviewRowState extends State<_ReviewRow> {
     // TV 遥控/PC 键盘逐行焦点：聚焦时高亮并滚入可见区；
     // 手机触摸滚动不受影响（行本身无点击动作）。
     return Focus(
+      autofocus:
+          widget.autofocus &&
+          AppScope.formFactorOf(context) != FormFactor.phone,
       focusNode: _focusNode,
       onFocusChange: _onFocusChange,
       child: DecoratedBox(

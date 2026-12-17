@@ -767,7 +767,7 @@ class _EpisodeCell extends StatelessWidget {
             color: background,
             borderRadius: radius,
             border: selected == true && !dark
-                ? Border.all(color: colors.primary, width: 2)
+                ? Border.all(color: Colors.white, width: 2)
                 : dark && !highlighted
                 ? Border.all(color: V3.glassCardBorder)
                 : null,

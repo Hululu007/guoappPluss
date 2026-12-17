@@ -129,7 +129,7 @@ class EpisodeOrderToggle extends StatelessWidget {
                 borderRadius: radius,
                 side: BorderSide(
                   color: focused
-                      ? V3.accentSolid
+                      ? Colors.white
                       : isDark
                       ? V3.glassCardBorder
                       : colors.outlineVariant,

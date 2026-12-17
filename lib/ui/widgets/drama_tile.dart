@@ -493,7 +493,7 @@ class ProgressPoster extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(_coverRadius),
-                    border: Border.all(color: V3.accentSolid, width: 3),
+                    border: Border.all(color: Colors.white, width: 2),
                   ),
                 ),
               ),

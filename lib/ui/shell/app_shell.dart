@@ -360,6 +360,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _followEntry = FocusNode();
   final _mineEntry = FocusNode();
   final _header = FocusNode();
+  final _sideMenuFocus = FocusNode(debugLabel: 'side-menu');
+  final _sideCalendarFocus = FocusNode(debugLabel: 'side-calendar');
+  final _sideSettingsFocus = FocusNode(debugLabel: 'side-settings');
+  var _wasPad = false;
+  var _padInitialFocusLanded = false;
   final _explore = GlobalKey<ExplorePageState>();
   final _v3Home = GlobalKey<V3HomeState>();
   final _tabBarHiders = _TabBarHiders();
@@ -461,6 +466,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _followEntry.dispose();
     _mineEntry.dispose();
     _header.dispose();
+    _sideMenuFocus.dispose();
+    _sideCalendarFocus.dispose();
+    _sideSettingsFocus.dispose();
     _tabBarHiders.dispose();
     _exitWindow?.cancel();
     _startupTimer?.cancel();
@@ -574,9 +582,77 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
+  /// pad 初始/悬空焦点落侧栏当前 tab，与 TV 顶栏同口径。
+  void _landPadFocus({bool force = false}) {
+    void check() {
+      if (!mounted ||
+          AppScope.formFactorOf(context) != FormFactor.pad) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (!force && primary != null && primary is! FocusScopeNode) return;
+      final node = _tabFocus[_tab.index];
+      if (node.context != null) {
+        node.requestFocus();
+        _padInitialFocusLanded = true;
+      }
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      check();
+      WidgetsBinding.instance.scheduleFrame();
+      WidgetsBinding.instance.addPostFrameCallback((_) => check());
+    });
+  }
+
+  KeyEventResult _onSideKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.ignored;
+    }
+    final entry = switch (_tab) {
+      AppTab.follow => _followEntry,
+      AppTab.mine => _mineEntry,
+      AppTab.explore || AppTab.history => null,
+    };
+    if (entry?.context != null) {
+      revealFocus(entry!);
+      return KeyEventResult.handled;
+    }
+    final moved =
+        FocusManager.instance.primaryFocus?.focusInDirection(
+          TraversalDirection.right,
+        ) ??
+        false;
+    return moved ? KeyEventResult.handled : KeyEventResult.ignored;
+  }
+
+  KeyEventResult _onContentKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowLeft ||
+        textFieldKeepsKey(LogicalKeyboardKey.arrowLeft)) {
+      return KeyEventResult.ignored;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || primary is FocusScopeNode) {
+      return KeyEventResult.ignored;
+    }
+    final moved = primary.focusInDirection(TraversalDirection.left);
+    final now = FocusManager.instance.primaryFocus;
+    final inSidebar =
+        now == _sideMenuFocus ||
+        now == _sideCalendarFocus ||
+        now == _sideSettingsFocus ||
+        _tabFocus.contains(now);
+    if (!moved || inSidebar) _tabFocus[_tab.index].requestFocus();
+    return KeyEventResult.handled;
+  }
+
   void _followFocus() {
     final previous = _lastFocus;
     final focused = _lastFocus = FocusManager.instance.primaryFocus;
+    // pad/window 侧栏：焦点移动不切页、不弹回，OK/回车才切。
+    if (!mounted || !AppScope.of(context).television) return;
     final index = _tabFocus.indexWhere((node) => node == focused);
     if (index < 0) return;
     if (previous?.ancestors.contains(_header) ?? false) {
@@ -704,6 +780,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         (!_wasTelevision || (_wasCovered && !covered) || _tab != _wasTab)) {
       _landTelevisionFocus();
     }
+    final pad = AppScope.formFactorOf(context) == FormFactor.pad;
+    if (pad && (!covered)) {
+      if (!_padInitialFocusLanded) {
+        _landPadFocus(force: true);
+      } else if (!_wasPad || (_wasCovered && !covered)) {
+        _landPadFocus();
+      }
+    }
+    _wasPad = pad;
     _wasTelevision = television;
     _wasCovered = covered;
     _wasTab = _tab;
@@ -873,6 +958,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // PC/平板左侧导航常驻不隐藏（Jordan 定版）：展开/图标两态，
     // 永不进入隐藏态，旧版已存的隐藏标记直接忽略。
     // TV 走顶部导航（参考图版式），见 build 的 television 分支。
+    final pad = AppScope.formFactorOf(context) == FormFactor.pad;
     final roomy = AppScope.sidebarRoomyOf(context);
     final expanded = roomy && widget.store.sideBarExpanded;
     void cycleSidebar() {
@@ -894,8 +980,16 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final scaffold = Scaffold(
       body: Row(
         children: [
-          _SideBar(
-            store: widget.store,
+          Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: pad ? _onSideKey : null,
+            child: _SideBar(
+              tabFocus: _tabFocus,
+              menuFocus: _sideMenuFocus,
+              calendarFocus: _sideCalendarFocus,
+              settingsFocus: _sideSettingsFocus,
+              store: widget.store,
             v3: _v3Ui,
             tabs: _tabs,
             selected: _tab,
@@ -912,10 +1006,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               target: ('settings', null),
             ),
             // 窄窗口隐藏菜单钮（点了也没反应，不留死键）。
-            onToggle: roomy ? cycleSidebar : null,
+              onToggle: roomy ? cycleSidebar : null,
+            ),
           ),
           Expanded(
-            child: RepaintBoundary(
+            child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: pad ? _onContentKey : null,
+              child: RepaintBoundary(
               child: Builder(
                 builder: (body) => MediaQuery.paddingOf(body).left == 0
                     ? bodyContent
@@ -924,6 +1023,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         removeLeft: true,
                         child: bodyContent,
                       ),
+                ),
               ),
             ),
           ),
@@ -968,7 +1068,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ): () =>
               _tap(tab),
       },
-      child: Focus(autofocus: true, child: scaffold),
+      child: Focus(
+        autofocus: !pad,
+        canRequestFocus: !pad,
+        skipTraversal: pad,
+        child: scaffold,
+      ),
     );
   }
 
@@ -1498,6 +1603,10 @@ class _TabFade extends StatelessWidget {
 
 class _SideBar extends StatefulWidget {
   const _SideBar({
+    required this.tabFocus,
+    required this.menuFocus,
+    required this.calendarFocus,
+    required this.settingsFocus,
     required this.store,
     required this.tabs,
     this.v3 = false,
@@ -1509,6 +1618,10 @@ class _SideBar extends StatefulWidget {
     required this.onSettings,
     this.onToggle,
   });
+  final List<FocusNode> tabFocus;
+  final FocusNode menuFocus;
+  final FocusNode calendarFocus;
+  final FocusNode settingsFocus;
   final LocalStore store;
   final List<AppTab> tabs;
   final AppTab selected;
@@ -1564,7 +1677,9 @@ class _SideBarState extends State<_SideBar> {
               metrics.inset,
               12,
             ),
-            child: Column(
+            child: FocusTraversalGroup(
+              policy: OrderedTraversalPolicy(),
+              child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: metrics.spacing,
               children: [
@@ -1577,19 +1692,25 @@ class _SideBarState extends State<_SideBar> {
                         width: 56,
                         height: 48,
                         child: Center(
-                          child: BarButton(
+                          child: FocusTraversalOrder(
+                            order: const NumericFocusOrder(0),
+                            child: BarButton(
+                            focusNode: widget.menuFocus,
                             icon: Icons.menu_rounded,
                             tooltip: expanded
                                 ? tr('收起侧栏（Ctrl+B）')
                                 : tr('展开侧栏（Ctrl+B）'),
                             onPressed: onToggle,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
-                for (final tab in widget.tabs)
+                for (final (i, tab) in widget.tabs.indexed)
                   _SideItem(
+                    order: 1 + i,
+                    focusNode: widget.tabFocus[tab.index],
                     v3: widget.v3,
                     tab: tab,
                     selected: tab == widget.selected,
@@ -1603,6 +1724,8 @@ class _SideBarState extends State<_SideBar> {
                   store: widget.store,
                   feature: SourceFeature.calendar,
                   child: _SideAction(
+                    order: 80,
+                    focusNode: widget.calendarFocus,
                     v3: widget.v3,
                     icon: Icons.calendar_month_rounded,
                     label: tr('新剧日历'),
@@ -1613,6 +1736,8 @@ class _SideBarState extends State<_SideBar> {
                 ),
                 const Spacer(),
                 _SideAction(
+                  order: 90,
+                  focusNode: widget.settingsFocus,
                   v3: widget.v3,
                   icon: Icons.settings_outlined,
                   label: tr('设置'),
@@ -1621,6 +1746,7 @@ class _SideBarState extends State<_SideBar> {
                   onTap: widget.onSettings,
                 ),
               ],
+              ),
             ),
           ),
         ),
@@ -1631,6 +1757,8 @@ class _SideBarState extends State<_SideBar> {
 
 class _SideAction extends StatelessWidget {
   const _SideAction({
+    this.order = 0,
+    this.focusNode,
     required this.v3,
     required this.icon,
     required this.label,
@@ -1638,6 +1766,8 @@ class _SideAction extends StatelessWidget {
     required this.metrics,
     required this.onTap,
   });
+  final int order;
+  final FocusNode? focusNode;
   final bool v3;
   final IconData icon;
   final String label;
@@ -1649,11 +1779,14 @@ class _SideAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final color = v3 ? V3.textTertiary : colors.onSurfaceVariant;
-    return FocusRing(
+    return FocusTraversalOrder(
+      order: NumericFocusOrder(order.toDouble()),
+      child: FocusRing(
       radius: metrics.itemHeight / 2,
       child: Material(
         type: MaterialType.transparency,
         child: InkWell(
+          focusNode: focusNode,
           borderRadius: BorderRadius.circular(999),
           onTap: onTap,
           child: SizedBox(
@@ -1685,12 +1818,15 @@ class _SideAction extends StatelessWidget {
           ),
         ),
       ),
+      ),
     );
   }
 }
 
 class _SideItem extends StatelessWidget {
   const _SideItem({
+    this.order = 0,
+    this.focusNode,
     required this.tab,
     this.v3 = false,
     required this.selected,
@@ -1699,6 +1835,8 @@ class _SideItem extends StatelessWidget {
     required this.badged,
     required this.onTap,
   });
+  final int order;
+  final FocusNode? focusNode;
   final AppTab tab;
   final bool selected;
   final bool expanded;
@@ -1744,6 +1882,7 @@ class _SideItem extends StatelessWidget {
         type: MaterialType.transparency,
         child: InkWell(
           key: ValueKey('nav-${tab.name}'),
+          focusNode: focusNode,
           onTap: onTap,
           child: SizedBox(
             height: metrics.itemHeight,
@@ -1795,11 +1934,14 @@ class _SideItem extends StatelessWidget {
         ),
       ),
     );
-    return Semantics(
+    return FocusTraversalOrder(
+      order: NumericFocusOrder(order.toDouble()),
+      child: Semantics(
       selected: selected,
       child: FocusRing(
         radius: metrics.itemHeight / 2,
         child: expanded ? item : Tooltip(message: tab.label, child: item),
+      ),
       ),
     );
   }

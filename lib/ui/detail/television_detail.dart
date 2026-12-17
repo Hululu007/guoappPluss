@@ -153,6 +153,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       2 +
       (_updateInfo.hasUpdates ? 1 : 0) +
       (widget.onOtherFollows == null ? 0 : 1) +
+      (widget.onReviews == null ? 0 : 1) +
       (_details.drama.description.isEmpty ? 0 : 1);
 
   int get _seasonIndex =>

@@ -323,6 +323,10 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                 itemBuilder: (context, index) => _ChoiceCell<T>(
                   option: options[index],
                   selected: options[index].value == selected,
+                  autofocus:
+                      options[index].value == selected ||
+                      (index == 0 &&
+                          !options.any((o) => o.value == selected)),
                   form: form,
                 ),
               ),
@@ -372,10 +376,12 @@ class _ChoiceCell<T> extends StatelessWidget {
   const _ChoiceCell({
     required this.option,
     required this.selected,
+    this.autofocus = false,
     required this.form,
   });
   final ChoiceOption<T> option;
   final bool selected;
+  final bool autofocus;
   final FormFactor form;
 
   @override
@@ -402,7 +408,7 @@ class _ChoiceCell<T> extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          autofocus: selected,
+          autofocus: autofocus,
           focusColor: Colors.transparent,
           onTap: () => Navigator.pop(context, option.value),
           child: Semantics(

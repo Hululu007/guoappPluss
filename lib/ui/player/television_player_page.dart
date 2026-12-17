@@ -2417,10 +2417,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   builder: (context, _) {
                     final focused = _options[index].hasPrimaryFocus;
                     final ink = focused
-                        ? colors.onPrimary
+                        ? Colors.black
                         : Colors.white.withValues(alpha: .92);
                     final subInk = focused
-                        ? colors.onPrimary.withValues(alpha: .82)
+                        ? Colors.black.withValues(alpha: .7)
                         : Colors.white.withValues(alpha: .56);
                     if (item == _SkipItem.clear) {
                       return Semantics(
@@ -2440,7 +2440,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                             padding: const EdgeInsets.symmetric(horizontal: 12),
                             decoration: BoxDecoration(
                               color: focused
-                                  ? colors.primary
+                                  ? Colors.white
                                   : Colors.white.withValues(alpha: .06),
                               borderRadius: BorderRadius.circular(10),
                             ),
@@ -2487,7 +2487,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           ]);
                     final accent = isIntro ? colors.primary : colors.tertiary;
                     final valueColor = focused
-                        ? colors.onPrimary
+                        ? Colors.black
                         : active
                         ? accent
                         : Colors.white.withValues(alpha: .56);
@@ -2511,7 +2511,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                           ),
                           decoration: BoxDecoration(
                             color: focused
-                                ? colors.primary
+                                ? Colors.white
                                 : Colors.white.withValues(alpha: .06),
                             borderRadius: BorderRadius.circular(10),
                           ),
@@ -2524,7 +2524,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                                     : Icons.last_page_rounded,
                                 size: 22,
                                 color: focused
-                                    ? colors.onPrimary
+                                    ? Colors.black
                                     : active
                                     ? accent
                                     : Colors.white.withValues(alpha: .6),

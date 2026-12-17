@@ -239,6 +239,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 }),
               ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: const BorderSide(color: Colors.white, width: 2),
+        ),
       ),
     ),
   );

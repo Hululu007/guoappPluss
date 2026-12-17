@@ -181,21 +181,20 @@ class _OutlinePainter extends CustomPainter {
     final inset = outline.spread - 1.5;
     final rect = (Offset.zero & leader).inflate(inset);
     final radius = Radius.circular(outline.radius + inset);
-    // 双层描边：深色晕 + 强调色环，浅色海报/白胶囊上都看得见，
-    // 与选中态的白色明确区分。
+    // 白色细边 2dp + 1dp 黑色伴随边，浅色海报上也看得见。
     canvas
       ..drawRRect(
-        RRect.fromRectAndRadius(rect.inflate(2), radius),
+        RRect.fromRectAndRadius(rect.inflate(1.5), radius),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 7
-          ..color = const Color(0xCC000000),
+          ..strokeWidth = 3
+          ..color = const Color(0x99000000),
       )
       ..drawRRect(
         RRect.fromRectAndRadius(rect, radius),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 4
+          ..strokeWidth = 2
           ..color = outline.color,
       );
   }
@@ -335,13 +334,13 @@ class _MotionPainter extends CustomPainter {
       ..clipRect(ring.clip)
       ..drawRRect(
         RRect.fromRectAndRadius(
-          ring.rect.inflate(2),
-          Radius.circular(ring.radius + 2),
+          ring.rect.inflate(1.5),
+          Radius.circular(ring.radius + 1.5),
         ),
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = ring.stroke + 3
-          ..color = const Color(0xCC000000),
+          ..strokeWidth = ring.stroke + 1
+          ..color = const Color(0x99000000),
       )
       ..drawRRect(
         RRect.fromRectAndRadius(ring.rect, Radius.circular(ring.radius)),
@@ -466,7 +465,7 @@ class _FocusOutlineState extends State<FocusOutline> {
     return (
       rect: rect,
       radius: math.min((widget.radius + inset) * scale, rect.shortestSide / 2),
-      stroke: 4 * scale,
+      stroke: 2 * scale,
       clip: MatrixUtils.transformRect(
         area.getTransformTo(root),
         Offset.zero & area.size,
@@ -482,7 +481,7 @@ class _FocusOutlineState extends State<FocusOutline> {
       return widget.child;
     }
     _ensureTracking(context);
-    _color = V3.accentSolid;
+    _color = Colors.white;
     final _Outline? outline = widget.visible
         ? (
             link: _link!,
@@ -511,7 +510,7 @@ class FocusRing extends StatefulWidget {
     required this.radius,
     required this.child,
     this.offset = 3,
-    this.scale = 1.08,
+    this.scale = 1.05,
   });
   final double radius;
   final Widget child;
@@ -595,14 +594,14 @@ class FocusPill extends StatelessWidget {
         final focused = focusVisible(focusNode.hasPrimaryFocus);
         final style = DefaultTextStyle.of(context).style.merge(textStyle);
         return AnimatedScale(
-          scale: focused ? 1.08 : 1,
+          scale: focused ? 1.05 : 1,
           duration: duration,
           child: AnimatedContainer(
             duration: duration,
             decoration: ShapeDecoration(
               shape: StadiumBorder(
                 side: focused
-                    ? const BorderSide(color: V3.accentSolid, width: 3)
+                    ? BorderSide(color: dark ? Colors.black : Colors.white, width: 2)
                     : selected
                     ? BorderSide(
                         color: dark

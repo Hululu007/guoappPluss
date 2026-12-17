@@ -542,7 +542,7 @@ abstract final class AppTheme {
         ),
       ),
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      focusColor: colors.primary.withValues(alpha: 0.16),
+      focusColor: Colors.white.withValues(alpha: 0.12),
       iconButtonTheme: IconButtonThemeData(
         style: merged(theme.iconButtonTheme.style, sized: false),
       ),

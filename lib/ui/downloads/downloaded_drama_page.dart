@@ -1213,7 +1213,7 @@ class _EpisodeCard extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
             side: selected == true
-                ? BorderSide(color: colors.primary, width: 2)
+                ? BorderSide(color: Colors.white, width: 2)
                 : BorderSide.none,
           ),
           clipBehavior: Clip.antiAlias,

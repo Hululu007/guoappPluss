@@ -1264,7 +1264,7 @@ class _HeroCard extends StatelessWidget {
                     onPageChanged: onPageChanged,
                     itemBuilder: (context, i) => ExcludeFocus(
                       // 电视端只让当前页按钮进焦点序，左右键不会跳到屏外页。
-                      excluding: television && i != index,
+                      excluding: i != index,
                       child: _HeroPage(
                         drama: items[i],
                         television: television,

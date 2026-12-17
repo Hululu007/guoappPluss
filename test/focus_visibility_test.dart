@@ -54,7 +54,7 @@ void main() {
     expect(decoration.color, V3.pillWhite);
   });
 
-  testWidgets('V3Chip：选中+聚焦描边是强调色，不是白边压白底', (tester) async {
+  testWidgets('V3Chip：选中+聚焦是黑色细边，不是白边压白底', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
@@ -76,7 +76,7 @@ void main() {
     );
     final decoration = container.decoration! as ShapeDecoration;
     final shape = decoration.shape as SquircleBorder;
-    expect(shape.side.color, V3.accentSolid);
-    expect(shape.side.width, 3);
+    expect(shape.side.color, Colors.black);
+    expect(shape.side.width, 2);
   });
 }

@@ -87,7 +87,7 @@ class _V3ChipState extends State<V3Chip> {
     // 不冒描边，与 FocusRing 的口径一致。
     final focused = widget.focused || focusVisible(_focused);
     final chip = AnimatedScale(
-      scale: focused ? 1.12 : 1,
+      scale: focused ? 1.05 : 1,
       duration: V3.short,
       curve: V3.ease,
       child: AnimatedContainer(
@@ -107,7 +107,7 @@ class _V3ChipState extends State<V3Chip> {
           shape: SquircleBorder(
             radius: V3.radiusChip,
             side: focused
-                ? const BorderSide(color: V3.accentSolid, width: 3)
+                ? BorderSide(color: widget.selected ? Colors.black : Colors.white, width: 2)
                 : BorderSide(
                     color: widget.selected
                         ? Colors.transparent
