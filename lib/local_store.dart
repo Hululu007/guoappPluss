@@ -1075,7 +1075,8 @@ class LocalStore extends ChangeNotifier {
   bool get televisionKeyboard => _backupFlag('televisionKeyboard');
   bool get historyTab => _backupFlag('historyTab');
   bool get exploreBanner => _backupFlag('exploreBanner');
-  bool get v3Ui => _backupFlag('v3Ui');
+  /// 原版界面已删除，只留新版：存档/备份里的 v3Ui=false 忽略。
+  bool get v3Ui => true;
 
   bool get pureBlack => _backupFlag('pureBlack');
   bool get translateContent => _backupFlag('translateContent');
@@ -1444,7 +1445,6 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
-  Future<void> setV3Ui(bool value) => _setting('v3Ui', value);
   Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);

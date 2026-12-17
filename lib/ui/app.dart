@@ -720,7 +720,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final systemColor = (store?.followSystemColor ?? true)
         ? _systemColor
         : null;
-    final v3 = store?.v3Ui ?? false;
+    final v3 = store?.v3Ui ?? true;
     final seed = v3
         ? V3.accentSolid
         : systemColor ?? Color((store?.themeColor ?? ThemeColor.orange).seed);

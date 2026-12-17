@@ -30,7 +30,9 @@ void openUsers(BuildContext context, LocalStore store) => openPage<void>(
           appBar: GlassAppBar(title: SettingsGroup.users.label),
           body: ListView(
             padding: EdgeInsets.fromLTRB(
-              16, 6, 16,
+              16,
+              6,
+              16,
               24 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [
@@ -169,13 +171,8 @@ class _SettingsPageState extends State<SettingsPage> {
     final store = widget.store;
     final scope = AppScope.of(context);
     return switch (group) {
-      SettingsGroup.appearance => [
-        themeModes[store.themeMode],
-        scope.systemColorAvailable && store.followSystemColor
-            ? tr('系统取色')
-            : store.themeColor.label,
-        displayModes[platformDisplayMode(store.displayMode)],
-      ].join(' · '),
+      SettingsGroup.appearance =>
+        displayModes[platformDisplayMode(store.displayMode)] ?? '',
       SettingsGroup.playback => tr('倍速、清晰度、解码与手势'),
       SettingsGroup.danmaku => tr('字号、颜色、显示区域与屏蔽词'),
       SettingsGroup.bindings =>
@@ -376,7 +373,9 @@ class _SettingsPageState extends State<SettingsPage> {
           listenable: widget.store,
           builder: (context, _) => ListView(
             padding: EdgeInsets.fromLTRB(
-              16, 6, 16,
+              16,
+              6,
+              16,
               24 + MediaQuery.paddingOf(context).bottom,
             ),
             children: [

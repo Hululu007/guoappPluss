@@ -43,7 +43,7 @@ import 'sync_settings.dart';
 
 /// 分组按使用频率排：播放/外观/弹幕/下载在前，备份与站源相关居中，
 /// 低频与危险项（代理、控制、用户、重置）收进后面与「高级」。
-/// 双主题共用同一套设置，界面风格在外观里切换，两主题不各设一份。
+/// 只留新版界面，设置只有一套。
 enum SettingsGroup {
   playback('播放', Icons.play_arrow_rounded, Color(0xFFFF375F)),
   appearance('外观', Icons.palette_rounded, Color(0xFFFF9500)),
@@ -117,12 +117,6 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
     keywords: '详情页 全季 相关季 直接播放 跳过详情 directPlay',
     group: SettingsGroup.playback,
   ),
-  (
-    title: tr('界面风格'),
-    keywords: '主题 短剧之家 原版 风格 双主题',
-    group: SettingsGroup.appearance,
-  ),
-  (title: tr('主题模式'), keywords: '深色 浅色 夜间 黑暗', group: SettingsGroup.appearance),
   (
     title: tr('语言'),
     keywords: '语言 中文 英文 language',
