@@ -2,7 +2,14 @@
 
 import unittest
 
-from scripts.build_pages import is_prerelease, render_history
+from scripts.build_pages import (
+    PAGE_GATE_MARKER,
+    _aes256_encrypt_block,
+    _aes256_round_keys,
+    encrypt_page,
+    is_prerelease,
+    render_history,
+)
 
 
 def _release(tag, name, prerelease=False):
@@ -41,6 +48,27 @@ class PrereleaseFilterTest(unittest.TestCase):
         self.assertIn("2.5.59", html)
         self.assertNotIn("2.5.60", html)
         self.assertNotIn("app-pre-release", html)
+
+
+class PageGateTest(unittest.TestCase):
+    def test_aes256_known_vector(self):
+        # FIPS-197 附录 C.3 的 AES-256 向量，防自实现 AES 写错。
+        key = bytes(range(32))
+        block = bytes.fromhex("00112233445566778899aabbccddeeff")
+        self.assertEqual(
+            _aes256_encrypt_block(_aes256_round_keys(key), block).hex(),
+            "8ea2b7ca516745bfeafc49904b496089",
+        )
+
+    def test_gate_hides_plaintext(self):
+        gate = encrypt_page(
+            "<html>https://example.com/secret.apk</html>", "pw-for-test"
+        )
+        self.assertIn(PAGE_GATE_MARKER, gate)
+        self.assertNotIn("example.com", gate)
+        self.assertNotIn("secret.apk", gate)
+        # 每次盐和计数器都随机，同一页面两次加密密文不同。
+        self.assertNotEqual(gate, encrypt_page("<html>x</html>", "pw-for-test"))
 
 
 if __name__ == "__main__":

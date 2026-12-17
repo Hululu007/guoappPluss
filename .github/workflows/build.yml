@@ -961,6 +961,7 @@ jobs:
         if: needs.prepare.outputs.release_type == 'release' || needs.prepare.outputs.release_type == 'supplement'
         env:
           GH_TOKEN: ${{ secrets.SYNC_TOKEN }}
+          DOWNLOAD_PAGE_PASSWORD: ${{ secrets.DOWNLOAD_PAGE_PASSWORD }}
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"

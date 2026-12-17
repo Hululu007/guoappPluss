@@ -1,17 +1,26 @@
 """生成糖果的下载站（GitHub Pages）与内置更新清单。
 
 产物：
-  dist-pages/index.html   下载页
+  dist-pages/index.html   下载页（设了 DOWNLOAD_PAGE_PASSWORD 时整页加密，
+                          打开先输密码；密码只从环境变量/Secret 读，永不进仓库）
   dist-pages/v1/latest    客户端 `GET {UPDATE_SERVER_URL}/v1/latest` 读的静态清单
   dist-pages/update.json  同一份清单的别名，便于人工查看与别处引用
+
+更新清单与 remote-switch.json 等机器读的文件永远不加密，软件内更新不受影响；
+密码只锁给人看的下载页。Release 安装包本身仍在公开仓库，知道仓库地址的人
+仍能直接下载，页面密码挡的是下载页入口，不是文件本身。
 """
 
 from __future__ import annotations
 
+import base64
+import hashlib
+import hmac
 import html
 import json
 import os
 import re
+import secrets
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -631,6 +640,229 @@ __HISTORY__
 
 
 
+# --- 下载页密码门 -----------------------------------------------------------
+# GitHub Pages 没有服务端鉴权，唯一真锁法是把页面内容加密后发布，浏览器里
+# 输对密码才用 WebCrypto 解开。构造：PBKDF2-HMAC-SHA256（60 万轮）派生
+# 64 字节，前半 AES-256-CTR 加密、后半 HMAC-SHA256 先验后解（错密码直接
+# 拒绝，不会解出乱码页）。Python 标准库没有 AES，这里只实现加密方向的
+# AES 分组（CTR 只需要加密方向），解密交给浏览器 WebCrypto。
+# 密码只从环境变量 DOWNLOAD_PAGE_PASSWORD 读（CI 里来自仓库 Secret，
+# 由仓库主人自己在 GitHub 设置页填），不写进代码、仓库或日志。
+
+PAGE_GATE_MARKER = "candy-page-gate-v1"
+_PBKDF2_ITERATIONS = 600_000
+
+
+def _gf_mul(a: int, b: int) -> int:
+    result = 0
+    while b:
+        if b & 1:
+            result ^= a
+        a = ((a << 1) ^ (0x1B if a & 0x80 else 0)) & 0xFF
+        b >>= 1
+    return result
+
+
+def _aes_sbox() -> list[int]:
+    # S 盒按定义生成（GF(2^8) 求逆 + 仿射变换），避免手抄 256 项表抄错。
+    box = []
+    for value in range(256):
+        inverse = 0
+        if value:
+            # value^254 即乘法逆元
+            inverse = 1
+            base, exponent = value, 254
+            while exponent:
+                if exponent & 1:
+                    inverse = _gf_mul(inverse, base)
+                base = _gf_mul(base, base)
+                exponent >>= 1
+        s = inverse
+        for shift in (1, 2, 3, 4):
+            s ^= ((inverse << shift) | (inverse >> (8 - shift))) & 0xFF
+        box.append((s ^ 0x63) & 0xFF)
+    return box
+
+
+_SBOX = _aes_sbox()
+_RCON = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40]
+
+
+def _aes256_round_keys(key: bytes) -> list[bytes]:
+    words = [list(key[i : i + 4]) for i in range(0, 32, 4)]
+    for i in range(8, 60):
+        temp = list(words[i - 1])
+        if i % 8 == 0:
+            temp = temp[1:] + temp[:1]
+            temp = [_SBOX[b] for b in temp]
+            temp[0] ^= _RCON[i // 8 - 1]
+        elif i % 8 == 4:
+            temp = [_SBOX[b] for b in temp]
+        words.append([words[i - 8][j] ^ temp[j] for j in range(4)])
+    return [
+        bytes(b for word in words[round_ * 4 : round_ * 4 + 4] for b in word)
+        for round_ in range(15)
+    ]
+
+
+def _aes256_encrypt_block(round_keys: list[bytes], block: bytes) -> bytes:
+    # state 按列主序：state[col * 4 + row]
+    state = [block[i] ^ round_keys[0][i] for i in range(16)]
+    for round_ in range(1, 15):
+        state = [_SBOX[b] for b in state]
+        # ShiftRows：第 row 行左移 row 列
+        state = [
+            state[((col + row) % 4) * 4 + row] for col in range(4) for row in range(4)
+        ]
+        if round_ < 14:  # MixColumns，最后一轮跳过
+            mixed = [0] * 16
+            for col in range(4):
+                c = state[col * 4 : col * 4 + 4]
+                mixed[col * 4 + 0] = _gf_mul(c[0], 2) ^ _gf_mul(c[1], 3) ^ c[2] ^ c[3]
+                mixed[col * 4 + 1] = c[0] ^ _gf_mul(c[1], 2) ^ _gf_mul(c[2], 3) ^ c[3]
+                mixed[col * 4 + 2] = c[0] ^ c[1] ^ _gf_mul(c[2], 2) ^ _gf_mul(c[3], 3)
+                mixed[col * 4 + 3] = _gf_mul(c[0], 3) ^ c[1] ^ c[2] ^ _gf_mul(c[3], 2)
+            state = mixed
+        state = [state[i] ^ round_keys[round_][i] for i in range(16)]
+    return bytes(state)
+
+
+def _aes256_ctr_crypt(key: bytes, counter_block: bytes, data: bytes) -> bytes:
+    round_keys = _aes256_round_keys(key)
+    counter = int.from_bytes(counter_block, "big")
+    out = bytearray()
+    for offset in range(0, len(data), 16):
+        keystream = _aes256_encrypt_block(
+            round_keys, counter.to_bytes(16, "big")
+        )
+        chunk = data[offset : offset + 16]
+        out.extend(b ^ k for b, k in zip(chunk, keystream))
+        counter = (counter + 1) % (1 << 128)
+    return bytes(out)
+
+
+def encrypt_page(page: str, password: str) -> str:
+    """把整页 HTML 加密成一个只剩密码输入框的门页。"""
+    salt = secrets.token_bytes(16)
+    counter_block = secrets.token_bytes(16)
+    derived = hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS, dklen=64
+    )
+    ciphertext = _aes256_ctr_crypt(
+        derived[:32], counter_block, page.encode("utf-8")
+    )
+    mac = hmac.new(
+        derived[32:], salt + counter_block + ciphertext, hashlib.sha256
+    ).digest()
+    blob = {
+        "salt": base64.b64encode(salt).decode(),
+        "counter": base64.b64encode(counter_block).decode(),
+        "ciphertext": base64.b64encode(ciphertext).decode(),
+        "mac": base64.b64encode(mac).decode(),
+        "iterations": _PBKDF2_ITERATIONS,
+    }
+    return PAGE_GATE.replace("__BLOB__", json.dumps(blob))
+
+
+PAGE_GATE = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>糖果 Candy</title>
+<style>
+  body { margin:0; min-height:100svh; display:grid; place-items:center;
+    background:#0e1014; color:#f4f5f7;
+    font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif; }
+  main { width:min(340px,calc(100vw - 48px)); text-align:center; }
+  h1 { font-size:22px; margin:0 0 6px; }
+  p { margin:0 0 22px; color:rgba(244,245,247,.62); font-size:13px; }
+  input[type=password] { width:100%; box-sizing:border-box; padding:13px 16px;
+    border-radius:14px; border:1px solid rgba(255,255,255,.16);
+    background:rgba(255,255,255,.06); color:inherit; font-size:16px; outline:none; }
+  input[type=password]:focus { border-color:rgba(255,255,255,.45); }
+  label { display:flex; gap:8px; align-items:center; justify-content:center;
+    margin:14px 0 4px; font-size:13px; color:rgba(244,245,247,.62); cursor:pointer; }
+  button { width:100%; margin-top:14px; padding:13px; border:0; border-radius:14px;
+    background:linear-gradient(120deg,#8b5cf6,#3b82f6); color:#fff;
+    font-size:16px; font-weight:600; cursor:pointer; }
+  button:disabled { opacity:.55; cursor:default; }
+  #error { min-height:22px; margin:12px 0 0; color:#ff8a8a; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>糖果 Candy</h1>
+  <p>下载页已加密，请输入密码</p>
+  <form id="gate">
+    <input id="password" type="password" autocomplete="current-password"
+      placeholder="密码" autofocus required>
+    <label><input id="remember" type="checkbox">在这台设备记住密码</label>
+    <button id="submit" type="submit">打开下载页</button>
+    <p id="error" role="alert"></p>
+  </form>
+</main>
+<script>
+"use strict";
+// candy-page-gate-v1：整页密文，密码对了才在本地解开，服务器上没有明文。
+const BLOB = __BLOB__;
+const STORE_KEY = "candy-page-gate-pw";
+const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+async function unlock(password) {
+  const salt = b64(BLOB.salt), counter = b64(BLOB.counter);
+  const ciphertext = b64(BLOB.ciphertext), mac = b64(BLOB.mac);
+  const material = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const derived = new Uint8Array(await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt, iterations: BLOB.iterations },
+    material, 512));
+  const macKey = await crypto.subtle.importKey(
+    "raw", derived.slice(32), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const signed = new Uint8Array(salt.length + counter.length + ciphertext.length);
+  signed.set(salt); signed.set(counter, salt.length);
+  signed.set(ciphertext, salt.length + counter.length);
+  if (!await crypto.subtle.verify("HMAC", macKey, mac, signed)) return null;
+  const encKey = await crypto.subtle.importKey(
+    "raw", derived.slice(0, 32), "AES-CTR", false, ["decrypt"]);
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-CTR", counter, length: 128 }, encKey, ciphertext);
+  return new TextDecoder().decode(plain);
+}
+const form = document.getElementById("gate");
+const input = document.getElementById("password");
+const remember = document.getElementById("remember");
+const submit = document.getElementById("submit");
+const error = document.getElementById("error");
+async function attempt(password, fromStore) {
+  submit.disabled = true; error.textContent = "";
+  try {
+    const page = await unlock(password);
+    if (page === null) {
+      if (fromStore) { localStorage.removeItem(STORE_KEY); sessionStorage.removeItem(STORE_KEY); }
+      else error.textContent = "密码不对，再试一次";
+      return;
+    }
+    if (remember.checked) localStorage.setItem(STORE_KEY, password);
+    else if (!fromStore) sessionStorage.setItem(STORE_KEY, password);
+    document.open(); document.write(page); document.close();
+  } catch (e) {
+    error.textContent = "解锁失败，请换现代浏览器重试";
+  } finally { submit.disabled = false; }
+}
+form.addEventListener("submit", (event) => {
+  event.preventDefault();
+  attempt(input.value, false);
+});
+const stored = localStorage.getItem(STORE_KEY) || sessionStorage.getItem(STORE_KEY);
+if (stored) { remember.checked = !!localStorage.getItem(STORE_KEY); attempt(stored, true); }
+</script>
+</body>
+</html>
+"""
+
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     (OUT / "v1").mkdir(exist_ok=True)
@@ -683,7 +915,21 @@ def main() -> None:
         .replace("__HISTORY__", render_history(data))
         .replace("__REPO__", REPO)
     )
-    (OUT / "index.html").write_text(page, encoding="utf-8")
+    # 只锁给人看的下载页；上面的更新清单永远明文，软件内更新不受影响。
+    # 密码来自环境变量（CI 里是仓库 Secret DOWNLOAD_PAGE_PASSWORD）。
+    # 已加密的页在没密码时绝不降回明文：宁可生成失败报错，也不能悄悄解锁。
+    password = os.environ.get("DOWNLOAD_PAGE_PASSWORD") or ""
+    index_path = OUT / "index.html"
+    if password:
+        page = encrypt_page(page, password)
+    elif index_path.exists() and PAGE_GATE_MARKER in index_path.read_text(
+        encoding="utf-8", errors="ignore"
+    ):
+        raise SystemExit(
+            "下载页已加密但没拿到 DOWNLOAD_PAGE_PASSWORD，拒绝生成明文页。"
+            "请确认仓库 Secret 已设置（本地手动生成请先注入该环境变量）。"
+        )
+    index_path.write_text(page, encoding="utf-8")
     print("生成完成：", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), version_full)
 
 

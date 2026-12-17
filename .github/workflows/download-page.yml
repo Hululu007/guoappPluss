@@ -1,0 +1,53 @@
+name: Regenerate download page (password gate)
+
+# 手动重新生成下载页：仓库主人填好 Secret DOWNLOAD_PAGE_PASSWORD 后点一次，
+# 现页面立即变成密码门，不用等下次发版。更新清单仍明文生成，软件内更新不受影响。
+# 密码只存在仓库 Secret 里，由主人自己在 GitHub 设置页填写，永不进代码和日志。
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: download-page
+  cancel-in-progress: false
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: 生成加密下载页并推送
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DOWNLOAD_PAGE_PASSWORD: ${{ secrets.DOWNLOAD_PAGE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${DOWNLOAD_PAGE_PASSWORD}" ]; then
+            echo "::error::还没设置仓库 Secret DOWNLOAD_PAGE_PASSWORD。先到仓库 Settings → Secrets and variables → Actions 新建该 Secret（值就是下载页密码），再重跑本工作流。"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git checkout -B main origin/main
+            python3 scripts/build_pages.py
+            git add docs/
+            if git diff --cached --quiet; then
+              echo "下载页已是最新，无需同步。"
+              exit 0
+            fi
+            git commit -m "docs: download page password gate"
+            if git push origin main; then
+              exit 0
+            fi
+            echo "推送被拒（main 可能刚被推进），第 $attempt 次重试前重新生成。"
+          done
+          echo "::error::下载页同步推送连续 3 次失败。"
+          exit 1
