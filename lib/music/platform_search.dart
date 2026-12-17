@@ -181,48 +181,45 @@ class PlatformSearch {
 
   static Future<List<MusicSong>> _searchKg(String keyword, int page) async {
     final url =
-        'https://songsearch.kugou.com/song_search_v2?keyword=${Uri.encodeQueryComponent(keyword)}'
-        '&page=$page&pagesize=30&userid=-1&clientver=&platform=WebFilter'
-        '&tag=em&filter=2&iscorrection=1&privilege_filter=0';
+        'http://mobilecdn.kugou.com/api/v3/search/song?format=json'
+        '&keyword=${Uri.encodeQueryComponent(keyword)}&page=$page'
+        '&pagesize=30&showtype=1';
     final data = _map(await _getJson(url));
-    final lists = _list(_map(data['data'])['lists']);
+    final lists = _list(_map(data['data'])['info']);
     return [for (final item in lists) _kgSong(_map(item))];
   }
 
   static MusicSong _kgSong(Map<String, Object?> song) {
     String stripTags(String value) => value.replaceAll(RegExp(r'<[^>]+>'), '');
-    final img = _text(song['Image']).replaceAll('{size}', '400');
+    final img = _text(
+      _map(song['trans_param'])['union_cover'],
+    ).replaceAll('{size}', '400');
     final types = <Map<String, Object?>>[
-      {'type': '128k', 'size': song['FileSize'], 'hash': song['FileHash']},
-      if (_text(song['HQFileHash']).isNotEmpty)
-        {
-          'type': '320k',
-          'size': song['HQFileSize'],
-          'hash': song['HQFileHash'],
-        },
-      if (_text(song['SQFileHash']).isNotEmpty)
-        {
-          'type': 'flac',
-          'size': song['SQFileSize'],
-          'hash': song['SQFileHash'],
-        },
+      {'type': '128k', 'size': song['filesize'], 'hash': song['hash']},
+      if (_text(song['320hash']).isNotEmpty)
+        {'type': '320k', 'size': song['320filesize'], 'hash': song['320hash']},
+      if (_text(song['sqhash']).isNotEmpty)
+        {'type': 'flac', 'size': song['sqfilesize'], 'hash': song['sqhash']},
     ];
+    final name = stripTags(_text(song['songname']));
+    final singer = stripTags(_text(song['singername']));
+    final albumName = stripTags(_text(song['album_name']));
     return MusicSong(
       source: 'kg',
-      name: stripTags(_text(song['SongName'])),
-      singer: stripTags(_text(song['SingerName'])),
-      albumName: stripTags(_text(song['AlbumName'])),
+      name: name,
+      singer: singer,
+      albumName: albumName,
       img: img,
-      interval: _int(song['Duration']),
+      interval: _int(song['duration']),
       musicInfo: {
-        'name': stripTags(_text(song['SongName'])),
-        'singer': stripTags(_text(song['SingerName'])),
+        'name': name,
+        'singer': singer,
         'source': 'kg',
-        'songmid': song['FileHash'],
-        'hash': song['FileHash'],
-        'albumId': song['AlbumID'],
-        'albumAudioId': song['MixSongID'],
-        'albumName': stripTags(_text(song['AlbumName'])),
+        'songmid': song['hash'],
+        'hash': song['hash'],
+        'albumId': song['album_id'],
+        'albumAudioId': song['album_audio_id'],
+        'albumName': albumName,
         'img': img,
         'types': types,
         '_types': {
@@ -236,16 +233,57 @@ class PlatformSearch {
 
   static Future<List<MusicSong>> _searchTx(String keyword, int page) async {
     final url =
-        'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?ct=24&qqmusic_ver=1298'
-        '&new_json=1&remoteplace=txt.yqq.song&t=0&aggr=1&cr=1&catZhida=1'
-        '&lossless=0&flag_qc=0&p=$page&n=30&w=${Uri.encodeQueryComponent(keyword)}'
-        '&g_tk=5381&loginUin=0&hostUin=0&format=json&inCharset=utf8'
-        '&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0';
+        'https://c.y.qq.com/soso/fcgi-bin/client_search_cp?aggr=1&cr=1'
+        '&flag_qc=0&p=$page&n=30&w=${Uri.encodeQueryComponent(keyword)}'
+        '&format=json';
     final data = _map(
       await _getJson(url, headers: {'Referer': 'https://y.qq.com/'}),
     );
     final list = _list(_map(_map(data['data'])['song'])['list']);
-    return [for (final item in list) _txSong(_map(item))];
+    return [for (final item in list) _txSearchSong(_map(item))];
+  }
+
+  static MusicSong _txSearchSong(Map<String, Object?> song) {
+    String stripTags(String value) => value.replaceAll(RegExp(r'<[^>]+>'), '');
+    final singers = _list(song['singer']);
+    final singer = singers
+        .map((s) => stripTags(_text(_map(s)['name'])))
+        .join('、');
+    final albumMid = _text(song['albummid']);
+    final img = albumMid.isEmpty
+        ? ''
+        : 'https://y.gtimg.cn/music/photo_new/T002R500x500M000$albumMid.jpg';
+    final types = <Map<String, Object?>>[
+      {'type': '128k', 'size': song['size128']},
+      if (_int(song['size320']) > 0) {'type': '320k', 'size': song['size320']},
+      if (_int(song['sizeflac']) > 0)
+        {'type': 'flac', 'size': song['sizeflac']},
+    ];
+    final name = stripTags(_text(song['songname']));
+    return MusicSong(
+      source: 'tx',
+      name: name,
+      singer: singer,
+      albumName: stripTags(_text(song['albumname'])),
+      img: img,
+      interval: _int(song['interval']),
+      musicInfo: {
+        'name': name,
+        'singer': singer,
+        'source': 'tx',
+        'songmid': song['songmid'],
+        'songId': song['songid'],
+        'strMediaMid': song['strMediaMid'] ?? song['media_mid'],
+        'albumMid': albumMid,
+        'albumName': stripTags(_text(song['albumname'])),
+        'img': img,
+        'types': types,
+        '_types': {
+          for (final t in types) t['type']: {'size': t['size']},
+        },
+        'typeUrl': <String, Object?>{},
+      },
+    );
   }
 
   static MusicSong _txSong(Map<String, Object?> song) {
