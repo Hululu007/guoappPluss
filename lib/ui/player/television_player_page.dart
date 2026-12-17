@@ -292,12 +292,18 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
   }
 
+  /// TV 点按画面与各播放面同口径：只显/隐菜单不暂停；
+  /// 暂停/报错/未就绪/卡住时菜单常显，点按不藏（与横屏/
+  /// 竖屏/PC 一致，恢复播放入口不能消失）。
   void _tapSurface() {
     if (_menu != null) {
       _closeMenu();
     } else if (_panel) {
       _closePanel();
-    } else if (_visible) {
+    } else if (_visible &&
+        !_session.paused &&
+        !_session.stalled &&
+        _session.ready) {
       _hide();
     } else {
       _reveal();

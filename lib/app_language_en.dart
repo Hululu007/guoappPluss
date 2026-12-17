@@ -1353,8 +1353,8 @@ const englishTexts = <String, String>{
   '继续上滑播放下一集': 'Keep swiping up for the next episode',
   '继续下滑播放上一集': 'Keep swiping down for the previous episode',
   '竖屏自动隐藏播控': 'Auto-hide controls in portrait',
-  '竖屏播放几秒后隐藏标题、进度条和选集，单击暂停时重新显示':
-      'Hides the title, progress bar and episodes a few seconds into portrait playback; they reappear when you tap to pause',
+  '竖屏播放几秒后隐藏标题、进度条和选集，单击画面重新显示（不暂停）':
+      'Hides the title, progress bar and episodes a few seconds into portrait playback; tap the picture to show them again (without pausing)',
   '状态栏跟随播控隐藏': 'Hide status bar with controls',
   '播控隐藏时一起收起系统状态栏和导航栏':
       'Hides the system status and navigation bars along with the controls',

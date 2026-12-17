@@ -9,6 +9,7 @@ import '../../app_language.dart';
 import '../../core_bridge.dart';
 import '../../local_store.dart';
 import '../../models.dart';
+import '../../playback_session.dart';
 import '../../reserve/taste_profile.dart';
 import '../../source_catalog.dart';
 import '../../swipe_feed.dart';
@@ -138,6 +139,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   Object? _skipFor;
   bool _covered = false;
 
+  /// 刷一刷菜单（顶栏/信息/右侧栏/进度）显隐：与各播放面
+  /// 同口径，单击只显/隐菜单不暂停，暂停走中心按钮/遥控
+  /// OK；菜单呼出后几秒自动藏，暂停/加载/报错时常显。
+  bool _chrome = true;
+  Timer? _chromeTimer;
+
   AppRepository get _repository => AppScope.of(context).repository;
   _SwipePool get _pool => _pools[_tab]!;
   Drama? get _current {
@@ -152,6 +159,84 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.store.addListener(_storeChanged);
+    _scheduleChromeHide();
+  }
+
+  /// 当前条会话（句柄与当前池/位置对上才算）。
+  PlaybackSession? get _currentSession =>
+      _handleTab == _tab && _handleIndex == _pool.index
+      ? _handle?.session
+      : null;
+
+  /// 菜单常显状态：暂停/加载/报错/卡住/还没会话时单击不藏，
+  /// 继续播放入口与救急按钮不能消失。
+  bool get _chromePinned {
+    final session = _currentSession;
+    return _loadingDetail ||
+        _error != null ||
+        session == null ||
+        session.paused ||
+        session.stalled ||
+        !session.ready;
+  }
+
+  bool get _chromeShown => _chrome || _chromePinned;
+
+  void _scheduleChromeHide() {
+    _chromeTimer?.cancel();
+    _chromeTimer = Timer(const Duration(seconds: 3), () {
+      if (!mounted) return;
+      // 常显状态或遥控焦点停在分类胶囊上时不藏（焦点不能
+      // 落在看不见的控件上），稍后再查。
+      if (_chromePinned ||
+          _tabFocus.values.any((node) => node.hasPrimaryFocus)) {
+        _scheduleChromeHide();
+        return;
+      }
+      setState(() => _chrome = false);
+    });
+  }
+
+  void _revealChrome() {
+    if (!mounted) return;
+    if (!_chrome) setState(() => _chrome = true);
+    _scheduleChromeHide();
+  }
+
+  /// 单击只显/隐菜单、画面不暂停（所有播放面同口径）。
+  void _tapChrome() {
+    if (_chromeShown && !_chromePinned) {
+      _chromeTimer?.cancel();
+      setState(() => _chrome = false);
+    } else {
+      _revealChrome();
+    }
+  }
+
+  /// 中心按钮/遥控 OK 暂停/继续：暂停呼出菜单常显，
+  /// 继续后菜单按计时自动藏。
+  void _togglePause() {
+    final session = _currentSession;
+    if (session == null) return;
+    session.togglePlayback();
+    if (session.paused) {
+      _revealChrome();
+    } else {
+      _scheduleChromeHide();
+    }
+  }
+
+  /// 菜单层包装：藏起时淡出且不接点按（点按落到画面显隐）。
+  Widget _chromeLayer(Widget child) {
+    final shown = _chromeShown;
+    return IgnorePointer(
+      ignoring: !shown,
+      child: AnimatedOpacity(
+        opacity: shown ? 1 : 0,
+        duration: const Duration(milliseconds: 180),
+        child: child,
+      ),
+    );
   }
 
   @override
@@ -175,6 +260,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     WidgetsBinding.instance.removeObserver(this);
     widget.store.removeListener(_storeChanged);
     _skipTimer?.cancel();
+    _chromeTimer?.cancel();
     _handle?.dispose();
     _pager.dispose();
     _feedFocus.dispose();
@@ -212,6 +298,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       _tab = tab;
       _error = null;
       _loadingDetail = false;
+      _chrome = true;
       // 新控制器直接落在该池记住的位置，不闪第一条。
       _pager = PageController(initialPage: _pool.index);
     });
@@ -223,6 +310,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       unawaited(_start(pool.index));
       if (pool.items.length - pool.index <= 4) unawaited(_refill(pool));
     }
+    _scheduleChromeHide();
     // 遥控停在胶囊上切换时焦点留在胶囊，可继续左右选分类；
     // 点按/左右键切换时焦点回喂流区，上下键继续刷。
     if (!capsuleFocused) _feedFocus.requestFocus();
@@ -399,8 +487,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   /// 顺序往下；推荐池按历史题材加权随机，其余池纯随机。
   /// 当前条与下一条（已预取）不动；还没开播的池整池重洗。
   void _randomizeTail(_SwipePool pool) {
-    final keepThrough =
-        pool.index == 0 && _handleTab != pool.tab ? -1 : pool.index + 1;
+    final keepThrough = pool.index == 0 && _handleTab != pool.tab
+        ? -1
+        : pool.index + 1;
     if (pool.tab == SwipePoolKind.recommend) {
       reorderPoolTailWeighted(pool.items, keepThrough, _random, _tasteScore);
     } else {
@@ -628,7 +717,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   void _onPageChanged(SwipePoolKind tab, int index) {
     if (tab != _tab) return;
     final pool = _pool;
-    setState(() => pool.index = index);
+    // 换一条先呼出菜单看清标题/入口，再按计时自动藏。
+    setState(() {
+      pool.index = index;
+      _chrome = true;
+    });
+    _scheduleChromeHide();
     unawaited(_start(index));
     if (pool.items.length - index <= 4) unawaited(_refill(pool));
   }
@@ -678,6 +772,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    // 遥控操作先呼出菜单（与 TV 播放页方向键呼出同口径），
+    // 焦点与入口不能在藏起的菜单里盲操。
+    _revealChrome();
     // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
     final focusedTab = SwipePoolKind.values
         .where((tab) => _tabFocus[tab]!.hasPrimaryFocus)
@@ -743,7 +840,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         if (pool.items.isEmpty && !pool.loading) {
           _retryPool(pool);
         } else {
-          _handle?.session.togglePlayback();
+          // 遥控 OK/空格暂停/继续（TV 口径），单击只显隐菜单。
+          _togglePause();
         }
         return KeyEventResult.handled;
       default:
@@ -830,7 +928,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       top: 0,
       left: 0,
       right: 0,
-      child: SafeArea(
+      child: _chromeLayer(
+        SafeArea(
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(8, 8, 16, 0),
@@ -852,14 +951,17 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                         color: Colors.white,
                         fontSize: 20,
                         fontWeight: FontWeight.w800,
-                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                          shadows: [
+                            Shadow(color: Colors.black54, blurRadius: 8),
+                          ],
                       ),
                     ),
                   ],
                   const Spacer(),
                   for (final tab in SwipePoolKind.values) ...[
                     _tabCapsule(tab, television: television),
-                    if (tab != SwipePoolKind.values.last) const SizedBox(width: 8),
+                      if (tab != SwipePoolKind.values.last)
+                        const SizedBox(width: 8),
                   ],
                   const Spacer(),
                   if (wide)
@@ -868,7 +970,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                       style: const TextStyle(
                         color: Colors.white70,
                         fontSize: 12,
-                        shadows: [Shadow(color: Colors.black54, blurRadius: 8)],
+                          shadows: [
+                            Shadow(color: Colors.black54, blurRadius: 8),
+                          ],
                       ),
                     ),
                 ],
@@ -876,6 +980,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             },
           ),
         ),
+      ),
       ),
     );
   }
@@ -906,13 +1011,13 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         ? _handle
         : null;
     final session = handle?.session;
-    // 单击暂停/继续（顶栏/信息/右侧栏常显即菜单，暂停时
-    // 中心按钮出现作继续入口；遥控 OK/空格不变）。
-    // 无双击动作，单击立即生效不加延迟。
+    // 单击只显/隐菜单（顶栏/信息/右侧栏/进度）、画面不暂停，
+    // 与所有播放面同口径；暂停/继续走菜单呼出时的中心按钮
+    // 或遥控 OK/空格。无双击动作，单击立即生效不加延迟。
     return PlayerTapGestureDetector(
       enabled: current,
       doubleTapEnabled: false,
-      onSingleTap: () => session?.togglePlayback(),
+      onSingleTap: _tapChrome,
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -927,6 +1032,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             )
           else
             PlayerVideo(handle: handle, player: handle.session.player),
+          _chromeLayer(
           const DecoratedBox(
             decoration: BoxDecoration(
               gradient: LinearGradient(
@@ -942,13 +1048,14 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
               ),
             ),
           ),
+          ),
           if (current && (_loadingDetail || (session?.loading ?? false)))
             const Center(child: CircularProgressIndicator(color: Colors.white)),
-          // 中心按钮只在暂停时出现（继续入口）：信息流播放中
-          // 常驻大按钮会遮画面，暂停入口是单击/遥控 OK。
+          // 中心按钮随菜单出现（暂停/继续入口，与竖屏/横屏
+          // 同口径）：菜单藏起时不遮画面，暂停时菜单常显。
           if (current &&
               session != null &&
-              session.paused &&
+              _chromeShown &&
               session.ready &&
               !session.loading)
             Center(
@@ -956,7 +1063,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
                 key: const ValueKey('center-play'),
                 paused: session.paused,
                 size: 84,
-                onPressed: session.togglePlayback,
+                onPressed: _togglePause,
               ),
             ),
           if (current && (_error != null || session?.error != null))
@@ -1020,7 +1127,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       left: 16,
       right: 84,
       bottom: 0,
-      child: SafeArea(
+      child: _chromeLayer(
+        SafeArea(
         top: false,
         child: Padding(
           padding: const EdgeInsets.only(bottom: 20),
@@ -1079,6 +1187,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           ),
         ),
       ),
+      ),
     );
   }
 
@@ -1087,7 +1196,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     return Positioned(
       right: 12,
       bottom: 96,
-      child: Column(
+      child: _chromeLayer(
+        Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           _railButton(
@@ -1105,6 +1215,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             onTap: () => unawaited(_advance()),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1161,7 +1272,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
       left: 0,
       right: 0,
       bottom: 0,
-      child: StreamBuilder<Duration>(
+      child: _chromeLayer(
+        StreamBuilder<Duration>(
         stream: player.stream.position,
         initialData: player.state.position,
         builder: (context, snapshot) {
@@ -1180,6 +1292,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
             valueColor: const AlwaysStoppedAnimation(Colors.white),
           );
         },
+      ),
       ),
     );
   }

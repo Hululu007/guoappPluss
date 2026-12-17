@@ -90,6 +90,10 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   Timer? _seekTimer;
   Timer? _idleTimer;
   bool _idle = false;
+
+  /// 单击显式藏起菜单（与自动隐藏分开记）：关了自动隐藏时
+  /// 单击也能藏，再单击呼出；暂停/报错等常显状态不藏。
+  bool _tapHidden = false;
   bool _quietSwitch = false;
   late bool _lastPaused = _session.paused;
   late int _lastIndex = _session.index;
@@ -200,20 +204,28 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
   void _wake() {
     _idleTimer?.cancel();
     _idle = false;
+    _tapHidden = false;
     _quietSwitch = false;
     _idleTimer = Timer(const Duration(seconds: 3), () {
       if (mounted) setState(() => _idle = true);
     });
   }
 
+  /// 菜单常显状态：暂停/报错/加载/卡住/拖进度/面板开着时
+  /// 单击不藏菜单，恢复播放与救急入口不能消失。
+  bool get _chromePinned =>
+      _dragging ||
+      _sheets > 0 ||
+      _session.paused ||
+      _session.stalled ||
+      _session.error != null ||
+      _session.loading && !_quietSwitch;
+
   bool get _chromeShown =>
       !_session.locked &&
-      (!_session.store.playbackPreferences.autoHideControls ||
-          !_idle ||
-          _dragging ||
-          _session.paused ||
-          _session.error != null ||
-          _session.loading && !_quietSwitch);
+      (_chromePinned ||
+          !_tapHidden &&
+              (!_session.store.playbackPreferences.autoHideControls || !_idle));
 
   void _lock() {
     if (_holding) _pressEnd();
@@ -229,11 +241,21 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     _say(tr('已解锁'));
   }
 
-  /// 单击暂停/继续并呼出菜单：暂停后菜单常显，继续后
-  /// 按 idle 计时自动藏；双击进全屏（与横屏小窗双击同路）。
+  /// 竖屏单击只显/隐菜单、画面不暂停（与横屏全屏同口径，
+  /// Jordan 2026-12-17 纠正：266 只改了横屏）：菜单藏着时
+  /// 第一下呼出，再点藏起；暂停/继续走中心按钮或底栏
+  /// 播放键。暂停/未就绪等常显状态单击不藏。双击进全屏
+  /// 不变（与横屏小窗双击同路）。
   void _singleTap() {
-    setState(_wake);
-    _session.togglePlayback();
+    if (_chromeShown && !_chromePinned) {
+      _idleTimer?.cancel();
+      setState(() {
+        _tapHidden = true;
+        _idle = true;
+      });
+    } else {
+      setState(_wake);
+    }
   }
 
   void _doubleTap() {
@@ -711,7 +733,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ),
           ],
           // 等待层在手势层之上：换线路按钮可点，集号/转圈
-          // IgnorePointer 不挡单击暂停与滑动手势。
+          // IgnorePointer 不挡单击显隐菜单与滑动手势。
           FadePresence(
             duration: Motion.medium,
             child: waiting
