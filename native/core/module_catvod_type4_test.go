@@ -789,3 +789,23 @@ func TestCatvodType4InstantFetchNoFalseStall(t *testing.T) {
 		}
 	}
 }
+
+// 模块清单透传 siteType：界面靠它把 type4 在线接口
+// 与 JS 爬虫分开分类（两者运行时同为 catvod-js）。
+func TestModuleInfoExposesSiteType(t *testing.T) {
+	var manifest ModuleManifest
+	if err := json.Unmarshal([]byte(catvodType4Manifest), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	info := moduleInfo(manifest)
+	if info.SiteType != 4 {
+		t.Fatalf("siteType = %d, want 4", info.SiteType)
+	}
+	raw, err := json.Marshal(info)
+	if err != nil || !strings.Contains(string(raw), `"siteType":4`) {
+		t.Fatalf("info json = %s, %v", raw, err)
+	}
+	if got := moduleInfo(ModuleManifest{ID: "hongguo"}).SiteType; got != 0 {
+		t.Fatalf("普通模块 siteType = %d, want 0", got)
+	}
+}

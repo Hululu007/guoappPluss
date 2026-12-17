@@ -63,6 +63,8 @@ Future<T?> showChoicePanel<T>({
   ChoiceAction? action,
   List<ChoiceAction> actions = const [],
   List<String> fixedGroups = const [],
+  bool showAllGroup = true,
+  Widget? header,
 }) {
   final form = AppScope.formFactorOf(context);
   final twoLine = options.any((option) => option.translate != null);
@@ -81,6 +83,8 @@ Future<T?> showChoicePanel<T>({
     action: action,
     actions: actions,
     fixedGroups: fixedGroups,
+    showAllGroup: showAllGroup,
+    header: header,
   );
   switch (form) {
     case FormFactor.phone:
@@ -166,6 +170,8 @@ class _ChoicePanel<T> extends StatefulWidget {
     required this.action,
     this.actions = const [],
     this.fixedGroups = const [],
+    this.showAllGroup = true,
+    this.header,
   });
   final FormFactor form;
   final String title;
@@ -176,9 +182,16 @@ class _ChoicePanel<T> extends StatefulWidget {
   final ChoiceAction? action;
   final List<ChoiceAction> actions;
 
-  /// 固定文件夹标签（如模块/Python/JS）：常显，空夹也显示，
+  /// 固定分类标签（如模块/Python/JS/在线）：常显，空类也显示，
   /// 不因当前只有一组站源就整排标签消失。
   final List<String> fixedGroups;
+
+  /// 是否显示「全部」签。站源弹窗关掉：站源多时全量列表
+  /// 加载慢且难找，打开默认落在当前选中项所在分类。
+  final bool showAllGroup;
+
+  /// 标题与分类签之间的附加区（站源弹窗的配置地址输入）。
+  final Widget? header;
 
   @override
   State<_ChoicePanel<T>> createState() => _ChoicePanelState<T>();
@@ -186,6 +199,22 @@ class _ChoicePanel<T> extends StatefulWidget {
 
 class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
   String? _group;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.showAllGroup) {
+      // 无「全部」签时默认打开当前选中项所在分类，
+      // 找不到就落第一个分类，不显示全量列表。
+      for (final option in widget.options) {
+        if (option.value == widget.selected && option.group != null) {
+          _group = option.group;
+          break;
+        }
+      }
+      _group ??= widget.fixedGroups.firstOrNull;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -251,9 +280,18 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           header,
+          if (widget.header != null) ...[
+            SizedBox(height: television ? 16 : 10),
+            Padding(
+              padding: EdgeInsets.only(
+                right: form == FormFactor.phone ? 12 : 0,
+              ),
+              child: widget.header!,
+            ),
+          ],
           if (groups.length > 1 || widget.fixedGroups.isNotEmpty) ...[
             SizedBox(height: television ? 16 : 10),
-            // 文件夹标签一行横排等宽（全部/模块/Python/JS），
+            // 分类标签一行横排等宽（模块/Python/JS/在线），
             // 不竖排：PillButton 容器会撑满 Wrap 整行导致逐个换行。
             Padding(
               padding: EdgeInsets.only(
@@ -262,7 +300,10 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
               child: Row(
                 spacing: V3.chipGap,
                 children: [
-                  for (final group in [null, ...groups])
+                  for (final group in [
+                    if (widget.showAllGroup) null,
+                    ...groups,
+                  ])
                     Expanded(
                       child: FocusRing(
                         radius: 999,
@@ -325,8 +366,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                   selected: options[index].value == selected,
                   autofocus:
                       options[index].value == selected ||
-                      (index == 0 &&
-                          !options.any((o) => o.value == selected)),
+                      (index == 0 && !options.any((o) => o.value == selected)),
                   form: form,
                 ),
               ),
@@ -336,7 +376,7 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 18),
               child: Text(
-                tr('这个文件夹里还没有站源'),
+                tr('这个分类里还没有站源'),
                 style: text.bodyMedium?.copyWith(
                   color: colors.onSurfaceVariant,
                 ),

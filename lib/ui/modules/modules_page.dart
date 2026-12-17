@@ -955,7 +955,11 @@ class _ModulesPageState extends State<ModulesPage>
           failures.add(tr('{0}：已取消，未处理', [entry.name]));
           continue;
         }
-        _exportProgress.value = tr('正在打包 {0}/{1}：{2}', [++done, entries.length, entry.name]);
+        _exportProgress.value = tr('正在打包 {0}/{1}：{2}', [
+          ++done,
+          entries.length,
+          entry.name,
+        ]);
         try {
           final prepared = await _repository.prepareModule(
             url: _indexUrl ?? '',
@@ -1009,7 +1013,11 @@ class _ModulesPageState extends State<ModulesPage>
           failures.add(tr('{0}：已取消，未处理', [module.name]));
           continue;
         }
-        _exportProgress.value = tr('正在导出 {0}/{1}：{2}', [++done, modules.length, module.name]);
+        _exportProgress.value = tr('正在导出 {0}/{1}：{2}', [
+          ++done,
+          modules.length,
+          module.name,
+        ]);
         try {
           final code = await _repository.moduleCode(module.id);
           packages['${module.id}-${module.version.isEmpty ? 'unknown' : module.version}.zip'] =
@@ -1220,7 +1228,7 @@ class _ModulesPageState extends State<ModulesPage>
     required int index,
     required List<SourceModule> ordered,
   }) {
-    final (icon, iconColor) = _moduleIcon(module.runtime, module.name);
+    final (icon, iconColor) = _moduleIcon(module, module.name);
     final enabled = _store.sourceEnabled(module.id);
     return _ModuleCard(
       // 排序/启禁后列表重排，key 让焦点与控件跟着模块走，不串行。
@@ -1233,6 +1241,7 @@ class _ModulesPageState extends State<ModulesPage>
           ? tr('校验失败：{0}', [module.error])
           : [
               if (module.version.isNotEmpty) module.version,
+              if (module.isOnlineType4) tr('在线接口'),
               if (module.loginRequired) tr('需登录 · 已下线'),
               if (module.bundled) tr('内置站源'),
               if (_store.source == module.id) tr('当前站源'),
@@ -2283,12 +2292,18 @@ class _ModuleCard extends StatelessWidget {
   }
 }
 
-/// 按运行时给模块行配图标/色，与运行时页签同一口径。
-(IconData, Color) _moduleIcon(String runtime, String name) => switch (runtime) {
-  'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
-  'catvod-js' => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
-  _ => (settingsIconFor(name), settingsIconColor(name)),
-};
+/// 按类型给模块行配图标/色：type4 在线接口单独云图标，
+/// 不与 JS 爬虫混；其余按运行时，与运行时页签同一口径。
+(IconData, Color) _moduleIcon(SourceModule? module, String name) {
+  if (module?.isOnlineType4 ?? false) {
+    return (Icons.cloud_outlined, const Color(0xFF30D158));
+  }
+  return switch (module?.runtime) {
+    'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
+    'catvod-js' => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
+    _ => (settingsIconFor(name), settingsIconColor(name)),
+  };
+}
 
 ButtonStyle _cardButton(ColorScheme colors, {bool primary = false}) =>
     FilledButton.styleFrom(
@@ -2315,7 +2330,7 @@ class _IndexCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final (icon, iconColor) = _moduleIcon('', entry.name);
+    final (icon, iconColor) = _moduleIcon(null, entry.name);
     return _ModuleCard(
       name: entry.name,
       adult: entry.adult,

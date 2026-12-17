@@ -402,8 +402,7 @@ class _VodConfigPageState extends State<VodConfigPage> {
               local.jsCount,
             ]),
           tr('已载入 {0} 个站点', [succeeded]),
-          if (local?.scanError ?? false)
-            tr('部分本地目录不可读，已保留未扫到的已装站点'),
+          if (local?.scanError ?? false) tr('部分本地目录不可读，已保留未扫到的已装站点'),
           if (removed > 0) tr('旧接口 {0} 个站点已消失', [removed]),
           if (cancelled)
             tr('已取消，当前接口未切换，剩余 {0} 个未安装', [selected.length - _done]),
@@ -796,15 +795,17 @@ class _VodConfigPageState extends State<VodConfigPage> {
     }
   }
 
-  (IconData, Color) _siteIcon(SourceModule site) => switch (site.runtime) {
-    'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
-    _ => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
-  };
+  (IconData, Color) _siteIcon(SourceModule site) {
+    if (site.isOnlineType4) {
+      return (Icons.cloud_outlined, const Color(0xFF30D158));
+    }
+    return switch (site.runtime) {
+      'catvod-python' => (Icons.terminal_rounded, const Color(0xFF0A84FF)),
+      _ => (Icons.javascript_rounded, const Color(0xFFFFD60A)),
+    };
+  }
 
-  String _siteKind(SourceModule site) => switch (site.runtime) {
-    'catvod-python' => tr('Python 爬虫'),
-    _ => tr('JS 爬虫 / 接口站'),
-  };
+  String _siteKind(SourceModule site) => sourceModuleTypeLabel(site);
 
   Widget _siteRow(SourceModule site) {
     final (icon, color) = _siteIcon(site);
@@ -955,8 +956,10 @@ class _VodConfigPageState extends State<VodConfigPage> {
                           onPressed: _canManage
                               ? () => Navigator.of(context).push(
                                   MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                      RemotePage(store: _store, configPush: true),
+                                    builder: (_) => RemotePage(
+                                      store: _store,
+                                      configPush: true,
+                                    ),
                                   ),
                                 )
                               : null,

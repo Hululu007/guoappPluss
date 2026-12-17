@@ -89,7 +89,19 @@ void main() {
             installed: true,
           ),
         ),
-        'JS 爬虫 / 接口站',
+        'JS 爬虫',
+      );
+      expect(
+        sourceModuleTypeLabel(
+          const SourceModule(
+            id: 'c',
+            name: 'c',
+            runtime: 'catvod-js',
+            siteType: 4,
+            installed: true,
+          ),
+        ),
+        '在线接口',
       );
       expect(
         sourceModuleTypeLabel(
@@ -98,8 +110,8 @@ void main() {
         '内置站源',
       );
     });
-    test('文件夹标签固定三签与分组口径', () {
-      expect(sourceFolderGroups, ['模块', 'Python', 'JS']);
+    test('分类标签固定四签与分组口径，type4 归在线不挤 JS', () {
+      expect(sourceFolderGroups, ['模块', 'Python', 'JS', '在线']);
       expect(
         sourceFolderGroup(
           const SourceModule(
@@ -128,6 +140,28 @@ void main() {
         ),
         '模块',
       );
+      expect(
+        sourceFolderGroup(
+          const SourceModule(
+            id: 't4',
+            name: '在线站',
+            runtime: 'catvod-js',
+            siteType: 4,
+            installed: true,
+          ),
+        ),
+        '在线',
+      );
+      // 清单 JSON 透传 siteType 后同样归在线。
+      final fromJson = SourceModule.fromJson(const {
+        'id': 't4',
+        'name': '在线站',
+        'runtime': 'catvod-js',
+        'siteType': 4,
+        'installed': true,
+      });
+      expect(fromJson.isOnlineType4, isTrue);
+      expect(sourceFolderGroup(fromJson), '在线');
     });
 
     test('本地 py 未进站源表时从模块列表补漏，禁用不补', () {

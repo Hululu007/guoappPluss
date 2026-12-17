@@ -59,6 +59,10 @@ type nativeModuleInfo struct {
 	Error           string                    `json:"error,omitempty"`
 	Runtime         string                    `json:"runtime,omitempty"`
 	ConfigURL       string                    `json:"configUrl,omitempty"`
+	// SiteType 是影视配置站点 type（type4 在线接口为 4）：
+	// type4 与 JS 爬虫共用 catvod-js 运行时，靠它在界面分类，
+	// 不把在线接口混进 JS 文件夹。普通模块为 0。
+	SiteType int `json:"siteType,omitempty"`
 }
 
 func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
@@ -85,7 +89,17 @@ func moduleInfo(manifest ModuleManifest) nativeModuleInfo {
 		RequiresLogin: manifest.RequiresLogin,
 		Runtime:       manifest.Runtime,
 		ConfigURL:     catvodConfigURL(manifest),
+		SiteType:      catvodSiteType(manifest),
 	}
+}
+
+// catvodSiteType 透传影视配置站点 type，供界面把 type4 在线
+// 接口与 JS 爬虫分开分类（两者运行时同为 catvod-js）。
+func catvodSiteType(manifest ModuleManifest) int {
+	if manifest.Catvod == nil {
+		return 0
+	}
+	return manifest.Catvod.Type
 }
 
 func (engine *nativeEngine) activeModuleDynamicHosts(module *jsModule) []string {

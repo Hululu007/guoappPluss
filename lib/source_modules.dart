@@ -114,6 +114,7 @@ class SourceModule {
     this.error = '',
     this.runtime = '',
     this.configUrl = '',
+    this.siteType = 0,
   });
   factory SourceModule.fromJson(Map<String, dynamic> json) => SourceModule(
     id: flexModuleString(json['id'] ?? json['moduleId'] ?? json['key']),
@@ -144,6 +145,7 @@ class SourceModule {
     configUrl: flexModuleString(
       json['configUrl'] ?? json['configURL'] ?? json['config_url'],
     ),
+    siteType: flexModuleInt(json['siteType'], 0),
   );
   final String id;
   final String name;
@@ -175,6 +177,10 @@ class SourceModule {
   /// 爬虫站点所属的订阅配置地址（导入时记录），普通模块为空。
   final String configUrl;
 
+  /// 影视配置站点 type：type4 在线接口为 4。它与 JS 爬虫
+  /// 共用 catvod-js 运行时，靠这个字段分类，普通模块为 0。
+  final int siteType;
+
   /// 需登录模块：声明或已知清单命中。account 能力只是支持登录
   /// （如红果设备注册），不算需登录。
   bool get loginRequired =>
@@ -184,6 +190,9 @@ class SourceModule {
 
   bool get isCatvod => runtime == 'catvod-js' || runtime == 'catvod-python';
   bool get isAndroidSpider => runtime == 'catvod-python';
+
+  /// type4 在线接口：不是模块也不是 JS 爬虫，单独分类。
+  bool get isOnlineType4 => runtime == 'catvod-js' && siteType == 4;
 }
 
 /// 接口站点（影视配置载入的 Python/JS/type4 站）统一成站源：
@@ -205,17 +214,22 @@ SourceSite? catvodModuleSourceSite(SourceModule module) {
   );
 }
 
-/// 首页选站源的文件夹标签：与 Candy 目录 modules、py、js
-/// 三文件夹对应。type4/内置/模块归「模块」。
-String sourceFolderGroup(SourceModule module) => switch (module.runtime) {
-  'catvod-python' => 'Python',
-  'catvod-js' => 'JS',
-  _ => tr('模块'),
-};
+/// 首页选站源的分类标签：模块/Python/JS 与 Candy 目录
+/// modules、py、js 三文件夹对应；type4 是在线接口，不是
+/// 模块也不是 JS 爬虫，单独归「在线」，不挤进 JS。
+String sourceFolderGroup(SourceModule module) {
+  if (module.isOnlineType4) return tr('在线');
+  return switch (module.runtime) {
+    'catvod-python' => 'Python',
+    'catvod-js' => 'JS',
+    _ => tr('模块'),
+  };
+}
 
-/// 文件夹标签固定顺序：全部站源弹窗常显这三签，
-/// 某一夹暂时为空也显示，不因只剩模块站源就整排消失。
-List<String> get sourceFolderGroups => [tr('模块'), 'Python', 'JS'];
+/// 分类标签固定顺序：站源弹窗常显这四签，不设「全部」
+/// （站源多时全量列表加载慢且难找），某一类暂时为空也
+/// 显示，不因只剩模块站源就整排消失。
+List<String> get sourceFolderGroups => [tr('模块'), 'Python', 'JS', tr('在线')];
 
 /// 统一站源列表补漏：已装接口站（本地 py/js、远程接口站）
 /// 若还没进站源表（表过期/发布漏掉），从模块列表补出来，
@@ -232,11 +246,14 @@ List<SourceSite> missingCatvodSources(
 ];
 
 /// 站源类型标注，与影视配置站点列表同口径。
-String sourceModuleTypeLabel(SourceModule module) => switch (module.runtime) {
-  'catvod-python' => tr('Python 爬虫'),
-  'catvod-js' => tr('JS 爬虫 / 接口站'),
-  _ => module.bundled ? tr('内置站源') : tr('模块站源'),
-};
+String sourceModuleTypeLabel(SourceModule module) {
+  if (module.isOnlineType4) return tr('在线接口');
+  return switch (module.runtime) {
+    'catvod-python' => tr('Python 爬虫'),
+    'catvod-js' => tr('JS 爬虫'),
+    _ => module.bundled ? tr('内置站源') : tr('模块站源'),
+  };
+}
 
 String describeDynamicHostPolicy(SourceModule module) {
   final policy = module.dynamicHosts;
