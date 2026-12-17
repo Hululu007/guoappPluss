@@ -114,3 +114,34 @@ func TestLxRejectsScriptWithoutSources(t *testing.T) {
 		t.Fatal("expected error for empty sources")
 	}
 }
+
+// 长青等社区音源 send(inited) 只带 openDevTools+sources、不带 status，
+// 必须能导入（Jordan 实机报 inited.sources 为空即此因）。
+func TestLxInitWithoutStatus(t *testing.T) {
+	engine := &nativeEngine{downloader: &Downloader{}}
+	payload, _ := json.Marshal(map[string]any{
+		"script": "globalThis.lx.on('request', () => Promise.resolve('https://example.com/x.mp3'));" +
+			"globalThis.lx.send('inited', {openDevTools: false, sources: {" +
+			"kg: {name: 'kg音乐', type: 'music', actions: ['musicUrl'], qualitys: ['128k', '320k', 'flac']}," +
+			"wy: {name: 'wy音乐', type: 'music', actions: ['musicUrl'], qualitys: ['128k']}}})",
+	})
+	result, err := engine.nativeLxInit(context.Background(), payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, _ := json.Marshal(result)
+	if !strings.Contains(string(encoded), `"kg"`) ||
+		!strings.Contains(string(encoded), `"wy"`) {
+		t.Fatalf("sources missing: %s", encoded)
+	}
+}
+
+func TestLxRejectsExplicitFalseStatus(t *testing.T) {
+	engine := &nativeEngine{downloader: &Downloader{}}
+	payload, _ := json.Marshal(map[string]any{
+		"script": "globalThis.lx.send('inited', {status: false, sources: {wy: {actions: ['musicUrl']}}})",
+	})
+	if _, err := engine.nativeLxInit(context.Background(), payload); err == nil {
+		t.Fatal("expected error for status=false")
+	}
+}

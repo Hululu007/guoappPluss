@@ -100,6 +100,7 @@ class LxSourceScript {
     required this.script,
     this.sources = const {},
     this.enabled = true,
+    this.sourceUrl = '',
   });
 
   /// Go 侧脚本哈希，调用 lxRequest 时定位实例。
@@ -113,6 +114,9 @@ class LxSourceScript {
   /// 平台 -> {name, actions, qualitys}
   final Map<String, Map<String, Object?>> sources;
   final bool enabled;
+
+  /// 链接导入时的来源地址（粘贴/文件导入为空），自动保存便于更新重导。
+  final String sourceUrl;
 
   bool supports(String platform, String action) {
     final declared = sources[platform];
@@ -130,7 +134,7 @@ class LxSourceScript {
     for (final platform in sources.keys) musicPlatforms[platform] ?? platform,
   ].join(' · ');
 
-  LxSourceScript copyWith({bool? enabled}) => LxSourceScript(
+  LxSourceScript copyWith({bool? enabled, String? sourceUrl}) => LxSourceScript(
     id: id,
     name: name,
     version: version,
@@ -139,6 +143,7 @@ class LxSourceScript {
     script: script,
     sources: sources,
     enabled: enabled ?? this.enabled,
+    sourceUrl: sourceUrl ?? this.sourceUrl,
   );
 
   Map<String, Object?> toJson() => {
@@ -150,6 +155,7 @@ class LxSourceScript {
     'script': script,
     'sources': sources,
     'enabled': enabled,
+    'sourceUrl': sourceUrl,
   };
 
   factory LxSourceScript.fromJson(Map<String, Object?> json) => LxSourceScript(
@@ -168,6 +174,7 @@ class LxSourceScript {
           }
         : const {},
     enabled: json['enabled'] != false,
+    sourceUrl: json['sourceUrl'] as String? ?? '',
   );
 }
 

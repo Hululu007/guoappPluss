@@ -32,4 +32,27 @@ void main() {
     expect(restored.key, 'wy:123');
     expect(restored.musicInfo['songmid'], 123);
   });
+
+  test('LxSourceScript 序列化往返保留来源地址', () {
+    const script = LxSourceScript(
+      id: 'abc',
+      name: '长青SVIP音源',
+      script: '// js',
+      sourceUrl: 'https://example.com/changqing/latest.js',
+      sources: {
+        'kg': {
+          'actions': ['musicUrl'],
+          'qualitys': ['128k'],
+        },
+      },
+    );
+    final restored = LxSourceScript.fromJson(script.toJson());
+    expect(restored.sourceUrl, script.sourceUrl);
+    expect(restored.supports('kg', 'musicUrl'), isTrue);
+    // 旧数据无 sourceUrl 时按空处理，不崩。
+    expect(
+      LxSourceScript.fromJson({'id': 'x', 'script': ''}).sourceUrl,
+      '',
+    );
+  });
 }

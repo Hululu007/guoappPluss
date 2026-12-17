@@ -42,6 +42,10 @@ class MusicStore extends ChangeNotifier {
   String quality = '320k';
   String playMode = 'sequence';
 
+  /// 上次链接导入输入的音源地址，输入即自动保存，
+  /// 导入失败/退出页面后回来不用重打。
+  String lastSourceUrl = '';
+
   String get _file => 'users/${store.profile.id}/music.json';
 
   Future<void> load() async {
@@ -52,6 +56,7 @@ class MusicStore extends ChangeNotifier {
     favorites = [];
     quality = '320k';
     playMode = 'sequence';
+    lastSourceUrl = '';
     try {
       final raw = await store.files.read(_file);
       if (raw is Map) {
@@ -73,6 +78,7 @@ class MusicStore extends ChangeNotifier {
         ];
         quality = data['quality'] as String? ?? quality;
         playMode = data['playMode'] as String? ?? playMode;
+        lastSourceUrl = data['lastSourceUrl'] as String? ?? '';
       }
     } catch (_) {
       // 文件损坏按空状态启动，不阻塞听歌页。
@@ -87,6 +93,7 @@ class MusicStore extends ChangeNotifier {
       'favorites': [for (final song in favorites) song.toJson()],
       'quality': quality,
       'playMode': playMode,
+      'lastSourceUrl': lastSourceUrl,
     };
     final epoch = _epoch;
     final file = _file;
@@ -107,11 +114,22 @@ class MusicStore extends ChangeNotifier {
   }
 
   void upsertScript(LxSourceScript script) {
+    // 同脚本重导（粘贴/文件）不丢已保存的来源地址与启用状态。
+    final existing = scripts.where((item) => item.id == script.id).firstOrNull;
+    final merged = existing == null
+        ? script
+        : script.copyWith(
+            enabled: existing.enabled,
+            sourceUrl: script.sourceUrl.isEmpty
+                ? existing.sourceUrl
+                : script.sourceUrl,
+          );
     scripts = [
-      script,
+      merged,
       for (final item in scripts)
         if (item.id != script.id) item,
     ];
+    if (merged.sourceUrl.isNotEmpty) lastSourceUrl = merged.sourceUrl;
     _save();
   }
 
@@ -197,6 +215,13 @@ class MusicStore extends ChangeNotifier {
               )
             : playlist,
     ];
+    _save();
+  }
+
+  void setLastSourceUrl(String value) {
+    final url = value.trim();
+    if (url.isEmpty || url == lastSourceUrl) return;
+    lastSourceUrl = url;
     _save();
   }
 

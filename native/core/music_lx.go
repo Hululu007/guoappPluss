@@ -131,11 +131,18 @@ func (engine *nativeEngine) nativeLxInit(ctx context.Context, raw json.RawMessag
 		return nil, fmt.Errorf("音源初始化失败：%w", err)
 	}
 	var inited struct {
-		Status  bool                       `json:"status"`
+		// 社区脚本（长青/非常刀/fish 等）send(inited) 常只带 sources，
+		// 不带 status；落雪本体也以 sources 为准。status 缺省视为成功，
+		// 只有显式 false 才判初始化失败。
+		Status  *bool                      `json:"status"`
 		Sources map[string]json.RawMessage `json:"sources"`
 	}
 	_ = json.Unmarshal(outcome.Inited, &inited)
-	if !inited.Status || len(inited.Sources) == 0 {
+	if inited.Status != nil && !*inited.Status {
+		engine.lxEvict(inst.id)
+		return nil, errors.New("音源初始化失败（脚本报告 status=false）")
+	}
+	if len(inited.Sources) == 0 {
 		engine.lxEvict(inst.id)
 		return nil, errors.New("音源初始化未声明可用平台（inited.sources 为空）")
 	}
