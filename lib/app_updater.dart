@@ -42,7 +42,7 @@ class AppUpdater {
   /// 把用户留在关掉的软件外面。日志写临时目录供排查。
   static Future<String> _installWindows(String packagePath) async {
     final exe = Platform.resolvedExecutable;
-    final script = File('${Directory.systemTemp.path}\candy-update-helper.ps1');
+    final script = File('${Directory.systemTemp.path}/candy-update-helper.ps1');
     await script.writeAsString(windowsUpdateHelperScript());
     await Process.start('powershell.exe', [
       '-NoProfile',
