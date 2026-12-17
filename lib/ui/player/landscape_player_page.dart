@@ -214,7 +214,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
         if (playing) {
           _scheduleHide();
         } else if (_session.paused) {
-          // 暂停（单击/中心/底栏/空格）呼出菜单且不自动藏。
+          // 暂停（中心/底栏/空格/双击中间）呼出菜单且不自动藏。
           _visible = true;
         }
         _refresh();
@@ -266,12 +266,24 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
     _scheduleHide();
   }
 
-  /// 单击暂停/继续并呼出菜单：暂停后菜单常显不自动藏，
-  /// 继续后按计时自动藏。面板开着时点面板外由遮罩关面板，
-  /// 不走这里（不误暂停）。
-  void _singleTap() {
-    _show();
-    _session.togglePlayback();
+  /// 全屏单击只显/隐菜单，画面不暂停（Jordan 2026-12-17
+  /// 纠正定版，取代旧单击暂停）：第一下呼出菜单、再点藏起，
+  /// 暂停/继续走中心按钮、底栏或双击中间。暂停/未就绪/
+  /// 面板开着时菜单常显，单击不藏（恢复播放入口不能消失）。
+  /// 小窗（非全屏）保持单击暂停/继续+呼出菜单。
+  /// 面板开着时点面板外由遮罩关面板，不走这里。
+  void _singleTap(bool full) {
+    if (!full) {
+      _show();
+      _session.togglePlayback();
+      return;
+    }
+    if (_controlsVisible && !_pinned) {
+      _hideTimer?.cancel();
+      setState(() => _visible = false);
+    } else {
+      _show();
+    }
   }
 
   void _say(String text) {
@@ -324,7 +336,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
 
   /// 双击保留既有分工：小窗任意位置进横屏全屏；全屏中间
   /// 暂停/继续、两侧快进/快退。单击已由判定器延迟确认，
-  /// 双击不会先触发单击暂停。
+  /// 双击不会先触发单击显/隐菜单。
   void _doubleTap(TapUpDetails details, double width, bool full) {
     if (_session.locked) return;
     final side = _tapSide(details.localPosition.dx, width, full);
@@ -618,7 +630,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
           child: PlayerTapGestureDetector(
             enabled: !locked,
             isHolding: () => _holding,
-            onSingleTap: _singleTap,
+            onSingleTap: () => _singleTap(full),
             onDoubleTap: (details, width) => _doubleTap(details, width, full),
             onTapIntercept: (details, width) =>
                 _streakIntercept(details, width, full),
@@ -663,7 +675,7 @@ class _LandscapePlayerPageState extends State<LandscapePlayerPage>
               child: IgnorePointer(child: _thinProgress(context)),
             ),
           ),
-        // 中心播放/暂停按钮：菜单呼出时出现，与单击同为暂停/继续入口；
+        // 中心播放/暂停按钮：菜单呼出时出现，是全屏暂停/继续入口；
         // 面板遮罩在更上层，面板开时点不到也不会穿透。
         Center(
           child: FadePresence(

@@ -269,6 +269,19 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _scheduleHide();
   }
 
+  /// TV 暂停/继续统一入口（OK/媒体键/播放钮/双击）：暂停时
+  /// 呼出菜单且不自动藏（缓冲中 playing 流不发事件，不能只靠
+  /// 监听呼出）；继续时菜单已显则按计时自动藏，菜单藏着则
+  /// 保持藏着不打扰画面。
+  void _togglePause() {
+    _session.togglePlayback();
+    if (_session.paused) {
+      _reveal();
+    } else if (_visible) {
+      _scheduleHide();
+    }
+  }
+
   void _back() {
     if (_menu != null) {
       _closeMenu();
@@ -296,7 +309,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 无面板时双击暂停/继续（TV 面单击只显隐菜单，遥控 OK 暂停不走这里）。
     if (_menu != null) return _closeMenu();
     if (_panel) return _closePanel();
-    _session.togglePlayback();
+    _togglePause();
   }
 
   Duration? _seekFraction(double dx, double width) {
@@ -892,12 +905,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
     switch (key) {
       case LogicalKeyboardKey.mediaPlayPause || LogicalKeyboardKey.space:
-        if (down) _session.togglePlayback();
+        if (down) _togglePause();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.mediaPlay || LogicalKeyboardKey.mediaPause:
         if (down &&
             !_session.paused != (key == LogicalKeyboardKey.mediaPlay)) {
-          _session.togglePlayback();
+          _togglePause();
         }
         return KeyEventResult.handled;
       case LogicalKeyboardKey.mediaTrackNext:
@@ -913,12 +926,16 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _step(-10);
         return KeyEventResult.handled;
     }
+    // 菜单键呼出播控菜单（Jordan 2026-12-17 定版），不暂停；
+    // 选集走底栏「选集」钮。子菜单/选集面板开着时菜单键先关它。
     if (key == LogicalKeyboardKey.contextMenu) {
-      if (down && _menu == null) {
-        if (_panel) {
+      if (down) {
+        if (_menu != null) {
+          _closeMenu();
+        } else if (_panel) {
           _closePanel();
         } else {
-          _openPanel();
+          _reveal();
         }
       }
       return KeyEventResult.handled;
@@ -935,7 +952,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _step(horizontal * 10);
         return KeyEventResult.handled;
       }
-      if (_arrows.contains(key) || _confirms.contains(key)) {
+      // 菜单藏着时 OK 暂停/继续（暂停同时呼出菜单）；
+      // 下键/上键/菜单键只呼出菜单，画面不暂停。
+      if (_confirms.contains(key)) {
+        if (down) _togglePause();
+        return KeyEventResult.handled;
+      }
+      if (_arrows.contains(key)) {
         if (down) _reveal();
         return KeyEventResult.handled;
       }
@@ -949,11 +972,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       } else if (key == LogicalKeyboardKey.arrowDown) {
         _play.requestFocus();
       } else if (_confirms.contains(key)) {
-        if (down) _session.togglePlayback();
+        if (down) _togglePause();
       } else if (key != LogicalKeyboardKey.arrowUp) {
         return KeyEventResult.ignored;
       }
       return KeyEventResult.handled;
+    }
+    if (_confirms.contains(key)) {
+      // 焦点在播控行上 OK 激活聚焦项（放行给按钮）；焦点丢在
+      // 画面上时 OK 暂停/继续，不能是死键。
+      if (node == null || !_row.contains(node)) {
+        if (down) _togglePause();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
     }
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     if (node != null && _row.contains(node)) {
@@ -1182,7 +1214,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   _play,
                   playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
                   playing ? tr('暂停') : tr('播放'),
-                  _session.togglePlayback,
+                  _togglePause,
                   strong: true,
                 ),
                 _round(

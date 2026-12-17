@@ -3395,7 +3395,7 @@ class PlaybackSession extends ChangeNotifier {
     }
     // 缓冲/卡顿时 ExoPlayer 的 isPlaying 为 false（playWhenReady
     // 仍为真），按 player.state.playing 翻转会把「暂停」误判成
-    // 继续播放：单击只呼出菜单不暂停。翻转一律以意图为准。
+    // 继续播放（中心钮/OK 按了不暂停）。翻转一律以意图为准。
     _setPlaying(!_playIntent, toggle: true);
   }
 

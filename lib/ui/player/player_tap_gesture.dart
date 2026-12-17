@@ -4,11 +4,12 @@ import 'package:flutter/material.dart';
 
 import '../../app_language.dart';
 
-/// 播放画面单击/双击判定（各播放面共用同一口径）：
-/// 单击暂停/继续并呼出控制层（调用方在 [onSingleTap] 里
-/// togglePlayback + 显菜单，中心按钮/底栏/空格同路一致）。
-/// 双击保留既有动作（小窗进全屏、全屏中间暂停、两侧
-/// 快进/快退），由调用方在 [onDoubleTap] 里分工。
+/// 播放画面单击/双击判定（各播放面共用判定，动作分工）：
+/// 全屏/PC 单击只显/隐菜单不暂停，竖屏/刷一刷单击暂停/
+/// 继续，调用方在 [onSingleTap] 里按形态分工（Jordan
+/// 2026-12-17 定版）。双击保留既有动作（小窗进全屏、
+/// 全屏中间暂停、两侧快进/快退），由调用方在
+/// [onDoubleTap] 里分工。
 ///
 /// 手动计时而不用 GestureDetector 的 onDoubleTap：单击回调要等
 /// 双击窗口（300ms）过完才发，双击时取消待发的单击——不会出现
@@ -31,7 +32,7 @@ class PlayerTapGestureDetector extends StatefulWidget {
     this.child,
   });
 
-  /// 单击（双击窗口过完确认不是双击后触发）：暂停/继续+呼出菜单。
+  /// 单击（双击窗口过完确认不是双击后触发）：动作由调用方按形态定。
   final VoidCallback onSingleTap;
 
   /// 双击：参数为第二次点按位置与画面宽度，调用方按落点分工。
@@ -87,7 +88,7 @@ class _PlayerTapGestureDetectorState extends State<PlayerTapGestureDetector> {
 
   void _tapUp(TapUpDetails details, double width) {
     if (!widget.enabled) return;
-    // 长按倍速中第二指点按：不暂停、不呼出菜单，松手才恢复。
+    // 长按倍速中第二指点按：不触发单击，松手才恢复。
     if (widget.isHolding?.call() ?? false) return;
     if (widget.onTapIntercept?.call(details, width) ?? false) {
       _cancelPending();
@@ -118,7 +119,7 @@ class _PlayerTapGestureDetectorState extends State<PlayerTapGestureDetector> {
       onLongPressStart: widget.enabled && widget.onLongPressStart != null
           ? (details) {
               // 长按开始取消待发单击：先点一下再按住倍速，
-              // 那一下不能在长按中途暂停/呼出菜单。
+              // 那一下不能在长按中途触发单击。
               _cancelPending();
               widget.onLongPressStart!(details);
             }
@@ -133,8 +134,8 @@ class _PlayerTapGestureDetectorState extends State<PlayerTapGestureDetector> {
   );
 }
 
-/// 屏幕中间播放/暂停按钮：菜单呼出时出现，与单击同为
-/// 暂停/继续入口（不冲突）。[light] 为 v3 白底黑图标口径。
+/// 屏幕中间播放/暂停按钮：菜单呼出时出现，是全屏暂停/继续
+/// 入口（全屏单击只显/隐菜单，不冲突）。[light] 为 v3 白底黑图标口径。
 class PlayerCenterPlayButton extends StatelessWidget {
   const PlayerCenterPlayButton({
     super.key,

@@ -2,7 +2,8 @@ import 'package:duanju_app/ui/player/player_tap_gesture.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// 模拟播放面：单击暂停/继续+呼出菜单、中心按钮同路、双击中间暂停。
+/// 模拟全屏播放面：单击只显/隐菜单不暂停、中心按钮暂停/继续、
+/// 双击中间暂停；刷一刷结构单击暂停/继续。
 class _Harness extends StatefulWidget {
   const _Harness({
     this.panelOpen = false,
@@ -34,10 +35,15 @@ class _HarnessState extends State<_Harness> {
     chrome = widget.chromeShown;
   }
 
-  /// 单击/中心按钮同路：暂停/继续并呼出菜单。
+  /// 中心按钮/双击中间/刷一刷单击：暂停/继续并呼出菜单。
   void _toggle() => setState(() {
     playing = !playing;
     chrome = true;
+  });
+
+  /// 全屏单击：只显/隐菜单，画面不暂停；暂停中菜单常显不藏。
+  void _tapChrome() => setState(() {
+    chrome = playing ? !chrome : true;
   });
 
   Widget _center() => Center(
@@ -55,7 +61,12 @@ class _HarnessState extends State<_Harness> {
       isHolding: () => holding,
       onSingleTap: () {
         singleTaps++;
-        _toggle();
+        // 刷一刷（innerButton）单击暂停；全屏单击只显/隐菜单。
+        if (widget.innerButton) {
+          _toggle();
+        } else {
+          _tapChrome();
+        }
       },
       onDoubleTap: (_, _) {
         doubleTaps++;
@@ -140,38 +151,38 @@ void main() {
         .split(':')[1],
   );
 
-  testWidgets('播放中单击暂停+呼出菜单，暂停中单击恢复播放+菜单', (tester) async {
+  testWidgets('全屏播放中单击只呼出菜单不暂停，再单击藏菜单仍不暂停', (tester) async {
     await pumpHarness(tester, chromeShown: false);
     expect(menuShown(tester), isFalse);
     await tester.tapAt(const Offset(120, 120));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(state(tester), 'paused', reason: '单击暂停');
-    expect(menuShown(tester), isTrue, reason: '暂停同时呼出菜单');
+    expect(state(tester), 'playing', reason: '第一下只呼出菜单，画面不暂停');
+    expect(menuShown(tester), isTrue, reason: '第一下呼出菜单');
     await tester.tapAt(const Offset(120, 120));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(state(tester), 'playing', reason: '暂停中单击恢复播放');
-    expect(menuShown(tester), isTrue, reason: '恢复播放同时呼出菜单');
+    expect(state(tester), 'playing', reason: '第二下藏菜单，仍不暂停');
+    expect(menuShown(tester), isFalse, reason: '第二下藏起菜单');
     expect(singles(tester), 2);
   });
 
-  testWidgets('中心按钮与单击同路暂停/继续，菜单保持呼出', (tester) async {
+  testWidgets('中心按钮暂停/继续；暂停中单击不恢复、菜单常显', (tester) async {
     await pumpHarness(tester);
     await tester.tap(find.byKey(const ValueKey('center-play')));
     await tester.pump();
-    expect(state(tester), 'paused');
+    expect(state(tester), 'paused', reason: '中心按钮暂停');
     expect(menuShown(tester), isTrue, reason: '暂停后菜单保持呼出');
     expect(singles(tester), 0, reason: '点中心按钮不穿透触发单击');
     await tester.tapAt(const Offset(120, 120));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(state(tester), 'playing', reason: '暂停中单击恢复播放');
-    expect(menuShown(tester), isTrue);
+    expect(state(tester), 'paused', reason: '全屏单击不暂停也不恢复');
+    expect(menuShown(tester), isTrue, reason: '暂停中单击不藏菜单');
     await tester.tap(find.byKey(const ValueKey('center-play')));
     await tester.pump();
-    expect(state(tester), 'paused', reason: '中心按钮暂停与单击一致');
+    expect(state(tester), 'playing', reason: '中心按钮恢复播放');
     expect(menuShown(tester), isTrue);
   });
 
-  testWidgets('双击不误触发单击暂停，只走双击动作', (tester) async {
+  testWidgets('双击不误触发单击显/隐，只走双击暂停', (tester) async {
     await pumpHarness(tester);
     await tester.tapAt(const Offset(200, 225));
     await tester.pump(const Duration(milliseconds: 100));
@@ -179,7 +190,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(state(tester), 'paused', reason: '双击中间暂停');
     expect(menuShown(tester), isTrue, reason: '双击不先翻转菜单');
-    expect(singles(tester), 0, reason: '双击窗口内单击被取消，不先暂停/恢复');
+    expect(singles(tester), 0, reason: '双击窗口内单击被取消，不先显/隐菜单');
   });
 
   testWidgets('长按倍速中第二指单击不误触，松手恢复', (tester) async {
@@ -191,14 +202,14 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
     expect(menuShown(tester), isTrue);
     expect(state(tester), 'playing');
-    expect(singles(tester), 0, reason: '倍速中第二指不触发单击暂停');
+    expect(singles(tester), 0, reason: '倍速中第二指不触发单击');
     await hold.up();
     await tester.pump();
-    // 松手后单击恢复正常：暂停+呼出菜单。
+    // 松手后单击恢复正常：只藏菜单，画面不暂停。
     await tester.tapAt(const Offset(120, 120));
     await tester.pump(const Duration(milliseconds: 350));
-    expect(menuShown(tester), isTrue);
-    expect(state(tester), 'paused');
+    expect(menuShown(tester), isFalse);
+    expect(state(tester), 'playing');
   });
 
   testWidgets('面板打开时点面板外只关面板，不误暂停', (tester) async {
