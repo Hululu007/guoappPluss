@@ -766,8 +766,11 @@ class _EpisodeCell extends StatelessWidget {
           decoration: BoxDecoration(
             color: background,
             borderRadius: radius,
-            border: selected == true && !dark
-                ? Border.all(color: Colors.white, width: 2)
+            border: selected == true
+                ? Border.all(
+                    color: dark ? Colors.white : Colors.black,
+                    width: 2,
+                  )
                 : dark && !highlighted
                 ? Border.all(color: V3.glassCardBorder)
                 : null,

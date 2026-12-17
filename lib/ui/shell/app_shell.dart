@@ -601,7 +601,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       check();
       WidgetsBinding.instance.scheduleFrame();
-      WidgetsBinding.instance.addPostFrameCallback((_) => check());
+      // 第二查不 force：内容区 autofocus 已落真实焦点就不抢。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary != null && primary is! FocusScopeNode) {
+          _padInitialFocusLanded = true;
+          return;
+        }
+        check();
+      });
     });
   }
 
@@ -610,7 +618,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         event.logicalKey != LogicalKeyboardKey.arrowRight) {
       return KeyEventResult.ignored;
     }
-    final entry = switch (_tab) {
+    // 子页盖住根页时入口节点在被盖住的根页，不能送进去。
+    final covered = _navigator?.canPop() ?? false;
+    final entry = covered
+        ? null
+        : switch (_tab) {
       AppTab.follow => _followEntry,
       AppTab.mine => _mineEntry,
       AppTab.explore || AppTab.history => null,

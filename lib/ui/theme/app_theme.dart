@@ -142,6 +142,10 @@ abstract final class AppTheme {
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       brightness: brightness,
       colorScheme: scheme,
+      // 裸 Material 控件聚焦洗色统一白/黑，不冒种子紫。
+      focusColor: brightness == Brightness.dark
+          ? Colors.white.withValues(alpha: 0.18)
+          : Colors.black.withValues(alpha: 0.12),
       fontFamilyFallback: cjkFontFallback,
       scaffoldBackgroundColor: skin.background,
       canvasColor: skin.background,

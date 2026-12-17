@@ -962,7 +962,7 @@ class _JobRow extends StatelessWidget {
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(16),
             side: selected == true
-                ? BorderSide(color: Colors.white, width: 2)
+                ? BorderSide(color: colors.onSurface, width: 2)
                 : BorderSide.none,
           ),
           clipBehavior: Clip.antiAlias,
