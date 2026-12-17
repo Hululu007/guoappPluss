@@ -108,9 +108,11 @@ bool focusNearestInDirection(
     return false;
   }
   final from = currentBox.localToGlobal(Offset.zero) & currentBox.size;
+  final scope = current.nearestScope;
+  if (scope == null) return false;
   FocusNode? best;
   var bestScore = double.infinity;
-  for (final node in current.nearestScope.traversalDescendants) {
+  for (final node in scope.traversalDescendants) {
     if (node == current || !node.canRequestFocus || node.skipTraversal) {
       continue;
     }
