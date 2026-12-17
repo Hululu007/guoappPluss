@@ -1226,7 +1226,7 @@ class _EpisodeCard extends StatelessWidget {
                 spacing: 8,
                 children: [
                   if (selected case final selected?)
-                    Checkbox(value: selected, onChanged: (_) => onTap()),
+                    ExcludeFocus(child: Checkbox(value: selected, onChanged: (_) => onTap())),
                   Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,

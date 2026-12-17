@@ -1120,7 +1120,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             if (details.episodes.isEmpty)
               SliverFillRemaining(
                 hasScrollBody: false,
-                child: _episodeStatus(details),
+                child: _episodeStatus(details, autofocus: true),
               )
             else ...[
               SliverToBoxAdapter(

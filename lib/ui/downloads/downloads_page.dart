@@ -975,7 +975,7 @@ class _JobRow extends StatelessWidget {
                 spacing: 16,
                 children: [
                   if (selected case final selected?)
-                    Checkbox(value: selected, onChanged: (_) => onToggle()),
+                    ExcludeFocus(child: Checkbox(value: selected, onChanged: (_) => onToggle())),
                   SizedBox(
                     width: 48,
                     height: 72,

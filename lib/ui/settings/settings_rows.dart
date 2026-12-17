@@ -36,12 +36,14 @@ Future<T?> showOptionDialog<T>(
     child: SimpleDialog(
       title: Text(title),
       children: [
-        for (final option in options.entries)
+        for (final (index, option) in options.entries.indexed)
           TileFocus(
             builder: (focusNode) => ListTile(
               focusNode: focusNode,
               contentPadding: const EdgeInsets.symmetric(horizontal: 24),
-              autofocus: option.key == selected,
+              autofocus:
+                  option.key == selected ||
+                  (index == 0 && !options.containsKey(selected)),
               selected: option.key == selected,
               selectedTileColor: glassDarkOf(context)
                   ? V3.glassCard

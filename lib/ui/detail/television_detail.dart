@@ -149,12 +149,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     seasonIds: [for (final season in _details.seasons) season.drama.id],
   );
 
-  int get _actionCount =>
-      2 +
-      (_updateInfo.hasUpdates ? 1 : 0) +
-      (widget.onOtherFollows == null ? 0 : 1) +
-      (widget.onReviews == null ? 0 : 1) +
-      (_details.drama.description.isEmpty ? 0 : 1);
+  int get _actionCount => _actionItems.length;
 
   int get _seasonIndex =>
       _season ??
@@ -205,7 +200,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     // 否则 status 卸载后方向键无人接收。
     if (oldWidget.details.episodes.isEmpty && _episodes.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && !_focus.hasPrimaryFocus) _focus.requestFocus();
+        if (mounted &&
+            (ModalRoute.of(context)?.isCurrent ?? true) &&
+            !_focus.hasPrimaryFocus) {
+          _focus.requestFocus();
+        }
       });
       _reveal();
     }
@@ -240,6 +239,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _located = key;
     _cell = null;
     _season = null;
+    _line = null;
     _show(_details.currentIndex ?? 0);
   }
 

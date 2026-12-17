@@ -1845,11 +1845,32 @@ class _SwitchLineButton extends StatefulWidget {
 
 class _SwitchLineButtonState extends State<_SwitchLineButton> {
   final _focus = FocusNode(debugLabel: switchLineFocusLabel);
+  FocusNode? _previous;
+
+  @override
+  void initState() {
+    super.initState();
+    _previous = FocusManager.instance.primaryFocus;
+  }
 
   @override
   void dispose() {
+    final previous = _previous;
+    final hadFocus = _focus.hasPrimaryFocus;
     _focus.dispose();
     super.dispose();
+    // 浮钮消失后还焦原控件，不掉 scope 吞第一键。
+    if (hadFocus && previous != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final primary = FocusManager.instance.primaryFocus;
+        if ((primary == null || primary is FocusScopeNode) &&
+            previous.context?.mounted == true &&
+            previous.canRequestFocus &&
+            !previous.skipTraversal) {
+          previous.requestFocus();
+        }
+      });
+    }
   }
 
   @override

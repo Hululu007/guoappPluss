@@ -1137,6 +1137,7 @@ class _ModulesPageState extends State<ModulesPage>
       ),
       actions: [
         TextButton(
+          autofocus: true,
           onPressed: () => Navigator.of(dialogContext).pop(),
           child: Text(tr('知道了')),
         ),
@@ -3051,7 +3052,7 @@ class _CompareDialogState extends State<_CompareDialog> {
         FocusRing(
           radius: 20,
           child: TextButton(
-            autofocus: true,
+            autofocus: downloadCount > 0,
             onPressed: downloadCount == 0
                 ? null
                 : () => Navigator.pop(
