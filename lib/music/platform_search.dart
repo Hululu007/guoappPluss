@@ -25,40 +25,14 @@ class PlatformSearch {
       final response = await request.close().timeout(
         const Duration(seconds: 15),
       );
-      final text = await response.transform(utf8.decoder).join();
-      return jsonDecode(text);
-    } finally {
-      client.close(force: true);
-    }
-  }
-
-  static Future<Object?> _postForm(
-    String url,
-    Map<String, String> form, {
-    Map<String, String> headers = const {},
-  }) async {
-    final client = HttpClient()
-      ..connectionTimeout = const Duration(seconds: 10);
-    try {
-      final request = await client.postUrl(Uri.parse(url));
-      request.headers.set(HttpHeaders.userAgentHeader, _ua);
-      request.headers.contentType = ContentType(
-        'application',
-        'x-www-form-urlencoded',
+      final bytes = await response.fold<List<int>>(
+        <int>[],
+        (all, chunk) => all..addAll(chunk),
       );
-      headers.forEach(request.headers.set);
-      request.write(
-        form.entries
-            .map(
-              (e) =>
-                  '${Uri.encodeQueryComponent(e.key)}=${Uri.encodeQueryComponent(e.value)}',
-            )
-            .join('&'),
-      );
-      final response = await request.close().timeout(
-        const Duration(seconds: 15),
-      );
-      final text = await response.transform(utf8.decoder).join();
+      var text = utf8.decode(bytes, allowMalformed: true).trim();
+      final start = text.indexOf('{');
+      final end = text.lastIndexOf('}');
+      if (start > 0 && end > start) text = text.substring(start, end + 1);
       return jsonDecode(text);
     } finally {
       client.close(force: true);
@@ -111,22 +85,27 @@ class PlatformSearch {
     _ => Future.value(const []),
   };
 
-  static Future<List<MusicSong>> _searchWy(String keyword, int page) async {
+  static Future<Map<String, Object?>> _wySearch(
+    String keyword,
+    String type,
+    int page,
+  ) async {
     final data = _map(
-      await _postForm(
-        'https://music.163.com/api/search/get/web?csrf_token=',
-        {
-          's': keyword,
-          'type': '1',
-          'offset': '${(page - 1) * 30}',
-          'total': 'true',
-          'limit': '30',
-        },
+      await _getJson(
+        'https://music.163.com/api/cloudsearch/pc'
+        '?s=${Uri.encodeQueryComponent(keyword)}&type=$type'
+        '&offset=${(page - 1) * 30}&total=true&limit=30',
         headers: {'Referer': 'https://music.163.com/'},
       ),
     );
-    final songs = _list(_map(data['result'])['songs']);
-    return [for (final item in songs) _wySong(_map(item))];
+    final result = data['result'];
+    if (result is! Map) throw StateError('wy search failed');
+    return _map(result);
+  }
+
+  static Future<List<MusicSong>> _searchWy(String keyword, int page) async {
+    final result = await _wySearch(keyword, '1', page);
+    return [for (final item in _list(result['songs'])) _wySong(_map(item))];
   }
 
   static MusicSong _wySong(Map<String, Object?> song) {
@@ -311,27 +290,53 @@ class PlatformSearch {
     );
   }
 
-  /// 网易云歌单搜索。
-  static Future<List<RemotePlaylist>> searchWyPlaylists(
+  /// 歌单搜索。platform 为空表示全部平台并发合并。
+  static Future<List<RemotePlaylist>> searchPlaylists(
     String keyword, {
+    String platform = '',
     int page = 1,
   }) async {
-    final data = _map(
-      await _postForm(
-        'https://music.163.com/api/search/get/web?csrf_token=',
-        {
-          's': keyword,
-          'type': '1000',
-          'offset': '${(page - 1) * 30}',
-          'total': 'true',
-          'limit': '30',
-        },
-        headers: {'Referer': 'https://music.163.com/'},
-      ),
-    );
-    final playlists = _list(_map(data['result'])['playlists']);
+    if (platform.isNotEmpty) {
+      return _searchPlaylistsOne(platform, keyword, page);
+    }
+    final results = await Future.wait([
+      for (final item in ['wy', 'kw', 'kg', 'tx'])
+        _searchPlaylistsOne(
+          item,
+          keyword,
+          page,
+        ).catchError((_) => <RemotePlaylist>[]),
+    ]);
+    final merged = <RemotePlaylist>[];
+    var index = 0;
+    while (results.any((list) => index < list.length)) {
+      for (final list in results) {
+        if (index < list.length) merged.add(list[index]);
+      }
+      index++;
+    }
+    return merged;
+  }
+
+  static Future<List<RemotePlaylist>> _searchPlaylistsOne(
+    String platform,
+    String keyword,
+    int page,
+  ) => switch (platform) {
+    'wy' => _searchWyPlaylists(keyword, page),
+    'kw' => _searchKwPlaylists(keyword, page),
+    'kg' => _searchKgPlaylists(keyword, page),
+    'tx' => _searchTxPlaylists(keyword, page),
+    _ => Future.value(const []),
+  };
+
+  static Future<List<RemotePlaylist>> _searchWyPlaylists(
+    String keyword,
+    int page,
+  ) async {
+    final result = await _wySearch(keyword, '1000', page);
     return [
-      for (final item in playlists)
+      for (final item in _list(result['playlists']))
         RemotePlaylist(
           source: 'wy',
           id: _text(_map(item)['id']),
@@ -343,14 +348,249 @@ class PlatformSearch {
     ];
   }
 
-  static Future<List<MusicSong>> wyPlaylistSongs(String id) async {
+  static Future<List<RemotePlaylist>> _searchKwPlaylists(
+    String keyword,
+    int page,
+  ) async {
+    final url =
+        'http://search.kuwo.cn/r.s?client=kt&all=${Uri.encodeQueryComponent(keyword)}'
+        '&pn=${page - 1}&rn=30&uid=794762570&ver=kwplayer_ar_9.2.2.1&vipver=1'
+        '&show_copyright_off=1&newver=1&ft=playlist&cluster=0&strategy=2012'
+        '&encoding=utf8&rformat=json&vermerge=1&mobi=1&issubtitle=1';
+    final data = _map(await _getJson(url));
+    return [
+      for (final item in _list(data['abslist']))
+        RemotePlaylist(
+          source: 'kw',
+          id: _text(_map(item)['playlistid']),
+          name: _text(_map(item)['name']),
+          cover: _text(_map(item)['hts_pic']).isNotEmpty
+              ? _text(_map(item)['hts_pic'])
+              : _text(_map(item)['pic']),
+          count: _int(_map(item)['songnum']),
+          author: _text(_map(item)['nickname']),
+        ),
+    ];
+  }
+
+  static Future<List<RemotePlaylist>> _searchKgPlaylists(
+    String keyword,
+    int page,
+  ) async {
+    final url =
+        'http://msearchretry.kugou.com/api/v3/search/special'
+        '?keyword=${Uri.encodeQueryComponent(keyword)}&page=$page&pagesize=30'
+        '&showtype=10&plat=2&version=7910&sver=2';
+    final data = _map(await _getJson(url));
+    return [
+      for (final item in _list(_map(data['data'])['info']))
+        RemotePlaylist(
+          source: 'kg',
+          id: _text(_map(item)['specialid']),
+          name: _text(_map(item)['specialname']),
+          cover: _text(_map(item)['imgurl']).replaceAll('{size}', '400'),
+          count: _int(_map(item)['songcount']),
+          author: _text(_map(item)['nickname']),
+        ),
+    ];
+  }
+
+  static Future<List<RemotePlaylist>> _searchTxPlaylists(
+    String keyword,
+    int page,
+  ) async {
+    final url =
+        'https://c.y.qq.com/soso/fcgi-bin/client_music_search_songlist'
+        '?page_no=${page - 1}&num_per_page=30'
+        '&query=${Uri.encodeQueryComponent(keyword)}'
+        '&remoteplace=txt.yqq.playlist&inCharset=utf8&outCharset=utf-8'
+        '&format=json';
+    final data = _map(
+      await _getJson(url, headers: {'Referer': 'https://y.qq.com/'}),
+    );
+    return [
+      for (final item in _list(_map(data['data'])['list']))
+        RemotePlaylist(
+          source: 'tx',
+          id: _text(_map(item)['dissid']),
+          name: _text(_map(item)['dissname']),
+          cover: _text(_map(item)['imgurl']),
+          count: _int(_map(item)['song_count'] ?? _map(item)['songnum']),
+          author: _text(_map(_map(item)['creator'])['name']),
+        ),
+    ];
+  }
+
+  /// 平台歌单全部歌曲。
+  static Future<List<MusicSong>> playlistSongs(RemotePlaylist playlist) =>
+      switch (playlist.source) {
+        'wy' => _wyPlaylistSongs(playlist.id),
+        'kw' => _kwPlaylistSongs(playlist.id),
+        'kg' => _kgPlaylistSongs(playlist),
+        'tx' => _txPlaylistSongs(playlist.id),
+        _ => Future.value(const []),
+      };
+
+  static Future<List<MusicSong>> _wyPlaylistSongs(String id) async {
     final data = _map(
       await _getJson(
-        'https://music.163.com/api/playlist/detail?id=$id',
+        'https://music.163.com/api/v1/playlist/detail?id=$id',
         headers: {'Referer': 'https://music.163.com/'},
       ),
     );
-    final tracks = _list(_map(data['result'])['tracks']);
-    return [for (final item in tracks) _wySong(_map(item))];
+    final detail = _map(data['playlist']);
+    final ids = [
+      for (final item in _list(detail['trackIds'])) _int(_map(item)['id']),
+    ].where((item) => item > 0).toList();
+    if (ids.isEmpty) {
+      return [for (final item in _list(detail['tracks'])) _wySong(_map(item))];
+    }
+    final byId = <int, MusicSong>{};
+    for (var start = 0; start < ids.length; start += 500) {
+      final batch = ids.sublist(
+        start,
+        start + 500 > ids.length ? ids.length : start + 500,
+      );
+      final songsData = _map(
+        await _getJson(
+          'https://music.163.com/api/song/detail'
+          '?ids=${Uri.encodeQueryComponent(jsonEncode(batch))}',
+          headers: {'Referer': 'https://music.163.com/'},
+        ),
+      );
+      for (final item in _list(songsData['songs'])) {
+        final song = _wySong(_map(item));
+        byId[_int(_map(item)['id'])] = song;
+      }
+    }
+    final songs = [
+      for (final trackId in ids)
+        if (byId[trackId] != null) byId[trackId]!,
+    ];
+    if (songs.isNotEmpty) return songs;
+    return [for (final item in _list(detail['tracks'])) _wySong(_map(item))];
+  }
+
+  static Future<List<MusicSong>> _kwPlaylistSongs(String id) async {
+    final songs = <MusicSong>[];
+    for (var page = 0; page < 20; page++) {
+      final data = _map(
+        await _getJson(
+          'http://nplserver.kuwo.cn/pl.svc?op=getlistinfo&pid=$id'
+          '&pn=$page&rn=100&encode=utf8&keyset=pl2012&identity=kuwo'
+          '&pcmp4=1&vipver=MUSIC_9.0.5.0_W1&newver=1',
+        ),
+      );
+      final list = _list(data['musiclist']);
+      songs.addAll([for (final item in list) _kwPlaylistSong(_map(item))]);
+      if (list.length < 100 || songs.length >= _int(data['total'])) break;
+    }
+    return songs;
+  }
+
+  static MusicSong _kwPlaylistSong(Map<String, Object?> song) {
+    final types = _types(const ['128k', '320k', 'flac']);
+    final img = _text(song['albumpic']);
+    return MusicSong(
+      source: 'kw',
+      name: _text(song['name']),
+      singer: _text(song['artist']),
+      albumName: _text(song['album']),
+      img: img,
+      interval: _int(song['duration']),
+      musicInfo: {
+        'name': _text(song['name']),
+        'singer': _text(song['artist']),
+        'source': 'kw',
+        'songmid': _text(song['id']),
+        'albumId': song['albumid'],
+        'albumName': _text(song['album']),
+        'img': img,
+        'types': types,
+        '_types': {
+          for (final t in types) t['type']: {'size': null},
+        },
+        'typeUrl': <String, Object?>{},
+      },
+    );
+  }
+
+  static Future<List<MusicSong>> _kgPlaylistSongs(
+    RemotePlaylist playlist,
+  ) async {
+    final songs = <MusicSong>[];
+    for (var page = 1; page <= 20; page++) {
+      final data = _map(
+        await _getJson(
+          'http://mobilecdn.kugou.com/api/v3/special/song'
+          '?specialid=${playlist.id}&page=$page&pagesize=100',
+        ),
+      );
+      final list = _list(_map(data['data'])['info']);
+      songs.addAll([
+        for (final item in list) _kgPlaylistSong(_map(item), playlist.cover),
+      ]);
+      if (list.length < 100 ||
+          songs.length >= _int(_map(data['data'])['total'])) {
+        break;
+      }
+    }
+    return songs;
+  }
+
+  static MusicSong _kgPlaylistSong(Map<String, Object?> song, String cover) {
+    final filename = _text(song['filename']);
+    final split = filename.indexOf(' - ');
+    final singer = split > 0 ? filename.substring(0, split) : '';
+    final name = split > 0 ? filename.substring(split + 3) : filename;
+    final types = <Map<String, Object?>>[
+      {'type': '128k', 'size': song['filesize'], 'hash': song['hash']},
+      if (_text(song['320hash']).isNotEmpty)
+        {'type': '320k', 'size': song['320filesize'], 'hash': song['320hash']},
+      if (_text(song['sqhash']).isNotEmpty)
+        {'type': 'flac', 'size': song['sqfilesize'], 'hash': song['sqhash']},
+    ];
+    return MusicSong(
+      source: 'kg',
+      name: name,
+      singer: singer,
+      img: cover,
+      interval: _int(song['duration']),
+      musicInfo: {
+        'name': name,
+        'singer': singer,
+        'source': 'kg',
+        'songmid': song['hash'],
+        'hash': song['hash'],
+        'albumId': song['album_id'],
+        'albumAudioId': song['album_audio_id'],
+        'albumName': '',
+        'img': cover,
+        'types': types,
+        '_types': {
+          for (final t in types)
+            t['type']: {'size': t['size'], 'hash': t['hash']},
+        },
+        'typeUrl': <String, Object?>{},
+      },
+    );
+  }
+
+  static Future<List<MusicSong>> _txPlaylistSongs(String id) async {
+    final data = _map(
+      await _getJson(
+        'https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg'
+        '?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=$id'
+        '&format=json&g_tk=5381&loginUin=0&hostUin=0&inCharset=utf8'
+        '&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0',
+        headers: {'Referer': 'https://y.qq.com/'},
+      ),
+    );
+    final cdlist = _list(data['cdlist']);
+    if (cdlist.isEmpty) return const [];
+    return [
+      for (final item in _list(_map(cdlist.first)['songlist']))
+        _txSong(_map(item)),
+    ];
   }
 }

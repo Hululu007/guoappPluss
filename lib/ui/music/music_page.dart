@@ -80,7 +80,10 @@ class _MusicPageState extends State<MusicPage>
     });
     try {
       if (_playlistMode) {
-        _remotePlaylists = await PlatformSearch.searchWyPlaylists(keyword);
+        _remotePlaylists = await PlatformSearch.searchPlaylists(
+          keyword,
+          platform: _platform,
+        );
         _results = [];
       } else {
         _results = await PlatformSearch.search(keyword, platform: _platform);
@@ -278,20 +281,18 @@ class _MusicPageState extends State<MusicPage>
               onTap: () => setState(() => _playlistMode = true),
             ),
             const SizedBox(width: 8),
-            if (!_playlistMode) ...[
-              V3Chip(
-                label: tr('全部'),
-                selected: _platform.isEmpty,
-                onTap: () => setState(() => _platform = ''),
-              ),
-              for (final entry in musicPlatforms.entries)
-                if (entry.key != 'mg')
-                  V3Chip(
-                    label: entry.value,
-                    selected: _platform == entry.key,
-                    onTap: () => setState(() => _platform = entry.key),
-                  ),
-            ],
+            V3Chip(
+              label: tr('全部'),
+              selected: _platform.isEmpty,
+              onTap: () => setState(() => _platform = ''),
+            ),
+            for (final entry in musicPlatforms.entries)
+              if (entry.key != 'mg')
+                V3Chip(
+                  label: entry.value,
+                  selected: _platform == entry.key,
+                  onTap: () => setState(() => _platform = entry.key),
+                ),
           ],
         ),
       ),
@@ -325,7 +326,11 @@ class _MusicPageState extends State<MusicPage>
               style: const TextStyle(color: V3.textPrimary),
             ),
             subtitle: Text(
-              tr('{0} 首 · {1}', [playlist.count, playlist.author]),
+              tr('{0} 首 · {1} · {2}', [
+                playlist.count,
+                musicPlatforms[playlist.source] ?? playlist.source,
+                playlist.author,
+              ]),
               style: const TextStyle(color: V3.textTertiary, fontSize: 12),
             ),
             onTap: () => unawaited(_openRemotePlaylist(playlist)),
@@ -350,8 +355,12 @@ class _MusicPageState extends State<MusicPage>
 
   Future<void> _openRemotePlaylist(RemotePlaylist playlist) async {
     try {
-      final songs = await PlatformSearch.wyPlaylistSongs(playlist.id);
+      final songs = await PlatformSearch.playlistSongs(playlist);
       if (!mounted) return;
+      if (songs.isEmpty) {
+        _toast(tr('歌单加载失败'));
+        return;
+      }
       await openPage<void>(
         context,
         (_) => _PlaylistSongsPage(
