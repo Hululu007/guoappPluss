@@ -264,11 +264,6 @@ abstract final class AppTheme {
         surfaceTintColor: Colors.transparent,
         textStyle: TextStyle(color: skin.primaryText),
       ),
-      listTileTheme: ListTileThemeData(
-        selectedColor: skin.primaryText,
-        iconColor: skin.secondaryText,
-        textColor: skin.primaryText,
-      ),
       inputDecorationTheme: InputDecorationTheme(
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppSkin.radiusControl),
@@ -404,6 +399,7 @@ abstract final class AppTheme {
       ),
       iconTheme: IconThemeData(color: skin.primaryText, size: 22),
       listTileTheme: ListTileThemeData(
+        selectedColor: skin.primaryText,
         iconColor: skin.secondaryText,
         textColor: skin.primaryText,
         titleTextStyle: TextStyle(
