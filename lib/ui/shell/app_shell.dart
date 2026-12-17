@@ -665,24 +665,29 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
             else
               TickerMode(
                 enabled: tab == _tab,
-                child: _FreezeOffstage(
-                  frozen: tab != _tab,
-                  child: _TabFade(
-                    selected: tab == _tab,
-                    child: Navigator(
-                      key: _navigators[tab.index],
-                      routeTraversalEdgeBehavior:
-                          TraversalEdgeBehavior.parentScope,
-                      routeDirectionalTraversalEdgeBehavior:
-                          TraversalEdgeBehavior.parentScope,
-                      onGenerateInitialRoutes: (_, _) => [
-                        MaterialPageRoute<void>(
-                          builder: (_) => PrimaryScrollController(
-                            controller: _tabScrolls[tab.index],
-                            child: _root(tab),
+                // 不可见 tab 不进焦点序：遥控方向键不能落到屏外页，
+                // 按 OK 不知播哪。切回该 tab 时恢复其原焦点记忆。
+                child: ExcludeFocus(
+                  excluding: tab != _tab,
+                  child: _FreezeOffstage(
+                    frozen: tab != _tab,
+                    child: _TabFade(
+                      selected: tab == _tab,
+                      child: Navigator(
+                        key: _navigators[tab.index],
+                        routeTraversalEdgeBehavior:
+                            TraversalEdgeBehavior.parentScope,
+                        routeDirectionalTraversalEdgeBehavior:
+                            TraversalEdgeBehavior.parentScope,
+                        onGenerateInitialRoutes: (_, _) => [
+                          MaterialPageRoute<void>(
+                            builder: (_) => PrimaryScrollController(
+                              controller: _tabScrolls[tab.index],
+                              child: _root(tab),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -1644,35 +1649,38 @@ class _SideAction extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final color = v3 ? V3.textTertiary : colors.onSurfaceVariant;
-    return Material(
-      type: MaterialType.transparency,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(999),
-        onTap: onTap,
-        child: SizedBox(
-          height: metrics.itemHeight,
-          child: Padding(
-            padding: EdgeInsets.only(left: metrics.labelPadding.left),
-            child: Row(
-              children: [
-                Icon(icon, color: color, size: metrics.iconSize),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: AnimatedOpacity(
-                    opacity: expanded ? 1 : 0,
-                    duration: Motion.of(context, Motion.short),
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: metrics.labelSize,
-                        color: color,
+    return FocusRing(
+      radius: metrics.itemHeight / 2,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: onTap,
+          child: SizedBox(
+            height: metrics.itemHeight,
+            child: Padding(
+              padding: EdgeInsets.only(left: metrics.labelPadding.left),
+              child: Row(
+                children: [
+                  Icon(icon, color: color, size: metrics.iconSize),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: AnimatedOpacity(
+                      opacity: expanded ? 1 : 0,
+                      duration: Motion.of(context, Motion.short),
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: metrics.labelSize,
+                          color: color,
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

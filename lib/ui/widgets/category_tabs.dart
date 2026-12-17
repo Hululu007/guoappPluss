@@ -351,7 +351,7 @@ class _Tab extends StatelessWidget {
       selected: selected,
       child: FocusRing(
         radius: 8,
-        offset: -3,
+        offset: 2,
         child: InkWell(
           onTap: onTap,
           focusColor: Colors.transparent,

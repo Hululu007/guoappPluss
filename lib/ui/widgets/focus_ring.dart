@@ -179,16 +179,25 @@ class _OutlinePainter extends CustomPainter {
     final leader = outline.link.leaderSize;
     if (leader == null || _outlineMoving.value) return;
     final inset = outline.spread - 1.5;
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        (Offset.zero & leader).inflate(inset),
-        Radius.circular(outline.radius + inset),
-      ),
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
-        ..color = outline.color,
-    );
+    final rect = (Offset.zero & leader).inflate(inset);
+    final radius = Radius.circular(outline.radius + inset);
+    // 双层描边：深色晕 + 强调色环，浅色海报/白胶囊上都看得见，
+    // 与选中态的白色明确区分。
+    canvas
+      ..drawRRect(
+        RRect.fromRectAndRadius(rect.inflate(2), radius),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 7
+          ..color = const Color(0xCC000000),
+      )
+      ..drawRRect(
+        RRect.fromRectAndRadius(rect, radius),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..color = outline.color,
+      );
   }
 
   @override
@@ -270,6 +279,11 @@ class _FocusOutlineMotionState extends State<FocusOutlineMotion>
     _from = from;
     _outlineMoving.value = true;
     _motion.forward(from: 0);
+    // Ticker 被关（后台路由/offstage）时动画永不完成，静态描边
+    // 会被永久抑制；超时强制复位，焦点环必须回来。
+    Timer(const Duration(milliseconds: 300), () {
+      if (!_motion.isAnimating) _outlineMoving.value = false;
+    });
   }
 
   void _track() {
@@ -319,6 +333,16 @@ class _MotionPainter extends CustomPainter {
     canvas
       ..save()
       ..clipRect(ring.clip)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          ring.rect.inflate(2),
+          Radius.circular(ring.radius + 2),
+        ),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = ring.stroke + 3
+          ..color = const Color(0xCC000000),
+      )
       ..drawRRect(
         RRect.fromRectAndRadius(ring.rect, Radius.circular(ring.radius)),
         Paint()
@@ -442,7 +466,7 @@ class _FocusOutlineState extends State<FocusOutline> {
     return (
       rect: rect,
       radius: math.min((widget.radius + inset) * scale, rect.shortestSide / 2),
-      stroke: 3 * scale,
+      stroke: 4 * scale,
       clip: MatrixUtils.transformRect(
         area.getTransformTo(root),
         Offset.zero & area.size,
@@ -458,8 +482,7 @@ class _FocusOutlineState extends State<FocusOutline> {
       return widget.child;
     }
     _ensureTracking(context);
-    final colors = Theme.of(context).colorScheme;
-    _color = colors.onSurface;
+    _color = V3.accentSolid;
     final _Outline? outline = widget.visible
         ? (
             link: _link!,
@@ -488,7 +511,7 @@ class FocusRing extends StatefulWidget {
     required this.radius,
     required this.child,
     this.offset = 3,
-    this.scale = 1.06,
+    this.scale = 1.08,
   });
   final double radius;
   final Widget child;
@@ -503,6 +526,24 @@ class _FocusRingState extends State<FocusRing> {
   bool _focused = false;
 
   @override
+  void initState() {
+    super.initState();
+    // highlightMode 翻转（切电视形态/首帧 strategy 落地）不触发
+    // 焦点变化，不监听的话初始焦点要等按一次方向键才显形。
+    FocusManager.instance.addListener(_highlightChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_highlightChanged);
+    super.dispose();
+  }
+
+  void _highlightChanged() {
+    if (_focused && mounted) setState(() {});
+  }
+
+  @override
   Widget build(BuildContext context) {
     final television = AppScope.televisionOf(context);
     final visible = focusVisible(_focused);
@@ -512,7 +553,7 @@ class _FocusRingState extends State<FocusRing> {
       offset: widget.offset,
       child: widget.child,
     );
-    if (television) {
+    if (television || visible) {
       child = AnimatedScale(
         scale: visible ? widget.scale : 1,
         duration: const Duration(milliseconds: 120),
@@ -548,21 +589,21 @@ class FocusPill extends StatelessWidget {
     const duration = Duration(milliseconds: 120);
     final colors = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final television = AppScope.televisionOf(context);
     return ListenableBuilder(
-      listenable: focusNode,
+      listenable: Listenable.merge([focusNode, FocusManager.instance]),
       builder: (context, child) {
-        final focused =
-            television && selected && focusVisible(focusNode.hasPrimaryFocus);
+        final focused = focusVisible(focusNode.hasPrimaryFocus);
         final style = DefaultTextStyle.of(context).style.merge(textStyle);
         return AnimatedScale(
-          scale: focused ? 1.06 : 1,
+          scale: focused ? 1.08 : 1,
           duration: duration,
           child: AnimatedContainer(
             duration: duration,
             decoration: ShapeDecoration(
               shape: StadiumBorder(
-                side: selected && !focused
+                side: focused
+                    ? const BorderSide(color: V3.accentSolid, width: 3)
+                    : selected
                     ? BorderSide(
                         color: dark
                             ? V3.glassCardBorder
@@ -616,26 +657,33 @@ class _TileFocusState extends State<TileFocus> {
   void initState() {
     super.initState();
     _focusNode.addListener(_changed);
+    FocusManager.instance.addListener(_changed);
   }
 
   @override
   void dispose() {
+    FocusManager.instance.removeListener(_changed);
     _focusNode.dispose();
     super.dispose();
   }
 
-  void _changed() => setState(() {});
+  void _changed() {
+    if (mounted) setState(() {});
+  }
 
   @override
   Widget build(BuildContext context) {
     final tile = widget.builder(_focusNode);
-    if (!AppScope.televisionOf(context)) return tile;
+    if (!AppScope.televisionOf(context) &&
+        !focusVisible(_focusNode.hasPrimaryFocus)) {
+      return tile;
+    }
     return Theme(
       data: Theme.of(context).copyWith(focusColor: Colors.transparent),
       child: FocusOutline(
         visible: focusVisible(_focusNode.hasPrimaryFocus),
         radius: 20,
-        offset: -3,
+        offset: 3,
         child: tile,
       ),
     );

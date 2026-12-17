@@ -41,6 +41,23 @@ class _PosterButton extends StatefulWidget {
 
 class _PosterButtonState extends State<_PosterButton> {
   bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_highlightChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_highlightChanged);
+    super.dispose();
+  }
+
+  void _highlightChanged() {
+    if (_focused && mounted) setState(() {});
+  }
+
   bool _hovered = false;
   bool _pressed = false;
 
@@ -59,8 +76,9 @@ class _PosterButtonState extends State<_PosterButton> {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(_coverRadius),
-                color: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: layer),
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: layer),
               ),
             ),
           ),
@@ -100,9 +118,9 @@ class _PosterButtonState extends State<_PosterButton> {
       ),
     );
     Widget content = button;
-    if (television) {
+    if (television || visible) {
       content = AnimatedScale(
-        scale: visible ? 1.06 : 1,
+        scale: visible ? 1.08 : 1,
         duration: const Duration(milliseconds: 120),
         child: content,
       );
@@ -475,7 +493,7 @@ class ProgressPoster extends StatelessWidget {
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(_coverRadius),
-                    border: Border.all(color: V3.pillWhite, width: 3),
+                    border: Border.all(color: V3.accentSolid, width: 3),
                   ),
                 ),
               ),

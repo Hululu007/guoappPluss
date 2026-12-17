@@ -1964,6 +1964,9 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
               color: Colors.transparent,
               child: InkWell(
                 key: const ValueKey('detail-play'),
+                // TV/平板/PC 进详情焦点先落立即播放，OK 播哪一目了然；
+                // 手机触摸不抢焦点。
+                autofocus: AppScope.formFactorOf(context) != FormFactor.phone,
                 customBorder: const SquircleBorder(radius: V3.radiusButton),
                 // 加载中点击不丢意图：记下来，剧集就绪自动开播。
                 onTap: _ready
@@ -2012,6 +2015,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       radius: 999,
       child: PillButton(
         key: const ValueKey('detail-play'),
+        autofocus: AppScope.formFactorOf(context) != FormFactor.phone,
         label: label,
         icon: Icons.play_arrow_rounded,
         expand: true,

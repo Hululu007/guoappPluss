@@ -49,6 +49,22 @@ class V3Chip extends StatefulWidget {
 class _V3ChipState extends State<V3Chip> {
   var _focused = false;
 
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_highlightChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_highlightChanged);
+    super.dispose();
+  }
+
+  void _highlightChanged() {
+    if (_focused && mounted) setState(() {});
+  }
+
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
     // 只认按下：长按确认键的重复事件不连环触发切换。
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
@@ -71,7 +87,7 @@ class _V3ChipState extends State<V3Chip> {
     // 不冒描边，与 FocusRing 的口径一致。
     final focused = widget.focused || focusVisible(_focused);
     final chip = AnimatedScale(
-      scale: focused ? 1.08 : 1,
+      scale: focused ? 1.12 : 1,
       duration: V3.short,
       curve: V3.ease,
       child: AnimatedContainer(
@@ -85,11 +101,13 @@ class _V3ChipState extends State<V3Chip> {
         decoration: ShapeDecoration(
           color: widget.selected
               ? V3.pillWhite
+              : focused
+              ? Colors.white.withValues(alpha: 0.30)
               : Colors.white.withValues(alpha: V3.opacityChipIdle),
           shape: SquircleBorder(
             radius: V3.radiusChip,
             side: focused
-                ? const BorderSide(color: Colors.white, width: V3.focusStroke)
+                ? const BorderSide(color: V3.accentSolid, width: 3)
                 : BorderSide(
                     color: widget.selected
                         ? Colors.transparent

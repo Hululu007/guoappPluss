@@ -8,6 +8,7 @@ import '../../app_language.dart';
 import '../../models.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/focus_ring.dart';
 import 'chip_reveal.dart';
 import 'episode_order.dart';
 
@@ -473,10 +474,8 @@ class _EpisodeGridState extends State<EpisodeGrid> {
       if (selecting && widget.touch) {
         return GestureDetector(
           dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: (details) =>
-              _dragStart(details.localPosition),
-          onHorizontalDragUpdate: (details) =>
-              _dragMove(details.localPosition),
+          onHorizontalDragStart: (details) => _dragStart(details.localPosition),
+          onHorizontalDragUpdate: (details) => _dragMove(details.localPosition),
           onHorizontalDragEnd: (_) => _dragEnd(),
           onHorizontalDragCancel: _dragEnd,
           child: list,
@@ -556,47 +555,50 @@ class _EpisodeGridState extends State<EpisodeGrid> {
     final radius = BorderRadius.circular(999);
     return SizedBox(
       height: 36,
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: '${tr('选集分段')} $label',
-        excludeSemantics: true,
-        child: Material(
-          key: _chipKey(group),
-          color: selected
-              ? dark
-                    ? V3.pillWhite
-                    : colors.primaryContainer
-              : dark
-              ? V3.glassCard
-              : colors.surfaceContainerLowest,
-          shape: RoundedRectangleBorder(
-            borderRadius: radius,
-            side: BorderSide(
-              color: dark && !selected
-                  ? V3.glassCardBorder
-                  : Colors.transparent,
+      child: FocusRing(
+        radius: 999,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: '${tr('选集分段')} $label',
+          excludeSemantics: true,
+          child: Material(
+            key: _chipKey(group),
+            color: selected
+                ? dark
+                      ? V3.pillWhite
+                      : colors.primaryContainer
+                : dark
+                ? V3.glassCard
+                : colors.surfaceContainerLowest,
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(
+                color: dark && !selected
+                    ? V3.glassCardBorder
+                    : Colors.transparent,
+              ),
             ),
-          ),
-          child: InkWell(
-            borderRadius: radius,
-            onTap: () => _selectGroup(group),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: Center(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: selected
-                        ? dark
-                              ? V3.onPillWhite
-                              : colors.onPrimaryContainer
-                        : dark
-                        ? V3.textSecondary
-                        : colors.onSurfaceVariant,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+            child: InkWell(
+              borderRadius: radius,
+              onTap: () => _selectGroup(group),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Center(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: selected
+                          ? dark
+                                ? V3.onPillWhite
+                                : colors.onPrimaryContainer
+                          : dark
+                          ? V3.textSecondary
+                          : colors.onSurfaceVariant,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
                 ),
               ),
@@ -758,17 +760,20 @@ class _EpisodeCell extends StatelessWidget {
           marker == Icons.check_rounded ? tr('已下载') : tr('下载中'),
       ].join(tr('，')),
       excludeSemantics: true,
-      child: Ink(
-        decoration: BoxDecoration(
-          color: background,
-          borderRadius: radius,
-          border: selected == true && !dark
-              ? Border.all(color: colors.primary, width: 2)
-              : dark && !highlighted
-              ? Border.all(color: V3.glassCardBorder)
-              : null,
+      child: FocusRing(
+        radius: 14,
+        child: Ink(
+          decoration: BoxDecoration(
+            color: background,
+            borderRadius: radius,
+            border: selected == true && !dark
+                ? Border.all(color: colors.primary, width: 2)
+                : dark && !highlighted
+                ? Border.all(color: V3.glassCardBorder)
+                : null,
+          ),
+          child: InkWell(borderRadius: radius, onTap: onPressed, child: body),
         ),
-        child: InkWell(borderRadius: radius, onTap: onPressed, child: body),
       ),
     );
   }

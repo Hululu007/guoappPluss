@@ -237,8 +237,55 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     }
   }
 
+  /// 焦点丢失自救：primaryFocus 只剩 scope（切页/删项/弹窗关闭/
+  /// 列表刷新后常见）时，方向/确认键第一下先把焦点落到当前页
+  /// 第一个可见可聚焦控件并吞掉这一下，画面上立刻有落点；
+  /// 不然遥控按多少下都像没反应、找不见焦点。手机触摸形态不
+  /// 介入（方向键先走遥控自救切形态）。
+  bool _rescueLostFocus(KeyEvent event) {
+    if (event is! KeyDownEvent) return false;
+    if (!_television && _formFactor == FormFactor.phone) return false;
+    if (!_focusKeys.contains(event.logicalKey) &&
+        event.logicalKey != LogicalKeyboardKey.tab) {
+      return false;
+    }
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary is! FocusScopeNode) return false;
+    final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+    if (view == null) return false;
+    final screen = Offset.zero & (view.physicalSize / view.devicePixelRatio);
+    for (final node in FocusManager.instance.rootScope.descendants) {
+      if (!node.canRequestFocus || node.skipTraversal) continue;
+      final context = node.context;
+      if (context == null || !context.mounted) continue;
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) continue;
+      var hidden = false;
+      context.visitAncestorElements((element) {
+        final widget = element.widget;
+        if ((widget is ExcludeFocus && widget.excluding) ||
+            (widget is Offstage && widget.offstage) ||
+            (widget is Visibility && !widget.visible)) {
+          hidden = true;
+          return false;
+        }
+        return true;
+      });
+      if (hidden) continue;
+      final box = context.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      if (box.size.isEmpty) continue;
+      final rect = box.localToGlobal(Offset.zero) & box.size;
+      if (!rect.overlaps(screen)) continue;
+      node.requestFocus();
+      return true;
+    }
+    return false;
+  }
+
   KeyEventResult _blockKeyboardFocus(KeyEvent event) {
     if (PlayerKeyClaim.isClaimed(event)) return KeyEventResult.handled;
+    if (_rescueLostFocus(event)) return KeyEventResult.handled;
     if (_television) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (event is KeyDownEvent && _rescueRemote(key)) {
@@ -624,9 +671,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                       );
                     } catch (failure) {
                       if (parts.isEmpty) rethrow;
-                      throw AppFailure(
-                        tr('接口已载入，但播放记录与设置同步失败：{0}', [failure]),
-                      );
+                      throw AppFailure(tr('接口已载入，但播放记录与设置同步失败：{0}', [failure]));
                     }
                     parts.add(tr('播放记录与设置已同步'));
                   }
@@ -697,7 +742,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => FocusManager.instance.highlightStrategy = television
             ? FocusHighlightStrategy.alwaysTraditional
-            : FocusHighlightStrategy.alwaysTouch,
+            : FocusHighlightStrategy.automatic,
       );
     }
     return MaterialApp(
