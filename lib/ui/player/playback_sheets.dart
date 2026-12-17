@@ -193,7 +193,7 @@ Future<void> showDanmakuSettingsDrawer(
   );
 }
 
-/// 播放设置定位段：竖屏倍速/清晰度/比例方卡点开直接落到对应段，
+/// 播放设置定位段：点倍速/清晰度/比例入口直接落到对应段，
 /// 与横屏点倍速/清晰度/比例出对应面板的口径一致，不再都落到顶部。
 enum PlaybackSettingsSection { speed, quality, fit, danmaku }
 

@@ -798,7 +798,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               const IgnorePointer(
                 child: Align(
                   alignment: Alignment.bottomCenter,
-                  child: _Shade(height: 300, top: false),
+                  child: _Shade(height: 180, top: false),
                 ),
               ),
               Positioned(
@@ -915,7 +915,7 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           right: right,
           bottom:
               bottom +
-              (_v3 ? 250 : 140) +
+              (_v3 ? 128 : 140) +
               (session.detail.seasons.length > 1 ? 46 : 0),
           child: FadePresence(
             scaleFrom: .9,
@@ -1048,14 +1048,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     );
   }
 
-  /// 竖屏底部控制区：与横屏小窗/全屏同一套控件、同一顺序——
-  /// 进度+时间、双玻璃胶囊（左播放/上一集/下一集，右选集/全屏）、
-  /// 倍速/清晰度/弹幕/线路四方卡（横屏宽度够时是胶囊文字/图标，
-  /// 竖屏空间大用带字卡，顺序图标一致）、投屏胶囊。
-  /// 第四卡原为「设置」：倍速/清晰度/弹幕已是设置子项的快捷卡，
-  /// 设置整表与前三卡重复且低频，换成高频救急的「线路」；
-  /// 播放设置整表改走顶栏齿轮（长按画面中央也可开），不丢入口。
-  /// 小窗在顶栏（与横屏一致），不再占底胶囊；选集/上/下集只出现一次。
+  /// 竖屏底部控制区：进度+时间、双玻璃胶囊（左播放/上一集/
+  /// 下一集，右选集/投屏/全屏）。
+  /// 倍速/清晰度大卡已删（Jordan 2026-12-17：顶栏齿轮点开
+  /// 就是播放设置，倍速/清晰度/比例/弹幕样式都在设置表里，
+  /// 底部大卡重复且占版面）；弹幕开关与线路切换移到顶栏
+  /// 小图标（见 _header），不丢入口。
   Widget _bottomCard(
     BuildContext context, {
     required double left,
@@ -1156,6 +1154,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     unawaited(_openEpisodes());
                   },
                 ),
+                // 投屏收进右胶囊小图标（与横屏一致），不再单独
+                // 占一行大胶囊浪费版面。
+                if (castSupported)
+                  _capsuleIcon(Icons.cast_rounded, tr('投屏'), () {
+                    setState(_wake);
+                    unawaited(startCast(context, session));
+                  }),
                 if (widget.onFullscreen case final onFullscreen?)
                   _capsuleIcon(Icons.fullscreen_rounded, tr('全屏'), () {
                     setState(_wake);
@@ -1164,95 +1169,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ]),
             ],
           ),
-          Row(
-            spacing: 10,
-            children: [
-              _squareCard(
-                icon: Icons.speed_rounded,
-                label: tr('倍速'),
-                value: speedLabel(session.speed),
-                onTap: () =>
-                    unawaited(_openSettings(PlaybackSettingsSection.speed)),
-              ),
-              _squareCard(
-                icon: Icons.high_quality_rounded,
-                label: tr('清晰度'),
-                value: session.qualityLabelWithInterpolation,
-                onTap: () =>
-                    unawaited(_openSettings(PlaybackSettingsSection.quality)),
-              ),
-              if (session.danmakuSupported)
-                _squareCard(
-                  icon: session.danmakuEnabled
-                      ? Icons.subtitles_rounded
-                      : Icons.subtitles_off_rounded,
-                  label: tr('弹幕'),
-                  value: session.danmakuEnabled ? tr('开') : tr('关'),
-                  active: session.danmakuEnabled,
-                  onTap: () => unawaited(
-                    session.toggleDanmaku().catchError((Object _) {
-                      _saveFailed();
-                    }),
-                  ),
-                )
-              else
-                // 无弹幕时第三卡放画面比例：选集已在右胶囊，不重复。
-                _squareCard(
-                  icon: Icons.aspect_ratio_rounded,
-                  label: tr('画面比例'),
-                  value: session.videoFit.label,
-                  onTap: () =>
-                      unawaited(_openSettings(PlaybackSettingsSection.fit)),
-                ),
-              // 第四卡恒为线路：卡死/失败时一键换线，不用先开
-              // 选集面板再找线路 chips；设置整表在顶栏齿轮。
-              _squareCard(
-                icon: Icons.swap_horiz_rounded,
-                label: tr('线路'),
-                value: _lineLabel(session),
-                onTap: () => unawaited(_openLines()),
-              ),
-            ],
-          ),
-          if (castSupported)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Material(
-                color: V3.glassCard,
-                shape: const StadiumBorder(
-                  side: BorderSide(color: V3.glassCardBorder),
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: () => unawaited(startCast(context, session)),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 9,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 8,
-                      children: [
-                        const Icon(
-                          Icons.cast_rounded,
-                          size: 18,
-                          color: Colors.white,
-                        ),
-                        Text(
-                          tr('推送到其他设备'),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
         ],
       ),
     );
@@ -1275,55 +1191,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
     animated: animated,
   );
 
-  Widget _squareCard({
-    required IconData icon,
-    required String label,
-    required String value,
-    required VoidCallback onTap,
-    bool active = false,
-  }) => Expanded(
-    child: Material(
-      color: Colors.white.withValues(alpha: .07),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: V3.glassCardBorder),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          height: 82,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            spacing: 4,
-            children: [
-              Icon(icon, size: 24, color: active ? V3.switchOn : Colors.white),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
-                  color: Colors.white,
-                ),
-              ),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: Colors.white.withValues(alpha: .55),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
-
   Widget _header() {
     final session = _session;
     const shadow = [Shadow(color: Color(0x66000000), blurRadius: 2)];
@@ -1336,12 +1203,13 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           color: Colors.white,
           tooltip: tr('返回'),
           style: IconButton.styleFrom(
-            fixedSize: const Size.square(48),
+            fixedSize: const Size.square(44),
             backgroundColor: _v3 ? V3.circleButton : null,
             shape: _v3 ? const CircleBorder() : null,
           ),
         ),
-        if (PlayerHomeButton.available(context)) const PlayerHomeButton(),
+        if (PlayerHomeButton.available(context))
+          const PlayerHomeButton(size: 44),
         Expanded(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1371,19 +1239,59 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
-        // 播放设置整表入口：四卡第四位给了线路，设置改顶栏
-        // 齿轮（长按画面中央同路），不丢功能。
+        // 顶栏小图标一排：齿轮=播放设置整表（倍速/清晰度/
+        // 比例/弹幕样式都在里面，长按画面中央同路）；弹幕开关
+        // 与线路切换从底部大卡移到这里小一点（Jordan
+        // 2026-12-17），底部不再放大卡占版面。
         PlayerControlIcon(
           icon: Icons.settings_rounded,
           label: tr('播放设置'),
           onPressed: () => unawaited(_openSettings()),
-          size: 44,
+          size: 40,
+          iconSize: 22,
+          circled: _v3,
+        ),
+        PlayerControlIcon(
+          icon: session.danmakuEnabled && session.danmakuSupported
+              ? Icons.subtitles_rounded
+              : Icons.subtitles_off_rounded,
+          label: tr('弹幕'),
+          color: session.danmakuEnabled && session.danmakuSupported
+              ? V3.switchOn
+              : Colors.white,
+          onPressed: () {
+            setState(_wake);
+            if (!session.danmakuSupported) {
+              _say(tr('本集暂不支持弹幕'));
+              return;
+            }
+            unawaited(
+              session.toggleDanmaku().catchError((Object _) {
+                _saveFailed();
+              }),
+            );
+          },
+          size: 40,
+          iconSize: 22,
+          circled: _v3,
+        ),
+        PlayerControlIcon(
+          icon: Icons.swap_horiz_rounded,
+          label: '${tr('换线路')} · ${_lineLabel(session)}',
+          onPressed: () {
+            setState(_wake);
+            unawaited(_openLines());
+          },
+          size: 40,
+          iconSize: 22,
           circled: _v3,
         ),
         FollowIcon(
           store: widget.store,
           drama: session.detail.drama,
           color: Colors.white,
+          size: 22,
+          extent: 40,
           activeColor: _v3
               ? V3.switchOn
               : Theme.of(context).colorScheme.primaryFixedDim,
@@ -1393,10 +1301,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             icon: Icons.picture_in_picture_alt_rounded,
             label: tr('小窗'),
             onPressed: onMiniWindow,
-            size: 44,
+            size: 40,
+            iconSize: 22,
             circled: _v3,
           ),
-        if (!desktopPlatform) PlayerLockButton(locked: false, onPressed: _lock),
+        if (!desktopPlatform)
+          PlayerLockButton(locked: false, onPressed: _lock, size: 40),
       ],
     );
   }

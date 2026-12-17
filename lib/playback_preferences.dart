@@ -6,7 +6,7 @@ import 'catalog_sort.dart';
 import 'desktop_player_bindings.dart';
 import 'playback_skip.dart' show clampSkipSeconds;
 
-const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 2.0, 3.0];
+const playbackSpeeds = [.5, .75, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 3.0];
 
 /// 自定义倍速范围与步进（滑杆/±钮/遥控左右键共用）：
 /// 0.01 微调（如 1.03），常规档位见 playbackSpeeds。

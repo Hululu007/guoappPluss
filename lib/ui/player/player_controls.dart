@@ -8,8 +8,9 @@ import '../widgets/motion/motion_widgets.dart';
 /// 顶栏 返回·主页·剧名/集号·追剧·小窗·锁定；
 /// 底栏左胶囊 播放·上一集·下一集，右胶囊 倍速·清晰度（宽度够时）·
 /// 弹幕·设置·选集·投屏·比例（宽度够时）·全屏（非全屏时）。
-/// 竖屏空间大，倍速/清晰度/弹幕/设置以带字方卡呈现、投屏为胶囊，
-/// 顺序与图标和胶囊一致；其余控件三处完全相同，不再各写一份。
+/// 竖屏底部只留双胶囊：倍速/清晰度走顶栏齿轮播放设置，
+/// 弹幕/线路在顶栏小图标，投屏在右胶囊（Jordan 2026-12-17
+/// 删底部大卡，不重复占版面）。
 class PlayerGlassCapsule extends StatelessWidget {
   const PlayerGlassCapsule({super.key, required this.children});
 
