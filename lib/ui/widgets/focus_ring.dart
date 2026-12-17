@@ -113,7 +113,10 @@ bool focusNearestInDirection(
   FocusNode? best;
   var bestScore = double.infinity;
   for (final node in scope.traversalDescendants) {
-    if (node == current || !node.canRequestFocus || node.skipTraversal) {
+    if (node == current ||
+        node is FocusScopeNode ||
+        !node.canRequestFocus ||
+        node.skipTraversal) {
       continue;
     }
     final context = node.context;
@@ -136,6 +139,17 @@ bool focusNearestInDirection(
     if (box is! RenderBox || !box.attached || !box.hasSize) continue;
     if (box.size.isEmpty) continue;
     final rect = box.localToGlobal(Offset.zero) & box.size;
+    // 分区候选集：屏外页（PageView 相邻页/Hero 屏外卡）与
+    // 包住整屏的容器不参与竞争，否则焦点跳到看不见处或被
+    // 大容器吞掉。只留与视口相交、尺寸小于视口九成的控件。
+    final view = View.of(context);
+    final viewport = Offset.zero &
+        (view.physicalSize / view.devicePixelRatio);
+    if (!rect.overlaps(viewport.inflate(4))) continue;
+    if (rect.width > viewport.width * .9 &&
+        rect.height > viewport.height * .9) {
+      continue;
+    }
     // 主轴间隙：候选在方向一侧的边与当前边距离；负值是
     // 主轴投影重叠（错行排布），重叠过半的容器类候选排除，
     // 免得包住当前控件的大卡抢走相邻小控件。
@@ -177,11 +191,15 @@ bool focusNearestInDirection(
       TraversalDirection.up => from.center.dy - rect.center.dy,
     };
     if (centerDelta <= 1) continue;
+    // 分区优先：同行/同列（横轴投影重叠）先走完，边缘才
+    // 跨行跨区。跨行候选加固定大罚分，保证分类行右键依次
+    // 走相邻胶囊、走完才到搜索框；网格下键先同列正下方。
     final score =
+        (crossGap > 0 ? 100000.0 : 0) +
         math.max(primaryGap, 0) +
         math.max(-primaryGap, 0) * 0.5 +
-        crossGap * 2 +
-        crossCenter * 0.05;
+        crossGap * 4 +
+        crossCenter * 0.1;
     if (score < bestScore) {
       bestScore = score;
       best = node;

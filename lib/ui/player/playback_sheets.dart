@@ -197,6 +197,74 @@ Future<void> showDanmakuSettingsDrawer(
 /// 与横屏点倍速/清晰度/比例出对应面板的口径一致，不再都落到顶部。
 enum PlaybackSettingsSection { speed, quality, fit, danmaku }
 
+/// 倍速专用面板：只放倍速档位与微调，不混清晰度等无关项
+/// （Jordan 2026-12-17 竖屏底栏倍速钮）。
+class PlaybackSpeedSheet extends StatelessWidget {
+  const PlaybackSpeedSheet({
+    super.key,
+    required this.session,
+    required this.onFailure,
+  });
+  final PlaybackSession session;
+  final VoidCallback onFailure;
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SheetHeader(
+        children: [
+          Expanded(child: Text(tr('倍速'), style: sheetTitle)),
+          IconButton(
+            onPressed: () => Navigator.pop(context),
+            icon: const Icon(Icons.close_rounded),
+            tooltip: tr('关闭'),
+          ),
+        ],
+      ),
+      ListenableBuilder(
+        listenable: session,
+        builder: (context, _) => Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 9,
+                runSpacing: 9,
+                children: [
+                  for (final speed in playbackSpeeds)
+                    _Choice(
+                      label: speedLabel(speed),
+                      selected: speed == session.speed,
+                      onSelected: () async {
+                        try {
+                          await session.setSpeed(speed);
+                        } catch (_) {
+                          onFailure();
+                        }
+                      },
+                    ),
+                ],
+              ),
+              CustomSpeedSlider(
+                speed: session.speed,
+                onSelected: (speed) async {
+                  try {
+                    await session.setSpeed(speed);
+                  } catch (_) {
+                    onFailure();
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
 class PlaybackSettings extends StatelessWidget {
   const PlaybackSettings({
     super.key,

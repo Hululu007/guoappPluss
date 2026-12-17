@@ -185,6 +185,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   (String, int)? _syncedIncognito;
   bool? _syncedTranslating;
   bool? _syncedHighlightTelevision;
+  FocusNode? _lastRealFocus;
 
   @override
   void initState() {
@@ -195,12 +196,22 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..addEarlyKeyEventHandler(_leaveTextField)
       ..addEarlyKeyEventHandler(_scrollPage)
       ..addLateKeyEventHandler(_escape);
+    FocusManager.instance.addListener(_rememberFocus);
     _loadSystemColor();
+  }
+
+  /// 焦点记忆：记住最后一个真实落点，焦点丢失自救先回这里
+  /// （详情返回原海报、弹窗关闭回调用钮的兜底），不再乱落
+  /// 第一个控件/菜单钮。
+  void _rememberFocus() {
+    final node = FocusManager.instance.primaryFocus;
+    if (node != null && node is! FocusScopeNode) _lastRealFocus = node;
   }
 
   @override
   void dispose() {
     _backgroundPlayback.dispose();
+    FocusManager.instance.removeListener(_rememberFocus);
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
       ..removeEarlyKeyEventHandler(_leaveTextField)
@@ -254,7 +265,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     final view = WidgetsBinding.instance.platformDispatcher.implicitView;
     if (view == null) return false;
     final screen = Offset.zero & (view.physicalSize / view.devicePixelRatio);
-    for (final node in FocusManager.instance.rootScope.descendants) {
+    final remembered = _lastRealFocus;
+    final candidates = <FocusNode>[
+      ?remembered,
+      ...FocusManager.instance.rootScope.descendants,
+    ];
+    for (final node in candidates) {
       if (!node.canRequestFocus || node.skipTraversal) continue;
       final context = node.context;
       if (context == null || !context.mounted) continue;
@@ -277,6 +293,10 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       if (box.size.isEmpty) continue;
       final rect = box.localToGlobal(Offset.zero) & box.size;
       if (!rect.overlaps(screen)) continue;
+      if (rect.width > screen.width * .9 &&
+          rect.height > screen.height * .9) {
+        continue;
+      }
       node.requestFocus();
       return true;
     }

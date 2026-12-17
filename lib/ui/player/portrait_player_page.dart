@@ -328,6 +328,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
         notification.dragDetails != null) {
       _edgeHinted = false;
       _scrolling.value = true;
+      // 上下滑切集隐藏全部控件，只播剧（Jordan 2026-12-17）：
+      // 拖动开始即藏，切完不呼出，单击才显。
+      _idleTimer?.cancel();
+      _tapHidden = true;
+      _idle = true;
+      _quietSwitch = true;
     } else if (notification is ScrollUpdateNotification && _scrolling.value) {
       if (!_edgeHinted && metrics.pixels < metrics.minScrollExtent - 40) {
         _edgeHinted = true;
@@ -344,7 +350,12 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
           page >= 0 &&
           page < _session.detail.episodes.length) {
         unawaited(_session.play(page));
-        setState(_wake);
+        // 切集后保持隐藏，不呼出控件。
+        setState(() {
+          _tapHidden = true;
+          _idle = true;
+          _quietSwitch = true;
+        });
       }
     }
     return false;
@@ -505,10 +516,9 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
       onFailure: _saveFailed,
       onMiniWindow: widget.onMiniWindow,
       section: section,
-      // 小窗在顶栏、投屏在底胶囊（v3），设置表不重复这两行；
-      // 非 v3 表面无投屏钮，保留设置表里的唯一入口。
+      // 小窗/投屏都在顶栏，设置表不重复这两行。
       showMiniWindow: false,
-      showCast: !_v3,
+      showCast: !castSupported,
     ),
   );
 
@@ -1154,13 +1164,24 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
                     unawaited(_openEpisodes());
                   },
                 ),
-                // 投屏收进右胶囊小图标（与横屏一致），不再单独
-                // 占一行大胶囊浪费版面。
-                if (castSupported)
-                  _capsuleIcon(Icons.cast_rounded, tr('投屏'), () {
+                // 右下投屏移顶栏（非常用项），这里放倍速钮，
+                // 面板只含倍速（Jordan 2026-12-17 规划）。
+                PlayerControlText(
+                  text: speedLabel(session.speed),
+                  label: tr('倍速'),
+                  onPressed: () {
                     setState(_wake);
-                    unawaited(startCast(context, session));
-                  }),
+                    unawaited(
+                      _sheet(
+                        (_) => PlaybackSpeedSheet(
+                          session: session,
+                          onFailure: _saveFailed,
+                        ),
+                        fitContent: true,
+                      ),
+                    );
+                  },
+                ),
                 if (widget.onFullscreen case final onFullscreen?)
                   _capsuleIcon(Icons.fullscreen_rounded, tr('全屏'), () {
                     setState(_wake);
@@ -1239,18 +1260,8 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             ],
           ),
         ),
-        // 顶栏小图标一排：齿轮=播放设置整表（倍速/清晰度/
-        // 比例/弹幕样式都在里面，长按画面中央同路）；弹幕开关
-        // 与线路切换从底部大卡移到这里小一点（Jordan
-        // 2026-12-17），底部不再放大卡占版面。
-        PlayerControlIcon(
-          icon: Icons.settings_rounded,
-          label: tr('播放设置'),
-          onPressed: () => unawaited(_openSettings()),
-          size: 40,
-          iconSize: 22,
-          circled: _v3,
-        ),
+        // 顶栏规划（Jordan 2026-12-17）：返回/标题/弹幕/线路/
+        // 收藏/锁定/齿轮/投屏，投屏非常用移顶栏末位。
         PlayerControlIcon(
           icon: session.danmakuEnabled && session.danmakuSupported
               ? Icons.subtitles_rounded
@@ -1296,6 +1307,28 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
               ? V3.switchOn
               : Theme.of(context).colorScheme.primaryFixedDim,
         ),
+        if (!desktopPlatform)
+          PlayerLockButton(locked: false, onPressed: _lock, size: 40),
+        PlayerControlIcon(
+          icon: Icons.settings_rounded,
+          label: tr('播放设置'),
+          onPressed: () => unawaited(_openSettings()),
+          size: 40,
+          iconSize: 22,
+          circled: _v3,
+        ),
+        if (castSupported)
+          PlayerControlIcon(
+            icon: Icons.cast_rounded,
+            label: tr('投屏'),
+            onPressed: () {
+              setState(_wake);
+              unawaited(startCast(context, session));
+            },
+            size: 40,
+            iconSize: 22,
+            circled: _v3,
+          ),
         if (widget.onMiniWindow case final onMiniWindow?)
           PlayerControlIcon(
             icon: Icons.picture_in_picture_alt_rounded,
@@ -1305,8 +1338,6 @@ class _PortraitPlayerPageState extends State<PortraitPlayerPage>
             iconSize: 22,
             circled: _v3,
           ),
-        if (!desktopPlatform)
-          PlayerLockButton(locked: false, onPressed: _lock, size: 40),
       ],
     );
   }
