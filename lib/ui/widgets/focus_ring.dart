@@ -226,7 +226,8 @@ class NearestTraversalPolicy extends ReadingOrderTraversalPolicy {
 
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
-      focusNearestInDirection(currentNode, direction, requestFocusCallback);
+      focusNearestInDirection(currentNode, direction, requestFocusCallback) ||
+      super.inDirection(currentNode, direction);
 }
 
 /// 侧栏等显式顺序组：Tab 走 NumericFocusOrder，方向键走最近邻，
@@ -236,7 +237,8 @@ class OrderedNearestTraversalPolicy extends OrderedTraversalPolicy {
 
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
-      focusNearestInDirection(currentNode, direction, requestFocusCallback);
+      focusNearestInDirection(currentNode, direction, requestFocusCallback) ||
+      super.inDirection(currentNode, direction);
 }
 
 class FocusOutlineScrollBehavior extends MaterialScrollBehavior {
