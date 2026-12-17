@@ -285,14 +285,16 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
 
   KeyEventResult _blockKeyboardFocus(KeyEvent event) {
     if (PlayerKeyClaim.isClaimed(event)) return KeyEventResult.handled;
-    if (_rescueLostFocus(event)) return KeyEventResult.handled;
-    if (_television) return KeyEventResult.ignored;
     final key = event.logicalKey;
-    if (event is KeyDownEvent && _rescueRemote(key)) {
+    // 遥控自救切形态优先于焦点丢失自救：盒子误判平板时确认键
+    // 先切电视形态，不能被焦点落点吞掉留在平板形态。
+    if (!_television && event is KeyDownEvent && _rescueRemote(key)) {
       // 自救的这一下只负责切形态，不顺带触发当前焦点，
       // 切完初始焦点落在顶栏，下一键起遥控全通。
       return KeyEventResult.handled;
     }
+    if (_rescueLostFocus(event)) return KeyEventResult.handled;
+    if (_television) return KeyEventResult.ignored;
     final view = WidgetsBinding.instance.platformDispatcher.implicitView;
     return shouldBlockFocusKey(
           television: _television,
