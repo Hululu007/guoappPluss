@@ -10,22 +10,61 @@ import 'package:path_provider/path_provider.dart';
 import 'app_language.dart';
 import 'core_bridge.dart';
 
-/// 安卓端应用内更新的桥接：下载好的安装包交给系统安装器，
-/// 覆盖安装完成后由 UpdateReceiver 尝试把新版本重新拉到前台。
-/// 安卓出于安全限制不允许完全静默安装，系统安装确认无法绕过。
+/// 应用内更新桥接：安卓下载好的安装包交给系统安装器，覆盖
+/// 安装完成后由 UpdateReceiver 尝试把新版本重新拉到前台（安卓
+/// 安全限制不允许完全静默安装，系统确认无法绕过）。
+/// Windows 不走浏览器：软件内下载安装包，拉起独立升级助手后
+/// 关闭本进程，助手等进程退出后静默安装/解压覆盖，完成后
+/// 自动重新启动糖果，用户不用手动下载、关软件、再打开。
 class AppUpdater {
   static const _channel = MethodChannel('duanju/updater');
 
-  static bool get supported => !kIsWeb && Platform.isAndroid;
+  static bool get supported =>
+      !kIsWeb && (Platform.isAndroid || Platform.isWindows);
 
-  static Future<bool> canInstall() async =>
-      await _channel.invokeMethod<bool>('canInstall') ?? false;
+  static Future<bool> canInstall() async {
+    if (!kIsWeb && Platform.isWindows) return true;
+    return await _channel.invokeMethod<bool>('canInstall') ?? false;
+  }
 
   static Future<void> openInstallPermission() =>
       _channel.invokeMethod<void>('openInstallPermission');
 
-  static Future<String> install(String path) async =>
-      await _channel.invokeMethod<String>('installApk', {'path': path}) ?? '';
+  static Future<String> install(String path) async {
+    if (!kIsWeb && Platform.isWindows) return _installWindows(path);
+    return await _channel.invokeMethod<String>('installApk', {'path': path}) ??
+        '';
+  }
+
+  /// Windows 升级助手：独立 PowerShell 进程，不随本进程退出而死。
+  /// 等本进程完全退出（文件解锁）→ 静默运行安装包或解压便携包
+  /// 覆盖（保留 userdata）→ 无论成败都重新拉起糖果，失败也不
+  /// 把用户留在关掉的软件外面。日志写临时目录供排查。
+  static Future<String> _installWindows(String packagePath) async {
+    final exe = Platform.resolvedExecutable;
+    final script = File('${Directory.systemTemp.path}\candy-update-helper.ps1');
+    await script.writeAsString(windowsUpdateHelperScript());
+    await Process.start('powershell.exe', [
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      script.path,
+      '-WaitPid',
+      '$pid',
+      '-Package',
+      packagePath,
+      '-Exe',
+      exe,
+    ], mode: ProcessStartMode.detached);
+    return 'restarting';
+  }
+
+  /// 升级助手已拉起后关闭本进程，助手等它退出再装。
+  static void exitForUpdate() => exit(0);
 
   static Future<void> restart() async => _channel.invokeMethod<void>('restart');
 
@@ -184,7 +223,12 @@ Future<void> _cleanOldPackages(
       if (entry is! File) continue;
       final base = entry.uri.pathSegments.last;
       if (base == keep || base == '$keep.part') continue;
-      if (base.endsWith('.apk') || base.endsWith('.apk.part')) {
+      if (base.endsWith('.apk') ||
+          base.endsWith('.apk.part') ||
+          base.endsWith('.exe') ||
+          base.endsWith('.exe.part') ||
+          base.endsWith('.zip') ||
+          base.endsWith('.zip.part')) {
         await entry.delete().catchError((_) => entry);
       }
     }
@@ -301,6 +345,49 @@ Future<File> _downloadInto(
     client.close(force: true);
   }
 }
+
+/// Windows 升级助手脚本（纯文本，可单测）：参数由 Process.start
+/// 逐个传入，路径含空格/中文也不拼命令字符串。
+String windowsUpdateHelperScript() => r'''
+param(
+  [int]$WaitPid,
+  [string]$Package,
+  [string]$Exe
+)
+$ErrorActionPreference = 'Continue'
+$log = Join-Path $env:TEMP 'candy-update.log'
+function Log($msg) {
+  Add-Content -Path $log -Value ("{0} {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg)
+}
+try {
+  Log "helper start pid=$WaitPid package=$Package exe=$Exe"
+  try { Wait-Process -Id $WaitPid -Timeout 60 -ErrorAction Stop } catch {}
+  Start-Sleep -Milliseconds 800
+  if ($Package -like '*.zip') {
+    $appDir = Split-Path -Parent $Exe
+    $staging = Join-Path $env:TEMP ('candy-update-' + [guid]::NewGuid().ToString('N'))
+    Expand-Archive -LiteralPath $Package -DestinationPath $staging -Force
+    Get-ChildItem -LiteralPath $staging -Force |
+      Where-Object { $_.Name -ne 'userdata' } |
+      ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination $appDir -Recurse -Force }
+    Remove-Item -LiteralPath $staging -Recurse -Force -ErrorAction SilentlyContinue
+    Log 'portable zip applied'
+  } else {
+    $p = Start-Process -FilePath $Package -ArgumentList @(
+      '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART',
+      '/CLOSEAPPLICATIONS', '/NOCANCEL'
+    ) -Wait -PassThru
+    Log "installer exit=$($p.ExitCode)"
+  }
+} catch {
+  Log "helper error: $_"
+} finally {
+  if (Test-Path -LiteralPath $Exe) {
+    Start-Process -FilePath $Exe
+    Log 'relaunched'
+  }
+}
+''';
 
 /// 让下载线程把进度安全地推回 UI。
 class UpdateProgress extends ChangeNotifier {

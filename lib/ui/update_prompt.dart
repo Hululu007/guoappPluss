@@ -368,10 +368,15 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
   );
   try {
     await Future<void>.delayed(const Duration(milliseconds: 60));
+    // 按本机资产扩展名落盘：安卓 apk、Windows 安装包 exe /
+    // 便携包 zip，助手靠扩展名决定静默安装还是解压覆盖。
+    final assetName = Uri.tryParse(update.downloadUrl)?.pathSegments.lastOrNull;
     final file = await downloadUpdatePackage(
       update.downloadUrl,
       progress.update,
-      name: 'candy-${update.version.replaceAll('+', '_')}.apk',
+      name: (assetName == null || assetName.isEmpty)
+          ? 'candy-${update.version.replaceAll('+', '_')}.apk'
+          : Uri.decodeComponent(assetName),
       expectedSize: update.size,
       expectedSha256: update.sha256,
       onRoute: (index, total, route) =>
@@ -381,6 +386,18 @@ Future<void> _runInAppUpdate(BuildContext context, AppUpdate update) async {
     if (!context.mounted) return;
     if (!await _ensureInstallPermission(context)) return;
     final outcome = await AppUpdater.install(file.path);
+    if (outcome == 'restarting') {
+      // Windows：升级助手已拉起，关闭本进程让它静默安装，
+      // 装完自动重新启动，不走浏览器、不用手动关软件。
+      if (context.mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(tr('正在关闭并升级，完成后糖果会自动启动'))));
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
+      AppUpdater.exitForUpdate();
+      return;
+    }
     if (!context.mounted) return;
     if (outcome == 'permission') {
       await _ensureInstallPermission(context);
@@ -475,7 +492,7 @@ class _UpdateDownloadDialog extends StatelessWidget {
             ],
             const SizedBox(height: 6),
             Text(
-              tr('下载完成后会直接打开系统安装界面，不需要再去浏览器。'),
+              tr('下载完成后会自动升级并重新启动，不需要再去浏览器。'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
