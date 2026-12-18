@@ -358,11 +358,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  /// 设置分组列左键交回侧栏设置钮（TV/平板遥控）。
-  void focusSideSettings() {
-    if (focusNodeAttached(_sideSettingsFocus)) {
+  /// 设置分组列左键交回侧栏设置钮（平板遥控）。TV 走顶栏、
+  /// 设置页 push 后顶栏被 covered 隐藏，该节点未挂载，返回
+  /// false 让设置页退页（返回后顶栏恢复来源 tab 焦点），
+  /// 不再左键被吞无任何效果（残留 P1）。
+  bool focusSideSettings() {
+    if (!focusNodeAttached(_sideSettingsFocus)) return false;
       _sideSettingsFocus.requestFocus();
-    }
+    return true;
   }
 
   /// 进内容恢复链落不上时的兜底：焦点已在内容区真实节点上
@@ -641,8 +644,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// pad 初始/悬空焦点落侧栏当前 tab，与 TV 顶栏同口径。
   void _landPadFocus({bool force = false}) {
     void check() {
-      if (!mounted ||
-          AppScope.formFactorOf(context) != FormFactor.pad) {
+      if (!mounted || AppScope.formFactorOf(context) != FormFactor.pad) {
         return;
       }
       final primary = FocusManager.instance.primaryFocus;
@@ -732,11 +734,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.explore => null,
     };
     if (focusNodeAttached(entry)) {
-      ensureFocus(
-        entry!,
-        token: _sidebarEntryToken,
-        fallback: _entryFallback,
-      );
+      ensureFocus(entry!, token: _sidebarEntryToken, fallback: _entryFallback);
       return KeyEventResult.handled;
     }
     final moved =

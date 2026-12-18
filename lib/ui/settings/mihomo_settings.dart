@@ -250,7 +250,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             : tr('自动下载本机内核、更新转换订阅、启动并选最快节点'),
         icon: Icons.rocket_launch_rounded,
         value: _busy == 'oneclick' ? tr('开启中…') : null,
-        enabled: _admin && _busy == null,
+        enabled: _admin,
+        busy: _busy != null,
         onTap: () => _run(
           'oneclick',
           () => _repository.mihomoAction('mihomoOneClick'),
@@ -267,7 +268,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         subtitle: tr('按本机区分下载：手机 arm64、电视盒子 armv7/arm64 各下各的内核'),
         icon: Icons.download_rounded,
         value: _busy == 'download' ? tr('下载中…') : null,
-        enabled: _admin && _busy == null,
+        enabled: _admin,
+        busy: _busy != null,
         onTap: () => _run(
           'download',
           () => _repository.mihomoAction('mihomoDownload'),
@@ -278,7 +280,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         SettingsTile(
           title: tr('删除内核'),
           icon: Icons.delete_outline_rounded,
-          enabled: _admin && _busy == null && !status.running,
+          enabled: _admin && !status.running,
+          busy: _busy != null,
           onTap: () => _run(
             'delete',
             () => _repository.mihomoAction('mihomoDeleteKernel'),
@@ -294,7 +297,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         subtitle: tr('支持 Clash YAML、Base64/节点链接、sing-box JSON，自动转换；仅保存在本机'),
         icon: Icons.link_rounded,
         value: status.hasSubscription ? tr('已设置') : tr('未设置'),
-        enabled: _admin && _busy == null,
+        enabled: _admin,
+        busy: _busy != null,
         onTap: _editSubscription,
       ),
       SettingsTile(
@@ -302,7 +306,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         subtitle: tr('更新后自动测速并选中最快最稳节点，节点列表可选'),
         icon: Icons.sync_rounded,
         value: _busy == 'subscription' ? tr('更新中…') : null,
-        enabled: _admin && _busy == null && status.hasSubscription,
+        enabled: _admin && status.hasSubscription,
+        busy: _busy != null,
         onTap: () => _run(
           'subscription',
           () => _repository.mihomoAction('mihomoUpdateSubscription'),
@@ -315,7 +320,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             ? tr('当前配置来自本地配置')
             : tr('粘贴 Clash/mihomo YAML 配置'),
         icon: Icons.description_outlined,
-        enabled: _admin && _busy == null,
+        enabled: _admin,
+        busy: _busy != null,
         onTap: _editLocalConfig,
       ),
     ],
@@ -328,7 +334,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         subtitle: tr('全部策略组测速 3 轮，选中最快最稳节点；下方也可手动选'),
         icon: Icons.speed_rounded,
         value: _busy == 'delay' ? tr('测速中…') : null,
-        enabled: _busy == null && _groups.isNotEmpty,
+        enabled: _groups.isNotEmpty,
+        busy: _busy != null,
         onTap: _delayTest,
       ),
       for (final group in _groups)

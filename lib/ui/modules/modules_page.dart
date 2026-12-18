@@ -2014,35 +2014,63 @@ class _ModulesPageState extends State<ModulesPage>
 
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
-    if (resume && last != null && last.canRequestFocus) return last;
+    // 切页签后 focusedChild 还指着上一签已拆掉的节点（详情
+    // KeyedSubtree 换签重建）：只看 canRequestFocus 会 reveal
+    // 落空、焦点停分组列进不去（与设置页同病，残留 P1）。
+    if (resume &&
+        last != null &&
+        last.canRequestFocus &&
+        focusNodeAttached(last)) {
+      return last;
+    }
     final first = FocusTraversalGroup.of(
       context,
     ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
-    return first == _detailScope ? null : first;
+    return first == _detailScope || !focusNodeAttached(first) ? null : first;
   }
 
   KeyEventResult _onGroupsKey(KeyEvent event) {
-    if (event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowRight) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final primary = FocusManager.instance.primaryFocus;
+    // 分组上下循环（4 项全可见，同步落焦连按逐格），左键
+    // 退页有出口，不再靠全局几何遍历串详情/首尾不绕回。
+    if (key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown) {
+      final at = _groupFocus.indexOf(primary ?? _groupFocus.first);
+      if (at < 0) return KeyEventResult.ignored;
+      final delta = key == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      focusSync(_groupFocus[(at + delta) % _groupFocus.length]);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowLeft && _groupFocus.contains(primary)) {
+      Navigator.of(context).maybePop();
+      return KeyEventResult.handled;
+    }
+    // 右键与 OK（select/gameButtonA/ENTER 型）都进详情，
+    // 与设置页同口径；此前 OK 只重选当前签、进不了详情。
+    if (key != LogicalKeyboardKey.arrowRight &&
+        key != LogicalKeyboardKey.select &&
+        key != LogicalKeyboardKey.gameButtonA &&
+        key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }
+    if (!_groupFocus.contains(primary)) return KeyEventResult.ignored;
     final target = _detailTarget(resume: true);
     if (target == null) return KeyEventResult.ignored;
-    revealFocus(target);
+    revealFocus(target, fallback: () => focusSync(_groupFocus[_tabs.index]));
     return KeyEventResult.handled;
   }
 
   KeyEventResult _onDetailKey(KeyEvent event) {
-    if (event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowLeft) {
-      return KeyEventResult.ignored;
-    }
-    final focus = FocusManager.instance.primaryFocus;
-    if (focus != null && focus.focusInDirection(TraversalDirection.left)) {
-      return KeyEventResult.handled;
-    }
-    revealFocus(_groupFocus[_tabs.index]);
-    return KeyEventResult.handled;
+    // 详情四方向显式在本区内逐格走（240 放宽/先滚再找），
+    // 候选收窄详情 scope 不串分组列，左边缘回分组。
+    return remotePageKey(
+      _detailScope.context ?? context,
+      event,
+      onLeftEdge: () => focusSync(_groupFocus[_tabs.index]),
+    );
   }
 
   Widget _groupList() => Column(

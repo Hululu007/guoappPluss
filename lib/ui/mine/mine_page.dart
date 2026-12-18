@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../download_converter.dart';
@@ -410,7 +409,7 @@ class MinePage extends StatelessWidget {
       side: side,
       gap: gap,
     );
-    return LayoutBuilder(
+    final layout = LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth - 48;
         final split = width >= side + gap + 400;
@@ -420,6 +419,16 @@ class MinePage extends StatelessWidget {
             .clamp(1, 99);
         return _MineLayoutScope(split: split, columns: columns, child: body);
       },
+    );
+    // pad 遥控形态同样接页键逐格走（追剧 pad 已接、我的
+    // pad 此前无 handler 靠全局遍历串侧栏）；window 鼠标
+    // 键盘保持原样不接。
+    if (desktop) return layout;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => remotePageKey(context, event),
+      child: layout,
     );
   }
 
@@ -600,20 +609,14 @@ class MinePage extends StatelessWidget {
             ),
           ),
         );
+        // 四方向只在本页内逐格走（残留 P1：此前只有上键且
+        // 走全局遍历，下/左/右可串相邻 tab，上键可串顶栏
+        // 绕开 onExitUp），上边缘交壳层回顶栏。
         return Focus(
           canRequestFocus: false,
           skipTraversal: true,
-          onKeyEvent: (_, event) {
-            if (event is KeyUpEvent ||
-                event.logicalKey != LogicalKeyboardKey.arrowUp) {
-              return KeyEventResult.ignored;
-            }
-            final moved = FocusManager.instance.primaryFocus?.focusInDirection(
-              TraversalDirection.up,
-            );
-            if (moved != true) onExitUp();
-            return KeyEventResult.handled;
-          },
+          onKeyEvent: (_, event) =>
+              remotePageKey(context, event, onUpEdge: onExitUp),
           child: page,
         );
       },

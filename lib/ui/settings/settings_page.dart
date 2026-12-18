@@ -301,8 +301,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _clearSearch() {
-    final wasClearFocused =
-        FocusManager.instance.primaryFocus == _clearFocus;
+    final wasClearFocused = FocusManager.instance.primaryFocus == _clearFocus;
     setState(() {
       _search.clear();
       _query = '';
@@ -417,8 +416,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Focus(
         canRequestFocus: false,
         skipTraversal: true,
-        onFocusChange: (focused) =>
-            setState(() => _resultsFocused = focused),
+        onFocusChange: (focused) => setState(() => _resultsFocused = focused),
         child: ConstrainedBox(
           constraints: BoxConstraints(
             maxHeight: (MediaQuery.sizeOf(context).height * 0.42)
@@ -503,10 +501,7 @@ class _SettingsPageState extends State<SettingsPage> {
   void _focusDetail() {
     if (!mounted || !_remote) return;
     if (_detailTarget(resume: false) case final target?) {
-      revealFocus(
-        target,
-        fallback: () => focusSync(_groupFocus[_group.index]),
-      );
+      revealFocus(target, fallback: () => focusSync(_groupFocus[_group.index]));
     }
   }
 
@@ -593,8 +588,10 @@ class _SettingsPageState extends State<SettingsPage> {
       // 退出（282 审计 P2）。
       if (_groupFocus.contains(primary)) {
         final shell = AppShellState.of(context);
-        if (shell == null) return KeyEventResult.ignored;
-        shell.focusSideSettings();
+        // TV 侧栏设置钮未挂载（顶栏形态）时退页，不吞键空转。
+        if (shell == null || !shell.focusSideSettings()) {
+          Navigator.of(context).maybePop();
+        }
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -640,10 +637,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     final target = _detailTarget(resume: true);
     if (target == null) return KeyEventResult.ignored;
-    revealFocus(
-      target,
-      fallback: () => focusSync(_groupFocus[_group.index]),
-    );
+    revealFocus(target, fallback: () => focusSync(_groupFocus[_group.index]));
     return KeyEventResult.handled;
   }
 

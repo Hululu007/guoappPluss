@@ -101,12 +101,24 @@ class _MusicPageState extends State<MusicPage>
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: V3.bgPrimary,
-    body: SafeArea(
-      bottom: false,
-      child: ListenableBuilder(
-        listenable: Listenable.merge([_music, _player]),
+  Widget build(BuildContext context) {
+    // TV/pad 遥控接页键逐格走（残留 P1：音乐主页此前无
+    // handler，长列表靠全局遍历折叠处卡死、串相邻 tab）；
+    // 手机/PC 窗口不接。搜索框左右移光标由 remotePageKey
+    // 内 textFieldKeepsKey 保护。
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.television || form == FormFactor.pad;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          remote ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: Scaffold(
+        backgroundColor: V3.bgPrimary,
+        body: SafeArea(
+          bottom: false,
+          child: ListenableBuilder(
+            listenable: Listenable.merge([_music, _player, _tabs]),
         builder: (context, _) => Column(
           children: [
             PageHeader(title: tr('听歌')),
@@ -132,15 +144,32 @@ class _MusicPageState extends State<MusicPage>
             Expanded(
               child: TabBarView(
                 controller: _tabs,
-                children: [_searchTab(), _playlistsTab(), _sourcesTab()],
+                children: [
+                  // 遥控形态相邻 tab 页会被预构建，不排除方向
+                  // 键候选会串到屏外相邻页（下载页同口径）。
+                  for (final (index, tab) in [
+                    _searchTab(),
+                    _playlistsTab(),
+                    _sourcesTab(),
+                  ].indexed)
+                    if (remote)
+                      ExcludeFocus(
+                        excluding: index != _tabs.index,
+                        child: tab,
+                      )
+                    else
+                      tab,
+                ],
               ),
             ),
             if (_player.hasCurrent) _miniBar(),
           ],
         ),
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   Widget _miniBar() {
     final song = _player.current!;
@@ -845,10 +874,18 @@ class _PlaylistSongsPage extends StatelessWidget {
   final VoidCallback? onSave;
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: V3.bgPrimary,
-    body: SafeArea(
-      child: Column(
+  Widget build(BuildContext context) {
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.television || form == FormFactor.pad;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          remote ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: Scaffold(
+        backgroundColor: V3.bgPrimary,
+        body: SafeArea(
+          child: Column(
         children: [
           PageHeader(
             title: title,
@@ -924,7 +961,9 @@ class _PlaylistSongsPage extends StatelessWidget {
                   ),
           ),
         ],
+          ),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

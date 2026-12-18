@@ -244,7 +244,7 @@ class _DataCardState extends State<DataCard> {
             if (bytes != null) tr('已用 {0}', [storageSize(bytes)]),
             tr('海报、目录和榜单会重新加载'),
           ].join(' · '),
-          enabled: !_clearing,
+          busy: _clearing,
           onTap: _clearCache,
         ),
         SettingsTile(

@@ -123,7 +123,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               icon: Icons.cloud_sync_rounded,
               // 同步进行中不进配置页改地址/清配置，免得在途
               // 同步的基准回写到新配置上。
-              enabled: admin && !service.busy,
+              enabled: admin,
+              busy: service.busy,
               onTap: () =>
                   open(tr('WebDAV 云同步'), (_) => WebDavConfigView(store: store)),
             ),
@@ -141,7 +142,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 title: tr('立即同步'),
                 subtitle: service.busy ? tr('同步中') : service.status,
                 icon: Icons.cloud_upload_rounded,
-                enabled: admin && !service.busy,
+                enabled: admin,
+                busy: service.busy,
                 onTap: () async {
                   final outcome = await service.syncNow();
                   if (!context.mounted) return;
@@ -155,7 +157,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 title: tr('强制上传覆盖云端'),
                 subtitle: tr('以本机记录为准覆盖云端，云端较新的记录会被替换'),
                 icon: Icons.upload_rounded,
-                enabled: admin && !service.busy,
+                enabled: admin,
+                busy: service.busy,
                 onTap: () async {
                   final accepted = await _confirm(
                     context,
@@ -174,7 +177,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                     ? tr('云端同步文件已损坏：用本机记录覆盖它，不读取云端文件')
                     : tr('同步提示云端文件损坏时用：以本机记录覆盖云端，不读取云端文件'),
                 icon: Icons.cloud_off_rounded,
-                enabled: admin && !service.busy,
+                enabled: admin,
+                busy: service.busy,
                 onTap: () async {
                   final accepted = await _confirm(
                     context,
@@ -193,7 +197,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 title: tr('强制下载覆盖本机'),
                 subtitle: tr('以云端记录为准替换本机，失败自动回滚到本机原记录'),
                 icon: Icons.download_rounded,
-                enabled: admin && !service.busy,
+                enabled: admin,
+                busy: service.busy,
                 onTap: () async {
                   final accepted = await _confirm(
                     context,
@@ -220,7 +225,8 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                     service.pendingConflict?.deviceName ?? '',
                   ]),
                   icon: Icons.warning_amber_rounded,
-                  enabled: admin && !service.busy,
+                  enabled: admin,
+                  busy: service.busy,
                   onTap: () async {
                     final useRemote = await showDialog<bool>(
                       context: context,
@@ -639,7 +645,7 @@ class _MigrationViewState extends State<MigrationView> {
                   ? tr('对方已取消接收，已生成新配对码，等待重新接收')
                   : tr('等待新设备输入配对码，10 分钟内有效'),
               icon: Icons.upload_rounded,
-              enabled: !_busy,
+              busy: _busy,
               onTap: sender != null && sender.running
                   ? null
                   : () => unawaited(_startSending()),
@@ -663,10 +669,9 @@ class _MigrationViewState extends State<MigrationView> {
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            tr(
-                              '在新设备「换机迁移 → 接收」里选这台设备并输入配对码。地址：{0}',
-                              [sender.endpoints.join('、')],
-                            ),
+                            tr('在新设备「换机迁移 → 接收」里选这台设备并输入配对码。地址：{0}', [
+                              sender.endpoints.join('、'),
+                            ]),
                           ),
                         ],
                         const SizedBox(height: 12),
@@ -679,9 +684,7 @@ class _MigrationViewState extends State<MigrationView> {
                         ),
                       ] else
                         Text(
-                          sender.sent
-                              ? tr('已发送到新设备，对方恢复后即完成')
-                              : tr('发送已停止'),
+                          sender.sent ? tr('已发送到新设备，对方恢复后即完成') : tr('发送已停止'),
                         ),
                     ],
                   ),
@@ -696,7 +699,7 @@ class _MigrationViewState extends State<MigrationView> {
               title: tr('从旧设备接收'),
               subtitle: tr('发现同 Wi-Fi 的旧设备，输入配对码拉取'),
               icon: Icons.download_rounded,
-              enabled: !_busy,
+              busy: _busy,
               onTap: () => unawaited(_discover()),
             ),
             for (final device in _devices)

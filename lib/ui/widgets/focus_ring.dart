@@ -131,12 +131,12 @@ FocusNode? intendedFocusNode() =>
 void _recordIntended(FocusNode node) {
   _intendedFocus = node;
   _nextFrame((_) {
-    if (_intendedFocus == node &&
-        FocusManager.instance.primaryFocus == node) {
+    if (_intendedFocus == node && FocusManager.instance.primaryFocus == node) {
       _intendedFocus = null;
     }
   });
 }
+
 final _activeFocusIntents = <int>{};
 
 /// 节点是否真在焦点树上。不能只看 `node.context != null`：
@@ -153,6 +153,82 @@ bool focusNodeAttached(FocusNode? node) {
       context != null &&
       context.mounted &&
       node.parent != null;
+}
+
+/// 忙碌禁用保焦守卫（残留 P1 全域）：聚焦控件按 OK 后变
+/// busy 禁用（onPressed 变 null / enabled:false），Flutter 把
+/// 节点 canRequestFocus 置假、焦点掉回路由 scope，busy 结束
+/// 重新启用不会自动还焦，长操作期间遥控像失联。全域约百处
+/// 同病，逐处改回调不禁用会漏，统一在这里守：记住最后一个
+/// 真实落点，焦点掉到 scope 且该节点确因禁用不可聚焦时，
+/// 等它恢复可用、且焦点仍悬空（用户没自行移走）就落回去。
+/// 节点被拆（退页/关弹窗）或用户已落到别的真实节点时放弃，
+/// 不抢焦；主动失焦（点空白收键盘）节点仍可聚焦，不介入。
+class BusyFocusGuard extends StatefulWidget {
+  const BusyFocusGuard({super.key, required this.child});
+  final Widget child;
+
+  @override
+  State<BusyFocusGuard> createState() => _BusyFocusGuardState();
+}
+
+class _BusyFocusGuardState extends State<BusyFocusGuard> {
+  FocusNode? _lastReal;
+  Timer? _watch;
+  int _watchTicks = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addListener(_onFocusChange);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeListener(_onFocusChange);
+    _watch?.cancel();
+    super.dispose();
+  }
+
+  void _onFocusChange() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary is! FocusScopeNode) {
+      _lastReal = primary;
+      _watch?.cancel();
+      _watch = null;
+      return;
+    }
+    final last = _lastReal;
+    if (last == null || _watch != null) return;
+    // 下一帧再判：禁用与焦点回落同帧发生，重建后节点状态
+    // 才定型；节点仍可聚焦说明是主动失焦，不守。
+    _nextFrame((_) {
+      if (!mounted || _watch != null) return;
+      final now = FocusManager.instance.primaryFocus;
+      if (now != null && now is! FocusScopeNode) return;
+      if (!focusNodeAttached(last) || last.canRequestFocus) return;
+      _watchTicks = 0;
+      _watch = Timer.periodic(const Duration(milliseconds: 120), (_) {
+        final primaryNow = FocusManager.instance.primaryFocus;
+        if ((primaryNow != null && primaryNow is! FocusScopeNode) ||
+            !focusNodeAttached(last) ||
+            ++_watchTicks > 250) {
+          _watch?.cancel();
+          _watch = null;
+          return;
+        }
+        if (last.canRequestFocus) {
+          _watch?.cancel();
+          _watch = null;
+          traceFocus('busy-restore ${_focusLabel(last)}');
+          last.requestFocus();
+        }
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 静止画面无新帧时 postFrame 永远不跑：登记后强制调度一帧。
@@ -608,8 +684,7 @@ bool focusFirstInContent(
     if (box.size.isEmpty) continue;
     final rect = box.localToGlobal(Offset.zero) & box.size;
     final view = View.of(nodeContext);
-    final viewport = Offset.zero &
-        (view.physicalSize / view.devicePixelRatio);
+    final viewport = Offset.zero & (view.physicalSize / view.devicePixelRatio);
     if (!rect.overlaps(viewport.inflate(4))) continue;
     if (rect.width > viewport.width * .9 &&
         rect.height > viewport.height * .9) {
@@ -703,8 +778,7 @@ bool focusNearestInDirection(
     // 包住整屏的容器不参与竞争，否则焦点跳到看不见处或被
     // 大容器吞掉。只留与视口相交、尺寸小于视口九成的控件。
     final view = View.of(context);
-    final viewport = Offset.zero &
-        (view.physicalSize / view.devicePixelRatio);
+    final viewport = Offset.zero & (view.physicalSize / view.devicePixelRatio);
     if (!rect.overlaps(viewport.inflate(viewportMargin))) continue;
     if (rect.width > viewport.width * .9 &&
         rect.height > viewport.height * .9) {
@@ -852,8 +926,7 @@ KeyEventResult remotePageKey(
     return KeyEventResult.ignored;
   }
   if (pageRouteCovered(pageContext)) return KeyEventResult.ignored;
-  final current = intendedFocusNode() ??
-      FocusManager.instance.primaryFocus;
+  final current = intendedFocusNode() ?? FocusManager.instance.primaryFocus;
   if (current == null || current is FocusScopeNode) {
     return KeyEventResult.ignored;
   }
@@ -1462,7 +1535,10 @@ class FocusPill extends StatelessWidget {
             decoration: ShapeDecoration(
               shape: StadiumBorder(
                 side: focused
-                    ? BorderSide(color: dark ? Colors.black : Colors.white, width: 2)
+                    ? BorderSide(
+                        color: dark ? Colors.black : Colors.white,
+                        width: 2,
+                      )
                     : selected
                     ? BorderSide(
                         color: dark

@@ -1602,7 +1602,7 @@ class _UpdateCheckTileState extends State<_UpdateCheckTile> {
   Widget build(BuildContext context) => SettingsTile(
     title: tr('检查更新'),
     value: _busy ? tr('检查中') : null,
-    enabled: !_busy,
+    busy: _busy,
     onTap: _check,
   );
 }
@@ -1642,7 +1642,7 @@ class _AnnouncementTileState extends State<_AnnouncementTile> {
     title: tr('公告'),
     subtitle: tr('查看作者发布的最新公告'),
     value: _busy ? tr('加载中') : null,
-    enabled: !_busy,
+    busy: _busy,
     onTap: _open,
   );
 }
@@ -1705,7 +1705,7 @@ class _IgnoredUpdateTileState extends State<_IgnoredUpdateTile> {
           ? tr('启动不再提示当前最新版；有更新的版本仍会提示')
           : tr('已忽略 {0}，点按取消忽略', [ignored]),
       value: _busy ? tr('检查中') : null,
-      enabled: !_busy,
+      busy: _busy,
       onTap: _tap,
     );
   }
@@ -1747,7 +1747,7 @@ class _HongguoUpdateTileState extends State<_HongguoUpdateTile> {
   Widget build(BuildContext context) => SettingsTile(
     title: tr('检查红果模块更新'),
     value: _busy ? tr('检查中') : null,
-    enabled: !_busy,
+    busy: _busy,
     onTap: _check,
   );
 }
@@ -1792,7 +1792,8 @@ class _BackupCardState extends State<_BackupCard> {
                   '包含本地用户、追剧、观看记录、收藏、设置、站源开关和已安装模块清单；不含视频文件、影视配置地址、py/js 脚本、mihomo 订阅与 WebDAV 密码',
                 )
               : adminOnly,
-          enabled: admin && !_busy,
+          enabled: admin,
+          busy: _busy,
           onTap: () => _run(() => exportBackupFile(context, widget.store)),
         ),
         SettingsTile(
@@ -1800,7 +1801,8 @@ class _BackupCardState extends State<_BackupCard> {
           subtitle: admin
               ? tr('替换本机的用户、追剧、观看记录、设置和站源开关，已下载视频保留，完成后可安装备份里的模块')
               : adminOnly,
-          enabled: admin && !_busy,
+          enabled: admin,
+          busy: _busy,
           onTap: () => _run(() => restoreBackupFile(context, widget.store)),
         ),
       ],

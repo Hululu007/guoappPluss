@@ -199,6 +199,31 @@ class _ChoicePanel<T> extends StatefulWidget {
 
 class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
   String? _group;
+  ScrollController? _gridScroll;
+  String? _scrollGroup;
+
+  double get _extent => switch ((widget.form, widget.twoLine)) {
+    (FormFactor.phone, false) => 36.0,
+    (FormFactor.phone, true) => 50.0,
+    (FormFactor.pad || FormFactor.window, false) => 34.0,
+    (FormFactor.pad || FormFactor.window, true) => 48.0,
+    (FormFactor.television, false) => 42.0,
+    (FormFactor.television, true) => 56.0,
+  };
+
+  /// 选中项预滚偏移（残留 P1 弹窗落点）：GridView.builder
+  /// 屏外项不构建，选中站源排在深处时 autofocus 永不触发、
+  /// 焦点停路由 scope 方向键全死。按选中行预滚到该行，
+  /// 选中格构建出来 autofocus 才落得上。无选中落首行。
+  double _initialOffset(List<ChoiceOption<T>> options) {
+    final at = options.indexWhere((o) => o.value == widget.selected);
+    if (at <= 0) return 0;
+    final spacing = widget.form == FormFactor.television
+        ? V3.chipGapTv
+        : V3.chipGap;
+    final row = at ~/ widget.columns;
+    return row * (_extent + spacing);
+  }
 
   @override
   void initState() {
@@ -214,6 +239,12 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
       }
       _group ??= widget.fixedGroups.firstOrNull;
     }
+  }
+
+  @override
+  void dispose() {
+    _gridScroll?.dispose();
+    super.dispose();
   }
 
   @override
@@ -235,6 +266,16 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
             for (final option in widget.options)
               if (option.group == _group) option,
           ];
+    // 切分类后旧偏移对新组无意义：换 controller 按新组选中
+    // 项预滚，并靠 autofocus 重触发落到选中/首项（此前切组
+    // 后新组首项 autofocus 不重触发、焦点悬空）。
+    if (_scrollGroup != _group || _gridScroll == null) {
+      _scrollGroup = _group;
+      _gridScroll?.dispose();
+      _gridScroll = ScrollController(
+        initialScrollOffset: _initialOffset(options),
+      );
+    }
     final text = Theme.of(context).textTheme;
     final colors = Theme.of(context).colorScheme;
     final television = form == FormFactor.television;
@@ -346,6 +387,8 @@ class _ChoicePanelState<T> extends State<_ChoicePanel<T>> {
                 right: form == FormFactor.phone ? 12 : 0,
               ),
               child: GridView.builder(
+                key: ValueKey(_group),
+                controller: _gridScroll,
                 padding: EdgeInsets.all(television ? 12 : 6),
                 itemCount: options.length,
                 gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(

@@ -376,6 +376,7 @@ class SettingsTile extends StatelessWidget {
     this.trailing,
     this.onTap,
     this.enabled = true,
+    this.busy = false,
   });
   final String title;
   final String? subtitle;
@@ -387,6 +388,11 @@ class SettingsTile extends StatelessWidget {
   final Widget? trailing;
   final VoidCallback? onTap;
   final bool enabled;
+
+  /// 忙碌轴（残留 P1）：与真禁用分开。busy 时置灰、拦动作，
+  /// 但保持可聚焦——此前 enabled:!busy 按 OK 后节点被禁用、
+  /// 焦点掉回 scope，忙碌结束也不还焦，遥控像失联。
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -413,7 +419,7 @@ class SettingsTile extends StatelessWidget {
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w500,
-              color: enabled ? primaryText : tertiaryText,
+              color: enabled && !busy ? primaryText : tertiaryText,
             ),
           ),
           subtitle: subtitle == null
@@ -466,7 +472,9 @@ class SettingsTile extends StatelessWidget {
                           ),
                       ],
                     )),
-          onTap: onTap,
+          // busy 时 onTap 换 guard noop 保焦防重入；真禁用
+          // （无权限等）仍 enabled:false 跳过遍历。
+          onTap: busy ? () {} : onTap,
           enabled: enabled,
         ),
       ),

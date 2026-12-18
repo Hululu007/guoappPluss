@@ -305,8 +305,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       if (box.size.isEmpty) continue;
       final rect = box.localToGlobal(Offset.zero) & box.size;
       if (!rect.overlaps(screen)) continue;
-      if (rect.width > screen.width * .9 &&
-          rect.height > screen.height * .9) {
+      if (rect.width > screen.width * .9 && rect.height > screen.height * .9) {
         continue;
       }
       node.requestFocus();
@@ -773,8 +772,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
     }
     // 平板遥控形态同样常显焦点环：automatic 下触摸模式环
     // 不显形，方向键移动了也看不见，像焦点卡死。
-    final remoteHighlight =
-        television || formFactor == FormFactor.pad;
+    final remoteHighlight = television || formFactor == FormFactor.pad;
     if (remoteHighlight != _syncedHighlightTelevision) {
       _syncedHighlightTelevision = remoteHighlight;
       WidgetsBinding.instance.addPostFrameCallback(
@@ -858,12 +856,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                           _phone = phone;
                           unawaited(AppDevice.setPhoneMode(phone));
                         }
-                        return FocusOutlineMotion(
+                        return BusyFocusGuard(
+                          child: FocusOutlineMotion(
                           child: FocusOutlineLayer(
                             child: FocusTraversalGroup(
                               policy: _traversalPolicy,
                               child: child!,
                             ),
+                          ),
                           ),
                         );
                       },

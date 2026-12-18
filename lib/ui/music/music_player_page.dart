@@ -6,6 +6,7 @@ import '../../app_language.dart';
 import '../../local_store.dart';
 import '../../music/music_player.dart';
 import '../../music/music_store.dart';
+import '../app_scope.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/contained_slider.dart';
 import '../widgets/focus_ring.dart';
@@ -221,8 +222,7 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                                       .clamp(0.0, 1.0),
                             onChanged: duration.inMilliseconds <= 0
                                 ? null
-                                : (value) =>
-                                      setState(() => _seeking = value),
+                                : (value) => setState(() => _seeking = value),
                             onChangeEnd: (value) {
                               setState(() => _seeking = null);
                               unawaited(
@@ -368,19 +368,38 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
   }
 
   void _showQueue(BuildContext context) {
+    // 队列底单落点（残留 P1 弹窗）：此前零 autofocus、无限高，
+    // 当前曲在深处屏外未构建、焦点停 scope 遥控全死。限高
+    // 可滚、当前项预滚 + autofocus、方向键本单内逐格走。
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.television || form == FormFactor.pad;
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: V3.bgCard,
       builder: (context) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.7,
+          ),
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (_, event) =>
+                remote ? remotePageKey(context, event) : KeyEventResult.ignored,
         child: ListenableBuilder(
           listenable: _player,
           builder: (context, _) => ListView.builder(
-            shrinkWrap: true,
+                controller: ScrollController(
+                  initialScrollOffset: _player.index * 64.0,
+                ),
+                itemExtent: 64,
             itemCount: _player.queue.length,
             itemBuilder: (context, index) {
               final song = _player.queue[index];
               final active = index == _player.index;
               return ListTile(
+                    autofocus: active,
                 leading: Icon(
                   active ? Icons.equalizer : Icons.music_note,
                   color: active ? V3.accentSolid : V3.textTertiary,
@@ -395,7 +414,10 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                 ),
                 subtitle: Text(
                   song.singer,
-                  style: const TextStyle(color: V3.textTertiary, fontSize: 12),
+                      style: const TextStyle(
+                        color: V3.textTertiary,
+                        fontSize: 12,
+                      ),
                 ),
                 onTap: () {
                   Navigator.pop(context);
@@ -404,6 +426,8 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
               );
             },
           ),
+        ),
+      ),
         ),
       ),
     );
