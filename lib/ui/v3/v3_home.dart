@@ -461,18 +461,60 @@ class V3HomeState extends State<V3Home> {
     return false;
   }
 
-  bool _focusRailAt(int index) {
+  bool _focusRailAt(int index, {int attempt = 0}) {
     if (index < 0 || index >= _focusRails.length) return false;
-    return _focusRailEntry(_focusRails[index]);
+    if (_focusRailEntry(_focusRails[index])) return true;
+    // 板块在屏外时 sliver 未构建、焦点节点不在树上：
+    // 先往下滚一屏再落焦，不能让下键像没反应。
+    if (attempt >= 4 || !_scroll.hasClients) return false;
+    final position = _scroll.position;
+    final target = (position.pixels + position.viewportDimension * 0.7).clamp(
+      0.0,
+      position.maxScrollExtent,
+    );
+    if (target <= position.pixels) return false;
+    unawaited(
+      _scroll
+          .animateTo(
+            target,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+          )
+          .then((_) {
+            if (mounted) _focusRailAt(index, attempt: attempt + 1);
+          }),
+    );
+    return true;
   }
 
   /// 回到上一分区：上一板块的卡片行（不是它的标题，
   /// 否则上键要在标题与卡片间多走一步且容易绕圈），
   /// 第一板块上方回分类行。
-  bool _focusAboveRail(int index) {
+  bool _focusAboveRail(int index, {int attempt = 0}) {
     for (var i = index - 1; i >= 0; i--) {
       if (_focusRailCard(_focusRails[i])) return true;
       if (_focusRailEntry(_focusRails[i])) return true;
+    }
+    if (index > 0 && attempt < 4 && _scroll.hasClients) {
+      final position = _scroll.position;
+      final target = (position.pixels - position.viewportDimension * 0.7).clamp(
+        0.0,
+        position.maxScrollExtent,
+      );
+      if (target < position.pixels) {
+        unawaited(
+          _scroll
+              .animateTo(
+                target,
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+              )
+              .then((_) {
+                if (mounted) _focusAboveRail(index, attempt: attempt + 1);
+              }),
+        );
+        return true;
+      }
     }
     final category = _categoryEntry;
     if (category != null) {
