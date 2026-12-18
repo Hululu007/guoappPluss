@@ -422,13 +422,14 @@ void main() {
       await tester.runAsync(() => store.setDisplayMode('pad'));
       final repository = _GridRepository()
         ..recommended = [
-          const Drama(
-            id: 'hongguo:r1',
-            source: 'hongguo',
-            title: '推荐剧一',
-            cover: 'https://example.com/r1.jpg',
-            episodes: 80,
-          ),
+          for (var i = 1; i <= 10; i++)
+            Drama(
+              id: 'hongguo:r$i',
+              source: 'hongguo',
+              title: '推荐剧$i',
+              cover: 'https://example.com/r$i.jpg',
+              episodes: 80,
+            ),
         ];
       await tester.pumpWidget(
         DuanjuApp(
@@ -492,7 +493,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 900));
       expect(label(), startsWith('home-rail-title-'));
       final firstRailTitle = label();
       // 板块标题下进卡片行，卡片下进下一板块，上键原路返回。
