@@ -497,7 +497,7 @@ void main() {
       // 落点契约是「第一板块标题或首卡」，不把板块已构建
       // 当前提；落在首卡时上键回标题再继续原链。
       expect(label(), anyOf(startsWith('home-rail-title-'), contains(':')));
-      if (!label().startsWith('home-rail-title-')) {
+      if (!(label() ?? '').startsWith('home-rail-title-')) {
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
