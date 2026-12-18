@@ -673,6 +673,15 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final primary = FocusManager.instance.primaryFocus;
     final nodes = _sideNodes;
     final at = primary == null ? -1 : nodes.indexOf(primary);
+    // 焦点悬空/不在六钮上时方向键先落当前 tab 钮，不让
+    // 上下左右全部没反应（焦点丢失自救的侧栏版）。
+    if (at < 0 &&
+        (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+            event.logicalKey == LogicalKeyboardKey.arrowDown ||
+            event.logicalKey == LogicalKeyboardKey.arrowLeft)) {
+      _tabFocus[_tab.index].requestFocus();
+      return KeyEventResult.handled;
+    }
     // 上下键只在六钮内循环移动焦点，不切页；OK 才进入。
     if (at >= 0 &&
         (event.logicalKey == LogicalKeyboardKey.arrowUp ||

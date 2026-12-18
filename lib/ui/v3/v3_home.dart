@@ -846,7 +846,27 @@ class V3HomeState extends State<V3Home> {
       }
       return KeyEventResult.handled;
     }
-    return KeyEventResult.ignored;
+    // 焦点落在段表没登记的节点（新控件/记忆串号）时不能
+    // 被显式段吞键层困死上下左右全不动：先几何移动一格，
+    // 移不动就回本页首落点（站源钮/分类行）。
+    final direction = down
+        ? TraversalDirection.down
+        : up
+        ? TraversalDirection.up
+        : left
+        ? TraversalDirection.left
+        : TraversalDirection.right;
+    if (primary.focusInDirection(direction)) {
+      return KeyEventResult.handled;
+    }
+    if (focusNodeAttached(_headerSource)) {
+      revealFocus(_headerSource);
+    } else if (_categoryEntry case final category?) {
+      revealFocus(category);
+    } else {
+      _focusRailAt(0);
+    }
+    return KeyEventResult.handled;
   }
 
   @override

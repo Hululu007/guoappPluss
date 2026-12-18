@@ -173,6 +173,30 @@ void main() {
       );
     });
 
+    test('大屏横屏最短边不足600方向键也不吞（侧栏已显示）', () {
+      for (final key in [
+        LogicalKeyboardKey.arrowUp,
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.arrowLeft,
+        LogicalKeyboardKey.arrowRight,
+      ]) {
+        expect(
+          shouldBlockFocusKey(
+            television: false,
+            desktop: false,
+            formFactor: null,
+            key: key,
+            textFieldFocused: false,
+            keyboardControls: false,
+            logicalSize: const Size(960, 540),
+            touchscreen: true,
+          ),
+          isFalse,
+          reason: '$key',
+        );
+      }
+    });
+
     test('手机触摸与 PC 鼠标键盘仍吞焦点键，文本框/播放控件不吞', () {
       expect(block(formFactor: FormFactor.phone), isTrue);
       expect(block(desktop: true, formFactor: FormFactor.window), isTrue);

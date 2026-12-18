@@ -130,6 +130,16 @@ bool shouldBlockFocusKey({
       formFactor == FormFactor.pad ||
       (formFactor == null && logicalSize.shortestSide >= 600);
   if (!desktop && pad) return false;
+  // 大屏横屏（侧栏已显示的模拟器/盒子，逻辑尺寸如 960×540、
+  // 最短边不足 600 被自动形态漏判）方向键也不能吞：吞了
+  // 焦点纹丝不动、焦点环还不显形，用户体感就是遥控失灵
+  // （Jordan 2026-12-18 实机反馈上下左右都动不了）。
+  if (!desktop &&
+      logicalSize.width >= 840 &&
+      logicalSize.height >= 480 &&
+      logicalSize.width > logicalSize.height) {
+    return false;
+  }
   return true;
 }
 
@@ -761,10 +771,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
               ),
       );
     }
-    if (television != _syncedHighlightTelevision) {
-      _syncedHighlightTelevision = television;
+    // 平板遥控形态同样常显焦点环：automatic 下触摸模式环
+    // 不显形，方向键移动了也看不见，像焦点卡死。
+    final remoteHighlight =
+        television || formFactor == FormFactor.pad;
+    if (remoteHighlight != _syncedHighlightTelevision) {
+      _syncedHighlightTelevision = remoteHighlight;
       WidgetsBinding.instance.addPostFrameCallback(
-        (_) => FocusManager.instance.highlightStrategy = television
+        (_) => FocusManager.instance.highlightStrategy = remoteHighlight
             ? FocusHighlightStrategy.alwaysTraditional
             : FocusHighlightStrategy.automatic,
       );
