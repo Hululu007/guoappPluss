@@ -646,7 +646,18 @@ class V3HomeState extends State<V3Home> {
       } else if (down) {
         // 分类下键进第一板块（继续观看/热门剧…），
         // 不再回上方 Hero 立即播放把下行链堵死。
+        debugPrint(
+          'RAILDEBUG down rails=${_focusRails.length} '
+          'scopes=${_focusRails.map((g) => g.scope).toList()} '
+          'titleCtx=${_focusRails.map((g) => g.titleNode?.context != null).toList()} '
+          'scroll=${_scroll.hasClients ? _scroll.position.pixels : -1}/'
+          '${_scroll.hasClients ? _scroll.position.maxScrollExtent : -1}',
+        );
         _focusRailAt(0);
+        debugPrint(
+          'RAILDEBUG after primary='
+          '${FocusManager.instance.primaryFocus?.debugLabel}',
+        );
       }
       return KeyEventResult.handled;
     }
