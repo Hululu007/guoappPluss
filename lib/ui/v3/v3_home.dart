@@ -1753,7 +1753,10 @@ class _HeroCard extends StatelessWidget {
                             ),
                             if (onRetry != null) ...[
                               const SizedBox(height: 20),
+                              // 空态落点：重试钮挂 Hero 节点，
+                              // 顶栏下键能落到它，遥控可达。
                               FilledButton(
+                                focusNode: playFocusNode,
                                 onPressed: onRetry,
                                 child: Text(tr('重试')),
                               ),
