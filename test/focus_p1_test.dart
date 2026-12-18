@@ -42,6 +42,8 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(button.hasPrimaryFocus, isFalse, reason: '禁用后焦点掉回 scope');
+    // ignore: avoid_print
+    print('DEBUG after busy primary=${FocusManager.instance.primaryFocus} label=${FocusManager.instance.primaryFocus?.debugLabel} canReq=${button.canRequestFocus} attached=${focusNodeAttached(button)}');
 
     setState(() => busy = false);
     // 守卫 120ms 轮询恢复可用后落回（节点可能随重建换新，
@@ -49,6 +51,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
     final restored = Focus.of(tester.element(find.text('检查更新')));
+    // ignore: avoid_print
+    print('DEBUG after restore primary=${FocusManager.instance.primaryFocus} same=${identical(restored, button)} canReq=${restored.canRequestFocus}');
     expect(restored.hasPrimaryFocus, isTrue, reason: 'busy 结束应落回原钮');
   });
 
