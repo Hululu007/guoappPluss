@@ -262,6 +262,40 @@ void main() {
     expect(nav.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
+  testWidgets('revealFocus 目标已在视口内同步落焦，连按逐格走', (tester) async {
+    final a = FocusNode(debugLabel: 'sync-a');
+    final b = FocusNode(debugLabel: 'sync-b');
+    final c = FocusNode(debugLabel: 'sync-c');
+    addTearDown(() {
+      a.dispose();
+      b.dispose();
+      c.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              for (final node in [a, b, c])
+                Focus(
+                  focusNode: node,
+                  child: const SizedBox(width: 80, height: 40),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    a.requestFocus();
+    await tester.pump();
+    // 不 pump 就连发两次：同步落焦时第二次读到的已是 b，
+    // 不会五次下键都算同一格。
+    revealFocus(b);
+    expect(b.hasPrimaryFocus, isTrue, reason: '视口内目标当场落焦');
+    revealFocus(c);
+    expect(c.hasPrimaryFocus, isTrue);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   testWidgets('revealFocus 先滚下一帧落焦，滚动重建不把焦点打回上一格', (
     tester,
   ) async {

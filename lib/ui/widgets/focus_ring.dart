@@ -269,6 +269,28 @@ void revealFocus(
     '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
     '${_focusLabel(node)}',
   );
+  // 目标已完整在视口内、无需滚动时同步落焦：延迟一帧的
+  // 链在连按方向键时每下都读到旧落点、互相作废，按五次
+  // 才挪一格（Jordan 2026-12-18 实机反馈）。只有真要滚动
+  // 带入视口时才走下面先滚、下一帧落焦，避开 sliver
+  // 重建 detach 刚聚焦节点。
+  final visibleBox = context.findRenderObject();
+  if (visibleBox is RenderBox && visibleBox.attached && visibleBox.hasSize) {
+    final rect = visibleBox.localToGlobal(Offset.zero) & visibleBox.size;
+    final scrollable = Scrollable.maybeOf(context);
+    final viewportBox = scrollable?.context.findRenderObject();
+    final viewport = viewportBox is RenderBox && viewportBox.hasSize
+        ? viewportBox.localToGlobal(Offset.zero) & viewportBox.size
+        : Offset.zero &
+              (View.of(context).physicalSize /
+                  View.of(context).devicePixelRatio);
+    if (viewport.contains(rect.topLeft) &&
+        viewport.contains(rect.bottomRight)) {
+      node.requestFocus();
+      _activeFocusIntents.remove(intent);
+      return;
+    }
+  }
   // 第一段只滚不落焦。
   final box = context.findRenderObject();
   if (box is RenderBox && box.attached && box.hasSize) {

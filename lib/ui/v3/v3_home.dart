@@ -245,7 +245,14 @@ class V3HomeState extends State<V3Home> {
       _scheduleHero();
       return;
     }
-    if (_heroFocusCount > 0) {
+    // 焦点停在 Hero 立即播放/收藏时绝不换页：焦点节点只挂
+    // 当前页，换页即被摘下，焦点丢失自救回侧栏首页
+    // （Jordan 反馈海报刷新焦点回首页）。计数可能因节点
+    // 迁移错位，直接看 primaryFocus 更可靠。
+    final primary = FocusManager.instance.primaryFocus;
+    if (_heroFocusCount > 0 ||
+        primary == _heroPlay ||
+        primary == _heroFavorite) {
       _scheduleHero(const Duration(seconds: 1));
       return;
     }
@@ -1133,7 +1140,32 @@ class V3HomeState extends State<V3Home> {
                             isFavorite: (drama) =>
                                 widget.store.isFavorite(drama.id),
                             onPageChanged: (i) {
+                              // 换页前焦点在 Hero 按钮上时，换页后
+                              // 节点迁到新页、焦点可能掉回 scope，
+                              // 下一帧抢回同一按钮，不回侧栏首页。
+                              final heroNode =
+                                  FocusManager.instance.primaryFocus ==
+                                      _heroPlay
+                                  ? _heroPlay
+                                  : FocusManager.instance.primaryFocus ==
+                                        _heroFavorite
+                                  ? _heroFavorite
+                                  : null;
                               setState(() => _heroIndex = i);
+                              if (heroNode != null) {
+                                WidgetsBinding.instance
+                                    .addPostFrameCallback((_) {
+                                      final now = FocusManager
+                                          .instance
+                                          .primaryFocus;
+                                      if (mounted &&
+                                          (now == null ||
+                                              now is FocusScopeNode) &&
+                                          focusNodeAttached(heroNode)) {
+                                        heroNode.requestFocus();
+                                      }
+                                    });
+                              }
                               // 自动/手动换页后都停留满 5 秒再换。
                               _scheduleHero();
                               if (form == FormFactor.television &&
