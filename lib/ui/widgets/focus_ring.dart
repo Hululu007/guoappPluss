@@ -136,6 +136,28 @@ void focusSync(
     final box = targetContext.findRenderObject();
     if (box is! RenderBox || !box.attached || !box.hasSize) return;
     final scrollable = Scrollable.maybeOf(targetContext);
+    // 滚动阈值：目标只被裁边小半（出界不超过自身半宽/半高）
+    // 就不动——下一帧 ensureVisible 触发 sliver 重建可能把刚
+    // 聚焦的节点 detach，正是延迟落焦要避开的问题；出界超过
+    // 半行才滚带入视口。
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final viewportBox = scrollable?.context.findRenderObject();
+    final viewport = viewportBox is RenderBox && viewportBox.hasSize
+        ? viewportBox.localToGlobal(Offset.zero) & viewportBox.size
+        : Offset.zero &
+              (View.of(targetContext).physicalSize /
+                  View.of(targetContext).devicePixelRatio);
+    final overflowX = math.max(
+      viewport.left - rect.left,
+      rect.right - viewport.right,
+    );
+    final overflowY = math.max(
+      viewport.top - rect.top,
+      rect.bottom - viewport.bottom,
+    );
+    if (overflowX <= rect.width / 2 && overflowY <= rect.height / 2) {
+      return;
+    }
     if (scrollable == null) {
       box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
     } else {
@@ -330,14 +352,126 @@ bool pageRouteCovered(BuildContext context) =>
 /// 段内方向键只走页面显式表，表里查不到就停住，不再回落
 /// 几何最近邻穿透缝隙乱跳；未接段表的页面与弹窗不受影响，
 /// 仍走最近邻，等各自段表接完再逐页挂标记。
-class ExplicitFocusScope extends InheritedWidget {
-  const ExplicitFocusScope({super.key, required super.child});
+///
+/// 光靠遍历策略 return false 不够：那只表示本策略不移动，
+/// 按键还会冒泡到上层 app 级策略/默认遍历，有机会把焦点
+/// 移到段表之外。所以本组件同时挂一层吞键 Focus：页面
+/// handler（内层）先接，handled 的不到这里；没被段表接住
+/// 的方向键在这里 handled 停住，不再向上冒泡。本页被弹层
+/// 盖住时让位（弹层内方向键照常遍历），输入框内光标移动
+/// 也不吞。
+class ExplicitFocusScope extends StatelessWidget {
+  const ExplicitFocusScope({super.key, required this.child});
+
+  final Widget child;
 
   static bool of(BuildContext? context) =>
-      context?.getInheritedWidgetOfExactType<ExplicitFocusScope>() != null;
+      context?.getInheritedWidgetOfExactType<_ExplicitFocusMarker>() != null;
 
   @override
-  bool updateShouldNotify(ExplicitFocusScope oldWidget) => false;
+  Widget build(BuildContext context) => _ExplicitFocusMarker(
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (node, event) {
+        if (event is KeyUpEvent) return KeyEventResult.ignored;
+        final key = event.logicalKey;
+        if (key != LogicalKeyboardKey.arrowUp &&
+            key != LogicalKeyboardKey.arrowDown &&
+            key != LogicalKeyboardKey.arrowLeft &&
+            key != LogicalKeyboardKey.arrowRight) {
+          return KeyEventResult.ignored;
+        }
+        if (pageRouteCovered(context) || textFieldKeepsKey(key)) {
+          return KeyEventResult.ignored;
+        }
+        traceFocus(
+          'explicit-stop '
+          '${_focusLabel(FocusManager.instance.primaryFocus)} $key',
+        );
+        return KeyEventResult.handled;
+      },
+      child: child,
+    ),
+  );
+}
+
+class _ExplicitFocusMarker extends InheritedWidget {
+  const _ExplicitFocusMarker({required super.child});
+
+  @override
+  bool updateShouldNotify(_ExplicitFocusMarker oldWidget) => false;
+}
+
+/// 内容区首个可焦点项落焦：壳层进内容恢复链超时（entry
+/// 18 帧没构建出来）时用，不停在顶栏让用户以为按下没反应。
+/// 只在 [context] 子树（当前 tab 的 Navigator）里找视口内
+/// 真实可见的节点，按行（top 容差）从上到下、行内从左到
+/// 右取第一个；[exclude] 里的壳层导航钮不算内容。找不到
+/// 返回 false，调用方再回 tab 钮兜底。
+bool focusFirstInContent(
+  BuildContext context, {
+  Set<FocusNode> exclude = const {},
+}) {
+  final scope = FocusScope.of(context);
+  final candidates = <(Rect, FocusNode)>[];
+  for (final node in scope.traversalDescendants) {
+    if (node is FocusScopeNode ||
+        !node.canRequestFocus ||
+        node.skipTraversal ||
+        exclude.contains(node)) {
+      continue;
+    }
+    final nodeContext = node.context;
+    if (nodeContext == null || !nodeContext.mounted) continue;
+    // 只认本子树内的节点，别把壳层/其它 tab 的钮算进来。
+    var inside = false;
+    nodeContext.visitAncestorElements((element) {
+      if (element == context) {
+        inside = true;
+        return false;
+      }
+      return true;
+    });
+    if (!inside) continue;
+    final route = ModalRoute.of(nodeContext);
+    if (route != null && !route.isCurrent) continue;
+    var hidden = false;
+    nodeContext.visitAncestorElements((element) {
+      final widget = element.widget;
+      if ((widget is ExcludeFocus && widget.excluding) ||
+          (widget is Offstage && widget.offstage) ||
+          (widget is Visibility && !widget.visible)) {
+        hidden = true;
+        return false;
+      }
+      return true;
+    });
+    if (hidden) continue;
+    final box = nodeContext.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+    if (box.size.isEmpty) continue;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final view = View.of(nodeContext);
+    final viewport = Offset.zero &
+        (view.physicalSize / view.devicePixelRatio);
+    if (!rect.overlaps(viewport.inflate(4))) continue;
+    if (rect.width > viewport.width * .9 &&
+        rect.height > viewport.height * .9) {
+      continue;
+    }
+    candidates.add((rect, node));
+  }
+  if (candidates.isEmpty) return false;
+  candidates.sort((a, b) {
+    final rowA = (a.$1.top / 24).floor();
+    final rowB = (b.$1.top / 24).floor();
+    if (rowA != rowB) return rowA.compareTo(rowB);
+    return a.$1.left.compareTo(b.$1.left);
+  });
+  traceFocus('entry-fallback-first ${_focusLabel(candidates.first.$2)}');
+  candidates.first.$2.requestFocus();
+  return true;
 }
 
 bool _explicitOnly(FocusNode node) {

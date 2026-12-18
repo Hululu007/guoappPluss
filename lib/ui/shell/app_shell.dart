@@ -359,11 +359,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   /// 进内容恢复链落不上时的兜底：焦点已在内容区真实节点上
-  /// （用户已自行进入/切页）就不抢回顶栏；只有焦点悬空
-  /// （null/路由 scope）或还停在壳层导航钮上，才回当前 tab，
-  /// 不停在 _ModalScope 整页按键失效。ensureFocus 重试耗尽
-  /// 直接调 fallback，此前无条件同步抢焦会把刚进内容的
-  /// 焦点拉回顶部。
+  /// （用户已自行进入/切页）就不抢回顶栏；焦点悬空
+  /// （null/路由 scope）或还停在壳层导航钮上时，先落当前
+  /// tab 内容区首个可焦点项——entry 18 帧没构建出来（重
+  /// 列表页）时停在顶栏等于按下没反应；内容区实在没有
+  /// 可落点才回当前 tab，不停在 _ModalScope 整页按键失效。
+  /// ensureFocus 重试耗尽直接调 fallback，此前无条件同步
+  /// 抢焦会把刚进内容的焦点拉回顶部。
   void _entryFallback() {
     final primary = FocusManager.instance.primaryFocus;
     if (primary != null &&
@@ -372,6 +374,20 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         primary != _sideMenuFocus &&
         primary != _sideCalendarFocus &&
         primary != _sideSettingsFocus) {
+      return;
+    }
+    final navigatorContext = _navigator?.context;
+    if (navigatorContext != null &&
+        focusFirstInContent(
+          navigatorContext,
+          exclude: {
+            ..._tabFocus,
+            _header,
+            _sideMenuFocus,
+            _sideCalendarFocus,
+            _sideSettingsFocus,
+          },
+        )) {
       return;
     }
     _tabFocus[_tab.index].requestFocus();

@@ -117,6 +117,151 @@ void main() {
     expect(b.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
+  testWidgets('显式段边缘吞键：上层默认遍历也移不走焦点', (tester) async {
+    final a = FocusNode(debugLabel: 'a');
+    final outside = FocusNode(debugLabel: 'outside');
+    addTearDown(() {
+      a.dispose();
+      outside.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          // 外层默认 ReadingOrder 遍历：策略 return false 时按键
+          // 冒泡到这里本可把焦点移出段表，吞键层应 handled 停住。
+          body: FocusTraversalGroup(
+            child: Row(
+              children: [
+                ExplicitFocusScope(
+                  child: Focus(
+                    focusNode: a,
+                    child: const SizedBox(
+                      width: 80,
+                      height: 40,
+                      child: Text('A'),
+                    ),
+                  ),
+                ),
+                Focus(
+                  focusNode: outside,
+                  child: const SizedBox(
+                    width: 80,
+                    height: 40,
+                    child: Text('OUT'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    a.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(a.hasPrimaryFocus, isTrue, reason: '段表外停住，不冒泡到上层遍历');
+    expect(outside.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('focusSync 裁边小半不滚、出界过半才滚', (tester) async {
+    Future<double> offsetAfter(double spacer) async {
+      final target = FocusNode(debugLabel: 'clip-target');
+      final controller = ScrollController();
+      addTearDown(() {
+        target.dispose();
+        controller.dispose();
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              controller: controller,
+              child: Column(
+                children: [
+                  SizedBox(height: spacer),
+                  Focus(
+                    focusNode: target,
+                    child: const SizedBox(height: 60, child: Text('卡')),
+                  ),
+                  const SizedBox(height: 400),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      focusSync(target);
+      await tester.pump();
+      await tester.pump();
+      expect(target.hasPrimaryFocus, isTrue);
+      return controller.offset;
+    }
+
+    // 视口 600 高：目标 560..620，出界 20 < 半高 30，不滚。
+    expect(await offsetAfter(560), 0, reason: '裁边小半不动，避免重建 detach');
+    // 目标 590..650，出界 50 > 半高 30，滚带入视口。
+    expect(await offsetAfter(590), greaterThan(0), reason: '出界过半才滚');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('focusFirstInContent 落内容区首项、排除壳层钮', (tester) async {
+    final nav = FocusNode(debugLabel: 'nav');
+    final first = FocusNode(debugLabel: 'content-first');
+    final second = FocusNode(debugLabel: 'content-second');
+    addTearDown(() {
+      nav.dispose();
+      first.dispose();
+      second.dispose();
+    });
+    late BuildContext contentContext;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              Focus(
+                focusNode: nav,
+                child: const SizedBox(width: 80, height: 40, child: Text('顶栏')),
+              ),
+              Builder(
+                builder: (context) {
+                  contentContext = context;
+                  return Column(
+                    children: [
+                      Focus(
+                        focusNode: second,
+                        child: const SizedBox(
+                          width: 80,
+                          height: 40,
+                          child: Text('第二行'),
+                        ),
+                      ),
+                      Focus(
+                        focusNode: first,
+                        child: const SizedBox(
+                          width: 80,
+                          height: 40,
+                          child: Text('第一行'),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    // 视觉顺序 second 在上、first 在下：首项应是靠上的 second，
+    // 且子树外的 nav 不参与。
+    expect(focusFirstInContent(contentContext, exclude: {nav}), isTrue);
+    await tester.pump();
+    expect(second.hasPrimaryFocus, isTrue, reason: '超时落内容区首项不停顶栏');
+    expect(nav.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   testWidgets('revealFocus 先滚下一帧落焦，滚动重建不把焦点打回上一格', (
     tester,
   ) async {
