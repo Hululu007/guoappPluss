@@ -707,4 +707,159 @@ void main() {
     expect(leftEdge, 1, reason: '左边缘交外层回侧栏，不串到侧栏节点');
     expect(outside.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('设置详情下键跨卡片间隔：下一项刚出屏底仍落焦并滚入', (tester) async {
+    final first = FocusNode(debugLabel: 'detail-first');
+    final next = FocusNode(debugLabel: 'detail-next');
+    addTearDown(() {
+      first.dispose();
+      next.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => remotePageKey(context, event),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Focus(
+                      focusNode: first,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    // 下一项顶部在 640，屏高 600 刚出屏底，
+                    // 隔着卡片间距/小节标题的真实场景。
+                    const SizedBox(height: 600),
+                    Focus(
+                      focusNode: next,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    const SizedBox(height: 400),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await pumpUntil(tester, () => next.hasPrimaryFocus);
+    expect(next.hasPrimaryFocus, isTrue, reason: '屏外下一项不被过滤卡死');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('设置详情下键无候选先滚再找，不停住吞键', (tester) async {
+    final first = FocusNode(debugLabel: 'detail-first-far');
+    final next = FocusNode(debugLabel: 'detail-next-far');
+    addTearDown(() {
+      first.dispose();
+      next.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => remotePageKey(context, event),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Focus(
+                      focusNode: first,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    // 下一项在 940，超出放宽候选范围，必须
+                    // 先滚大半屏、下一帧再找。
+                    const SizedBox(height: 900),
+                    Focus(
+                      focusNode: next,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    const SizedBox(height: 400),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await pumpUntil(tester, () => next.hasPrimaryFocus);
+    expect(next.hasPrimaryFocus, isTrue, reason: '先滚再找落到远处下一项');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('设置详情候选收窄详情区，右键不横跳分组列', (tester) async {
+    final group = FocusNode(debugLabel: 'settings-group');
+    final detailA = FocusNode(debugLabel: 'detail-a');
+    final detailB = FocusNode(debugLabel: 'detail-b');
+    addTearDown(() {
+      group.dispose();
+      detailA.dispose();
+      detailB.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              Focus(
+                focusNode: group,
+                child: const SizedBox(width: 200, height: 40),
+              ),
+              Expanded(
+                child: Builder(
+                  // 与设置页一致：remotePageKey 只传详情区
+                  // context，候选不含左侧分组列。
+                  builder: (context) => Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) => remotePageKey(context, event),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Focus(
+                              focusNode: detailA,
+                              child: const SizedBox(width: 80, height: 40),
+                            ),
+                            const SizedBox(width: 10),
+                            Focus(
+                              focusNode: detailB,
+                              child: const SizedBox(width: 80, height: 40),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    detailA.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(detailB.hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(detailA.hasPrimaryFocus, isTrue, reason: '左键回详情首项不串分组');
+    expect(group.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

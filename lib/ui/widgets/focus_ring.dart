@@ -652,6 +652,13 @@ bool focusNearestInDirection(
   TraversalDirection direction,
   TraversalRequestFocusCallback? requestFocusCallback, {
   bool Function(FocusNode node)? accept,
+
+  /// 候选与视口相交的放宽量。默认只认屏内，防跳到屏外页；
+  /// 设置详情这类单列长页要放宽一截：下一项隔着卡片间距/
+  /// 小节标题刚出屏底时仍是正确落点，落焦后 focusSync
+  /// 会滚动带入。此前只放宽 4px，下键在卡片间隔处被过滤
+  /// 卡死、下面的设置够不到（282 自审 P0）。
+  double viewportMargin = 4,
 }) {
   final currentContext = current.context;
   if (currentContext == null) return false;
@@ -698,7 +705,7 @@ bool focusNearestInDirection(
     final view = View.of(context);
     final viewport = Offset.zero &
         (view.physicalSize / view.devicePixelRatio);
-    if (!rect.overlaps(viewport.inflate(4))) continue;
+    if (!rect.overlaps(viewport.inflate(viewportMargin))) continue;
     if (rect.width > viewport.width * .9 &&
         rect.height > viewport.height * .9) {
       continue;
@@ -773,6 +780,56 @@ double _axisGap(double aStart, double aEnd, double bStart, double bEnd) {
   return 0;
 }
 
+int _remotePageScrollGeneration = 0;
+
+/// 方向键无候选时先滚再找：滚当前节点最近的竖向滚动祖先
+/// 大半屏，下一帧用同一当前节点重试最近邻（新候选已构建/
+/// 进视口）。返回 false 表示无可滚/已到边缘，调用方按真
+/// 边缘处理。重试带代际：连按时旧重试作废，不抢回旧落点；
+/// 当前节点滚动后被移出树则放弃，不落到无关节点。
+bool _scrollPageAndRetry(
+  FocusNode current,
+  TraversalDirection direction,
+  bool Function(FocusNode node) accept,
+) {
+  final context = current.context;
+  if (context == null || !context.mounted) return false;
+  final scrollable = Scrollable.maybeOf(context);
+  if (scrollable == null) return false;
+  final position = scrollable.position;
+  if (!position.hasContentDimensions || !position.hasViewportDimension) {
+    return false;
+  }
+  final step = position.viewportDimension * 0.75;
+  final target = direction == TraversalDirection.down
+      ? math.min(position.pixels + step, position.maxScrollExtent)
+      : math.max(position.pixels - step, position.minScrollExtent);
+  if ((target - position.pixels).abs() < 1) return false;
+  final generation = ++_remotePageScrollGeneration;
+  traceFocus('remote-scroll-retry $direction -> $target');
+  position.jumpTo(target);
+  _nextFrame((_) {
+    if (generation != _remotePageScrollGeneration) return;
+    if (!focusNodeAttached(current)) return;
+    // 焦点已被用户/新链移走就不抢。
+    final primary = FocusManager.instance.primaryFocus;
+    if (intendedFocusNode() != current &&
+        primary != current &&
+        primary != null &&
+        primary is! FocusScopeNode) {
+      return;
+    }
+    focusNearestInDirection(
+      current,
+      direction,
+      focusSync,
+      accept: accept,
+      viewportMargin: 240,
+    );
+  });
+  return true;
+}
+
 /// 未接显式段表页面（追剧/历史/设置详情等）的遥控方向键：
 /// 只在本页子树内按最近邻逐格移动，不依赖全局 Shortcuts
 /// 是否被形态判定吞掉，也不串到侧栏/相邻 tab。左/上边缘
@@ -820,8 +877,19 @@ KeyEventResult remotePageKey(
     direction,
     focusSync,
     accept: inside,
+    // 单页长列表下一项常隔着卡片间距/小节标题刚出屏：
+    // 放宽候选一截先落焦再滚入，不在间隔处卡死。
+    viewportMargin: 240,
   );
   if (moved) return KeyEventResult.handled;
+  // P0 兜底：放宽后仍无候选（下一项更远/懒列表未构建）
+  // 时先滚大半屏、下一帧再找，不直接停住吞键。滚不动
+  // （已到底/顶）才算真边缘，走下面出口/停住口径。
+  if ((direction == TraversalDirection.down ||
+          direction == TraversalDirection.up) &&
+      _scrollPageAndRetry(current, direction, inside)) {
+    return KeyEventResult.handled;
+  }
   if (direction == TraversalDirection.left && onLeftEdge != null) {
     onLeftEdge();
     return KeyEventResult.handled;

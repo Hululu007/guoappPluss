@@ -137,6 +137,7 @@ class _SettingsPageState extends State<SettingsPage> {
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
   final _searchFocus = FocusNode(debugLabel: 'settings-search');
+  final _groupScroll = ScrollController();
   late var _group = widget.initialGroup ?? SettingsGroup.playback;
 
   /// 手机深链直达的分组；返回先回分组列表，再返回才离开设置。
@@ -166,6 +167,7 @@ class _SettingsPageState extends State<SettingsPage> {
       node.dispose();
     }
     _searchFocus.dispose();
+    _groupScroll.dispose();
     super.dispose();
   }
 
@@ -308,7 +310,13 @@ class _SettingsPageState extends State<SettingsPage> {
     setState(() => _subpage = null);
     if (!_remote) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (opener != null && opener.context != null) revealFocus(opener);
+      // detach 不清 context，只看 context 会落空（282 审计 P2）；
+      // 入口已不在树上就回当前分组，不停在 scope。
+      if (focusNodeAttached(opener)) {
+        revealFocus(opener!);
+      } else {
+        focusSync(_groupFocus[_group.index]);
+      }
     });
   }
 
@@ -323,16 +331,29 @@ class _SettingsPageState extends State<SettingsPage> {
 
   FocusNode? _detailTarget({required bool resume}) {
     final last = _detailScope.focusedChild;
-    if (resume && last != null && last.canRequestFocus) return last;
+    // 切分组后 focusedChild 还指着上一组已拆掉的节点：
+    // 只看 canRequestFocus 会 reveal 落空、焦点停分组列
+    // 进不去详情（282 审计 P1），必须验真在树上。
+    if (resume &&
+        last != null &&
+        last.canRequestFocus &&
+        focusNodeAttached(last)) {
+      return last;
+    }
     final first = FocusTraversalGroup.of(
       context,
     ).findFirstFocus(_detailScope, ignoreCurrentFocus: true);
-    return first == _detailScope ? null : first;
+    return first == _detailScope || !focusNodeAttached(first) ? null : first;
   }
 
   void _focusDetail() {
     if (!mounted || !_remote) return;
-    if (_detailTarget(resume: false) case final target?) revealFocus(target);
+    if (_detailTarget(resume: false) case final target?) {
+      revealFocus(
+        target,
+        fallback: () => focusSync(_groupFocus[_group.index]),
+      );
+    }
   }
 
   KeyEventResult _onGroupsKey(KeyEvent event) {
@@ -356,15 +377,50 @@ class _SettingsPageState extends State<SettingsPage> {
       if (at >= 0 && nodes.length > 1) {
         final delta =
             event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
-        revealFocus(nodes[(at + delta) % nodes.length]);
+        final target = nodes[(at + delta) % nodes.length];
+        // 分组连按必须逐格同步落焦：revealFocus 延迟链带
+        // 代际作废，连按三下只走一格（282 审计 P1），与
+        // 详情区 focusSync 手感一致。绕回目标在 ListView
+        // 屏外未构建时先滚分组列到头/尾再落焦，不落空。
+        if (focusNodeAttached(target)) {
+          focusSync(target);
+        } else {
+          ensureFocus(
+            target,
+            scrollIntoView: () {
+              if (!_groupScroll.hasClients) return;
+              final position = _groupScroll.position;
+              position.jumpTo(
+                delta > 0
+                    ? position.maxScrollExtent
+                    : position.minScrollExtent,
+              );
+            },
+            fallback: () => focusSync(_groupFocus[_group.index]),
+          );
+        }
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
+    // 分组列最左再按左交壳层侧栏设置钮，不只能靠返回键
+    // 退出（282 审计 P2）。
+    if (_remote &&
+        event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        _groupFocus.contains(FocusManager.instance.primaryFocus)) {
+      final shell = AppShellState.of(context);
+      if (shell == null) return KeyEventResult.ignored;
+      shell.focusSideSettings();
+      return KeyEventResult.handled;
+    }
     if (event.logicalKey != LogicalKeyboardKey.arrowRight &&
         !(_remote &&
             (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA))) {
+                event.logicalKey == LogicalKeyboardKey.gameButtonA ||
+                // ENTER 型遥控盒子 OK 发 enter/numpadEnter，
+                // 只认 select 时分组 OK 进不了详情。
+                event.logicalKey == LogicalKeyboardKey.enter ||
+                event.logicalKey == LogicalKeyboardKey.numpadEnter))) {
       return KeyEventResult.ignored;
     }
     // OK/右键只在分组上进详情；搜索框按 OK 是开输入，不误跳。
@@ -374,7 +430,10 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     final target = _detailTarget(resume: true);
     if (target == null) return KeyEventResult.ignored;
-    revealFocus(target);
+    revealFocus(
+      target,
+      fallback: () => focusSync(_groupFocus[_group.index]),
+    );
     return KeyEventResult.handled;
   }
 
@@ -382,10 +441,13 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_remote) return KeyEventResult.ignored;
     // 设置详情四方向显式在本页内逐格走（倍速/画质 chips、
     // 开关、滑杆），不依赖全局遍历；左边缘回分组列。
+    // 候选收窄到详情 scope：传整页 context 时右/上键最近
+    // 候选可能是左侧分组列，绕开左边缘回分组语义横跳
+    // （282 审计 P1）。
     return remotePageKey(
-      context,
+      _detailScope.context ?? context,
       event,
-      onLeftEdge: () => revealFocus(_groupFocus[_group.index]),
+      onLeftEdge: () => focusSync(_groupFocus[_group.index]),
     );
   }
 
@@ -476,7 +538,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (_subpage != null) {
           _closeSubpage();
         } else {
-          revealFocus(_groupFocus[_group.index]);
+          focusSync(_groupFocus[_group.index]);
         }
       },
       child: Theme(
@@ -575,6 +637,7 @@ class _SettingsPageState extends State<SettingsPage> {
               context,
             ).copyWith(scrollbars: false),
             child: ListView(
+              controller: _groupScroll,
               padding: television
                   ? const EdgeInsets.fromLTRB(televisionInset, 4, 16, 27)
                   : const EdgeInsets.fromLTRB(16, 4, 12, 24),

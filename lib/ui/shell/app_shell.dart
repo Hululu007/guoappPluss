@@ -358,6 +358,13 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  /// 设置分组列左键交回侧栏设置钮（TV/平板遥控）。
+  void focusSideSettings() {
+    if (focusNodeAttached(_sideSettingsFocus)) {
+      _sideSettingsFocus.requestFocus();
+    }
+  }
+
   /// 进内容恢复链落不上时的兜底：焦点已在内容区真实节点上
   /// （用户已自行进入/切页）就不抢回顶栏；焦点悬空
   /// （null/路由 scope）或还停在壳层导航钮上时，先落当前

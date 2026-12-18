@@ -45,6 +45,23 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
     WidgetsBinding.instance.addPostFrameCallback((_) => _refresh());
   }
 
+  /// 异步加载期无可聚焦项，加载完焦点常掉在 scope 上
+  /// 整页按键失效：遥控形态焦点悬空时补落首项，已有真实
+  /// 焦点（用户已操作）不抢。
+  void _focusWhenLoaded() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final scope = AppScope.of(context);
+      if (!scope.television &&
+          AppScope.formFactorOf(context) != FormFactor.pad) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      focusFirstInContent(context);
+    });
+  }
+
   Future<void> _refresh() async {
     try {
       final status = await _repository.mihomoStatus();
@@ -53,9 +70,13 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
         _status = status;
         _error = null;
       });
+      _focusWhenLoaded();
       if (status.running) await _loadGroups();
     } catch (failure) {
-      if (mounted) setState(() => _error = '$failure');
+      if (mounted) {
+        setState(() => _error = '$failure');
+        _focusWhenLoaded();
+      }
     }
   }
 
@@ -108,10 +129,15 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
     final status = _status;
     return ListenableBuilder(
       listenable: Listenable.merge([widget.store, widget.editor]),
-      builder: (context, _) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: 12,
-        children: [
+      // 子页容器不滚动，内容超高（节点/站源/日志）底部
+      // 遥控永远够不到（282 自审 P0）：本页自带滚动，
+      // 分屏子页与手机整页两种打开方式都可滚到底。
+      builder: (context, _) => SingleChildScrollView(
+        padding: const EdgeInsets.only(bottom: 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 12,
+          children: [
           if (_error != null)
             SettingsCard(
               children: [
@@ -139,7 +165,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
               _logsCard(status),
             ],
           ],
-        ],
+          ],
+        ),
       ),
     );
   }
