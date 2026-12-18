@@ -22,11 +22,14 @@ const _background = V3.bgPrimary; // 暖黑氛围底
 const _accent = Colors.white; // 焦点白描边
 const _scoreColor = V3.rating;
 const _inset = 48.0;
-const _columns = 10;
+const _verticalInset = 28.0;
+const _columnPad = 24.0; // 两栏靠竖线一侧的内边距
 const _cellHeight = 46.0;
 const _rowGap = 10.0;
 const _columnGap = 8.0;
 const _rowExtent = _cellHeight + _rowGap;
+const _headerHeight = 34.0; // 右栏选集标题行
+const _blockGap = 6.0; // 右栏各块间距
 const _focusDuration = Duration(milliseconds: 150);
 const _focusShadow = [
   BoxShadow(color: Color(0x80000000), blurRadius: 22, offset: Offset(0, 8)),
@@ -38,6 +41,17 @@ final _arrows = {
   LogicalKeyboardKey.arrowLeft,
   LogicalKeyboardKey.arrowRight,
 };
+
+/// 左栏宽：屏宽 34%，钳制 250–360。
+double tvDetailLeftWidth(double width) => (width * 0.34).clamp(250.0, 360.0);
+
+/// 选集列数：按右栏内容宽算，钳制 6–10。
+int tvDetailColumns(double rightWidth) =>
+    ((rightWidth + _columnGap) / 68).floor().clamp(6, 10);
+
+/// 网格完整可见行数（其下再渲染一行半透明预览）。
+int tvDetailVisibleRows(double gridHeight) =>
+    math.max(1, ((gridHeight + _rowGap) / _rowExtent).floor());
 
 TextStyle _text(
   double size,
@@ -74,7 +88,10 @@ TextStyle _text(
   return (stops, colors);
 }
 
-enum _Row { actions, seasons, order, lines, ranges, grid }
+enum _Column { left, right }
+
+/// 右栏行序：选集标题行的排序开关在最上，其下季/线路/分组/网格。
+enum _Row { order, seasons, lines, ranges, grid }
 
 class TelevisionDetail extends StatefulWidget {
   const TelevisionDetail({
@@ -113,28 +130,47 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   final _seasonKeys = <GlobalKey>[];
   final _rangeKeys = <GlobalKey>[];
   final _lineKeys = <GlobalKey>[];
-  _Row _row = _Row.actions;
-  int _action = 0;
+  _Column _column = _Column.left;
+  int _action = 0; // 左栏记忆钮
+  _Row _rightRow = _Row.grid; // 右栏记忆行，首次跨栏落网格当前集
   int? _season;
   int? _line;
   int _range = 0;
   int _top = 0;
   int? _cell;
+  int _columns = 10;
+  int _visibleRows = 2;
   Object? _located;
   bool _orderSeen = EpisodeOrder.reversed.value;
   Timer? _repeat;
   LogicalKeyboardKey? _held;
+
+  @visibleForTesting
+  bool get debugOnLeftColumn => _column == _Column.left;
+  @visibleForTesting
+  int get debugActionIndex => _action;
+  @visibleForTesting
+  String get debugRightRow => _rightRow.name;
+  @visibleForTesting
+  int? get debugCellIndex => _cell;
+  @visibleForTesting
+  int get debugColumns => _columns;
+  @visibleForTesting
+  int get debugVisibleRows => _visibleRows;
 
   DramaDetails get _details => widget.details;
   List<Episode> get _episodes => _details.episodes;
   bool get _seasoned => _details.seasons.length > 1;
   bool get _lined => _details.playLines.length > 1;
   int get _lineIndex =>
-      _line ??
-      math.max(
-        0,
-        _details.playLines.indexWhere((line) => line.id == _details.lineId),
-      );
+      (_line ??
+              math.max(
+                0,
+                _details.playLines.indexWhere(
+                  (line) => line.id == _details.lineId,
+                ),
+              ))
+          .clamp(0, math.max(0, _details.playLines.length - 1));
   bool get _ranged => _episodes.length > episodeGroupSize;
 
   int get _rangeSize => episodeGroupSize;
@@ -143,7 +179,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _start => _range * _rangeSize;
   int get _end => math.min(_start + _rangeSize, _episodes.length);
   int get _rows => ((_end - _start) / _columns).ceil();
-  int get _maxTop => math.max(0, _rows - 2);
+  int get _maxTop => math.max(0, _rows - _visibleRows);
   UpdateReadInfo get _updateInfo => updateReadInfo(
     widget.store,
     dramaId: _details.drama.id,
@@ -153,20 +189,20 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   int get _actionCount => _actionItems.length;
 
   int get _seasonIndex =>
-      _season ??
-      math.max(
-        0,
-        _details.seasons.indexWhere(
-          (season) => season.drama.id == _details.drama.id,
-        ),
-      );
+      (_season ??
+              math.max(
+                0,
+                _details.seasons.indexWhere(
+                  (season) => season.drama.id == _details.drama.id,
+                ),
+              ))
+          .clamp(0, math.max(0, _details.seasons.length - 1));
 
-  List<_Row> get _available => [
-    _Row.actions,
-    if (_seasoned) _Row.seasons,
+  List<_Row> get _availableRight => [
     if (_episodes.length > 1) _Row.order,
-    if (_lined) _Row.lines,
-    if (_ranged) _Row.ranges,
+    if (_seasoned) _Row.seasons,
+    if (_episodes.isNotEmpty && _lined) _Row.lines,
+    if (_episodes.isNotEmpty && _ranged) _Row.ranges,
     if (_episodes.isNotEmpty) _Row.grid,
   ];
 
@@ -183,13 +219,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   @override
   void initState() {
     super.initState();
-    // 初始焦点落在「立即播放」；调用方 focusPlay/focusEpisode 的
-    // post-frame 回调注册更晚，会覆盖这里的默认落点。
+    // 初始焦点落在左栏「立即播放」；调用方 focusPlay/focusEpisode 的
+    // post-frame 回调注册更晚，会覆盖这里的默认落点。集数为空时
+    // 让 status 的重试钮 autofocus 先行，左键可回左栏。
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _episodes.isNotEmpty && !_focus.hasPrimaryFocus) {
         _focus.requestFocus();
       }
     });
+    // status 重试钮 autofocus 后刷新 PopScope 两段式返回判定。
+    _statusFocus.addListener(_onStatusFocusChange);
     // 续播到远组时分组胶囊先滚入可见，不等第一次方向键。
     _reveal();
   }
@@ -198,7 +237,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   void didUpdateWidget(TelevisionDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
     // 加载中焦点在 status 区（重试等），集数到达后把焦点收回详情主体，
-    // 否则 status 卸载后方向键无人接收。
+    // 否则 status 卸载后方向键无人接收。栏位/行记忆不重置：换季瞬态
+    // 集数为空时保留右栏记忆行，集数回来恢复原行，不瞬移左栏。
     if (oldWidget.details.episodes.isEmpty && _episodes.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted &&
@@ -211,16 +251,21 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }
   }
 
+  void _onStatusFocusChange() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
     _stopRepeat();
+    _statusFocus.removeListener(_onStatusFocusChange);
     _focus.dispose();
     _statusFocus.dispose();
     super.dispose();
   }
 
   void focusPlay() => _move(() {
-    _row = _Row.actions;
+    _column = _Column.left;
     _action = 0;
   });
 
@@ -228,7 +273,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _locate();
     if (index < 0 || index >= _episodes.length) return;
     _move(() {
-      _row = _Row.grid;
+      _column = _Column.right;
+      _rightRow = _Row.grid;
       _show(index);
       _cell = index;
     });
@@ -254,8 +300,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _top =
         (row < _top
                 ? row
-                : row > _top + 1
-                ? row - 1
+                : row > _top + _visibleRows - 1
+                ? row - _visibleRows + 1
                 : _top)
             .clamp(0, _maxTop);
   }
@@ -263,7 +309,18 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   bool _visible(int index) {
     if (index < _start || index >= _end) return false;
     final row = _offsetOf(index) ~/ _columns;
-    return row == _top || row == _top + 1;
+    return row >= _top && row < _top + _visibleRows;
+  }
+
+  /// 集数变化后游标集失效（换季/换线集数变短）时补一个有效落点，
+  /// 不动当前分组窗口；进网格时再按可见性精修（_enterGrid）。
+  void _ensureCellValid() {
+    if (_episodes.isEmpty) return;
+    final cell = _cell;
+    if (cell != null && cell >= 0 && cell < _episodes.length) return;
+    _cell =
+        _details.currentIndex ??
+        _indexAt(math.min(_top * _columns, _end - _start - 1));
   }
 
   void _move(VoidCallback change) {
@@ -293,7 +350,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       return key == _held ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     _stopRepeat();
-    if (!_step(key)) return KeyEventResult.ignored;
+    final (handled, refocus) = _step(key);
+    if (!handled) return KeyEventResult.ignored;
+    if (!refocus) {
+      // 焦点已交给 status 重试钮，只刷新栏位视觉，不抢回；
+      // 也不启动长按重复，否则定时器会在回左栏后又跨回来。
+      setState(() {});
+      return KeyEventResult.handled;
+    }
+    _move(() {});
     _held = key;
     _repeat = Timer(
       const Duration(milliseconds: 400),
@@ -303,7 +368,19 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _accelerate(LogicalKeyboardKey key, int count) {
-    if (!mounted || !_focus.hasPrimaryFocus || !_step(key)) {
+    if (!mounted || !_focus.hasPrimaryFocus) {
+      _stopRepeat();
+      return;
+    }
+    final (handled, refocus) = _step(key);
+    if (!handled) {
+      _stopRepeat();
+      return;
+    }
+    if (refocus) {
+      _move(() {});
+    } else {
+      setState(() {});
       _stopRepeat();
       return;
     }
@@ -313,33 +390,153 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     );
   }
 
-  bool _step(LogicalKeyboardKey key) {
-    if (key == LogicalKeyboardKey.arrowUp ||
-        key == LogicalKeyboardKey.arrowDown) {
-      final down = key == LogicalKeyboardKey.arrowDown;
-      if (_row != _Row.grid || !_gridStep(down ? _columns : -_columns)) {
-        final rows = _available;
-        final next = rows.indexOf(_row) + (down ? 1 : -1);
-        if (next >= rows.length) {
-          if (_episodes.isEmpty) {
-            _statusFocus.descendants
-                .where((node) => node.canRequestFocus && !node.skipTraversal)
-                .firstOrNull
-                ?.requestFocus();
-          }
-          return true;
-        }
-        if (next < 0) return true;
-        _enter(rows[next]);
+  /// 返回（是否处理， 是否把焦点收回主体）。跨到 status 重试钮时
+  /// 焦点不在主体上，refocus 为 false。
+  (bool, bool) _step(LogicalKeyboardKey key) {
+    if (_column == _Column.left) {
+      switch (key) {
+        case LogicalKeyboardKey.arrowUp:
+          _action = math.max(0, _action - 1);
+        case LogicalKeyboardKey.arrowDown:
+          _action = math.min(_actionCount - 1, _action + 1);
+        case LogicalKeyboardKey.arrowRight:
+          return _crossRight();
+        default: // 左键在左栏停住
+          break;
       }
-    } else {
-      _sideStep(key == LogicalKeyboardKey.arrowRight ? 1 : -1);
+      return (true, true);
     }
-    _move(() {});
-    return true;
+    switch (key) {
+      case LogicalKeyboardKey.arrowUp:
+      case LogicalKeyboardKey.arrowDown:
+        return _rightVertical(key == LogicalKeyboardKey.arrowDown);
+      case LogicalKeyboardKey.arrowLeft:
+        _rightSide(-1);
+      case LogicalKeyboardKey.arrowRight:
+        _rightSide(1);
+      default:
+        break;
+    }
+    return (true, true);
+  }
+
+  /// 左栏右键跨栏：落右栏记忆行/格（首次网格当前集）；空集直达
+  /// status 重试钮，无重试钮时落季行，再无则停在左栏。
+  (bool, bool) _crossRight() {
+    if (_episodes.isEmpty) {
+      if (_focusStatus()) {
+        _column = _Column.right;
+        return (true, false);
+      }
+      if (_seasoned) {
+        _column = _Column.right;
+        _rightRow = _Row.seasons;
+      }
+      return (true, true);
+    }
+    _column = _Column.right;
+    _enter(_availableRight.contains(_rightRow) ? _rightRow : _Row.grid);
+    return (true, true);
+  }
+
+  (bool, bool) _rightVertical(bool down) {
+    if (_rightRow == _Row.grid &&
+        _episodes.isNotEmpty &&
+        _gridStep(down ? _columns : -_columns)) {
+      return (true, true);
+    }
+    final rows = _availableRight;
+    final index = rows.indexOf(_rightRow);
+    if (index < 0) {
+      // 换季瞬态集数为空、记忆行暂不可用：上键去季行，下键去
+      // status 重试钮；不按方向键时记忆原样保留。
+      if (!down && rows.isNotEmpty) _enter(rows.last);
+      if (down && _episodes.isEmpty && _focusStatus()) {
+        return (true, false);
+      }
+      return (true, true);
+    }
+    final next = index + (down ? 1 : -1);
+    if (next >= 0 && next < rows.length) {
+      _enter(rows[next]);
+    } else if (down && next >= rows.length && _episodes.isEmpty) {
+      if (_focusStatus()) return (true, false);
+    }
+    return (true, true);
+  }
+
+  void _rightSide(int delta) {
+    // 换季瞬态集数为空：除季行外右栏行暂不可用，左键回左栏。
+    if (_episodes.isEmpty && _rightRow != _Row.seasons) {
+      if (delta < 0) _column = _Column.left;
+      return;
+    }
+    switch (_rightRow) {
+      case _Row.order:
+        break; // 排序开关左右停住，靠上下离开
+      case _Row.seasons:
+        if (delta < 0 && _seasonIndex == 0) {
+          _column = _Column.left;
+        } else {
+          _season = (_seasonIndex + delta).clamp(
+            0,
+            _details.seasons.length - 1,
+          );
+        }
+      case _Row.lines:
+        if (delta < 0 && _lineIndex == 0) {
+          _column = _Column.left;
+        } else {
+          _line = (_lineIndex + delta).clamp(0, _details.playLines.length - 1);
+        }
+      case _Row.ranges:
+        // 左右键按展示顺序走：倒序时右键去绝对组号更小的组；
+        // 展示最左一组再左键回左栏。
+        final position = episodeGroupDisplayPosition(
+          _episodes.length,
+          _range,
+          _reversed,
+        );
+        if (delta < 0 && position == 0) {
+          _column = _Column.left;
+          break;
+        }
+        final range = (_range + (_reversed ? -delta : delta)).clamp(
+          0,
+          _rangeCount - 1,
+        );
+        if (range != _range) {
+          _range = range;
+          _top = 0;
+        }
+      case _Row.grid:
+        if (_episodes.isEmpty) {
+          if (delta < 0) _column = _Column.left;
+          break;
+        }
+        _enterGridIfStale();
+        // 网格第 0 列左键回左栏，不绕到上一行末集；右键线性逐集
+        // 跨行跨组保留。
+        if (delta < 0 && _offsetOf(_cell!) % _columns == 0) {
+          _column = _Column.left;
+          break;
+        }
+        final cell = (_cell! + (_reversed ? -delta : delta)).clamp(
+          0,
+          _episodes.length - 1,
+        );
+        final range = cell ~/ _rangeSize;
+        if (range != _range) {
+          _range = range;
+          _top = delta > 0 ? 0 : _maxTop;
+        }
+        _cell = cell;
+        _keep(cell);
+    }
   }
 
   bool _gridStep(int delta) {
+    _enterGridIfStale();
     // delta 是展示行距（±列数）：倒序时展示下一行是更小的集号，
     // 全部在展示偏移空间里走，最后映射回绝对下标。
     final offset = _offsetOf(_cell!);
@@ -363,55 +560,40 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     return true;
   }
 
-  void _sideStep(int delta) {
-    switch (_row) {
-      case _Row.actions:
-        _action = (_action + delta).clamp(0, _actionCount - 1);
-      case _Row.seasons:
-        _season = (_seasonIndex + delta).clamp(0, _details.seasons.length - 1);
-      case _Row.lines:
-        _line = (_lineIndex + delta).clamp(0, _details.playLines.length - 1);
-      case _Row.order:
-        break;
-      case _Row.ranges:
-        // 左右键按展示顺序走：倒序时右键去绝对组号更小的组。
-        final range = (_range + (_reversed ? -delta : delta)).clamp(
-          0,
-          _rangeCount - 1,
-        );
-        if (range != _range) {
-          _range = range;
-          _top = 0;
-        }
-      case _Row.grid:
-        final cell = (_cell! + (_reversed ? -delta : delta)).clamp(
-          0,
-          _episodes.length - 1,
-        );
-        final range = cell ~/ _rangeSize;
-        if (range != _range) {
-          _range = range;
-          _top = delta > 0 ? 0 : _maxTop;
-        }
-        _cell = cell;
-        _keep(cell);
-    }
+  void _enter(_Row row) {
+    _rightRow = row;
+    if (row == _Row.grid) _enterGrid();
   }
 
-  void _enter(_Row row) {
-    _row = row;
-    if (row != _Row.grid) return;
+  void _enterGrid() {
     final current = _details.currentIndex;
     _cell = [_cell, current].firstWhere(
       (cell) => cell != null && _visible(cell),
-      orElse: () => _indexAt(_top * _columns),
+      orElse: () => _indexAt(math.min(_top * _columns, _end - _start - 1)),
     );
+    _keep(_cell!);
+  }
+
+  void _enterGridIfStale() {
+    final cell = _cell;
+    if (cell == null || cell < _start || cell >= _end) _enterGrid();
+  }
+
+  bool _focusStatus() {
+    final node = _statusFocus.descendants
+        .where((node) => node.canRequestFocus && !node.skipTraversal)
+        .firstOrNull;
+    if (node == null) return false;
+    node.requestFocus();
+    return true;
   }
 
   void _activate() {
-    switch (_row) {
-      case _Row.actions:
-        _actionItems[_action].$6();
+    if (_column == _Column.left) {
+      _actionItems[_action].$5();
+      return;
+    }
+    switch (_rightRow) {
       case _Row.seasons:
         widget.onSeason(_details.seasons[_seasonIndex]);
       case _Row.lines:
@@ -421,16 +603,25 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       case _Row.ranges:
         _move(() => _enter(_Row.grid));
       case _Row.grid:
+        if (_episodes.isEmpty) return;
+        _enterGridIfStale();
         widget.onEpisode(_cell!);
     }
   }
 
+  void _tapAction(int index) {
+    _move(() {
+      _column = _Column.left;
+      _action = index;
+    });
+    _activate();
+  }
+
   void _tap(_Row row, int index) {
     _move(() {
-      _row = row;
+      _column = _Column.right;
+      _rightRow = row;
       switch (row) {
-        case _Row.actions:
-          _action = index;
         case _Row.seasons:
           _season = index;
         case _Row.lines:
@@ -481,21 +672,33 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     return keys[index];
   }
 
-  bool _focused(_Row row) => _focus.hasPrimaryFocus && _row == row;
+  bool _focused(_Row row) =>
+      _focus.hasPrimaryFocus && _column == _Column.right && _rightRow == row;
+
+  bool _actionFocused(int index) =>
+      _focus.hasPrimaryFocus && _column == _Column.left && _action == index;
 
   @override
   Widget build(BuildContext context) {
     _locate();
     if (_orderSeen != _reversed) {
       _orderSeen = _reversed;
-      // 顺序翻转后焦点集的展示行变了，把它滚回可见两行内。
+      // 顺序翻转后焦点集的展示行变了，把它滚回可见行内。
       final focus = _cell ?? _details.currentIndex;
       if (focus != null && focus >= _start && focus < _end) _keep(focus);
     }
-    if (!_available.contains(_row)) _row = _Row.actions;
+    // 集数非空时记忆行若已不存在（如线路变单条）回网格；集数瞬态
+    // 为空时不重置，保留右栏记忆等集数回来恢复。
+    if (_episodes.isNotEmpty && !_availableRight.contains(_rightRow)) {
+      _rightRow = _Row.grid;
+    }
     _action = _action.clamp(0, _actionCount - 1);
+    _ensureCellValid();
     return PopScope(
-      canPop: widget.onResume == null || (_row == _Row.actions && _action == 0),
+      // 两段式返回：在右栏或左栏非首项先回左栏播放钮，再按退出。
+      canPop:
+          widget.onResume == null ||
+          (_column == _Column.left && _action == 0 && !_statusFocus.hasFocus),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) focusPlay();
       },
@@ -511,46 +714,134 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         // 显式段：详情虚拟游标管方向键，几何回退不穿透。
         child: ExplicitFocusScope(
           child: Focus(
-          focusNode: _focus,
-          onFocusChange: (focused) {
-            if (!focused) _stopRepeat();
-            setState(() {});
-          },
-          onKeyEvent: (_, event) => _onKey(event),
-          child: ColoredBox(
-            color: _background,
-            child: Stack(
-              children: [
-                ..._backdrop(),
-                Positioned.fill(
-                  child: SingleChildScrollView(
-                    physics: const NeverScrollableScrollPhysics(),
-                    padding: const EdgeInsets.only(top: 28),
-                    child: _content(),
-                  ),
-                ),
-              ],
+            focusNode: _focus,
+            onFocusChange: (focused) {
+              if (!focused) _stopRepeat();
+              setState(() {});
+            },
+            onKeyEvent: (_, event) => _onKey(event),
+            child: ColoredBox(
+              color: _background,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final size = Size(
+                    constraints.hasBoundedWidth
+                        ? constraints.maxWidth
+                        : MediaQuery.sizeOf(context).width,
+                    constraints.hasBoundedHeight
+                        ? constraints.maxHeight
+                        : MediaQuery.sizeOf(context).height,
+                  );
+                  final leftWidth = tvDetailLeftWidth(size.width);
+                  final rightWidth =
+                      size.width - _inset * 2 - leftWidth - 1 - _columnPad;
+                  _syncGridMetrics(
+                    tvDetailColumns(rightWidth),
+                    tvDetailVisibleRows(_gridHeight(size.height)),
+                  );
+                  return Stack(
+                    children: [
+                      ..._backdrop(size, leftWidth),
+                      Positioned.fill(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: _inset,
+                            vertical: _verticalInset,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SizedBox(
+                                width: leftWidth,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    right: _columnPad,
+                                  ),
+                                  child: _leftColumn(
+                                    size.height - _verticalInset * 2,
+                                  ),
+                                ),
+                              ),
+                              const DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.transparent,
+                                      V3.glassCardBorder,
+                                      Colors.transparent,
+                                    ],
+                                    stops: [0, .5, 1],
+                                  ),
+                                ),
+                                child: SizedBox(width: 1),
+                              ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(
+                                    left: _columnPad,
+                                  ),
+                                  child: _rightColumn(),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
+              ),
             ),
-          ),
           ),
         ),
       ),
     );
   }
 
-  List<Widget> _backdrop() {
-    final (sideStops, sideColors) = _eased(_background, const [
-      (0, 1),
-      (.3, 1),
-      (.62, .72),
-      (1, .5),
+  /// 列数/可见行数随右栏尺寸变化时更新，并把当前集保持在可见窗内。
+  void _syncGridMetrics(int columns, int visibleRows) {
+    if (columns == _columns && visibleRows == _visibleRows) return;
+    _columns = columns;
+    _visibleRows = visibleRows;
+    final focus = _cell ?? _details.currentIndex;
+    if (focus != null && focus >= _start && focus < _end) {
+      _keep(focus);
+    } else {
+      _top = _top.clamp(0, _maxTop);
+    }
+  }
+
+  /// 右栏网格可用高：与 _rightColumn 的块高/间距一一对应。
+  double _gridHeight(double height) {
+    var used = _headerHeight + _blockGap;
+    if (_seasoned) used += V3.chipRowHeightTv + _blockGap;
+    if (_episodes.isNotEmpty && _lined) {
+      used += V3.chipRowHeightTv + _blockGap;
+    }
+    if (_episodes.isNotEmpty && _ranged) {
+      used += V3.chipRowHeightTv + _blockGap;
+    }
+    return math.max(0, height - _verticalInset * 2 - used);
+  }
+
+  List<Widget> _backdrop(Size size, double leftWidth) {
+    // 虚化海报收在左栏上方，渐变向右压暗保证右栏格子可读；
+    // tvDetailBlur 仍直传 PosterGlow，肉眼有效。
+    final divider = ((_inset + leftWidth) / size.width).clamp(0.0, 1.0);
+    final (sideStops, sideColors) = _eased(_background, [
+      (0, .32),
+      (divider, .48),
+      (math.min(1, divider + .22), .88),
+      (1, .94),
     ]);
     return [
       Positioned(
-        right: -40,
-        top: -40,
-        width: 640,
-        height: 460,
+        left: -60,
+        top: -60,
+        width: leftWidth + 180,
+        height: 440,
         child: PosterGlow(
           drama: _details.drama,
           background: _background,
@@ -566,94 +857,123 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           ),
         ),
       ),
-    ];
-  }
-
-  Widget _content() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: _inset),
-        child: ValueListenableBuilder(
-          valueListenable: contentTranslation.active,
-          builder: (_, translating, _) =>
-              SizedBox(height: translating ? 304 : 248, child: _header()),
-        ),
-      ),
-      if (_seasoned)
-        Padding(padding: const EdgeInsets.only(top: 16), child: _seasonTabs()),
-      if (_episodes.isEmpty)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(_inset, 24, _inset, 0),
-          child: SizedBox(
-            height: 220,
-            child: Theme(
-              data: Theme.of(context).copyWith(
-                colorScheme: ColorScheme.fromSeed(
-                  seedColor: Theme.of(context).colorScheme.primary,
-                  brightness: Brightness.dark,
-                ),
-              ),
-              child: Focus(
-                focusNode: _statusFocus,
-                onKeyEvent: (_, event) {
-                  if (event is! KeyDownEvent ||
-                      event.logicalKey != LogicalKeyboardKey.arrowUp) {
-                    return KeyEventResult.ignored;
-                  }
-                  _move(() => _row = _available.last);
-                  return KeyEventResult.handled;
-                },
-                child: widget.status,
+      Positioned.fill(
+        child: IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                stops: const [0, .55, 1],
+                colors: [
+                  _background.withValues(alpha: 0),
+                  _background.withValues(alpha: 0),
+                  _background.withValues(alpha: .45),
+                ],
               ),
             ),
           ),
-        )
-      else ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(_inset, 14, _inset, 0),
-          child: _episodesHeader(),
         ),
-        if (_lined)
-          Padding(padding: const EdgeInsets.only(top: 6), child: _lineTabs()),
-        if (_ranged)
-          Padding(padding: const EdgeInsets.only(top: 6), child: _rangeTabs()),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(_inset, 8, _inset, 0),
-          child: _grid(),
-        ),
-      ],
-    ],
-  );
+      ),
+    ];
+  }
 
-  Widget _episodesHeader() {
-    final count = _episodes.length;
-    return Row(
-      spacing: 14,
-      children: [
-        Text(tr('选集'), style: _text(25, 28, Colors.white, FontWeight.w800)),
-        Text(
-          episodeCountLabel(
-            count,
-            ongoing: _details.drama.releaseStatus == 'ongoing',
-          ),
-          style: _text(15, 22, V3.textTertiary),
-        ),
-        const Spacer(),
-        if (count > 1)
-          EpisodeOrderToggle(
-            dark: true,
-            focused: _focused(_Row.order),
-            focusable: false,
-            onTap: () => _tap(_Row.order, 0),
-          ),
-        if (count > _columns * 2)
-          Text(tr('方向键查看更多 ›'), style: _text(14, 20, V3.textTertiary)),
-      ],
+  /// 左栏尺寸决策：海报 96×144、钮高 46 间距 10 为常态；高度吃紧
+  /// （960×540 且六钮齐全）时先逐级缩钮高，再缩海报，简介行数随
+  /// 剩余高增减，保证不溢出。极端矮屏再隐藏标签行保操作钮。
+  ({
+    double posterWidth,
+    double posterHeight,
+    double titleSize,
+    double buttonHeight,
+    double buttonGap,
+    bool showTags,
+  })
+  _leftMetrics(double height, bool translating, bool hasTags) {
+    final description = _details.drama.description.isNotEmpty;
+    for (final showTags in [hasTags, false]) {
+      final fixed =
+          (showTags ? 32.0 : 0.0) + // 标签行 26 + 间距 6
+          34.0 + // 片源行 28 + 间距 6
+          (description ? 8.0 : 0.0) + // 简介上间距
+          10.0; // 操作钮上间距
+      final budget = height - fixed;
+      for (final buttonHeight in [46.0, 44.0, 42.0, 40.0, 38.0]) {
+        final buttonGap = buttonHeight >= 46 ? 10.0 : 8.0;
+        final actionsHeight =
+            _actionCount * buttonHeight + (_actionCount - 1) * buttonGap;
+        final headerBudget = budget - actionsHeight;
+        final posterHeight = headerBudget.clamp(96.0, 144.0);
+        final titleSize = posterHeight >= 136
+            ? 30.0
+            : posterHeight >= 118
+            ? 27.0
+            : 24.0;
+        // 标题 2 行 + 译名 1 行（翻译中）+ 评分/meta 行 + 间距。
+        final textHeight = titleSize * 2.4 + (translating ? 21.0 : 0.0) + 34.0;
+        if (math.max(posterHeight, textHeight) <= headerBudget + 0.5) {
+          return (
+            posterWidth: posterHeight * 2 / 3,
+            posterHeight: posterHeight,
+            titleSize: titleSize,
+            buttonHeight: buttonHeight,
+            buttonGap: buttonGap,
+            showTags: showTags,
+          );
+        }
+      }
+      if (!hasTags) break;
+    }
+    // 低于验收下限的极端矮屏：钮高 38、海报按剩余高缩，简介 0 行。
+    final actionsHeight = _actionCount * 38.0 + (_actionCount - 1) * 8.0;
+    final posterHeight = (height - 44 - actionsHeight).clamp(72.0, 144.0);
+    return (
+      posterWidth: posterHeight * 2 / 3,
+      posterHeight: posterHeight,
+      titleSize: 24.0,
+      buttonHeight: 38.0,
+      buttonGap: 8.0,
+      showTags: false,
     );
   }
 
-  Widget _header() {
+  Widget _leftColumn(double height) {
+    final drama = _details.drama;
+    final tags = drama.displayTags
+        .where((tag) => tag != drama.category)
+        .toList();
+    return ValueListenableBuilder(
+      valueListenable: contentTranslation.active,
+      builder: (_, translating, _) {
+        final metrics = _leftMetrics(height, translating, tags.isNotEmpty);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _leftHeader(metrics),
+            if (metrics.showTags) ...[const SizedBox(height: 6), _tagRow(tags)],
+            const SizedBox(height: 6),
+            _sourceRow(),
+            if (drama.description.isNotEmpty) const SizedBox(height: 8),
+            Expanded(child: _description()),
+            const SizedBox(height: 10),
+            _actions(metrics),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _leftHeader(
+    ({
+      double posterWidth,
+      double posterHeight,
+      double titleSize,
+      double buttonHeight,
+      double buttonGap,
+      bool showTags,
+    })
+    metrics,
+  ) {
     final drama = _details.drama;
     final count = _episodes.isNotEmpty
         ? _episodes.length
@@ -662,7 +982,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     // 参考图「2024 · 内地 · 都市 剧情」：数据层没有地区字段，
     // 用真实的年份 / 题材(category) / 状态集数，不硬造地区。
     final meta = [
-      if (year != null) year,
+      ?year,
       if (drama.category.isNotEmpty) drama.category,
       if (count > 0)
         episodeCountLabel(count, ongoing: drama.releaseStatus == 'ongoing'),
@@ -671,30 +991,27 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       // 站源名只在下方「片源」胶囊显示，元信息行不再重复。
     ].join(' · ');
     return Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 26,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 16,
       children: [
-        Align(
-          alignment: Alignment.topLeft,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(V3.radiusPoster),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x73000000),
-                  blurRadius: 30,
-                  offset: Offset(0, 10),
-                ),
-              ],
-            ),
-            child: SizedBox(
-              width: 144,
-              height: 216,
-              child: DramaCover(
-                drama: drama,
-                radius: V3.radiusPoster,
-                details: false,
+        DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(V3.radiusPoster),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x73000000),
+                blurRadius: 30,
+                offset: Offset(0, 10),
               ),
+            ],
+          ),
+          child: SizedBox(
+            width: metrics.posterWidth,
+            height: metrics.posterHeight,
+            child: DramaCover(
+              drama: drama,
+              radius: V3.radiusPoster,
+              details: false,
             ),
           ),
         ),
@@ -702,120 +1019,128 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                spacing: 14,
-                children: [
-                  Flexible(
-                    child: Text(
-                      drama.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: _text(
-                        38,
-                        44,
-                        Colors.white,
-                        FontWeight.w700,
-                      ).copyWith(letterSpacing: 0.6),
-                    ),
-                  ),
-                  if (drama.score.isNotEmpty) _scoreBadge(drama.score),
-                ],
+              Text(
+                drama.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: _text(
+                  metrics.titleSize,
+                  metrics.titleSize * 1.2,
+                  Colors.white,
+                  FontWeight.w700,
+                ).copyWith(letterSpacing: 0.6),
               ),
               TranslatedText(
                 drama.title,
                 maxLines: 1,
-                style: _text(17, 24, V3.textSecondary),
+                style: _text(15, 21, V3.textSecondary),
               ),
-              if (meta.isNotEmpty) ...[
-                const SizedBox(height: 4),
-                Text(
-                  meta,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: _text(17, 24, V3.textTertiary),
-                ),
-              ],
-              if (drama.displayTags.any((tag) => tag != drama.category)) ...[
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 28,
-                  child: Wrap(
-                    spacing: 9,
-                    runSpacing: 9,
-                    clipBehavior: Clip.hardEdge,
-                    children: [
-                      for (final tag
-                          in drama.displayTags
-                              .where((tag) => tag != drama.category)
-                              .take(12))
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            color: V3.glassCard,
-                            border: Border.all(color: V3.glassCardBorder),
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 4,
-                            ),
-                            child: TranslatedText(
-                              tag,
-                              builder: (translation) => Text(
-                                '$tag · $translation',
-                                style: _text(15, 20, V3.textSecondary),
-                              ),
-                              placeholder: Text(
-                                tag,
-                                style: _text(15, 20, V3.textSecondary),
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-              if (drama.description.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 660),
-                  child: TranslatedText(
-                    drama.description,
-                    builder: (translation) => Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          drama.description,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: _text(17, 25, V3.textSecondary),
-                        ),
-                        Text(
-                          translation,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: _text(17, 25, V3.textSecondary),
-                        ),
-                      ],
+              const SizedBox(height: 4),
+              Row(
+                spacing: 10,
+                children: [
+                  if (drama.score.isNotEmpty) _scoreBadge(drama.score),
+                  if (meta.isNotEmpty)
+                    Flexible(
+                      child: Text(
+                        meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(15, 21, V3.textTertiary),
+                      ),
                     ),
-                    placeholder: Text(
-                      drama.description,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: _text(17, 25, V3.textSecondary),
-                    ),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              _sourceRow(),
-              const Spacer(),
-              _actions(),
+                ],
+              ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  Widget _tagRow(List<String> tags) => SizedBox(
+    height: 26,
+    child: Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      clipBehavior: Clip.hardEdge,
+      children: [
+        for (final tag in tags.take(12))
+          DecoratedBox(
+            decoration: BoxDecoration(
+              color: V3.glassCard,
+              border: Border.all(color: V3.glassCardBorder),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 3),
+              child: TranslatedText(
+                tag,
+                builder: (translation) => Text(
+                  '$tag · $translation',
+                  maxLines: 1,
+                  style: _text(14, 19, V3.textSecondary),
+                ),
+                placeholder: Text(
+                  tag,
+                  maxLines: 1,
+                  style: _text(14, 19, V3.textSecondary),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
+  /// 简介按可用高算行数，超长省略；全文走左栏简介钮弹窗，
+  /// 不新增左栏滚动焦点段。翻译中首行原文、其余译文。
+  Widget _description() {
+    final description = _details.drama.description;
+    if (description.isEmpty) return const SizedBox.shrink();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final lines = (constraints.maxHeight / 25).floor().clamp(0, 12);
+        if (lines <= 0) return const SizedBox.shrink();
+        final style = _text(16, 25, V3.textSecondary);
+        return Align(
+          alignment: Alignment.topLeft,
+          child: TranslatedText(
+            description,
+            builder: (translation) => lines >= 2
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        description,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                      Text(
+                        translation,
+                        maxLines: lines - 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: style,
+                      ),
+                    ],
+                  )
+                : Text(
+                    description,
+                    maxLines: lines,
+                    overflow: TextOverflow.ellipsis,
+                    style: style,
+                  ),
+            placeholder: Text(
+              description,
+              maxLines: lines,
+              overflow: TextOverflow.ellipsis,
+              style: style,
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -841,31 +1166,37 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     ),
   );
 
-  // 片源名展示（单选项无动作，不占遥控焦点）；多线路时下方选集区
+  // 片源名展示（单选项无动作，不占遥控焦点）；多线路时右栏选集区
   // 有真实线路 chips 可切换。清晰度要进播放器拿到播放计划后才有，
   // 播放页选集面板底部已接真实清晰度，详情页不造假。
-  Widget _sourceRow() => Row(
-    spacing: 12,
-    children: [
-      Text(tr('片源'), style: _text(15, 22, V3.textTertiary)),
-      DecoratedBox(
-        decoration: const BoxDecoration(
-          color: V3.pillWhite,
-          borderRadius: BorderRadius.all(Radius.circular(999)),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-          child: Text(
-            SourceSite.byId(_details.drama.source).name,
-            style: _text(15, 20, V3.onPillWhite, FontWeight.w700),
+  Widget _sourceRow() => SizedBox(
+    height: 28,
+    child: Row(
+      spacing: 12,
+      children: [
+        Text(tr('片源'), style: _text(15, 22, V3.textTertiary)),
+        Flexible(
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              color: V3.pillWhite,
+              borderRadius: BorderRadius.all(Radius.circular(999)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+              child: Text(
+                SourceSite.byId(_details.drama.source).name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _text(15, 20, V3.onPillWhite, FontWeight.w700),
+              ),
+            ),
           ),
         ),
-      ),
-    ],
+      ],
+    ),
   );
 
-  List<(IconData, String, FontWeight, double, bool, VoidCallback)>
-  get _actionItems {
+  List<(IconData, String, FontWeight, bool, VoidCallback)> get _actionItems {
     final watch = _details.watch;
     final episode = _episodes.isEmpty
         ? null
@@ -881,7 +1212,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         Icons.play_arrow_rounded,
         play,
         FontWeight.w700,
-        26.0,
         true,
         () => widget.onResume?.call(),
       ),
@@ -889,7 +1219,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         followed ? Icons.check_rounded : Icons.add_rounded,
         followed ? tr('已追剧') : tr('加入追剧'),
         FontWeight.w500,
-        22.0,
         false,
         _toggleFollow,
       ),
@@ -898,7 +1227,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Icons.done_all_rounded,
           _updateInfo.label,
           FontWeight.w500,
-          20.0,
           false,
           () => unawaited(
             widget.store
@@ -911,7 +1239,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Icons.group_add_outlined,
           tr('为其他用户追剧'),
           FontWeight.w500,
-          20.0,
           false,
           onOtherFollows,
         ),
@@ -920,7 +1247,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Icons.mode_comment_outlined,
           tr('剧评'),
           FontWeight.w500,
-          20.0,
           false,
           onReviews,
         ),
@@ -929,39 +1255,59 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           Icons.notes_rounded,
           tr('简介'),
           FontWeight.w500,
-          20.0,
           false,
           widget.onDescription,
         ),
     ];
   }
 
-  Widget _actions() {
+  /// 操作钮竖排全宽钉左栏底：立即/继续播放→追剧→更新已读→
+  /// 为其他用户追剧→剧评→简介，条件项不出现时其余上移补位。
+  Widget _actions(
+    ({
+      double posterWidth,
+      double posterHeight,
+      double titleSize,
+      double buttonHeight,
+      double buttonGap,
+      bool showTags,
+    })
+    metrics,
+  ) {
     final buttons = _actionItems;
-    return Row(
-      spacing: 12,
+    return Column(
+      spacing: metrics.buttonGap,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (index, (icon, label, weight, padding, primary, _))
+        for (final (index, (icon, label, weight, primary, _))
             in buttons.indexed)
           Builder(
             builder: (context) {
-              final focused = _focused(_Row.actions) && _action == index;
+              final focused = _actionFocused(index);
               final color = primary ? V3.onPillWhite : V3.textPrimary;
               return _Surface(
                 focused: focused,
                 scale: 1.06,
+                expand: true,
                 color: primary ? V3.pillWhite : V3.glassCard,
                 focusBorder: primary ? V3.onPillWhite : Colors.white,
-                radius: 23,
-                height: 46,
-                padding: padding,
-                onTap: () => _tap(_Row.actions, index),
+                radius: metrics.buttonHeight / 2,
+                height: metrics.buttonHeight,
+                padding: 16,
+                onTap: () => _tapAction(index),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   spacing: 8,
                   children: [
                     Icon(icon, size: 19, color: color),
-                    Text(label, style: _text(16, 22, color, weight)),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: _text(16, 22, color, weight),
+                      ),
+                    ),
                   ],
                 ),
               );
@@ -971,12 +1317,99 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     );
   }
 
+  Widget _rightColumn() => Column(
+    spacing: _blockGap,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _episodesHeader(),
+      if (_seasoned) _seasonTabs(),
+      if (_episodes.isEmpty)
+        Expanded(child: _status())
+      else ...[
+        if (_lined) _lineTabs(),
+        if (_ranged) _rangeTabs(),
+        Expanded(child: _grid()),
+      ],
+    ],
+  );
+
+  /// 空集 status 占右栏网格位，左栏照常可用；重试钮左键回左栏，
+  /// 上键回季行（无季行回左栏）。
+  Widget _status() => Theme(
+    data: Theme.of(context).copyWith(
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: Theme.of(context).colorScheme.primary,
+        brightness: Brightness.dark,
+      ),
+    ),
+    child: Focus(
+      focusNode: _statusFocus,
+      onKeyEvent: (_, event) {
+        if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        switch (event.logicalKey) {
+          case LogicalKeyboardKey.arrowLeft:
+            _move(() => _column = _Column.left);
+          case LogicalKeyboardKey.arrowUp:
+            if (_seasoned) {
+              _move(() {
+                _column = _Column.right;
+                _enter(_Row.seasons);
+              });
+            } else {
+              _move(() => _column = _Column.left);
+            }
+          default:
+            return KeyEventResult.ignored;
+        }
+        return KeyEventResult.handled;
+      },
+      child: widget.status,
+    ),
+  );
+
+  Widget _episodesHeader() {
+    final count = _episodes.length;
+    return SizedBox(
+      height: _headerHeight,
+      child: Row(
+        spacing: 14,
+        children: [
+          Text(tr('选集'), style: _text(25, 28, Colors.white, FontWeight.w800)),
+          if (count > 0)
+            Text(
+              episodeCountLabel(
+                count,
+                ongoing: _details.drama.releaseStatus == 'ongoing',
+              ),
+              style: _text(15, 22, V3.textTertiary),
+            ),
+          const Spacer(),
+          if (count > 1)
+            EpisodeOrderToggle(
+              dark: true,
+              focused: _focused(_Row.order),
+              focusable: false,
+              onTap: () => _tap(_Row.order, 0),
+            ),
+          if (count > _columns * _visibleRows)
+            Flexible(
+              child: Text(
+                tr('方向键查看更多 ›'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: _text(14, 20, V3.textTertiary),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _tabStrip({
     required double height,
-    required double lead,
     required double spacing,
     required List<Widget> children,
-    double trail = _inset,
+    double trail = 12,
   }) => ClipRect(
     clipper: const _BleedClip(),
     child: SizedBox(
@@ -984,7 +1417,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
-        padding: EdgeInsets.only(left: lead, right: trail),
+        padding: EdgeInsets.only(right: trail),
         child: Row(spacing: spacing, children: children),
       ),
     ),
@@ -1000,7 +1433,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       ).createShader(bounds),
       child: _tabStrip(
         height: V3.chipRowHeightTv,
-        lead: _inset - 12,
         spacing: V3.chipGapTv,
         children: [
           for (final (index, season) in _details.seasons.indexed)
@@ -1055,7 +1487,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final focusedRow = _focused(_Row.lines);
     return _tabStrip(
       height: V3.chipRowHeightTv,
-      lead: _inset - 10,
       spacing: V3.chipGapTv,
       children: [
         Padding(
@@ -1099,7 +1530,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final focusedRow = _focused(_Row.ranges);
     final first = _indexAt(_top * _columns);
     final last = _indexAt(
-      math.min((_top + 2) * _columns, _end - _start) - 1,
+      math.min((_top + _visibleRows) * _columns, _end - _start) - 1,
     );
     final hint = _text(12, 16, V3.textTertiary);
     Widget arrow(String glyph, bool active) => Opacity(
@@ -1111,7 +1542,6 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         Expanded(
           child: _tabStrip(
             height: V3.chipRowHeightTv,
-            lead: _inset - 10,
             spacing: V3.chipGapTv,
             trail: 12,
             children: [
@@ -1159,19 +1589,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.only(right: _inset),
-          child: Row(
-            spacing: 4,
-            children: [
-              arrow('▲', _top > 0),
-              Text(
-                '${_episodes[first].number}-${_episodes[last].number}',
-                style: hint,
-              ),
-              arrow('▼', _top < _maxTop),
-            ],
-          ),
+        Row(
+          spacing: 4,
+          children: [
+            arrow('▲', _top > 0),
+            Text(
+              '${_episodes[first].number}-${_episodes[last].number}',
+              style: hint,
+            ),
+            arrow('▼', _top < _maxTop),
+          ],
         ),
       ],
     );
@@ -1179,16 +1606,18 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   double _rowOpacity(double position) {
     if (position < 0) return (1 + position).clamp(0, 1);
-    if (position <= 1) return 1;
-    if (position <= 2) return 1 - .7 * (position - 1);
-    return (.3 * (3 - position)).clamp(0, 1);
+    if (position <= _visibleRows - 1) return 1;
+    if (position <= _visibleRows) {
+      return 1 - .7 * (position - (_visibleRows - 1));
+    }
+    return (.3 * (_visibleRows + 1 - position)).clamp(0, 1);
   }
 
   Widget _grid() {
     final current = _details.currentIndex;
     final focusedRow = _focused(_Row.grid);
-    return SizedBox(
-      height: _cellHeight * 3 + _rowGap * 2,
+    return ClipRect(
+      clipper: const _BleedClip(),
       child: TweenAnimationBuilder<double>(
         key: ValueKey((_details.drama.id, _range)),
         tween: Tween(end: _top.toDouble()),
@@ -1199,7 +1628,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           children: [
             for (
               var row = math.max(0, offset.floor() - 1);
-              row < math.min(_rows, offset.ceil() + 4);
+              row < math.min(_rows, offset.ceil() + _visibleRows + 2);
               row++
             )
               Positioned(
@@ -1224,8 +1653,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                                 watched:
                                     current != null &&
                                     _indexAt(offset) < current,
-                                onTap: () =>
-                                    _tap(_Row.grid, _indexAt(offset)),
+                                onTap: () => _tap(_Row.grid, _indexAt(offset)),
                               ),
                             _ => const SizedBox.shrink(),
                           },
@@ -1246,7 +1674,7 @@ class _BleedClip extends CustomClipper<Rect> {
 
   @override
   Rect getClip(Size size) =>
-      Rect.fromLTRB(0, -40, size.width, size.height + 40);
+      Rect.fromLTRB(-12, -8, size.width + 12, size.height + 8);
 
   @override
   bool shouldReclip(_BleedClip oldClipper) => false;
@@ -1263,6 +1691,7 @@ class _Surface extends StatelessWidget {
     required this.child,
     this.padding = 0,
     this.focusBorder,
+    this.expand = false,
   });
   final bool focused;
   final double scale;
@@ -1271,6 +1700,7 @@ class _Surface extends StatelessWidget {
   final double radius;
   final double height;
   final double padding;
+  final bool expand;
   final VoidCallback onTap;
   final Widget child;
 
@@ -1293,7 +1723,7 @@ class _Surface extends StatelessWidget {
           height: height,
           child: Padding(
             padding: EdgeInsets.symmetric(horizontal: padding),
-            child: Center(widthFactor: 1, child: child),
+            child: Center(widthFactor: expand ? null : 1, child: child),
           ),
         ),
       ),

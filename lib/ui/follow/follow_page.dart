@@ -37,13 +37,17 @@ class FollowPage extends StatefulWidget {
     super.key,
     required this.store,
     this.updater,
-    required this.entryFocus,
-    required this.onExitUp,
+    this.entryFocus,
+    this.onExitUp,
   });
   final LocalStore store;
   final FollowUpdater? updater;
-  final FocusNode entryFocus;
-  final VoidCallback onExitUp;
+
+  /// tab 形态由壳层传入口节点与上边缘出口；TV「我的」
+  /// 瓷砖 push 形态不传，内部自建节点并初始落焦，
+  /// 上边缘回页首（见 _exitUp）。
+  final FocusNode? entryFocus;
+  final VoidCallback? onExitUp;
 
   @override
   State<FollowPage> createState() => _FollowPageState();
@@ -55,6 +59,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   bool get shellTabBarHidden => _selection != null;
 
   final _query = TextEditingController();
+  final _ownEntry = FocusNode(debugLabel: 'follow-entry');
   final _searchFocus = FocusNode();
   final _refreshButton = FocusNode();
   final _editButton = FocusNode();
@@ -65,6 +70,19 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   Set<String>? _selection;
 
   bool get _v3 => widget.store.v3Ui;
+
+  FocusNode get _entry => widget.entryFocus ?? _ownEntry;
+
+  /// 上边缘出口：tab 形态交壳层回侧栏；push 形态回页首
+  /// 入口（首卡/搜索框/空态落点），不困死也不退页。
+  void _exitUp() {
+    final exit = widget.onExitUp;
+    if (exit != null) {
+      exit();
+    } else if (focusNodeAttached(_entry)) {
+      revealFocus(_entry);
+    }
+  }
 
   bool _matchesTab(FollowEntry entry) => switch (_tab) {
     _FollowTab.all => true,
@@ -97,6 +115,25 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     super.initState();
     // 搜索框聚焦时禁用横向滑切，拖选文字/移光标不误切 tab。
     _searchFocus.addListener(_searchFocusChanged);
+    // push 形态（TV「我的」瓷砖进来）初始落焦首卡/搜索框/
+    // 空态落点；tab 形态焦点归壳层侧栏，不抢。
+    if (widget.entryFocus == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !AppScope.of(context).television) return;
+        // 焦点还停在被盖住的「我的」瓷砖上也算没进本页，
+        // 不能只看 primary 是否真实节点就放行。
+        final primary = FocusManager.instance.primaryFocus;
+        var inside = false;
+        primary?.context?.visitAncestorElements((element) {
+          if (element == context) {
+            inside = true;
+            return false;
+          }
+          return true;
+        });
+        if (!inside) ensureFocus(_entry);
+      });
+    }
   }
 
   void _searchFocusChanged() {
@@ -115,6 +152,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   @override
   void dispose() {
     _searchFocus.removeListener(_searchFocusChanged);
+    _ownEntry.dispose();
     _searchFocus.dispose();
     _query.dispose();
     _refreshButton.dispose();
@@ -168,13 +206,13 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
         if (target.context?.mounted ?? false) {
           revealFocus(target);
         } else {
-          widget.onExitUp();
+          _exitUp();
         }
       });
 
   void _startEditing() {
     setState(() => _selection = {});
-    _keepFocus(widget.entryFocus);
+    _keepFocus(_entry);
   }
 
   void _finishEditing() {
@@ -254,7 +292,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       await saveSetting(context, () => widget.store.removeFavorites(ids));
       if (!mounted) return;
       setState(() => _selection = null);
-      _keepFocus(widget.entryFocus);
+      _keepFocus(_entry);
       messenger
         ..hideCurrentSnackBar()
         ..showSnackBar(
@@ -319,7 +357,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     await saveSetting(context, () => widget.store.removeFavorites(ids));
     if (!mounted) return;
     setState(() => _selection = null);
-    _keepFocus(widget.entryFocus);
+    _keepFocus(_entry);
   }
 
   @override
@@ -892,8 +930,8 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   Widget _wide(BuildContext context, _View view) => Focus(
     canRequestFocus: false,
     skipTraversal: true,
-    onKeyEvent: (node, event) => AppScope.formFactorOf(context) ==
-            FormFactor.pad
+    onKeyEvent: (node, event) =>
+        AppScope.formFactorOf(context) == FormFactor.pad
         ? remotePageKey(context, event)
         : KeyEventResult.ignored,
     child: _wideBody(context, view),
@@ -970,8 +1008,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   Widget _television(BuildContext context, _View view) => Focus(
     canRequestFocus: false,
     skipTraversal: true,
-    onKeyEvent: (_, event) =>
-        remotePageKey(context, event, onUpEdge: widget.onExitUp),
+    onKeyEvent: (_, event) => remotePageKey(context, event, onUpEdge: _exitUp),
     child: Scaffold(
       body: SafeArea(
         top: false,
@@ -1000,9 +1037,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                               SizedBox(
                                 width: 260,
                                 child: _search(
-                                  focusNode: view.shown.isEmpty
-                                      ? widget.entryFocus
-                                      : null,
+                                  focusNode: view.shown.isEmpty ? _entry : null,
                                 ),
                               ),
                               const Spacer(),
@@ -1028,6 +1063,14 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
       ),
     ),
   );
+
+  /// 无追剧空态的 TV 焦点落点：头部搜索行此时不建，
+  /// 入口节点改挂空态，push 进来/壳层下键都有处可落；
+  /// 有追剧但筛选为空时入口在搜索框，不重复挂同一节点。
+  Widget _emptyLanding(_View view, Widget child) =>
+      view.follows.isEmpty && AppScope.of(context).television
+      ? Focus(focusNode: _entry, child: child)
+      : child;
 
   Widget _content(
     BuildContext context,
@@ -1093,25 +1136,30 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
             hasScrollBody: false,
             child: _v3 && AppScope.formFactorOf(context) == FormFactor.phone
                 ? _v3Empty(view)
-                : FadeSwitcher(
-                    scale: true,
-                    child: StatusView(
-                      key: ValueKey(view.follows.isEmpty),
-                      title: view.follows.isEmpty ? tr('还没有追剧') : tr('没有匹配的追剧'),
-                      message: view.follows.isEmpty
-                          ? missingSourceHint(
-                                  widget.store.missingSourceRecords().follows,
-                                  tr('部追剧'),
-                                ) ??
-                                (widget.store.canBrowse
-                                    ? null
-                                    : tr(
-                                        '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。',
-                                      ))
-                          : null,
-                      icon: view.follows.isEmpty
-                          ? Icons.bookmark_border_rounded
-                          : Icons.search_off_rounded,
+                : _emptyLanding(
+                    view,
+                    FadeSwitcher(
+                      scale: true,
+                      child: StatusView(
+                        key: ValueKey(view.follows.isEmpty),
+                        title: view.follows.isEmpty
+                            ? tr('还没有追剧')
+                            : tr('没有匹配的追剧'),
+                        message: view.follows.isEmpty
+                            ? missingSourceHint(
+                                    widget.store.missingSourceRecords().follows,
+                                    tr('部追剧'),
+                                  ) ??
+                                  (widget.store.canBrowse
+                                      ? null
+                                      : tr(
+                                          '当前用户已关闭发现与搜索，可由管理员在剧集详情页「为其他用户追剧」添加。',
+                                        ))
+                            : null,
+                        icon: view.follows.isEmpty
+                            ? Icons.bookmark_border_rounded
+                            : Icons.search_off_rounded,
+                      ),
                     ),
                   ),
           )
@@ -1177,7 +1225,7 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
                         context,
                         entry,
                         view.selection,
-                        focusNode: entry == first ? widget.entryFocus : null,
+                        focusNode: entry == first ? _entry : null,
                       ),
                     ),
                   );
