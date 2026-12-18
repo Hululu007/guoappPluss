@@ -35,10 +35,10 @@ import 'motion/motion_widgets.dart';
 (int, double, double) _posterGridLayoutFor(FormFactor form, double width) =>
     switch (form) {
       FormFactor.phone => (3, V3.cardGap, 22.0),
-      FormFactor.television => (6, V3.cardGapTv, 24.0),
+      FormFactor.television => (5, V3.cardGapTv, 24.0),
       FormFactor.pad || FormFactor.window => (() {
         final desktop = form == FormFactor.window;
-        final minimum = desktop ? 140.0 : 120.0;
+        final minimum = desktop ? 140.0 : 150.0;
         final gap = 16.0;
         final columns = ((width + gap) / (minimum + gap)).floor().clamp(1, 99);
         return (columns, gap, 22.0);

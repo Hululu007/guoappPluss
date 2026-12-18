@@ -29,9 +29,18 @@ typedef _View = ({
 });
 
 class HistoryPage extends StatefulWidget {
-  const HistoryPage({super.key, required this.store, this.root = false});
+  const HistoryPage({
+    super.key,
+    required this.store,
+    this.root = false,
+    this.entryFocus,
+  });
   final LocalStore store;
   final bool root;
+
+  /// 壳层侧栏右键/顶栏下键进历史的落点（首张海报，
+  /// 空列表时搜索框）；不传则用本页自有节点。
+  final FocusNode? entryFocus;
 
   @override
   State<HistoryPage> createState() => _HistoryPageState();
@@ -44,7 +53,8 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
   bool get shellTabBarHidden => _selection != null;
 
   final _query = TextEditingController();
-  final _firstPoster = FocusNode();
+  late final _firstPoster = widget.entryFocus ?? FocusNode();
+  late final _ownsFirstPoster = widget.entryFocus == null;
   final _editButton = FocusNode();
   final _searchField = FocusNode();
   final _entered = <Object>{};
@@ -71,7 +81,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
   @override
   void dispose() {
     _query.dispose();
-    _firstPoster.dispose();
+    if (_ownsFirstPoster) _firstPoster.dispose();
     _editButton.dispose();
     _searchField.dispose();
     super.dispose();
@@ -640,7 +650,17 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     );
   }
 
-  Widget _wide(BuildContext context, _View view) {
+  Widget _wide(BuildContext context, _View view) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: (node, event) => AppScope.formFactorOf(context) ==
+            FormFactor.pad
+        ? remotePageKey(context, event)
+        : KeyEventResult.ignored,
+    child: _wideBody(context, view),
+  );
+
+  Widget _wideBody(BuildContext context, _View view) {
     // 头部控件在 LayoutBuilder 外构建，缩放只重排搜索框宽度（上游 09683df）；
     // 编辑态不带「完成」按钮（左上角关闭图标即退出，与我方原版一致）。
     final leading = ToggleIconSwitcher(
@@ -708,7 +728,11 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
     );
   }
 
-  Widget _television(BuildContext context, _View view) => Scaffold(
+  Widget _television(BuildContext context, _View view) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: (_, event) => remotePageKey(context, event),
+    child: Scaffold(
     backgroundColor: _v3 ? V3.bgPrimary : null,
     body: SafeArea(
       child: _content(
@@ -734,7 +758,11 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
                     view,
                     SizedBox(
                       width: 260,
-                      child: _search(focusNode: _searchField),
+                      child: _search(
+                        focusNode: view.shown.isEmpty
+                            ? _firstPoster
+                            : _searchField,
+                      ),
                     ),
                     spacing: 12,
                   ),
@@ -744,6 +772,7 @@ class _HistoryPageState extends State<HistoryPage> with ShellTabBarHider {
           ),
         ],
       ),
+    ),
     ),
   );
 

@@ -379,18 +379,14 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   KeyEventResult _onDetailKey(KeyEvent event) {
-    if (!_remote ||
-        event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowLeft ||
-        textFieldKeepsKey(event.logicalKey)) {
-      return KeyEventResult.ignored;
-    }
-    final focus = FocusManager.instance.primaryFocus;
-    if (focus != null && focus.focusInDirection(TraversalDirection.left)) {
-      return KeyEventResult.handled;
-    }
-    revealFocus(_groupFocus[_group.index]);
-    return KeyEventResult.handled;
+    if (!_remote) return KeyEventResult.ignored;
+    // 设置详情四方向显式在本页内逐格走（倍速/画质 chips、
+    // 开关、滑杆），不依赖全局遍历；左边缘回分组列。
+    return remotePageKey(
+      context,
+      event,
+      onLeftEdge: () => revealFocus(_groupFocus[_group.index]),
+    );
   }
 
   @override
@@ -618,7 +614,7 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Align(
         alignment: Alignment.topLeft,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 760),
+          constraints: const BoxConstraints(maxWidth: 1180),
           child: _section(_group),
         ),
       ),

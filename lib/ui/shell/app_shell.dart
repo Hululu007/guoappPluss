@@ -401,6 +401,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   ];
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
   final _followEntry = FocusNode();
+  final _historyEntry = FocusNode();
   final _mineEntry = FocusNode();
   // 壳层两条进内容恢复链各用独立 token：侧栏右键与顶栏
   // 下键同时触发时互不作废，也不受页面级落焦请求影响。
@@ -511,6 +512,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       scroll.dispose();
     }
     _followEntry.dispose();
+    _historyEntry.dispose();
     _mineEntry.dispose();
     _header.dispose();
     _sideMenuFocus.dispose();
@@ -718,8 +720,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ? null
         : switch (_tab) {
       AppTab.follow => _followEntry,
+      AppTab.history => _historyEntry,
       AppTab.mine => _mineEntry,
-      AppTab.explore || AppTab.history => null,
+      AppTab.explore => null,
     };
     if (entry?.context != null) {
       ensureFocus(
@@ -818,7 +821,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       entryFocus: _followEntry,
       onExitUp: _tabFocus[AppTab.follow.index].requestFocus,
     ),
-    AppTab.history => HistoryPage(store: widget.store, root: true),
+    AppTab.history => HistoryPage(
+      store: widget.store,
+      root: true,
+      entryFocus: _historyEntry,
+    ),
     AppTab.mine => MinePage(
       store: widget.store,
       downloads: _downloads!,
@@ -1032,8 +1039,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     // 其余页交给方向遍历找下方最近的可聚焦项。
                     final entry = switch (_tab) {
                       AppTab.follow => _followEntry,
+                      AppTab.history => _historyEntry,
                       AppTab.mine => _mineEntry,
-                      AppTab.explore || AppTab.history => null,
+                      AppTab.explore => null,
                     };
                     if (event is KeyUpEvent ||
                         event.logicalKey != LogicalKeyboardKey.arrowDown ||

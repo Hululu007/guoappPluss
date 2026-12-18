@@ -650,8 +650,9 @@ bool _explicitOnly(FocusNode node) {
 bool focusNearestInDirection(
   FocusNode current,
   TraversalDirection direction,
-  TraversalRequestFocusCallback? requestFocusCallback,
-) {
+  TraversalRequestFocusCallback? requestFocusCallback, {
+  bool Function(FocusNode node)? accept,
+}) {
   final currentContext = current.context;
   if (currentContext == null) return false;
   final currentBox = currentContext.findRenderObject();
@@ -667,7 +668,8 @@ bool focusNearestInDirection(
     if (node == current ||
         node is FocusScopeNode ||
         !node.canRequestFocus ||
-        node.skipTraversal) {
+        node.skipTraversal ||
+        (accept != null && !accept(node))) {
       continue;
     }
     final context = node.context;
@@ -769,6 +771,69 @@ double _axisGap(double aStart, double aEnd, double bStart, double bEnd) {
   if (bStart > aEnd) return bStart - aEnd;
   if (aStart > bEnd) return aStart - bEnd;
   return 0;
+}
+
+/// 未接显式段表页面（追剧/历史/设置详情等）的遥控方向键：
+/// 只在本页子树内按最近邻逐格移动，不依赖全局 Shortcuts
+/// 是否被形态判定吞掉，也不串到侧栏/相邻 tab。左/上边缘
+/// 交外层（回侧栏/顶栏），其余边缘停住不乱跳。
+KeyEventResult remotePageKey(
+  BuildContext pageContext,
+  KeyEvent event, {
+  VoidCallback? onUpEdge,
+  VoidCallback? onLeftEdge,
+}) {
+  if (event is KeyUpEvent) return KeyEventResult.ignored;
+  final direction = switch (event.logicalKey) {
+    LogicalKeyboardKey.arrowUp => TraversalDirection.up,
+    LogicalKeyboardKey.arrowDown => TraversalDirection.down,
+    LogicalKeyboardKey.arrowLeft => TraversalDirection.left,
+    LogicalKeyboardKey.arrowRight => TraversalDirection.right,
+    _ => null,
+  };
+  if (direction == null || textFieldKeepsKey(event.logicalKey)) {
+    return KeyEventResult.ignored;
+  }
+  if (pageRouteCovered(pageContext)) return KeyEventResult.ignored;
+  final current = intendedFocusNode() ??
+      FocusManager.instance.primaryFocus;
+  if (current == null || current is FocusScopeNode) {
+    return KeyEventResult.ignored;
+  }
+  bool inside(FocusNode node) {
+    final nodeContext = node.context;
+    if (nodeContext == null) return false;
+    var found = false;
+    nodeContext.visitAncestorElements((element) {
+      if (element == pageContext) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  if (!inside(current)) return KeyEventResult.ignored;
+  final moved = focusNearestInDirection(
+    current,
+    direction,
+    focusSync,
+    accept: inside,
+  );
+  if (moved) return KeyEventResult.handled;
+  if (direction == TraversalDirection.left && onLeftEdge != null) {
+    onLeftEdge();
+    return KeyEventResult.handled;
+  }
+  if (direction == TraversalDirection.up && onUpEdge != null) {
+    onUpEdge();
+    return KeyEventResult.handled;
+  }
+  // 左边缘无出口时交壳层回侧栏；其余停住。
+  return direction == TraversalDirection.left
+      ? KeyEventResult.ignored
+      : KeyEventResult.handled;
 }
 
 /// 全局方向遍历：Tab 走阅读序，方向键走最近邻。

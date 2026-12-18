@@ -889,7 +889,17 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
     );
   }
 
-  Widget _wide(BuildContext context, _View view) {
+  Widget _wide(BuildContext context, _View view) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: (node, event) => AppScope.formFactorOf(context) ==
+            FormFactor.pad
+        ? remotePageKey(context, event)
+        : KeyEventResult.ignored,
+    child: _wideBody(context, view),
+  );
+
+  Widget _wideBody(BuildContext context, _View view) {
     // 头部控件在 LayoutBuilder 外构建，缩放只重排搜索框宽度（上游 09683df）。
     final title = _title(tr('追剧'), 28);
     final search = _search();
@@ -960,17 +970,8 @@ class _FollowPageState extends State<FollowPage> with ShellTabBarHider {
   Widget _television(BuildContext context, _View view) => Focus(
     canRequestFocus: false,
     skipTraversal: true,
-    onKeyEvent: (_, event) {
-      if (event is KeyUpEvent ||
-          event.logicalKey != LogicalKeyboardKey.arrowUp) {
-        return KeyEventResult.ignored;
-      }
-      final moved = FocusManager.instance.primaryFocus?.focusInDirection(
-        TraversalDirection.up,
-      );
-      if (moved != true) widget.onExitUp();
-      return KeyEventResult.handled;
-    },
+    onKeyEvent: (_, event) =>
+        remotePageKey(context, event, onUpEdge: widget.onExitUp),
     child: Scaffold(
       body: SafeArea(
         top: false,

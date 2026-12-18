@@ -627,4 +627,84 @@ void main() {
     await tester.pump();
     expect(nodes[2].hasPrimaryFocus, isTrue, reason: '连按两下走两格');
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('追剧历史设置页方向键在本页逐格走，左边缘交外层', (tester) async {
+    final nodes = [
+      for (var i = 0; i < 4; i++) FocusNode(debugLabel: 'page-$i'),
+    ];
+    final outside = FocusNode(debugLabel: 'sidebar');
+    addTearDown(() {
+      for (final node in [...nodes, outside]) {
+        node.dispose();
+      }
+    });
+    var leftEdge = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              Focus(
+                focusNode: outside,
+                child: const SizedBox(width: 60, height: 40),
+              ),
+              Expanded(
+                child: Builder(
+                  builder: (context) => Focus(
+                    canRequestFocus: false,
+                    skipTraversal: true,
+                    onKeyEvent: (_, event) => remotePageKey(
+                      context,
+                      event,
+                      onLeftEdge: () => leftEdge++,
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          children: [
+                            for (final node in nodes.take(2))
+                              Focus(
+                                focusNode: node,
+                                child: const SizedBox(width: 80, height: 40),
+                              ),
+                          ],
+                        ),
+                        Row(
+                          children: [
+                            for (final node in nodes.skip(2))
+                              Focus(
+                                focusNode: node,
+                                child: const SizedBox(width: 80, height: 40),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    nodes[0].requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pump();
+    expect(nodes[2].hasPrimaryFocus, isTrue, reason: '下键到下一行同列');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(nodes[3].hasPrimaryFocus, isTrue, reason: '右键到相邻格');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pump();
+    expect(nodes[1].hasPrimaryFocus, isTrue, reason: '上键回上一行');
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(nodes[0].hasPrimaryFocus, isTrue);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(leftEdge, 1, reason: '左边缘交外层回侧栏，不串到侧栏节点');
+    expect(outside.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

@@ -2194,13 +2194,15 @@ class _PrefChips<T> extends StatelessWidget {
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: () => onChanged(option.key),
-                child: Container(
+                child: SizedBox(
                   height: compact ? 28 : V3.chipHeight,
-                  padding: EdgeInsets.symmetric(
-                    horizontal: compact ? 8 : V3.chipPaddingH,
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 8 : V3.chipPaddingH,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      child: Text(
                     option.value,
                     style: TextStyle(
                       fontSize: V3.fontChip,
@@ -2210,6 +2212,8 @@ class _PrefChips<T> extends StatelessWidget {
                           : dark
                           ? V3.textPrimary
                           : null,
+                    ),
+                      ),
                     ),
                   ),
                 ),
