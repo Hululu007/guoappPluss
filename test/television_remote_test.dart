@@ -421,9 +421,19 @@ void main() {
       addTearDown(store.dispose);
       await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
       await tester.runAsync(() => store.setDisplayMode('pad'));
+      final repository = FakeRepository()
+        ..recommended = [
+          const Drama(
+            id: 'hongguo:r1',
+            source: 'hongguo',
+            title: '推荐剧一',
+            cover: 'https://example.com/r1.jpg',
+            episodes: 80,
+          ),
+        ];
       await tester.pumpWidget(
         DuanjuApp(
-          repository: FakeRepository(),
+          repository: repository,
           store: store,
           television: false,
           touchscreen: true,

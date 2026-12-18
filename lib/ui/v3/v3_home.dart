@@ -449,7 +449,9 @@ class V3HomeState extends State<V3Home> {
         return KeyEventResult.handled;
       }
       if (key == LogicalKeyboardKey.arrowDown) {
-        if (_heroPlay.context != null) _heroPlay.requestFocus();
+        // Hero 无数据时不困焦，放行几何落到下方板块。
+        if (_heroPlay.context == null) return KeyEventResult.ignored;
+        _heroPlay.requestFocus();
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
