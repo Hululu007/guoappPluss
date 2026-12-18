@@ -82,6 +82,35 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     super.dispose();
   }
 
+  /// 胶囊先滚再落焦：下一胶囊未构建时先滚本行再落焦，
+  /// 长按连发 immediate 不叠动画。
+  void _focusTabNode(FocusNode node, {required bool forward, required bool repeat}) {
+    if (node.context != null) {
+      revealFocus(node);
+      return;
+    }
+    ensureFocus(
+      node,
+      scrollIntoView: () {
+        if (!_scroll.hasClients) return;
+        final position = _scroll.position;
+        final target = (position.pixels + (forward ? 180 : -180)).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        if (repeat) {
+          position.jumpTo(target);
+        } else {
+          position.animateTo(
+            target,
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+          );
+        }
+      },
+    );
+  }
+
   /// TV/平板胶囊显式方向键：左右依次走相邻胶囊（右端续
   /// 全部分类钮），下进内容、上回顶栏、首个左回侧栏；
   /// 不靠几何遍历跳搜索框/侧栏/屏外页。
@@ -96,15 +125,21 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowRight:
         if (index + 1 < widget.options.length) {
-          final node = widget.focusNodeOf!(widget.options[index + 1].value);
-          if (node.context != null) revealFocus(node);
+          _focusTabNode(
+            widget.focusNodeOf!(widget.options[index + 1].value),
+            forward: true,
+            repeat: event is KeyRepeatEvent,
+          );
         } else if (_showAllFocus.context != null) {
           revealFocus(_showAllFocus);
         }
       case LogicalKeyboardKey.arrowLeft:
         if (index > 0) {
-          final node = widget.focusNodeOf!(widget.options[index - 1].value);
-          if (node.context != null) revealFocus(node);
+          _focusTabNode(
+            widget.focusNodeOf!(widget.options[index - 1].value),
+            forward: false,
+            repeat: event is KeyRepeatEvent,
+          );
         } else {
           widget.onLeftEdge?.call();
         }

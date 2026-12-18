@@ -74,6 +74,13 @@ def parse_flaky(path: Path = FLAKY) -> tuple[list[Flaky], list[str]]:
             if not re.fullmatch(r"test/[\w./-]+_test\.dart", file):
                 errors.append(f"第 {lineno} 行文件路径不对：{file}")
                 continue
+            # 焦点用例禁止进隔离名单：换轨回归必须当场红，
+            # 不能被 flaky 隔离自动放行。
+            if "focus" in file or "television_remote" in file or "焦点" in name:
+                errors.append(
+                    f"第 {lineno} 行焦点用例禁止隔离，必须修好再发版：{name}"
+                )
+                continue
             target = ROOT / file
             if not target.is_file():
                 errors.append(f"第 {lineno} 行文件不存在：{file}")

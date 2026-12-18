@@ -74,18 +74,118 @@ final _outlineLayout = ValueNotifier<Size>(Size.zero);
 final _focusedOutline = ValueNotifier<_FocusOutlineState?>(null);
 final _outlineMoving = ValueNotifier(false);
 
+/// 焦点轨迹日志开关：`--dart-define=TV_FOCUS_TRACE=true` 编译时打开，
+/// 按 debugLabel 打印「谁 → 谁」，真机发作时直接定位跳跃点，
+/// 不再看现象猜位置。默认关，不影响正式包。
+const tvFocusTrace = bool.fromEnvironment('TV_FOCUS_TRACE');
+
+void traceFocus(String message) {
+  if (tvFocusTrace) debugPrint('[tv-focus] $message');
+}
+
+String _focusLabel(FocusNode? node) =>
+    node?.debugLabel ?? node?.runtimeType.toString() ?? 'null';
+
+/// 保证可见再落焦（借鉴 THL remote_target 机制，自行实现）：
+/// 目标已构建时先请求焦点，再只滚最近的滚动祖先把目标带入
+/// 视口（不连带滚外层竖向列表，右键不让整页纵向跳动）；
+/// 目标未构建（懒列表屏外）时不静默作废，下一帧重试，
+/// 最多两帧，仍不在树上则交回调用方的段表处理。
 void revealFocus(
   FocusNode node, {
   ScrollPositionAlignmentPolicy? alignmentPolicy,
   double? alignment,
   Duration? duration,
   Curve? curve,
+  int attempt = 0,
 }) {
-  node.requestFocus();
-  final box = node.context?.findRenderObject();
-  if (box is RenderBox && box.hasSize) {
-    box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+  final context = node.context;
+  if (context == null || !context.mounted) {
+    if (attempt < 2) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => revealFocus(
+          node,
+          alignmentPolicy: alignmentPolicy,
+          alignment: alignment,
+          duration: duration,
+          curve: curve,
+          attempt: attempt + 1,
+        ),
+      );
+    } else {
+      traceFocus('reveal-miss ${_focusLabel(node)}');
+    }
+    return;
   }
+  traceFocus(
+    '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
+    '${_focusLabel(node)}',
+  );
+  node.requestFocus();
+  final box = context.findRenderObject();
+  if (box is! RenderBox || !box.attached || !box.hasSize) return;
+  final scrollable = Scrollable.maybeOf(context);
+  if (scrollable == null) {
+    box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+    return;
+  }
+  // 只滚最近的滚动祖先：横滑带右键只滚本行，网格下键只滚
+  // 本页竖向列表，不连带外层一起跳。
+  scrollable.position.ensureVisible(
+    box,
+    alignment: alignment ?? 0,
+    alignmentPolicy:
+        alignmentPolicy ?? ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+    duration: duration ?? Duration.zero,
+    curve: curve ?? Curves.ease,
+  );
+}
+
+/// 先滚再落焦：目标不在构建树时先让宿主把该 index 滚进视口
+/// （[scrollIntoView]），下一帧目标构建后再落焦，最多重试两帧。
+/// 横滑带/网格屏外目标统一走这里，不再 context==null 直接放弃
+/// 还返回 handled 让下键像没反应。
+void ensureFocus(
+  FocusNode node, {
+  VoidCallback? scrollIntoView,
+  int attempt = 0,
+}) {
+  if (node.context != null) {
+    revealFocus(node);
+    return;
+  }
+  if (attempt >= 2) {
+    traceFocus('ensure-miss ${_focusLabel(node)}');
+    return;
+  }
+  scrollIntoView?.call();
+  WidgetsBinding.instance.addPostFrameCallback(
+    (_) => ensureFocus(node, scrollIntoView: scrollIntoView, attempt: attempt + 1),
+  );
+}
+
+/// 显式焦点段标记：挂在已接段表的页面（首页/分类页）根部。
+/// 段内方向键只走页面显式表，表里查不到就停住，不再回落
+/// 几何最近邻穿透缝隙乱跳；未接段表的页面与弹窗不受影响，
+/// 仍走最近邻，等各自段表接完再逐页挂标记。
+class ExplicitFocusScope extends InheritedWidget {
+  const ExplicitFocusScope({super.key, required super.child});
+
+  static bool of(BuildContext? context) =>
+      context?.getInheritedWidgetOfExactType<ExplicitFocusScope>() != null;
+
+  @override
+  bool updateShouldNotify(ExplicitFocusScope oldWidget) => false;
+}
+
+bool _explicitOnly(FocusNode node) {
+  final context = node.context;
+  if (context == null) return false;
+  // 弹窗/底部弹层是独立路由，方向键仍需遍历钮组，
+  // 页面段表必须让位，不能把弹窗焦点困死。
+  final route = ModalRoute.of(context);
+  if (route is PopupRoute) return false;
+  return ExplicitFocusScope.of(context);
 }
 
 /// 方向键最近邻遍历：上下左右落到几何上最近的控件。
@@ -225,9 +325,20 @@ class NearestTraversalPolicy extends ReadingOrderTraversalPolicy {
   NearestTraversalPolicy({super.requestFocusCallback});
 
   @override
-  bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
-      focusNearestInDirection(currentNode, direction, requestFocusCallback) ||
-      super.inDirection(currentNode, direction);
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) {
+    // 显式段内拆掉几何回退：查不到就停住（返回 false 交
+    // 上层 ignored），跳跃点不再换个位置继续乱跑。
+    if (_explicitOnly(currentNode)) {
+      traceFocus('explicit-stop ${_focusLabel(currentNode)} $direction');
+      return false;
+    }
+    return focusNearestInDirection(
+          currentNode,
+          direction,
+          requestFocusCallback,
+        ) ||
+        super.inDirection(currentNode, direction);
+  }
 }
 
 /// 侧栏等显式顺序组：Tab 走 NumericFocusOrder，方向键走最近邻，
@@ -236,9 +347,15 @@ class OrderedNearestTraversalPolicy extends OrderedTraversalPolicy {
   OrderedNearestTraversalPolicy({super.requestFocusCallback});
 
   @override
-  bool inDirection(FocusNode currentNode, TraversalDirection direction) =>
-      focusNearestInDirection(currentNode, direction, requestFocusCallback) ||
-      super.inDirection(currentNode, direction);
+  bool inDirection(FocusNode currentNode, TraversalDirection direction) {
+    if (_explicitOnly(currentNode)) return false;
+    return focusNearestInDirection(
+          currentNode,
+          direction,
+          requestFocusCallback,
+        ) ||
+        super.inDirection(currentNode, direction);
+  }
 }
 
 class FocusOutlineScrollBehavior extends MaterialScrollBehavior {

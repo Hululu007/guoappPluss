@@ -33,6 +33,10 @@ import 'squircle.dart';
 import 'v3_header.dart';
 import 'v3_tokens.dart';
 
+/// 首页焦点记忆 scope 带页面前缀：详情/发现页若有同名板块
+/// （继续观看/热门剧）不共用一个记忆池，返回不落错卡。
+String _homeFocusScope(String title) => 'home:$title';
+
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
 /// 全幅 Hero 贴顶（站源胶囊 + 刷一刷/排行榜圆形钮
@@ -73,11 +77,11 @@ class V3HomeState extends State<V3Home> {
   final _railTitleFocus = <String, FocusNode>{};
   final _railActionFocus = <String, FocusNode>{};
   FocusNode _railTitleNode(String scope) => _railTitleFocus.putIfAbsent(
-    scope,
+    _homeFocusScope(scope),
     () => FocusNode(debugLabel: 'home-rail-title-$scope'),
   );
   FocusNode _railActionNode(String scope) => _railActionFocus.putIfAbsent(
-    scope,
+    _homeFocusScope(scope),
     () => FocusNode(debugLabel: 'home-rail-action-$scope'),
   );
 
@@ -250,7 +254,7 @@ class V3HomeState extends State<V3Home> {
         future.then((_) {
           if (!mounted) return;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) TvFocusMemory.restore(scope);
+            if (mounted) TvFocusMemory.restore(_homeFocusScope(scope));
           });
         }),
       );
@@ -260,7 +264,7 @@ class V3HomeState extends State<V3Home> {
   /// 卡片获焦：记焦点记忆（行+条目），TV 端防抖联动背景剧照。
   void _cardFocused(String scope, Drama drama) {
     _lastRailScope = scope;
-    TvFocusMemory.record(scope, drama.id);
+    TvFocusMemory.record(_homeFocusScope(scope), drama.id);
     if (AppScope.formFactorOf(context) != FormFactor.television) return;
     if (_backdrop.value?.id == drama.id) return;
     _backdropTimer?.cancel();
@@ -427,10 +431,10 @@ class V3HomeState extends State<V3Home> {
   /// 第一张可见卡（横滑带懒构建，屏外首卡节点不在树上，
   /// 硬 requestFocus 会落空像焦点消失）。
   bool _focusRailCard(_RailFocusGroup group) {
-    final remembered = TvFocusMemory.recall(group.scope);
+    final remembered = TvFocusMemory.recall(_homeFocusScope(group.scope));
     FocusNode? firstBuilt;
     for (final id in group.itemIds) {
-      final node = TvFocusMemory.nodeFor(group.scope, id);
+      final node = TvFocusMemory.nodeFor(_homeFocusScope(group.scope), id);
       if (node.context == null) continue;
       firstBuilt ??= node;
       if (id == remembered) {
@@ -521,14 +525,37 @@ class V3HomeState extends State<V3Home> {
   /// 左边缘回侧栏（平板）/停住（电视，不误切顶栏 tab）。
   KeyEventResult _onRemoteKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    final primary = FocusManager.instance.primaryFocus;
-    if (primary == null) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final down = key == LogicalKeyboardKey.arrowDown;
     final up = key == LogicalKeyboardKey.arrowUp;
     final left = key == LogicalKeyboardKey.arrowLeft;
     final right = key == LogicalKeyboardKey.arrowRight;
     if (!down && !up && !left && !right) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    // 弹窗/输入框抢键边界：焦点在弹窗路由或文本框里时
+    // 页面段表让位，不吃方向键。
+    final primaryContext = primary?.context;
+    if (primaryContext != null &&
+        (ModalRoute.of(primaryContext) is PopupRoute ||
+            focusedTextField() != null)) {
+      return KeyEventResult.ignored;
+    }
+    // 冷启动/返回后焦点悬空（null 或只剩 scope）：第一下
+    // 方向键先落本页首个落点，不让遥控像没反应。
+    if (primary == null || primary is FocusScopeNode) {
+      if (_headerSource.context != null) {
+        revealFocus(_headerSource);
+      } else if (_heroPlay.context != null) {
+        revealFocus(_heroPlay);
+      } else if (_categoryEntry case final category?) {
+        revealFocus(category);
+      } else {
+        _focusRailAt(0);
+      }
+      return KeyEventResult.handled;
+    }
+    // 长按连发走 immediate 滚动，不叠动画（见行内左右）。
+    final repeat = event is KeyRepeatEvent;
 
     void exitLeft() {
       if (_padForm) AppShellState.of(context)?.focusSideHome();
@@ -541,10 +568,14 @@ class V3HomeState extends State<V3Home> {
       _headerSwipe,
       _headerRanking,
     ].where((node) => node.context != null).toList();
-    final categories = [
+    // 节点与分类成对登记：部分胶囊未构建被过滤时，
+    // 下标不能再回查 _categoryTabs 造成错位串号。
+    final categoryPairs = [
       for (final tab in _categoryTabs)
-        if (_categoryFocus[tab.id]?.context != null) _categoryFocus[tab.id]!,
+        if (_categoryFocus[tab.id]?.context != null)
+          (tab, _categoryFocus[tab.id]!),
     ];
+    final categories = [for (final pair in categoryPairs) pair.$2];
     final headerAt = header.indexOf(primary);
     if (headerAt >= 0) {
       if (down) {
@@ -595,7 +626,7 @@ class V3HomeState extends State<V3Home> {
     }
     final categoryAt = categories.indexOf(primary);
     if (categoryAt >= 0) {
-      _lastCategoryId = _categoryTabs[categoryAt].id;
+      _lastCategoryId = categoryPairs[categoryAt].$1.id;
       if (right && categoryAt + 1 < categories.length) {
         revealFocus(categories[categoryAt + 1]);
       } else if (left) {
@@ -639,30 +670,57 @@ class V3HomeState extends State<V3Home> {
         return KeyEventResult.handled;
       }
       final cardAt = group.itemIds.indexWhere(
-        (id) => TvFocusMemory.nodeFor(group.scope, id) == primary,
+        (id) => TvFocusMemory.nodeFor(_homeFocusScope(group.scope), id) == primary,
       );
       if (cardAt < 0) continue;
-      if (right) {
-        // 行内右走；下一张未构建（懒横滑）时先滚行再落焦，
-        // 不能把焦点送到别的分区。
-        for (var j = cardAt + 1; j < group.itemIds.length; j++) {
-          final node = TvFocusMemory.nodeFor(group.scope, group.itemIds[j]);
+      if (right || left) {
+        // 行内左右只走相邻一张；目标未构建（懒横滑屏外）时
+        // 先把本行滚一卡宽再落焦，不能跳过它落到更远的卡，
+        // 更不能送到别的分区。长按连发 immediate 不叠动画。
+        final targetAt = cardAt + (right ? 1 : -1);
+        if (targetAt < 0) {
+          exitLeft();
+        } else if (targetAt < group.itemIds.length) {
+          final node = TvFocusMemory.nodeFor(
+            _homeFocusScope(group.scope),
+            group.itemIds[targetAt],
+          );
           if (node.context != null) {
             revealFocus(node);
-            break;
+          } else {
+            ensureFocus(
+              node,
+              scrollIntoView: () {
+                final scrollable = primary.context == null
+                    ? null
+                    : Scrollable.maybeOf(primary.context!);
+                final position = scrollable?.position;
+                if (position == null ||
+                    position.axis != Axis.horizontal) {
+                  return;
+                }
+                final target = (position.pixels +
+                        (right ? 320 : -320))
+                    .clamp(
+                      position.minScrollExtent,
+                      position.maxScrollExtent,
+                    );
+                if (repeat) {
+                  position.jumpTo(target);
+                } else {
+                  unawaited(
+                    position.animateTo(
+                      target,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                    ),
+                  );
+                }
+              },
+            );
           }
         }
-      } else if (left) {
-        var moved = false;
-        for (var j = cardAt - 1; j >= 0; j--) {
-          final node = TvFocusMemory.nodeFor(group.scope, group.itemIds[j]);
-          if (node.context != null) {
-            revealFocus(node);
-            moved = true;
-            break;
-          }
-        }
-        if (!moved) exitLeft();
+        // 行尾右键停住，不跨区。
       } else if (down) {
         _focusRailAt(i + 1);
       } else if (up) {
@@ -1380,11 +1438,15 @@ class V3HomeState extends State<V3Home> {
           ),
         );
         if (!remote) return homeScaffold;
-        return Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: _onRemoteKey,
-          child: homeScaffold,
+        // 显式段标记：段内方向键只走上表，几何回退已拆，
+        // 表外缝隙停住不乱跳（弹窗路由除外，见 focus_ring）。
+        return ExplicitFocusScope(
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: _onRemoteKey,
+            child: homeScaffold,
+          ),
         );
       },
     );
@@ -2563,14 +2625,17 @@ class _Rail extends StatefulWidget {
 
 class _RailState extends State<_Rail> {
   late final _scroll = ScrollController(
-    initialScrollOffset: TvFocusMemory.offsetOf(widget.title),
+    initialScrollOffset: TvFocusMemory.offsetOf(_homeFocusScope(widget.title)),
   );
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(
-      () => TvFocusMemory.recordOffset(widget.title, _scroll.offset),
+      () => TvFocusMemory.recordOffset(
+        _homeFocusScope(widget.title),
+        _scroll.offset,
+      ),
     );
   }
 
@@ -2619,7 +2684,10 @@ class _RailState extends State<_Rail> {
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
-                    focusNode: TvFocusMemory.nodeFor(title, items[i].id),
+                    focusNode: TvFocusMemory.nodeFor(
+                      _homeFocusScope(title),
+                      items[i].id,
+                    ),
                     onFocusChanged: (focused) {
                       if (focused) widget.onCardFocus?.call(items[i]);
                     },
@@ -2630,7 +2698,7 @@ class _RailState extends State<_Rail> {
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: widget.remoteFocus
-                        ? TvFocusMemory.nodeFor(title, items[i].id)
+                        ? TvFocusMemory.nodeFor(_homeFocusScope(title), items[i].id)
                         : null,
                     onFocusChanged: (focused) {
                       if (focused) widget.onCardFocus?.call(items[i]);
@@ -2677,14 +2745,19 @@ class _ContinueRail extends StatefulWidget {
 
 class _ContinueRailState extends State<_ContinueRail> {
   late final _scroll = ScrollController(
-    initialScrollOffset: TvFocusMemory.offsetOf(tr('继续观看')),
+    initialScrollOffset: TvFocusMemory.offsetOf(
+      _homeFocusScope(tr('继续观看')),
+    ),
   );
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(
-      () => TvFocusMemory.recordOffset(tr('继续观看'), _scroll.offset),
+      () => TvFocusMemory.recordOffset(
+        _homeFocusScope(tr('继续观看')),
+        _scroll.offset,
+      ),
     );
   }
 
@@ -2769,7 +2842,7 @@ class _ContinueRailState extends State<_ContinueRail> {
                       progress: progress.clamp(0.0, 1.0),
                       onTap: () => widget.onOpen(entry),
                       focusNode: TvFocusMemory.nodeFor(
-                        tr('继续观看'),
+                        _homeFocusScope(tr('继续观看')),
                         entry.drama.id,
                       ),
                       onFocusChanged: (focused) {
@@ -2783,7 +2856,10 @@ class _ContinueRailState extends State<_ContinueRail> {
                       progress: progress.clamp(0.0, 1.0),
                       onTap: () => widget.onOpen(entry),
                       focusNode: widget.remoteFocus
-                          ? TvFocusMemory.nodeFor(tr('继续观看'), entry.drama.id)
+                          ? TvFocusMemory.nodeFor(
+                              _homeFocusScope(tr('继续观看')),
+                              entry.drama.id,
+                            )
                           : null,
                       onFocusChanged: (focused) {
                         if (focused) widget.onCardFocus?.call(entry.drama);

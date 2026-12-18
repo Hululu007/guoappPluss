@@ -212,6 +212,38 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   }
 
   @override
+  void didUpdateWidget(covariant DramaSliverGrid oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 数据刷新后清掉消失条目的节点；焦点若落在被清节点上，
+    // 按旧 index 恢复到同位置新卡，不静默丢焦点（借鉴
+    // THL remote_grid didUpdateWidget 机制，自行实现）。
+    final primary = FocusManager.instance.primaryFocus;
+    int? lostIndex;
+    final stale = <String>[];
+    for (final entry in _tileFocus.entries) {
+      final at = int.tryParse(entry.key.split(':').first) ?? -1;
+      final alive =
+          at >= 0 &&
+          at < widget.items.length &&
+          entry.key == '$at:${widget.items[at].id}';
+      if (!alive) {
+        stale.add(entry.key);
+        if (entry.value == primary) lostIndex = at;
+      }
+    }
+    for (final key in stale) {
+      final node = _tileFocus.remove(key);
+      if (node != null && !node.hasFocus) node.dispose();
+    }
+    if (lostIndex != null && widget.items.isNotEmpty) {
+      final target = lostIndex.clamp(0, widget.items.length - 1);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusAt(target);
+      });
+    }
+  }
+
+  @override
   void dispose() {
     for (final node in _tileFocus.values) {
       node.dispose();
@@ -219,8 +251,36 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     super.dispose();
   }
 
+  /// 先滚再落焦：目标行未构建时先把页面滚半屏，
+  /// 下一帧目标构建后再落焦（ensureFocus 两帧重试），
+  /// 不再 context==null 直接放弃还吞键。
+  void _focusAt(int index) {
+    if (index < 0 || index >= widget.items.length) return;
+    final node = _nodeFor(index, widget.items[index]);
+    if (node.context != null) {
+      revealFocus(node);
+      return;
+    }
+    ensureFocus(
+      node,
+      scrollIntoView: () {
+        final position = Scrollable.maybeOf(context)?.position;
+        if (position == null || position.axis != Axis.vertical) return;
+        final step = position.viewportDimension * 0.5;
+        final target = (position.pixels + step).clamp(
+          position.minScrollExtent,
+          position.maxScrollExtent,
+        );
+        // 长按连发 immediate，不叠滚动动画。
+        position.jumpTo(target);
+      },
+    );
+  }
+
   /// TV/平板网格显式方向键：左右行内走（行尾续下一行首）、
-  /// 上下同列走，首行上/首列左走出口，其余边缘停住。
+  /// 上下同列走。边缘口径（借鉴 THL remote_grid）：
+  /// 首列左/首行上/末行下返回 ignored 交外层段表，
+  /// 只有真正移动才 handled；行尾右键 handled 原地停。
   /// 不用 nextFocus/几何遍历，避免焦点串到侧栏、顶栏、
   /// 相邻分页或屏外卡（分类页焦点乱跑的根源）。
   KeyEventResult _onTileKey(int index, KeyEvent event) {
@@ -231,30 +291,31 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     }
     final columns = _columns.value < 1 ? 1 : _columns.value;
     final count = widget.items.length;
-    int? target;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowRight:
-        target = index + 1 < count ? index + 1 : null;
+        if (index + 1 >= count) return KeyEventResult.handled;
+        _focusAt(index + 1);
       case LogicalKeyboardKey.arrowLeft:
         if (index % columns == 0) {
-          widget.onLeftEdge?.call();
+          final exit = widget.onLeftEdge;
+          if (exit == null) return KeyEventResult.ignored;
+          exit();
           return KeyEventResult.handled;
         }
-        target = index - 1;
+        _focusAt(index - 1);
       case LogicalKeyboardKey.arrowDown:
-        target = index + columns < count ? index + columns : null;
+        if (index + columns >= count) return KeyEventResult.ignored;
+        _focusAt(index + columns);
       case LogicalKeyboardKey.arrowUp:
         if (index < columns) {
-          widget.onUpEdge?.call();
+          final exit = widget.onUpEdge;
+          if (exit == null) return KeyEventResult.ignored;
+          exit();
           return KeyEventResult.handled;
         }
-        target = index - columns;
+        _focusAt(index - columns);
       default:
         return KeyEventResult.ignored;
-    }
-    if (target != null) {
-      final node = _nodeFor(target, widget.items[target]);
-      if (node.context != null) revealFocus(node);
     }
     return KeyEventResult.handled;
   }

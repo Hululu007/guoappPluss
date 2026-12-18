@@ -76,4 +76,73 @@ void main() {
       reason: '上键回分类行最近胶囊，不跳搜索框',
     );
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('显式段内方向键停住，不回落几何最近邻乱跳', (tester) async {
+    final a = FocusNode(debugLabel: 'a');
+    final b = FocusNode(debugLabel: 'b');
+    addTearDown(() {
+      a.dispose();
+      b.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FocusTraversalGroup(
+            policy: NearestTraversalPolicy(requestFocusCallback: revealFocus),
+            child: ExplicitFocusScope(
+              child: Row(
+                children: [
+                  Focus(
+                    focusNode: a,
+                    child: const SizedBox(width: 80, height: 40, child: Text('A')),
+                  ),
+                  Focus(
+                    focusNode: b,
+                    child: const SizedBox(width: 80, height: 40, child: Text('B')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    a.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(a.hasPrimaryFocus, isTrue, reason: '显式段表外停住，不几何跳到 B');
+    expect(b.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('ensureFocus 目标未构建时先滚再落焦', (tester) async {
+    final target = FocusNode(debugLabel: 'late-target');
+    addTearDown(target.dispose);
+    var shown = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return shown
+                  ? Focus(
+                      focusNode: target,
+                      child: const SizedBox(width: 80, height: 40),
+                    )
+                  : const SizedBox(width: 80, height: 40);
+            },
+          ),
+        ),
+      ),
+    );
+    ensureFocus(
+      target,
+      scrollIntoView: () => rebuild(() => shown = true),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(target.hasPrimaryFocus, isTrue, reason: '滚入构建后下一帧落焦');
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

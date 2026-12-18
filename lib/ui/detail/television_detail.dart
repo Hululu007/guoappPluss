@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../widgets/focus_ring.dart';
 import '../../app_language.dart';
 import '../../content_translation.dart';
 import '../../drama_details.dart';
@@ -505,7 +506,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
             },
           ),
         },
-        child: Focus(
+        // 显式段：详情虚拟游标管方向键，几何回退不穿透。
+        child: ExplicitFocusScope(
+          child: Focus(
           focusNode: _focus,
           onFocusChange: (focused) {
             if (!focused) _stopRepeat();
@@ -526,6 +529,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),

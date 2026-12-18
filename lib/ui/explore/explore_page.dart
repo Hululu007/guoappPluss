@@ -94,6 +94,10 @@ class ExplorePageState extends State<ExplorePage> {
   final _tabFocus = <String, FocusNode>{};
   final _filterFocus = <String, FocusNode>{};
 
+  /// 筛选组上次停留下标：组间上下按记忆落点，
+  /// 不再每次回首值（first value）丢位置。
+  final _filterIndex = <String, int>{};
+
   FocusNode _tabNode(String id) => id == _explore?.tab.id
       ? _selectedTabFocus
       : _tabFocus.putIfAbsent(
@@ -121,12 +125,15 @@ class ExplorePageState extends State<ExplorePage> {
   void _tabDown() {
     final filters = _explore?.tab.filters ?? const [];
     for (final group in filters) {
-      for (final value in group.values) {
-        final node = _filterFocus['${group.key}=${value.value}'];
-        if (node?.context != null) {
-          revealFocus(node!);
-          return;
-        }
+      if (group.values.isEmpty) continue;
+      final at = (_filterIndex[group.key] ?? 0).clamp(
+        0,
+        group.values.length - 1,
+      );
+      final node = _filterFocus['${group.key}=${group.values[at].value}'];
+      if (node?.context != null) {
+        revealFocus(node!);
+        return;
       }
     }
     if (_heroPlay.context != null) {
@@ -152,9 +159,23 @@ class ExplorePageState extends State<ExplorePage> {
   /// 不会冒泡到这里）。
   KeyEventResult _onRemoteKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent || !_remote) return KeyEventResult.ignored;
-    final primary = FocusManager.instance.primaryFocus;
-    if (primary == null) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final primary = FocusManager.instance.primaryFocus;
+    // 弹窗/输入框抢键边界：页面段表让位。
+    final primaryContext = primary?.context;
+    if (primaryContext != null &&
+        (ModalRoute.of(primaryContext) is PopupRoute ||
+            focusedTextField() != null)) {
+      return KeyEventResult.ignored;
+    }
+    if (primary == null || primary is FocusScopeNode) {
+      // 冷启动/返回悬空：第一下先落分类胶囊。
+      if (_selectedTabFocus.context != null) {
+        revealFocus(_selectedTabFocus);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
     final down = key == LogicalKeyboardKey.arrowDown;
     final up = key == LogicalKeyboardKey.arrowUp;
     final left = key == LogicalKeyboardKey.arrowLeft;
@@ -203,6 +224,7 @@ class ExplorePageState extends State<ExplorePage> {
         if (_filterFocus['${group.key}=${group.values[i].value}'] != primary) {
           continue;
         }
+        _filterIndex[group.key] = i;
         if (right && i + 1 < group.values.length) {
           _focus(_filterNode('${group.key}=${group.values[i + 1].value}'));
         } else if (left) {
@@ -214,7 +236,11 @@ class ExplorePageState extends State<ExplorePage> {
         } else if (down) {
           if (g + 1 < filters.length && filters[g + 1].values.isNotEmpty) {
             final next = filters[g + 1];
-            _focus(_filterNode('${next.key}=${next.values.first.value}'));
+            final at = (_filterIndex[next.key] ?? 0).clamp(
+              0,
+              next.values.length - 1,
+            );
+            _focus(_filterNode('${next.key}=${next.values[at].value}'));
           } else if (_heroPlay.context != null) {
             revealFocus(_heroPlay);
           } else {
@@ -223,7 +249,11 @@ class ExplorePageState extends State<ExplorePage> {
         } else if (up) {
           if (g > 0 && filters[g - 1].values.isNotEmpty) {
             final prev = filters[g - 1];
-            _focus(_filterNode('${prev.key}=${prev.values.first.value}'));
+            final at = (_filterIndex[prev.key] ?? 0).clamp(
+              0,
+              prev.values.length - 1,
+            );
+            _focus(_filterNode('${prev.key}=${prev.values[at].value}'));
           } else {
             _focus(_selectedTabFocus);
           }
@@ -788,11 +818,13 @@ class ExplorePageState extends State<ExplorePage> {
         ),
       );
       final remotePage = (television || form == FormFactor.pad)
-          ? Focus(
-              canRequestFocus: false,
-              skipTraversal: true,
-              onKeyEvent: _onRemoteKey,
-              child: page,
+          ? ExplicitFocusScope(
+              child: Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onKeyEvent: _onRemoteKey,
+                child: page,
+              ),
             )
           : page;
       // 分类页返回先回分类列，再返回才退页（TV/平板）。
