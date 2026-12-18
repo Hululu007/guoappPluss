@@ -26,6 +26,7 @@ import '../shell/app_shell.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
@@ -68,6 +69,7 @@ class V3HomeState extends State<V3Home> {
   final _headerSwipe = FocusNode(debugLabel: 'home-swipe');
   final _headerRanking = FocusNode(debugLabel: 'home-ranking');
   final _heroPlay = FocusNode(debugLabel: 'home-hero-play');
+  final _gridFirstFocus = FocusNode(debugLabel: 'home-grid-first');
   final _heroFavorite = FocusNode(debugLabel: 'home-hero-favorite');
   final _categoryFocus = <String, FocusNode>{};
   FocusNode _categoryNode(String id) => _categoryFocus.putIfAbsent(
@@ -153,6 +155,16 @@ class V3HomeState extends State<V3Home> {
   void initState() {
     super.initState();
     _scheduleHero();
+    // 糖葫芦单栅格滚到底自动续拉下一页，不让栅格只有首屏。
+    _scroll.addListener(() {
+      if (!_scroll.hasClients) return;
+      final position = _scroll.position;
+      if (position.pixels < position.maxScrollExtent - 600) return;
+      final feed = _explore.feed;
+      if (feed != null && feed.canLoadMore && !feed.loading) {
+        unawaited(feed.loadMore());
+      }
+    });
   }
 
   void _scheduleHero([Duration delay = _heroInterval]) =>
@@ -173,6 +185,7 @@ class V3HomeState extends State<V3Home> {
       _headerRanking,
       _heroPlay,
       _heroFavorite,
+      _gridFirstFocus,
       ..._categoryFocus.values,
       ..._railTitleFocus.values,
       ..._railActionFocus.values,
@@ -326,8 +339,15 @@ class V3HomeState extends State<V3Home> {
   }
 
   /// 首页分类入口：全部 + 榜单 + 题材（推荐已在首页呈现）。
-  List<CatalogCategory> get _categoryTabs =>
-      _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
+  List<CatalogCategory> get _categoryTabs {
+    // 糖葫芦式遥控首页：分类胶囊含「推荐」在内原地切换栅格；
+    // 手机/窗口首页已有推荐板块，胶囊不重复推荐。
+    final form = AppScope.formFactorOf(context);
+    if (form == FormFactor.pad || form == FormFactor.television) {
+      return _explore.tabs;
+    }
+    return _explore.tabs.where((tab) => tab.id != recommendTab.id).toList();
+  }
 
   /// 分类板块：热门（无榜单时）→ 漫剧 → 真人剧 → AI 剧等大分类，
   /// 只显示站源实际存在的；大分类不足时用靠前的题材分类补齐到 3 个。
@@ -384,7 +404,8 @@ class V3HomeState extends State<V3Home> {
       _sectionFeeds.clear();
       _sectionQueue.clear();
     }
-    for (final section in sections) {
+    if (!remote)
+                      for (final section in sections) {
       final tab = section.tab;
       if (_sectionFeeds.containsKey(tab.id)) continue;
       if (_sectionQueue.any((queued) => queued.id == tab.id)) continue;
@@ -689,12 +710,11 @@ class V3HomeState extends State<V3Home> {
     final headerAt = header.indexOf(primary);
     if (headerAt >= 0) {
       if (down) {
-        if (focusNodeAttached(_heroPlay)) {
-          revealFocus(_heroPlay);
-        } else if (categories.isNotEmpty) {
-          revealFocus(categories.first);
-        } else {
-          _focusRailAt(0);
+        // 糖葫芦首页：顶栏功能下键到分类胶囊，再下进栅格。
+        if (categories.isNotEmpty) {
+          revealFocus(_categoryEntry ?? categories.first);
+        } else if (focusNodeAttached(_gridFirstFocus)) {
+          revealFocus(_gridFirstFocus);
         }
       } else if (right) {
         if (headerAt + 1 < header.length) {
@@ -737,6 +757,14 @@ class V3HomeState extends State<V3Home> {
     final categoryAt = categories.indexOf(primary);
     if (categoryAt >= 0) {
       _lastCategoryId = categoryPairs[categoryAt].$1.id;
+      // 胶囊左右移动即原地切换栅格分类（糖葫芦口径），
+      // 不再 OK 跳分类页；目标分类在移动后选中。
+      if ((right && categoryAt + 1 < categories.length) ||
+          (left && categoryAt > 0)) {
+        final target = categoryPairs[categoryAt + (right ? 1 : -1)].$1;
+        _lastCategoryId = target.id;
+        _explore.select(target.id);
+      }
       if (right && categoryAt + 1 < categories.length) {
         revealFocus(categories[categoryAt + 1]);
       } else if (left) {
@@ -746,17 +774,16 @@ class V3HomeState extends State<V3Home> {
           exitLeft();
         }
       } else if (up) {
-        if (focusNodeAttached(_heroPlay)) {
-          revealFocus(_heroPlay);
-        } else if (focusNodeAttached(_headerSource)) {
+        if (focusNodeAttached(_headerSource)) {
           revealFocus(_headerSource);
         } else {
           AppShellState.of(context)?.focusSideHome();
         }
       } else if (down) {
-        // 分类下键进第一板块（继续观看/热门剧…），
-        // 不再回上方 Hero 立即播放把下行链堵死。
-        _focusRailAt(0);
+        // 分类胶囊下键进单栅格第一张图。
+        if (focusNodeAttached(_gridFirstFocus)) {
+          revealFocus(_gridFirstFocus);
+        }
       }
       return KeyEventResult.handled;
     }
@@ -1072,10 +1099,10 @@ class V3HomeState extends State<V3Home> {
         _focusRails = [
           if (form != FormFactor.television && history.isNotEmpty)
             continueGroup,
-          if (rankItems.isNotEmpty && _rankTab != null)
+          if (!remote && rankItems.isNotEmpty && _rankTab != null)
             railGroup('home:rank:${_rankTab!.id}', rankItems),
           ...sectionGroups,
-          if (recommend.isNotEmpty)
+          if (!remote && recommend.isNotEmpty)
             railGroup(
               'home:recommend:${source.id}',
               recommend,
@@ -1083,7 +1110,7 @@ class V3HomeState extends State<V3Home> {
             ),
           if (form == FormFactor.television && history.isNotEmpty)
             continueGroup,
-          if (_tmdbTrends.isNotEmpty)
+          if (!remote && _tmdbTrends.isNotEmpty)
             railGroup('home:tmdb', [
               for (final trend in _tmdbTrends) trend.toDrama(),
             ], title: false),
@@ -1108,6 +1135,15 @@ class V3HomeState extends State<V3Home> {
                   cacheExtent: remote ? 4000 : null,
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
+                    // 糖葫芦式遥控首页：无 Hero、无横滑带，
+                    // 顶栏功能 → 分类胶囊 → 单栅格。平板顶栏
+                    // 是悬浮 overlay，先留出其高度；电视顶栏
+                    // 在壳层，不占首页。
+                    if (remote && form == FormFactor.pad)
+                      const SliverToBoxAdapter(
+                        child: SizedBox(height: 76),
+                      ),
+                    if (!remote)
                     SliverToBoxAdapter(
                       child: Padding(
                         // 整幅 Hero 贴顶：手机/平板/窗口顶部叠站源与
@@ -1203,7 +1239,13 @@ class V3HomeState extends State<V3Home> {
                             tabs: _categoryTabs,
                             inset: inset,
                             nodeOf: remote ? _categoryNode : null,
-                            onTap: _openCategory,
+                            onTap: remote
+                                ? (tab) {
+                                    _lastCategoryId = tab.id;
+                                    _explore.select(tab.id);
+                                  }
+                                : _openCategory,
+                            selectedId: remote ? _explore.tab.id : null,
                           ),
                         ),
                       ),
@@ -1217,11 +1259,54 @@ class V3HomeState extends State<V3Home> {
                             inset: inset,
                             television: true,
                             nodeOf: _categoryNode,
-                            onTap: _openCategory,
+                            selectedId: _explore.tab.id,
+                            onTap: (tab) {
+                              _lastCategoryId = tab.id;
+                              _explore.select(tab.id);
+                            },
                           ),
                         ),
                       ),
-                    if (form != FormFactor.television && history.isNotEmpty)
+                    if (remote)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(inset, 16, inset, 40),
+                        sliver: (_explore.feed?.items ?? const <Drama>[])
+                                .isEmpty
+                            ? SliverToBoxAdapter(
+                                child: Padding(
+                                  padding: const EdgeInsets.only(top: 80),
+                                  child: Center(
+                                    child: (_explore.feed?.loading ?? false)
+                                        ? const CircularProgressIndicator(
+                                            color: Colors.white,
+                                          )
+                                        : Text(
+                                            tr('这里还没有剧'),
+                                            style: const TextStyle(
+                                              color: Colors.white70,
+                                            ),
+                                          ),
+                                  ),
+                                ),
+                              )
+                            : DramaSliverGrid(
+                                items: _unique(
+                                  _explore.feed?.items ?? const <Drama>[],
+                                ),
+                                firstFocusNode: _gridFirstFocus,
+                                onOpen: _open,
+                                onUpEdge: () {
+                                  final entry = _categoryEntry;
+                                  if (entry != null) revealFocus(entry);
+                                },
+                                onLeftEdge: () => AppShellState.of(
+                                  context,
+                                )?.focusSideHome(),
+                              ),
+                      ),
+                    if (!remote &&
+                        form != FormFactor.television &&
+                        history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:continue'),
@@ -1410,7 +1495,9 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (form == FormFactor.television && history.isNotEmpty)
+                    if (!remote &&
+                        form == FormFactor.television &&
+                        history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:continue'),
@@ -1465,7 +1552,7 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (favorites.isNotEmpty)
+                    if (!remote && favorites.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:favorites'),
@@ -1771,7 +1858,9 @@ class _CategoryRow extends StatelessWidget {
     required this.onTap,
     this.television = false,
     this.nodeOf,
+    this.selectedId,
   });
+  final String? selectedId;
   final List<CatalogCategory> tabs;
   final double inset;
   final void Function(CatalogCategory tab) onTap;
@@ -1800,7 +1889,9 @@ class _CategoryRow extends StatelessWidget {
                 // 深色玻璃胶囊：叠在 Hero 封面或暖黑底上都可读。
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: V3.circleButton,
+                    color: tabs[i].id == selectedId
+                        ? V3.pillWhite
+                        : V3.circleButton,
                     borderRadius: BorderRadius.circular(999),
                     border: Border.all(color: V3.glassCardBorder),
                   ),
@@ -1818,7 +1909,9 @@ class _CategoryRow extends StatelessWidget {
                       style: TextStyle(
                         fontSize: television ? V3.fontChipTv : V3.fontChip,
                         fontWeight: FontWeight.w600,
-                        color: Colors.white,
+                        color: tabs[i].id == selectedId
+                            ? V3.onPillWhite
+                            : Colors.white,
                       ),
                     ),
                   ),
