@@ -105,6 +105,7 @@ void revealFocus(
   Curve? curve,
   int attempt = 0,
   int? generation,
+  VoidCallback? fallback,
 }) {
   final gen = generation ?? ++_focusGeneration;
   if (gen != _focusGeneration) return;
@@ -120,10 +121,14 @@ void revealFocus(
           curve: curve,
           attempt: attempt + 1,
           generation: gen,
+          fallback: fallback,
         ),
       );
     } else {
       traceFocus('reveal-miss ${_focusLabel(node)}');
+      // 目标始终不在树上：回调用方的本段 entry，不让焦点
+      // 停在路由 scope 上整页按键失效。
+      fallback?.call();
     }
     return;
   }
@@ -166,13 +171,40 @@ void revealFocus(
           curve: curve,
           attempt: attempt + 1,
           generation: gen,
+          fallback: fallback,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
+        fallback?.call();
       }
       return;
     }
     node.requestFocus();
+    // 延迟落焦校验：这一帧目标被 detach（形态切换/重建）时
+    // 焦点会掉到路由 scope，后续按键整页失效。下一帧确认
+    // 没落上且焦点悬空，就回本段 entry（fallback）或重试，
+    // 不停在 _ModalScope；焦点已在别的真实节点上则不抢。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (gen != _focusGeneration || node.hasPrimaryFocus) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      traceFocus('reveal-fallback ${_focusLabel(node)}');
+      if (fallback != null) {
+        fallback();
+      } else if (attempt < 2) {
+        revealFocus(
+          node,
+          alignmentPolicy: alignmentPolicy,
+          alignment: alignment,
+          duration: duration,
+          curve: curve,
+          attempt: attempt + 1,
+          generation: gen,
+        );
+      } else {
+        traceFocus('reveal-miss ${_focusLabel(node)}');
+      }
+    });
   });
 }
 
@@ -188,15 +220,17 @@ void ensureFocus(
   VoidCallback? scrollIntoView,
   int attempt = 0,
   int? generation,
+  VoidCallback? fallback,
 }) {
   final gen = generation ?? ++_focusGeneration;
   if (gen != _focusGeneration) return;
   if (node.context != null) {
-    revealFocus(node, generation: gen);
+    revealFocus(node, generation: gen, fallback: fallback);
     return;
   }
   if (attempt >= 18) {
     traceFocus('ensure-miss ${_focusLabel(node)}');
+    fallback?.call();
     return;
   }
   if (attempt % 6 == 0) scrollIntoView?.call();
@@ -206,6 +240,7 @@ void ensureFocus(
       scrollIntoView: scrollIntoView,
       attempt: attempt + 1,
       generation: gen,
+      fallback: fallback,
     ),
   );
 }

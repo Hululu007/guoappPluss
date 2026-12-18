@@ -757,8 +757,16 @@ class V3HomeState extends State<V3Home> {
       } else if (down) {
         _focusRailAt(i + 1);
       } else if (up) {
-        if (group.titleNode?.context != null) {
-          revealFocus(group.titleNode!);
+        // 卡上键回本板块标题：标题在屏外未构建时先按锚点
+        // 滚回再落焦（ensureFocus），不能直接 revealFocus
+        // 落空或跳过标题去上一板块；实在落不上回上一分区，
+        // 不让焦点掉到路由 scope。
+        if (group.titleNode != null) {
+          ensureFocus(
+            group.titleNode!,
+            scrollIntoView: () => _scrollToRail(group, down: false),
+            fallback: () => _focusAboveRail(i),
+          );
         } else {
           _focusAboveRail(i);
         }

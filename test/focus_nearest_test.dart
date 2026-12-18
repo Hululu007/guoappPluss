@@ -182,6 +182,7 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+    await tester.pump();
     expect(target.hasPrimaryFocus, isTrue, reason: '滚入构建后下一帧落焦');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
@@ -229,11 +230,57 @@ void main() {
     );
     await tester.pump();
     await tester.pump();
+    await tester.pump();
     expect(fresh.hasPrimaryFocus, isTrue);
     rebuild(() => showStale = true);
     await tester.pump();
     await tester.pump();
     expect(fresh.hasPrimaryFocus, isTrue, reason: '旧链已作废，不抢焦');
     expect(stale.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('revealFocus 延迟期间目标被移出树时回 fallback', (tester) async {
+    final entry = FocusNode(debugLabel: 'entry');
+    final target = FocusNode(debugLabel: 'gone-target');
+    addTearDown(() {
+      entry.dispose();
+      target.dispose();
+    });
+    var showTarget = true;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return Row(
+                children: [
+                  Focus(
+                    focusNode: entry,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
+                  if (showTarget)
+                    Focus(
+                      focusNode: target,
+                      child: const SizedBox(width: 80, height: 40),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    entry.requestFocus();
+    await tester.pump();
+    revealFocus(target, fallback: () => revealFocus(entry));
+    // 落焦延后一帧期间目标被重建移出树：不能停在路由 scope。
+    rebuild(() => showTarget = false);
+    for (var i = 0; i < 8; i++) {
+      await tester.pump();
+    }
+    expect(entry.hasPrimaryFocus, isTrue, reason: '落焦失败回本段 entry');
+    expect(target.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 }
