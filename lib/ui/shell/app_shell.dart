@@ -1074,8 +1074,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // TV 走顶部导航（参考图版式），见 build 的 television 分支。
     final pad = AppScope.formFactorOf(context) == FormFactor.pad;
     final roomy = AppScope.sidebarRoomyOf(context);
-    // TV/平板无展开钮：存档收起态不能卡死图标态，宽屏恒展开。
-    final expanded = roomy && (pad || widget.store.sideBarExpanded);
+    // TV/平板侧栏只留一个图标宽（Jordan 2026-12-18 定版，
+    // 类似糖葫芦 Haw）：图标态常驻、无展开钮，标签靠选中
+    // 胶囊与焦点环辨认，内容区最大化。PC 仍可展开/收起。
+    final expanded = !pad && roomy && widget.store.sideBarExpanded;
     void cycleSidebar() {
       // 窄窗口侧栏强制图标态：菜单钮/Ctrl+B 是死键，不写偏好，
       // 免得窗口变宽后侧栏状态被窄窗时的误触改掉。
@@ -1607,14 +1609,13 @@ _SideMetrics _sideMetrics({
         labelPadding: EdgeInsets.fromLTRB(expanded ? 15 : 13, 0, 14, 0),
       )
     : (
-        // TV/平板遥控形态侧栏收窄（Jordan 2026-12-18 反馈太宽）：
-        // 电视逻辑宽度常为 960，232 占近四分之一屏；168 仍够
-        // 图标 + 四字标签（新剧日历）完整显示，内容区多出 64。
+        // TV/平板侧栏一个图标宽（类似糖葫芦）：72 宽只放图标，
+        // 选中白色胶囊 + 焦点细边辨认当前项。
         width: expanded
             ? 168
             : compact
             ? 64
-            : 80,
+            : 72,
         inset: compact ? 8 : 12,
         top: 8,
         menuGap: 12,
@@ -1622,7 +1623,9 @@ _SideMetrics _sideMetrics({
         itemHeight: 52,
         iconSize: 22,
         labelSize: 14,
-        labelPadding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
+        // 图标态居中：栏宽 72、内边距 12、胶囊宽 48、图标 22，
+        // 左填充 (48-22)/2=13。
+        labelPadding: EdgeInsets.fromLTRB(expanded ? 14 : 13, 0, 12, 0),
       );
 
 class _FreezeOffstage extends StatefulWidget {
