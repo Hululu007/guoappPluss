@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../drama_feed.dart';
@@ -54,6 +55,18 @@ class V3HomeState extends State<V3Home> {
     widget.store,
   );
   final _scroll = ScrollController();
+  // TV/平板遥控显式焦点链（Jordan 口述）：顶栏→分类→立即播放。
+  final _headerSource = FocusNode(debugLabel: 'home-source');
+  final _headerSearch = FocusNode(debugLabel: 'home-search');
+  final _headerHide = FocusNode(debugLabel: 'home-hide');
+  final _headerSwipe = FocusNode(debugLabel: 'home-swipe');
+  final _headerRanking = FocusNode(debugLabel: 'home-ranking');
+  final _heroPlay = FocusNode(debugLabel: 'home-hero-play');
+  final _categoryFocus = <String, FocusNode>{};
+  FocusNode _categoryNode(String id) => _categoryFocus.putIfAbsent(
+    id,
+    () => FocusNode(debugLabel: 'home-category-$id'),
+  );
   final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
@@ -114,6 +127,17 @@ class V3HomeState extends State<V3Home> {
     _heroClock.dispose();
     _backdropTimer?.cancel();
     _backdrop.dispose();
+    for (final node in [
+      _headerSource,
+      _headerSearch,
+      _headerHide,
+      _headerSwipe,
+      _headerRanking,
+      _heroPlay,
+      ..._categoryFocus.values,
+    ]) {
+      node.dispose();
+    }
     _pager.dispose();
     _scroll.dispose();
     _explore.dispose();
@@ -345,6 +369,99 @@ class V3HomeState extends State<V3Home> {
     }
   }
 
+  void _openCategory(CatalogCategory tab) {
+    final node = _categoryNode(tab.id);
+    final future = openPage(
+      context,
+      (_) => ExplorePage(store: widget.store, initialTabId: tab.id),
+    );
+    // 分类页返回后焦点回分类列原位置，不回首页顶部乱落。
+    unawaited(
+      future.then((_) {
+        if (!mounted) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && node.context != null) node.requestFocus();
+        });
+      }),
+    );
+  }
+
+  KeyEventResult _onPadKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final header = [
+      _headerSource,
+      _headerSearch,
+      _headerHide,
+      _headerSwipe,
+      _headerRanking,
+    ].where((node) => node.context != null).toList();
+    final categories = [
+      for (final tab in _categoryTabs)
+        if (_categoryFocus[tab.id]?.context != null) _categoryFocus[tab.id]!,
+    ];
+    final headerAt = header.indexOf(primary);
+    if (headerAt >= 0) {
+      if (key == LogicalKeyboardKey.arrowDown) {
+        final target = categories.firstOrNull ?? _heroPlay;
+        if (target.context != null) target.requestFocus();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowRight) {
+        if (headerAt + 1 < header.length) {
+          header[headerAt + 1].requestFocus();
+        } else {
+          // 顶栏右端续到追剧日历（侧栏日历钮）。
+          AppShellState.of(context)?.focusSideCalendar();
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        if (headerAt > 0) {
+          header[headerAt - 1].requestFocus();
+        } else {
+          AppShellState.of(context)?.focusSideHome();
+        }
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    final categoryAt = categories.indexOf(primary);
+    if (categoryAt >= 0) {
+      if (key == LogicalKeyboardKey.arrowRight) {
+        if (categoryAt + 1 < categories.length) {
+          categories[categoryAt + 1].requestFocus();
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowLeft) {
+        if (categoryAt > 0) {
+          categories[categoryAt - 1].requestFocus();
+        } else {
+          AppShellState.of(context)?.focusSideHome();
+        }
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowUp) {
+        if (_headerSource.context != null) _headerSource.requestFocus();
+        return KeyEventResult.handled;
+      }
+      if (key == LogicalKeyboardKey.arrowDown) {
+        if (_heroPlay.context != null) _heroPlay.requestFocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (primary == _heroPlay && key == LogicalKeyboardKey.arrowUp) {
+      final target = categories.firstOrNull ?? _headerSource;
+      if (target.context != null) target.requestFocus();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     _heroTabActive = TickerMode.of(context);
@@ -490,7 +607,7 @@ class V3HomeState extends State<V3Home> {
           _recommendOffset,
         ).take(12).toList();
 
-        return Scaffold(
+        final homeScaffold = Scaffold(
           backgroundColor: V3.bgPrimary,
           body: Stack(
             fit: StackFit.expand,
@@ -559,6 +676,9 @@ class V3HomeState extends State<V3Home> {
                             onDetail: _open,
                             onToggleFavorite: _toggleFavorite,
                             onFocusChanged: _heroFocusChanged,
+                            playFocusNode: form == FormFactor.pad
+                                ? _heroPlay
+                                : null,
                             tmdbScoreOf: _tmdbScoreOf,
                           ),
                         ),
@@ -573,13 +693,10 @@ class V3HomeState extends State<V3Home> {
                           child: _CategoryRow(
                             tabs: _categoryTabs,
                             inset: inset,
-                            onTap: (tab) => openPage(
-                              context,
-                              (_) => ExplorePage(
-                                store: widget.store,
-                                initialTabId: tab.id,
-                              ),
-                            ),
+                            nodeOf: form == FormFactor.pad
+                                ? _categoryNode
+                                : null,
+                            onTap: _openCategory,
                           ),
                         ),
                       ),
@@ -592,13 +709,7 @@ class V3HomeState extends State<V3Home> {
                             tabs: _categoryTabs,
                             inset: inset,
                             television: true,
-                            onTap: (tab) => openPage(
-                              context,
-                              (_) => ExplorePage(
-                                store: widget.store,
-                                initialTabId: tab.id,
-                              ),
-                            ),
+                            onTap: _openCategory,
                           ),
                         ),
                       ),
@@ -859,6 +970,12 @@ class V3HomeState extends State<V3Home> {
                             wideSearch:
                                 form == FormFactor.window ||
                                 form == FormFactor.pad,
+                            sourceFocusNode: form == FormFactor.pad
+                                ? _headerSource
+                                : null,
+                            searchFocusNode: form == FormFactor.pad
+                                ? _headerSearch
+                                : null,
                             onSearch: () => openSearch(
                               context,
                               widget.store,
@@ -880,6 +997,9 @@ class V3HomeState extends State<V3Home> {
                                 if (CoverBlurScope.of(context)
                                     case final blur?) ...[
                                   V3CircleButton(
+                                    focusNode: form == FormFactor.pad
+                                        ? _headerHide
+                                        : null,
                                     icon: blur.mode != CoverBlur.off
                                         ? Icons.visibility_off_rounded
                                         : Icons.visibility_rounded,
@@ -892,6 +1012,9 @@ class V3HomeState extends State<V3Home> {
                                   const SizedBox(width: 5),
                                 ],
                               V3CircleButton(
+                                focusNode: form == FormFactor.pad
+                                    ? _headerSwipe
+                                    : null,
                                 icon: Icons.shuffle_rounded,
                                 tooltip: tr('刷一刷'),
                                 onTap: () => openPage(
@@ -913,6 +1036,9 @@ class V3HomeState extends State<V3Home> {
                                   children: [
                                     const SizedBox(width: 5),
                                     V3CircleButton(
+                                      focusNode: form == FormFactor.pad
+                                          ? _headerRanking
+                                          : null,
                                       icon: Icons.leaderboard_rounded,
                                       tooltip: tr('排行榜'),
                                       onTap: () => openPage(
@@ -960,6 +1086,13 @@ class V3HomeState extends State<V3Home> {
                 ),
             ],
           ),
+        );
+        if (form != FormFactor.pad) return homeScaffold;
+        return Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: _onPadKey,
+          child: homeScaffold,
         );
       },
     );
@@ -1051,11 +1184,13 @@ class _CategoryRow extends StatelessWidget {
     required this.inset,
     required this.onTap,
     this.television = false,
+    this.nodeOf,
   });
   final List<CatalogCategory> tabs;
   final double inset;
   final void Function(CatalogCategory tab) onTap;
   final bool television;
+  final FocusNode Function(String id)? nodeOf;
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -1071,6 +1206,7 @@ class _CategoryRow extends StatelessWidget {
       itemBuilder: (context, i) {
         final tab = tabs[i];
         return V3Pressable(
+          focusNode: nodeOf?.call(tab.id),
           onTap: () => onTap(tab),
           focusRadius: V3.radiusChip,
           child: Center(
@@ -1157,6 +1293,7 @@ class _HeroCard extends StatelessWidget {
     required this.onToggleFavorite,
     required this.onFocusChanged,
     this.tmdbScoreOf,
+    this.playFocusNode,
   });
   final FormFactor form;
   final List<Drama> items;
@@ -1179,6 +1316,7 @@ class _HeroCard extends StatelessWidget {
   final void Function(Drama drama) onDetail;
   final void Function(Drama drama) onToggleFavorite;
   final ValueChanged<bool> onFocusChanged;
+  final FocusNode? playFocusNode;
 
   /// 按片名匹配到的 TMDB 评分（无匹配返回 null，元信息不显示）。
   final String? Function(Drama drama)? tmdbScoreOf;
@@ -1278,6 +1416,7 @@ class _HeroCard extends StatelessWidget {
                         onDetail: () => onDetail(items[i]),
                         onToggleFavorite: () => onToggleFavorite(items[i]),
                         onFocusChanged: onFocusChanged,
+                        playFocusNode: i == index ? playFocusNode : null,
                         tmdbScore: tmdbScoreOf?.call(items[i]),
                       ),
                     ),
@@ -1371,6 +1510,7 @@ class _HeroPage extends StatelessWidget {
     this.onToggleFavorite,
     this.onFocusChanged,
     this.tmdbScore,
+    this.playFocusNode,
   });
   final Drama drama;
   final VoidCallback onPlay;
@@ -1381,6 +1521,7 @@ class _HeroPage extends StatelessWidget {
   final bool autofocusPlay;
   final VoidCallback? onToggleFavorite;
   final ValueChanged<bool>? onFocusChanged;
+  final FocusNode? playFocusNode;
 
   /// TMDB 评分（趋势匹配命中才有），进 Hero 元信息行。
   final String? tmdbScore;
@@ -1545,6 +1686,8 @@ class _HeroPage extends StatelessWidget {
                     height: V3.buttonHeight,
                     fontSize: V3.fontButton,
                     iconSize: 20,
+                    focusNode: playFocusNode,
+                    onFocusChanged: onFocusChanged,
                     focusRadius: V3.radiusButton,
                     revealOnly: true,
                   ),
@@ -2624,6 +2767,7 @@ class _GradientPill extends StatelessWidget {
     this.onFocusChanged,
     this.focusRadius = 18,
     this.revealOnly = false,
+    this.focusNode,
   });
   final IconData icon;
   final String label;
@@ -2635,9 +2779,11 @@ class _GradientPill extends StatelessWidget {
   final ValueChanged<bool>? onFocusChanged;
   final double focusRadius;
   final bool revealOnly;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) => V3Pressable(
+    focusNode: focusNode,
     onTap: onTap,
     focusRadius: focusRadius,
     autofocus: autofocus,

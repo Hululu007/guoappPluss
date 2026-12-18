@@ -20,6 +20,8 @@ class V3SourceHeader extends StatelessWidget {
     this.actions = const [],
     this.showSearch = true,
     this.wideSearch = false,
+    this.sourceFocusNode,
+    this.searchFocusNode,
   });
   final double inset;
   final VoidCallback onSearch;
@@ -36,6 +38,8 @@ class V3SourceHeader extends StatelessWidget {
   /// 宽屏（PC/平板横屏）顶部居中搜索胶囊（短剧之家 PC 版版式）：
   /// 宽度 >=840 时显示搜索框并隐藏搜索圆钮，窄屏保持原样。
   final bool wideSearch;
+  final FocusNode? sourceFocusNode;
+  final FocusNode? searchFocusNode;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -47,6 +51,7 @@ class V3SourceHeader extends StatelessWidget {
           children: [
             Builder(
               builder: (anchor) => V3Pressable(
+                focusNode: sourceFocusNode,
                 focusRadius: 999,
                 onTap: () => onSwitchSource(anchor),
                 child: V3Glass(
@@ -97,6 +102,7 @@ class V3SourceHeader extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 440),
                     child: V3Pressable(
+                      focusNode: searchFocusNode,
                       focusRadius: 999,
                       onTap: onSearch,
                       child: V3Glass(
@@ -159,15 +165,18 @@ class V3CircleButton extends StatelessWidget {
     required this.onTap,
     this.tooltip,
     this.size = V3.headerCircleSize,
+    this.focusNode,
   });
   final IconData icon;
   final VoidCallback onTap;
   final String? tooltip;
   final double size;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
     final button = V3Pressable(
+      focusNode: focusNode,
       focusRadius: 999,
       onTap: onTap,
       child: DecoratedBox(

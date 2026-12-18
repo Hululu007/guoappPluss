@@ -167,6 +167,11 @@ class _SettingsPageState extends State<SettingsPage> {
     super.dispose();
   }
 
+  /// TV 与平板遥控形态同一套焦点规则；PC 窗口/手机不动。
+  bool get _remote =>
+      AppScope.of(context).television ||
+      AppScope.formFactorOf(context) == FormFactor.pad;
+
   String _summary(SettingsGroup group) {
     final store = widget.store;
     final scope = AppScope.of(context);
@@ -298,7 +303,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final opener = _opener;
     _opener = null;
     setState(() => _subpage = null);
-    if (!AppScope.of(context).television) return;
+    if (!_remote) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (opener != null && opener.context != null) revealFocus(opener);
     });
@@ -323,13 +328,38 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   void _focusDetail() {
-    if (!mounted || !AppScope.of(context).television) return;
+    if (!mounted || !_remote) return;
     if (_detailTarget(resume: false) case final target?) revealFocus(target);
   }
 
   KeyEventResult _onGroupsKey(KeyEvent event) {
-    if (event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowRight) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    // 设置分组上下循环，OK/右键进右侧详情区。
+    if (_remote &&
+        (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+            event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+      final visible = [
+        for (final group in SettingsGroup.values)
+          if (group.visibleFor(television: AppScope.of(context).television))
+            group,
+      ];
+      final primary = FocusManager.instance.primaryFocus;
+      final at = visible.indexWhere(
+        (group) => _groupFocus[group.index] == primary,
+      );
+      if (at >= 0 && visible.isNotEmpty) {
+        final delta =
+            event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
+        _groupFocus[visible[(at + delta) % visible.length].index]
+            .requestFocus();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.arrowRight &&
+        !(_remote &&
+            (event.logicalKey == LogicalKeyboardKey.select ||
+                event.logicalKey == LogicalKeyboardKey.gameButtonA))) {
       return KeyEventResult.ignored;
     }
     final target = _detailTarget(resume: true);
@@ -339,7 +369,7 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   KeyEventResult _onDetailKey(KeyEvent event) {
-    if (!AppScope.of(context).television ||
+    if (!_remote ||
         event is KeyUpEvent ||
         event.logicalKey != LogicalKeyboardKey.arrowLeft ||
         textFieldKeepsKey(event.logicalKey)) {
@@ -432,8 +462,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Widget _split(BuildContext context) {
     final television = AppScope.of(context).television;
+    final remote = _remote;
     return PopScope(
-      canPop: _subpage == null && !(television && _detailFocused),
+      canPop: _subpage == null && !(remote && _detailFocused),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_subpage != null) {
@@ -524,7 +555,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: _searchResultsCard(
               onPick: (group) {
                 _select(group);
-                if (television) {
+                if (_remote) {
                   WidgetsBinding.instance.addPostFrameCallback(
                     (_) => _focusDetail(),
                   );
@@ -561,9 +592,9 @@ class _SettingsPageState extends State<SettingsPage> {
             iconColor: group.color,
             selected: group == _group,
             focusNode: _groupFocus[group.index],
-            autofocus: television && group == _group,
+            autofocus: _remote && group == _group,
             onTap: () => _select(group),
-            onFocus: television ? () => _select(group) : null,
+            onFocus: _remote ? () => _select(group) : null,
           ),
         ),
   ];

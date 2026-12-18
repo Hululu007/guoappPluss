@@ -78,6 +78,9 @@ class ExplorePageState extends State<ExplorePage> {
   /// 分页模式每页独立控制器，dispose 后靠此恢复）。
   final _tabOffsets = <String, double>{};
   bool _initialTabApplied = false;
+  final _selectedTabFocus = FocusNode(debugLabel: 'explore-selected-tab');
+  final _firstTileFocus = FocusNode(debugLabel: 'explore-first-tile');
+  bool _pendingFirstTile = false;
 
   @override
   void initState() {
@@ -114,6 +117,8 @@ class ExplorePageState extends State<ExplorePage> {
     _scroll.removeListener(_recordScrollOffset);
     _scroll.dispose();
     _search.dispose();
+    _selectedTabFocus.dispose();
+    _firstTileFocus.dispose();
     super.dispose();
   }
 
@@ -147,9 +152,22 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   void _selectTab(String id) {
+    // 分类 OK：焦点落第一张图（TV/平板遥控形态）。
+    final remote =
+        AppScope.of(context).television ||
+        AppScope.formFactorOf(context) == FormFactor.pad;
+    if (remote) _pendingFirstTile = true;
     if (id != _explore!.tab.id) {
       _explore!.select(id);
       return;
+    }
+    if (remote) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _firstTileFocus.context != null) {
+          _pendingFirstTile = false;
+          _firstTileFocus.requestFocus();
+        }
+      });
     }
     final scroll = _activeScroll;
     if (scroll == null || !scroll.hasClients || scroll.offset <= 0) return;
@@ -359,6 +377,7 @@ class ExplorePageState extends State<ExplorePage> {
                 ChoiceOption(tab.id, _tabLabel(tab)),
             ],
             selected: explore.tab.id,
+            selectedFocusNode: _selectedTabFocus,
             v3: widget.store.v3Ui,
             pager: _paged ? _pagerFor(explore) : null,
             onSelected: _selectTab,
@@ -366,7 +385,7 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         ),
       );
-      return Scaffold(
+      final page = Scaffold(
         body: SafeArea(
           bottom: false,
           child: Column(
@@ -582,6 +601,25 @@ class ExplorePageState extends State<ExplorePage> {
             ],
           ),
         ),
+      );
+      // 分类页返回先回分类列，再返回才退页（TV/平板）。
+      final remoteCategory =
+          widget.initialTabId != null &&
+          (television || form == FormFactor.pad);
+      if (!remoteCategory) return page;
+      return PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          if (FocusManager.instance.primaryFocus == _selectedTabFocus) {
+            Navigator.of(context).pop();
+          } else if (_selectedTabFocus.context != null) {
+            _selectedTabFocus.requestFocus();
+          } else {
+            Navigator.of(context).pop();
+          }
+        },
+        child: page,
       );
     },
   );
@@ -849,6 +887,14 @@ class ExplorePageState extends State<ExplorePage> {
   ) {
     final hero = _hero(explore, tab);
     final items = explore.itemsIn(tab);
+    if (_pendingFirstTile && items.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _pendingFirstTile && _firstTileFocus.context != null) {
+          _pendingFirstTile = false;
+          _firstTileFocus.requestFocus();
+        }
+      });
+    }
     if (feed.items.isEmpty) {
       return _ExploreContent(status: _status(feed, inset));
     }
@@ -950,10 +996,16 @@ class ExplorePageState extends State<ExplorePage> {
             items: items,
             rankOf: (drama) => explore.rankIn(tab, drama),
             watchedOf: (drama) => widget.store.watched(drama.id) != null,
+            // 分类 OK 进来（initialTabId）焦点落第一张图；
+            // TV 无 Hero 时同样落第一张。返回由首页还焦分类列。
             autofocus:
-                television && hero == null && ShellForeground.of(context),
+                ShellForeground.of(context) &&
+                ((television && hero == null) ||
+                    (widget.initialTabId != null &&
+                        AppScope.formFactorOf(context) == FormFactor.pad)),
             showScore: tab.id != recommendTab.id,
             exploreBlur: true,
+            firstFocusNode: _firstTileFocus,
             onOpen: _open,
             onMore: (drama) => quickFollow(context, widget.store, drama),
           ),

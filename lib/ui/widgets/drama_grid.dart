@@ -172,8 +172,10 @@ class DramaSliverGrid extends StatefulWidget {
     this.entered,
     this.showScore = false,
     this.exploreBlur = false,
+    this.firstFocusNode,
   });
   final bool exploreBlur;
+  final FocusNode? firstFocusNode;
   final List<Drama> items;
   final ValueChanged<Drama> onOpen;
   final ValueChanged<Drama>? onMore;
@@ -209,6 +211,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
           drama: drama,
           rank: widget.rankOf?.call(drama),
           watched: widget.watchedOf?.call(drama) ?? false,
+          focusNode: index == 0 ? widget.firstFocusNode : null,
           autofocus: widget.autofocus && index == 0,
           showScore: widget.showScore,
           exploreBlur: widget.exploreBlur,

@@ -407,6 +407,96 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+
+  testWidgets(
+    'TV口述清单：侧栏六钮循环无展开钮，顶栏分类立即播放焦点链',
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+    (tester) async {
+      tester.view.physicalSize = const Size(1600, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final store = (await tester.runAsync(
+        () => openStore({}, null, null, false),
+      ))!;
+      addTearDown(store.dispose);
+      await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
+      await tester.runAsync(() => store.setDisplayMode('pad'));
+      await tester.pumpWidget(
+        DuanjuApp(
+          repository: FakeRepository(),
+          store: store,
+          television: false,
+          touchscreen: true,
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      String? label() => FocusManager.instance.primaryFocus?.debugLabel;
+      // 默认首页、无展开钮、初始焦点首页钮。
+      expect(find.byKey(const ValueKey('side-bar')), findsOneWidget);
+      expect(find.byIcon(Icons.menu_rounded), findsNothing);
+      expect(label(), 'nav-explore');
+      // 六钮上下循环：下到追剧，上回首页，再上绕到设置，下绕回首页。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'nav-follow');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(label(), 'nav-explore');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(label(), 'side-settings');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'nav-explore');
+      // 右键进顶栏：站源→搜索→隐藏/刷一刷；下键到全部分类。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(label(), 'home-source');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(label(), 'home-search');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(label(), isIn(['home-hide', 'home-swipe']));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), startsWith('home-category-'));
+      // 分类左右、左回首页侧栏；下到立即播放、上回分类。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      final secondCategory = label();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(label(), isNot(secondCategory));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'home-hero-play');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      expect(label(), startsWith('home-category-'));
+      // 分类 OK 落第一张图；返回先回分类列，再返回回首页分类。
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(label(), 'explore-first-tile');
+      final navigator = Navigator.of(
+        tester.element(find.byType(Scaffold).last),
+      );
+      await navigator.maybePop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), 'explore-selected-tab');
+      await navigator.maybePop();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(label(), startsWith('home-category-'));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump(const Duration(seconds: 1));
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   testWidgets('V3Chip：TV 遥控可聚焦，确认键触发，外部节点不被架空', (tester) async {
     tester.view.physicalSize = const Size(1920, 1080);
     tester.view.devicePixelRatio = 1;

@@ -222,12 +222,14 @@ class GlassChip extends StatelessWidget {
     this.onTap,
     this.television = false,
     this.showCheck = false,
+    this.focusNode,
   });
   final String label;
   final bool selected;
   final VoidCallback? onTap;
   final bool television;
   final bool showCheck;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -286,6 +288,7 @@ class GlassChip extends StatelessWidget {
           : Material(
               color: Colors.transparent,
               child: InkWell(
+                focusNode: focusNode,
                 borderRadius: BorderRadius.circular(999),
                 onTap: onTap,
                 child: chip,

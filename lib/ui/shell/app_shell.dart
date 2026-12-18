@@ -350,6 +350,14 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_tabs.contains(tab)) _select(tab);
   }
 
+  /// 首页分类行左键回侧栏首页钮、顶栏右端续到日历钮。
+  void focusSideHome() => _tabFocus[AppTab.explore.index].requestFocus();
+  void focusSideCalendar() {
+    if (_sideCalendarFocus.context != null) {
+      _sideCalendarFocus.requestFocus();
+    }
+  }
+
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
@@ -613,9 +621,46 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
+  /// 侧栏六钮固定顺序：首页/追剧/历史/我的/日历/设置
+  /// （不可见 tab 与无日历数据时自动跳过）。
+  List<FocusNode> get _sideNodes => [
+    for (final tab in _tabs) _tabFocus[tab.index],
+    if (_sideCalendarFocus.context != null) _sideCalendarFocus,
+    _sideSettingsFocus,
+  ];
+
   KeyEventResult _onSideKey(FocusNode _, KeyEvent event) {
-    if (event is KeyUpEvent ||
-        event.logicalKey != LogicalKeyboardKey.arrowRight) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    final nodes = _sideNodes;
+    final at = primary == null ? -1 : nodes.indexOf(primary);
+    // 上下键只在六钮内循环移动焦点，不切页；OK 才进入。
+    if (at >= 0 &&
+        (event.logicalKey == LogicalKeyboardKey.arrowUp ||
+            event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+      final delta = event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
+      nodes[(at + delta) % nodes.length].requestFocus();
+      return KeyEventResult.handled;
+    }
+    // 遥控 OK（DPAD_CENTER/手柄 A）：InkWell 只认回车/空格，
+    // 这里补确认键进入当前钮，避免焦点到了按 OK 没反应。
+    if (at >= 0 &&
+        (event.logicalKey == LogicalKeyboardKey.select ||
+            event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
+      if (primary == _sideCalendarFocus) {
+        openPage(context, (_) => CalendarPage(store: widget.store));
+      } else if (primary == _sideSettingsFocus) {
+        openPage(
+          context,
+          (_) => SettingsPage(store: widget.store),
+          target: ('settings', null),
+        );
+      } else {
+        _tap(_tabs[at]);
+      }
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey != LogicalKeyboardKey.arrowRight) {
       return KeyEventResult.ignored;
     }
     // 子页盖住根页时入口节点在被盖住的根页，不能送进去。
@@ -1018,7 +1063,9 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
               target: ('settings', null),
             ),
             // 窄窗口隐藏菜单钮（点了也没反应，不留死键）。
-              onToggle: roomy ? cycleSidebar : null,
+              // TV/平板遥控形态不要展开钮（Jordan 口述清单）；
+              // PC 窗口保留展开/收起。
+              onToggle: !pad && roomy ? cycleSidebar : null,
             ),
           ),
           Expanded(

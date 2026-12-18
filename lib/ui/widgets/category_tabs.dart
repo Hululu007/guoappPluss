@@ -19,6 +19,7 @@ class CategoryTabs<T> extends StatefulWidget {
     this.onShowAll,
     this.pager,
     this.v3 = false,
+    this.selectedFocusNode,
   });
   final List<ChoiceOption<T>> options;
   final T selected;
@@ -26,6 +27,7 @@ class CategoryTabs<T> extends StatefulWidget {
 
   /// 胶囊分类：选中白底黑字，未选玻璃底（与首页一致）。
   final bool v3;
+  final FocusNode? selectedFocusNode;
   final ValueChanged<T> onSelected;
   final void Function(BuildContext anchor)? onShowAll;
 
@@ -298,6 +300,9 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
                           child: FocusRing(
                             radius: 999,
                             child: GlassChip(
+                              focusNode: option.value == widget.selected
+                                  ? widget.selectedFocusNode
+                                  : null,
                               label: option.label,
                               television: television,
                               selected: option.value == widget.selected,
