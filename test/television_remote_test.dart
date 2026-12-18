@@ -447,7 +447,7 @@ void main() {
   );
 
   testWidgets(
-    'TV口述清单：侧栏六钮循环无展开钮，顶栏分类立即播放焦点链',
+    'TV糖葫芦首页：图标侧栏循环，顶栏分类栅格焦点链',
     variant: TargetPlatformVariant.only(TargetPlatform.android),
     (tester) async {
       tester.view.physicalSize = const Size(1600, 900);
@@ -508,165 +508,59 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       expect(label(), isIn(['home-hide', 'home-swipe']));
-      // 顶栏下先到 Hero 立即播放，再下到分类行（视觉顺序）。
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pump();
-      expect(label(), 'home-hero-play');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
-      expect(label(), 'home-hero-favorite');
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pump();
-      expect(label(), 'home-hero-play');
+      // 糖葫芦首页：顶栏下键到分类胶囊，左右原地切换分类，
+      // 下键进单栅格第一张图，栅格行列走、首行上回胶囊、
+      // 首列左回侧栏。
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(label(), startsWith('home-category-'));
-      // 分类左右依次走；下键进第一板块标题（继续观看/热门/
-      // 分类板块），不再回上方 Hero 把下行链堵死。
+      final firstCategory = label();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await tester.pump();
-      final secondCategory = label();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await tester.pump();
-      expect(label(), isNot(secondCategory));
       await tester.pump(const Duration(milliseconds: 800));
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      // 落点契约是「第一板块标题或首卡」，不把板块已构建
-      // 当前提；落在首卡时上键回标题再继续原链。延迟链
-      // 帧数不定，轮询等落点（上限约 1 秒）不数帧。
-      await pumpUntil(
-        tester,
-        () =>
-            (label() ?? '').startsWith('home-rail-title-') ||
-            (label() ?? '').contains(':'),
-        maxFrames: 60,
-        reason: '分类下键进第一板块标题或首卡',
-      );
-      if (!(label() ?? '').startsWith('home-rail-title-')) {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-        await pumpUntil(
-          tester,
-          () => (label() ?? '').startsWith('home-rail-title-'),
-          maxFrames: 60,
-          reason: '卡片上键回板块标题',
-        );
-      }
-      final firstRailTitle = label();
-      // 板块标题下进卡片行，卡片下进下一板块，上键原路返回。
+      expect(label(), startsWith('home-category-'));
+      expect(label(), isNot(firstCategory));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump(const Duration(milliseconds: 800));
+      expect(label(), firstCategory);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await pumpUntil(
         tester,
-        () =>
-            (label() ?? '').contains(':') &&
-            !(label() ?? '').startsWith('home-'),
+        () => label() == 'home-grid-first',
         maxFrames: 60,
-        reason: '板块标题下键进卡片行',
+        reason: '分类下键进栅格第一张图',
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await pumpUntil(
-        tester,
-        () =>
-            (label() ?? '').startsWith('home-rail-title-') &&
-            label() != firstRailTitle,
-        maxFrames: 60,
-        reason: '卡片下键进下一板块标题',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await pumpUntil(
-        tester,
-        () => (label() ?? '').contains(':'),
-        maxFrames: 60,
-        reason: '下一板块标题上键回卡片',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await pumpUntil(
-        tester,
-        () => label() == firstRailTitle,
-        maxFrames: 60,
-        reason: '卡片上键回第一板块标题',
-      );
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await pumpUntil(
-        tester,
-        () => (label() ?? '').startsWith('home-category-'),
-        maxFrames: 60,
-        reason: '板块标题上键回分类行',
-      );
-      // 分类 OK 落第一张图；返回先回分类列，再返回回首页分类。
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await pumpUntil(
-        tester,
-        () => label() == 'explore-first-tile',
-        maxFrames: 60,
-        reason: '分类 OK 落第一张图',
-      );
-      // 分类页网格显式行列：右走相邻、下走同列、上原路回、
-      // 首行上回分类胶囊，不串到侧栏/顶栏/相邻分页。
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-      await pumpUntil(
-        tester,
-        () => label() == 'grid-tile-hongguo:grid-1',
-        maxFrames: 60,
-        reason: '网格右键走相邻格',
-      );
+      expect(label(), startsWith('grid-tile-'));
+      final secondTile = label();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await pumpUntil(
         tester,
         () =>
             (label() ?? '').startsWith('grid-tile-') &&
-            label() != 'grid-tile-hongguo:grid-1',
+            label() != secondTile,
         maxFrames: 60,
-        reason: '网格下键走同列下一行',
+        reason: '栅格下键走同列下一行',
       );
-      final belowTile = label();
-      expect(belowTile, startsWith('grid-tile-'));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await pumpUntil(
         tester,
-        () => label() == 'grid-tile-hongguo:grid-1',
+        () => label() == secondTile,
         maxFrames: 60,
-        reason: '网格上键原路回',
+        reason: '栅格上键原路回',
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-      await pumpUntil(
-        tester,
-        () => label() == 'explore-first-tile',
-        maxFrames: 60,
-        reason: '网格左键回首格',
-      );
+      await tester.pump();
+      expect(label(), 'home-grid-first');
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await pumpUntil(
-        tester,
-        () =>
-            label() == 'explore-selected-tab' ||
-            label() == 'explore-hero-play',
-        maxFrames: 60,
-        reason: '网格首行上键回分类胶囊或 Hero',
-      );
-      if (label() == 'explore-hero-play') {
-        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-        await tester.pump();
-        expect(label(), 'explore-selected-tab');
-      }
-      final navigator = Navigator.of(
-        tester.element(find.byType(Scaffold).last),
-      );
-      await navigator.maybePop();
-      await pumpUntil(
-        tester,
-        () => label() == 'explore-selected-tab',
-        maxFrames: 60,
-        reason: '返回先回分类列',
-      );
-      await navigator.maybePop();
-      await pumpUntil(
-        tester,
-        () => (label() ?? '').startsWith('home-category-'),
-        maxFrames: 60,
-        reason: '再返回回首页分类行',
-      );
+      await tester.pump();
+      expect(label(), startsWith('home-category-'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'home-grid-first');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(label(), 'nav-explore', reason: '栅格首列左键回侧栏首页');
       await tester.pump(const Duration(seconds: 3));
       await tester.pump(const Duration(seconds: 1));
     },
