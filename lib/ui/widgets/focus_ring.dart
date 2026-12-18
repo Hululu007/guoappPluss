@@ -87,8 +87,10 @@ String _focusLabel(FocusNode? node) =>
     node?.debugLabel ?? node?.runtimeType.toString() ?? 'null';
 
 /// 保证可见再落焦（借鉴 THL remote_target 机制，自行实现）：
-/// 目标已构建时先请求焦点，再只滚最近的滚动祖先把目标带入
-/// 视口（不连带滚外层竖向列表，右键不让整页纵向跳动）；
+/// 目标已构建时先只滚最近的滚动祖先把目标带入视口（不连带
+/// 滚外层竖向列表，右键不让整页纵向跳动），下一帧再请求
+/// 焦点——同帧先落焦再 jumpTo 会触发 sliver 重建把刚聚焦的
+/// 节点 detach，焦点回落上一格（分类下键进板块标题实证）；
 /// 目标未构建（懒列表屏外）时不静默作废，下一帧重试，
 /// 最多两帧，仍不在树上则交回调用方的段表处理。
 /// 落焦代际号：每次新的落焦请求作废上一条未完成的重试链，
@@ -129,24 +131,49 @@ void revealFocus(
     '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
     '${_focusLabel(node)}',
   );
-  node.requestFocus();
+  // 第一段只滚不落焦。
   final box = context.findRenderObject();
-  if (box is! RenderBox || !box.attached || !box.hasSize) return;
-  final scrollable = Scrollable.maybeOf(context);
-  if (scrollable == null) {
-    box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
-    return;
+  if (box is RenderBox && box.attached && box.hasSize) {
+    final scrollable = Scrollable.maybeOf(context);
+    if (scrollable == null) {
+      box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+    } else {
+      // 只滚最近的滚动祖先：横滑带右键只滚本行，网格下键只滚
+      // 本页竖向列表，不连带外层一起跳。
+      scrollable.position.ensureVisible(
+        box,
+        alignment: alignment ?? 0,
+        alignmentPolicy:
+            alignmentPolicy ?? ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: duration ?? Duration.zero,
+        curve: curve ?? Curves.ease,
+      );
+    }
   }
-  // 只滚最近的滚动祖先：横滑带右键只滚本行，网格下键只滚
-  // 本页竖向列表，不连带外层一起跳。
-  scrollable.position.ensureVisible(
-    box,
-    alignment: alignment ?? 0,
-    alignmentPolicy:
-        alignmentPolicy ?? ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-    duration: duration ?? Duration.zero,
-    curve: curve ?? Curves.ease,
-  );
+  // 第二段下一帧再落焦：滚动引起的重建已完成，节点不会刚
+  // 聚焦就被 detach 回落上一格。代际号作废被新按键取代的链；
+  // 目标若在这一帧被移出树，交回重试/miss 口径，不静默吞。
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (gen != _focusGeneration) return;
+    final targetContext = node.context;
+    if (targetContext == null || !targetContext.mounted) {
+      if (attempt < 2) {
+        revealFocus(
+          node,
+          alignmentPolicy: alignmentPolicy,
+          alignment: alignment,
+          duration: duration,
+          curve: curve,
+          attempt: attempt + 1,
+          generation: gen,
+        );
+      } else {
+        traceFocus('reveal-miss ${_focusLabel(node)}');
+      }
+      return;
+    }
+    node.requestFocus();
+  });
 }
 
 /// 先滚再落焦：目标不在构建树时先让宿主把该 index 滚进视口，

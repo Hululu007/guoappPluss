@@ -115,6 +115,45 @@ void main() {
     expect(b.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
+  testWidgets('revealFocus 先滚下一帧落焦，滚动重建不把焦点打回上一格', (
+    tester,
+  ) async {
+    final category = FocusNode(debugLabel: 'home-category-');
+    final title = FocusNode(debugLabel: 'home-rail-title-');
+    addTearDown(() {
+      category.dispose();
+      title.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: Column(
+              children: [
+              Focus(
+                focusNode: category,
+                child: const SizedBox(height: 60, child: Text('全部')),
+              ),
+              const SizedBox(height: 900),
+                Focus(
+                  focusNode: title,
+                  child: const SizedBox(height: 60, child: Text('为你推荐')),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    category.requestFocus();
+    await tester.pump();
+    revealFocus(title);
+    await tester.pump();
+    await tester.pump();
+    expect(title.hasPrimaryFocus, isTrue, reason: '先滚后下一帧落焦，不回落分类胶囊');
+    expect(category.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   testWidgets('ensureFocus 目标未构建时先滚再落焦', (tester) async {
     final target = FocusNode(debugLabel: 'late-target');
     addTearDown(target.dispose);
