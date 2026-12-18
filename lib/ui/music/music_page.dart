@@ -739,6 +739,7 @@ class _MusicPageState extends State<MusicPage>
           width: 520,
           child: FormTextField(
             controller: controller,
+            autofocus: true,
             multiline: true,
             decoration: InputDecoration(hintText: tr('把落雪音源脚本全文粘贴到这里')),
           ),

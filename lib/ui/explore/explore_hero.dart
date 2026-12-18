@@ -504,7 +504,8 @@ class ExploreHero extends StatelessWidget {
                 FocusRing(
                   radius: 999,
                   child: FilledButton.icon(
-                    autofocus: television && ShellForeground.of(context),
+                    // 不 autofocus 防晚到数据抢顶栏首焦，显式链到达。
+                    autofocus: false,
                     onPressed: onPlay,
                     style: FilledButton.styleFrom(
                       // 立即观看 = 白色大胶囊黑字，点击真实播放。

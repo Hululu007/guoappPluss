@@ -254,7 +254,8 @@ class _V3PressableState extends State<V3Pressable> {
       }
     },
     onKeyEvent: (_, event) {
-      if (event is KeyUpEvent) return KeyEventResult.ignored;
+      // 长按连发不重复激活，只认 KeyDown。
+      if (event is! KeyDownEvent) return KeyEventResult.ignored;
       final key = event.logicalKey;
       if (key == LogicalKeyboardKey.enter ||
           key == LogicalKeyboardKey.select ||

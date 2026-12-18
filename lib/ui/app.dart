@@ -803,6 +803,19 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
                   LogicalKeyboardKey.gameButtonA,
                   includeRepeats: false,
                 ): ActivateIntent(),
+                // ENTER 型遥控长按不连发激活（select 型同口径）。
+                SingleActivator(
+                  LogicalKeyboardKey.enter,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+                SingleActivator(
+                  LogicalKeyboardKey.numpadEnter,
+                  includeRepeats: false,
+                ): ActivateIntent(),
+                SingleActivator(
+                  LogicalKeyboardKey.space,
+                  includeRepeats: false,
+                ): ActivateIntent(),
               },
               child: AppScope(
                 repository: widget.repository,
@@ -910,7 +923,11 @@ class _BootScreen extends StatelessWidget {
                     ),
                     if (onRetry != null) ...[
                       const SizedBox(height: 16),
-                      TextButton(onPressed: onRetry, child: Text(tr('重新打开'))),
+                      TextButton(
+                        autofocus: true,
+                        onPressed: onRetry,
+                        child: Text(tr('重新打开')),
+                      ),
                     ],
                   ],
                 ),

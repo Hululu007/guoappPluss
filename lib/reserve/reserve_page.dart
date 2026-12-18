@@ -129,6 +129,7 @@ class _ReservePageState extends State<ReservePage> {
               child: Text(tr('取消')),
             ),
             FilledButton(
+              autofocus: true,
               onPressed: () => Navigator.pop(context, true),
               child: Text(tr('保存')),
             ),

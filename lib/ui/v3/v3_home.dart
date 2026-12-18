@@ -1814,10 +1814,9 @@ class _HeroCard extends StatelessWidget {
                           television: television,
                           inset: inset,
                           favorite: isFavorite(items[i]),
-                          autofocusPlay:
-                              television &&
-                              i == index &&
-                              ShellForeground.of(context),
+                          // 不 autofocus：Hero 数据晚到会把冷启动
+                          // 首焦从顶栏偷走；顶栏下键显式链到这里。
+                          autofocusPlay: false,
                           onPlay: () => onPlay(items[i]),
                           onDetail: () => onDetail(items[i]),
                           onToggleFavorite: () => onToggleFavorite(items[i]),

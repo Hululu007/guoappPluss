@@ -432,6 +432,7 @@ class _WordsDialogState extends State<_WordsDialog> {
                   Expanded(
                     child: FormTextField(
                       controller: _controller,
+                      autofocus: true,
                       maxLength: danmakuWordLength,
                       decoration: InputDecoration(
                         hintText: tr('输入要屏蔽的词'),

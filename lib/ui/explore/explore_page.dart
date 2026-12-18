@@ -1160,6 +1160,7 @@ class ExplorePageState extends State<ExplorePage> {
         message: feed.error,
         icon: Icons.cloud_off_rounded,
         action: tr('重试'),
+        autofocus: _remote,
         onAction: () => feed.reload(force: true),
       );
     }
@@ -1169,6 +1170,7 @@ class ExplorePageState extends State<ExplorePage> {
       message: tr('换一个分类看看'),
       icon: Icons.inbox_outlined,
       action: tr('刷新'),
+      autofocus: _remote,
       onAction: () => feed.reload(force: true),
     );
   }

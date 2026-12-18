@@ -596,6 +596,7 @@ class _RankingsPageState extends State<RankingsPage> {
         message: error,
         icon: Icons.leaderboard_outlined,
         action: tr('重试'),
+        autofocus: AppScope.of(context).television,
         onAction: () => unawaited(_load(force: true)),
       );
     }

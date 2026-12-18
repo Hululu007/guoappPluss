@@ -1111,6 +1111,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     message: tr('换个站源看看，或追剧后在这里看上线日历'),
                     icon: Icons.calendar_month_outlined,
                     action: tr('刷新'),
+                    autofocus: television,
                     onAction: () => unawaited(_load(force: true)),
                   )
                 : paged
