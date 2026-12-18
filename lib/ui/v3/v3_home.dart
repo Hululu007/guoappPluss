@@ -236,7 +236,7 @@ class V3HomeState extends State<V3Home> {
     final scrolledPast =
         _scroll.hasClients &&
         _screenHeight > 0 &&
-        _scroll.offset > _screenHeight * 0.45;
+        _scroll.offset > _screenHeight * 0.25;
     if (_heroCount <= 1 ||
         !_pager.hasClients ||
         !_heroTabActive ||
@@ -1119,7 +1119,7 @@ class V3HomeState extends State<V3Home> {
                           constraints: BoxConstraints(
                             maxHeight: switch (form) {
                               FormFactor.television =>
-                                MediaQuery.sizeOf(context).height * 0.56,
+                                MediaQuery.sizeOf(context).height / 3,
                               FormFactor.window =>
                                 (MediaQuery.sizeOf(context).height * 0.58)
                                     .clamp(440.0, 640.0),
@@ -2082,12 +2082,14 @@ class _HeroCard extends StatelessWidget {
         height: (screenHeight * 0.62).clamp(460.0, 600.0),
         child: pressable,
       ),
+      // TV/平板 Hero 高度占屏高三分之一（Jordan 2026-12-18
+      // 定版）：原 52%/56% 把分类与板块挤到首屏外。
       FormFactor.pad => SizedBox(
-        height: (screenHeight * 0.52).clamp(420.0, 600.0),
+        height: screenHeight / 3,
         child: pressable,
       ),
       FormFactor.television => SizedBox(
-        height: screenHeight * 0.56,
+        height: screenHeight / 3,
         child: pressable,
       ),
       FormFactor.window => SizedBox(
@@ -2317,7 +2319,7 @@ class _HeroPage extends StatelessWidget {
     final decodeWidth = (size.width * MediaQuery.devicePixelRatioOf(context))
         .round()
         .clamp(720, 1600);
-    final titleSize = size.height < 650 ? 42.0 : 48.0;
+    final titleSize = size.height < 650 ? 32.0 : 40.0;
     final meta = _televisionMeta;
     return Stack(
       fit: StackFit.expand,
@@ -2361,7 +2363,7 @@ class _HeroPage extends StatelessWidget {
         Positioned(
           left: inset,
           right: inset,
-          bottom: size.height < 650 ? 40 : 48,
+          bottom: size.height < 650 ? 22 : 32,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -2404,11 +2406,11 @@ class _HeroPage extends StatelessWidget {
                   constraints: const BoxConstraints(maxWidth: 820),
                   child: Text(
                     drama.description,
-                    maxLines: 2,
+                    maxLines: size.height < 650 ? 1 : 2,
                     overflow: TextOverflow.ellipsis,
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                      fontSize: 16,
+                      fontSize: 15,
                       height: 1.35,
                       color: Colors.white.withValues(alpha: 0.88),
                       shadows: const [
@@ -2418,7 +2420,7 @@ class _HeroPage extends StatelessWidget {
                   ),
                 ),
               ],
-              const SizedBox(height: 18),
+              const SizedBox(height: 12),
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
