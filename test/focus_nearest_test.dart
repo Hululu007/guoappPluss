@@ -283,4 +283,40 @@ void main() {
     expect(entry.hasPrimaryFocus, isTrue, reason: '落焦失败回本段 entry');
     expect(target.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('independent 壳层恢复不被页面级请求作废', (tester) async {
+    final shell = FocusNode(debugLabel: 'shell-entry');
+    final page = FocusNode(debugLabel: 'page-target');
+    addTearDown(() {
+      shell.dispose();
+      page.dispose();
+    });
+    var shown = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return shown
+                  ? Focus(
+                      focusNode: shell,
+                      child: const SizedBox(width: 80, height: 40),
+                    )
+                  : const SizedBox(width: 80, height: 40);
+            },
+          ),
+        ),
+      ),
+    );
+    ensureFocus(shell, independent: true, scrollIntoView: () {});
+    // 页面级新请求只作废页面链，不能让壳层恢复静默返回。
+    revealFocus(page);
+    rebuild(() => shown = true);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump();
+    }
+    expect(shell.hasPrimaryFocus, isTrue, reason: '独立代际链仍落焦');
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

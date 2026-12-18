@@ -96,6 +96,18 @@ String _focusLabel(FocusNode? node) =>
 /// 落焦代际号：每次新的落焦请求作废上一条未完成的重试链，
 /// 连续按键时旧链不再把焦点抢回上一格（新造的「乱跑」）。
 int _focusGeneration = 0;
+/// 壳层顶栏恢复独立代际：页面级新请求不得作废壳层恢复链，
+/// 否则切 tab 后第二帧静默返回、焦点停路由 scope。
+int _independentGeneration = 0;
+
+bool _generationValid(int gen, bool independent) =>
+    gen == (independent ? _independentGeneration : _focusGeneration);
+
+/// 静止画面无新帧时 postFrame 永远不跑：登记后强制调度一帧。
+void _nextFrame(FrameCallback callback) {
+  WidgetsBinding.instance.addPostFrameCallback(callback);
+  WidgetsBinding.instance.ensureVisualUpdate();
+}
 
 void revealFocus(
   FocusNode node, {
@@ -106,13 +118,15 @@ void revealFocus(
   int attempt = 0,
   int? generation,
   VoidCallback? fallback,
+  bool independent = false,
 }) {
-  final gen = generation ?? ++_focusGeneration;
-  if (gen != _focusGeneration) return;
+  final gen =
+      generation ?? (independent ? ++_independentGeneration : ++_focusGeneration);
+  if (!_generationValid(gen, independent)) return;
   final context = node.context;
   if (context == null || !context.mounted) {
     if (attempt < 2) {
-      WidgetsBinding.instance.addPostFrameCallback(
+      _nextFrame(
         (_) => revealFocus(
           node,
           alignmentPolicy: alignmentPolicy,
@@ -122,6 +136,7 @@ void revealFocus(
           attempt: attempt + 1,
           generation: gen,
           fallback: fallback,
+          independent: independent,
         ),
       );
     } else {
@@ -158,8 +173,8 @@ void revealFocus(
   // 第二段下一帧再落焦：滚动引起的重建已完成，节点不会刚
   // 聚焦就被 detach 回落上一格。代际号作废被新按键取代的链；
   // 目标若在这一帧被移出树，交回重试/miss 口径，不静默吞。
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    if (gen != _focusGeneration) return;
+  _nextFrame((_) {
+    if (!_generationValid(gen, independent)) return;
     final targetContext = node.context;
     if (targetContext == null || !targetContext.mounted) {
       if (attempt < 2) {
@@ -172,6 +187,7 @@ void revealFocus(
           attempt: attempt + 1,
           generation: gen,
           fallback: fallback,
+          independent: independent,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
@@ -184,8 +200,8 @@ void revealFocus(
     // 焦点会掉到路由 scope，后续按键整页失效。下一帧确认
     // 没落上且焦点悬空，就回本段 entry（fallback）或重试，
     // 不停在 _ModalScope；焦点已在别的真实节点上则不抢。
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (gen != _focusGeneration || node.hasPrimaryFocus) return;
+    _nextFrame((_) {
+      if (!_generationValid(gen, independent) || node.hasPrimaryFocus) return;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
       traceFocus('reveal-fallback ${_focusLabel(node)}');
@@ -200,6 +216,7 @@ void revealFocus(
           curve: curve,
           attempt: attempt + 1,
           generation: gen,
+          independent: independent,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
@@ -221,11 +238,18 @@ void ensureFocus(
   int attempt = 0,
   int? generation,
   VoidCallback? fallback,
+  bool independent = false,
 }) {
-  final gen = generation ?? ++_focusGeneration;
-  if (gen != _focusGeneration) return;
+  final gen =
+      generation ?? (independent ? ++_independentGeneration : ++_focusGeneration);
+  if (!_generationValid(gen, independent)) return;
   if (node.context != null) {
-    revealFocus(node, generation: gen, fallback: fallback);
+    revealFocus(
+      node,
+      generation: gen,
+      fallback: fallback,
+      independent: independent,
+    );
     return;
   }
   if (attempt >= 18) {
@@ -234,13 +258,14 @@ void ensureFocus(
     return;
   }
   if (attempt % 6 == 0) scrollIntoView?.call();
-  WidgetsBinding.instance.addPostFrameCallback(
+  _nextFrame(
     (_) => ensureFocus(
       node,
       scrollIntoView: scrollIntoView,
       attempt: attempt + 1,
       generation: gen,
       fallback: fallback,
+      independent: independent,
     ),
   );
 }

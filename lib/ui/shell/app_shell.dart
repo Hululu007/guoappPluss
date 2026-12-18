@@ -674,7 +674,11 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.explore || AppTab.history => null,
     };
     if (entry?.context != null) {
-      revealFocus(entry!);
+      ensureFocus(
+        entry!,
+        independent: true,
+        fallback: () => _tabFocus[_tab.index].requestFocus(),
+      );
       return KeyEventResult.handled;
     }
     final moved =
@@ -988,7 +992,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         entry?.context == null) {
                       return KeyEventResult.ignored;
                     }
-                    revealFocus(entry!);
+                    ensureFocus(
+                      entry!,
+                      independent: true,
+                      fallback: () =>
+                          _tabFocus[_tab.index].requestFocus(),
+                    );
                     return KeyEventResult.handled;
                   },
                   child: _topNav(television: true),
