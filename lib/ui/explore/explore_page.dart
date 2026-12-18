@@ -163,9 +163,8 @@ class ExplorePageState extends State<ExplorePage> {
     final primary = FocusManager.instance.primaryFocus;
     // 弹窗/输入框抢键边界：页面段表让位。
     final primaryContext = primary?.context;
-    if (primaryContext != null &&
-        (ModalRoute.of(primaryContext) is PopupRoute ||
-            focusedTextField() != null)) {
+    if (pageRouteCovered(context) ||
+        (primaryContext != null && focusedTextField() != null)) {
       return KeyEventResult.ignored;
     }
     if (primary == null || primary is FocusScopeNode) {

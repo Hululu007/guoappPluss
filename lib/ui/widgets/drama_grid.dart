@@ -200,13 +200,24 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   final _columns = GridColumnsRef();
   final _tileFocus = <String, FocusNode>{};
 
+  /// 稳定键：剧 id + 同 id 第几次出现。刷新/头部插入后下标
+  /// 平移，键不变，焦点节点与 widget 不整格重建丢焦；
+  /// 同剧重复出现仍各用各的节点。
+  String _keyFor(int index) {
+    final id = widget.items[index].id;
+    var occurrence = 0;
+    for (var i = 0; i < index; i++) {
+      if (widget.items[i].id == id) occurrence++;
+    }
+    return '$id#$occurrence';
+  }
+
   FocusNode _nodeFor(int index, Drama drama) {
     if (index == 0 && widget.firstFocusNode != null) {
       return widget.firstFocusNode!;
     }
-    // 键带下标：同剧在网格里重复出现时不共用一个节点。
     return _tileFocus.putIfAbsent(
-      '$index:${drama.id}',
+      _keyFor(index),
       () => FocusNode(debugLabel: 'grid-tile-${drama.id}'),
     );
   }
@@ -219,21 +230,38 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     // THL remote_grid didUpdateWidget 机制，自行实现）。
     final primary = FocusManager.instance.primaryFocus;
     int? lostIndex;
-    final stale = <String>[];
-    for (final entry in _tileFocus.entries) {
-      final at = int.tryParse(entry.key.split(':').first) ?? -1;
-      final alive =
-          at >= 0 &&
-          at < widget.items.length &&
-          entry.key == '$at:${widget.items[at].id}';
-      if (!alive) {
-        stale.add(entry.key);
-        if (entry.value == primary) lostIndex = at;
+    final aliveKeys = {
+      for (var i = 0; i < widget.items.length; i++) _keyFor(i),
+    };
+    // 焦点所在旧卡的位置：按旧 items 找，恢复到同位置新卡。
+    if (primary != null) {
+      for (var i = 0; i < oldWidget.items.length; i++) {
+        final id = oldWidget.items[i].id;
+        var occurrence = 0;
+        for (var j = 0; j < i; j++) {
+          if (oldWidget.items[j].id == id) occurrence++;
+        }
+        if (_tileFocus['$id#$occurrence'] == primary &&
+            !aliveKeys.contains('$id#$occurrence')) {
+          lostIndex = i;
+        }
       }
     }
+    final stale = [
+      for (final key in _tileFocus.keys)
+        if (!aliveKeys.contains(key)) key,
+    ];
     for (final key in stale) {
       final node = _tileFocus.remove(key);
-      if (node != null && !node.hasFocus) node.dispose();
+      if (node == null) continue;
+      if (node.hasFocus) {
+        // 先 unfocus 再下一帧 dispose：不泄漏，也不在
+        // 焦点恢复前把节点抽掉。
+        node.unfocus();
+        WidgetsBinding.instance.addPostFrameCallback((_) => node.dispose());
+      } else {
+        node.dispose();
+      }
     }
     if (lostIndex != null && widget.items.isNotEmpty) {
       final target = lostIndex.clamp(0, widget.items.length - 1);
@@ -254,6 +282,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   /// 先滚再落焦：目标行未构建时先把页面滚半屏，
   /// 下一帧目标构建后再落焦（ensureFocus 两帧重试），
   /// 不再 context==null 直接放弃还吞键。
+  /// [direction] 0=同行移动不纵滚，±1=跨行按向滚半屏。
   void _focusAt(int index, {int direction = 1}) {
     if (index < 0 || index >= widget.items.length) return;
     final node = _nodeFor(index, widget.items[index]);
@@ -263,18 +292,20 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     }
     ensureFocus(
       node,
-      scrollIntoView: () {
-        final position = Scrollable.maybeOf(context)?.position;
-        if (position == null || position.axis != Axis.vertical) return;
-        final step = position.viewportDimension * 0.5 * direction;
-        final target = (position.pixels + step).clamp(
-          position.minScrollExtent,
-          position.maxScrollExtent,
-        );
-        // 长按连发 immediate，不叠滚动动画。
-        position.jumpTo(target);
-      },
+      scrollIntoView: direction == 0 ? null : () => _scrollGrid(direction),
     );
+  }
+
+  void _scrollGrid(int direction) {
+    final position = Scrollable.maybeOf(context)?.position;
+    if (position == null || position.axis != Axis.vertical) return;
+    final step = position.viewportDimension * 0.5 * direction;
+    final target = (position.pixels + step).clamp(
+      position.minScrollExtent,
+      position.maxScrollExtent,
+    );
+    // 长按连发 immediate，不叠滚动动画。
+    position.jumpTo(target);
   }
 
   /// TV/平板网格显式方向键：左右行内走（行尾续下一行首）、
@@ -294,7 +325,11 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowRight:
         if (index + 1 >= count) return KeyEventResult.handled;
-        _focusAt(index + 1, direction: 1);
+        // 同行右移不纵滚；行尾续下一行首才向下滚。
+        _focusAt(
+          index + 1,
+          direction: index % columns == columns - 1 ? 1 : 0,
+        );
       case LogicalKeyboardKey.arrowLeft:
         if (index % columns == 0) {
           final exit = widget.onLeftEdge;
@@ -302,7 +337,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
           exit();
           return KeyEventResult.handled;
         }
-        _focusAt(index - 1, direction: -1);
+        _focusAt(index - 1, direction: 0);
       case LogicalKeyboardKey.arrowDown:
         if (index + columns >= count) return KeyEventResult.handled;
         _focusAt(index + columns, direction: 1);
@@ -330,7 +365,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     itemBuilder: (context, index) {
       final drama = widget.items[index];
       final tile = Focus(
-        key: ValueKey('$index:${drama.id}'),
+        key: ValueKey(_keyFor(index)),
         canRequestFocus: false,
         skipTraversal: true,
         onKeyEvent: (_, event) => _onTileKey(index, event),
@@ -349,7 +384,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
       final played = widget.entered;
       if (played == null) return tile;
       return EnterOnce(
-        key: ValueKey('$index:${drama.id}'),
+        key: ValueKey(_keyFor(index)),
         id: drama.id,
         played: played,
         index: index,

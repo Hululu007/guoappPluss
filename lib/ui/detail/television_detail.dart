@@ -280,7 +280,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   KeyEventResult _onKey(KeyEvent event) {
     final key = event.logicalKey;
-    if (!_arrows.contains(key) || !_focus.hasPrimaryFocus) {
+    if (!_arrows.contains(key) ||
+        !_focus.hasPrimaryFocus ||
+        pageRouteCovered(context)) {
       return KeyEventResult.ignored;
     }
     if (event is KeyUpEvent) {

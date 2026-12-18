@@ -145,4 +145,56 @@ void main() {
     await tester.pump();
     expect(target.hasPrimaryFocus, isTrue, reason: '滚入构建后下一帧落焦');
   }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('ensureFocus 新请求作废旧链，不抢回上一格', (tester) async {
+    final stale = FocusNode(debugLabel: 'stale-target');
+    final fresh = FocusNode(debugLabel: 'fresh-target');
+    addTearDown(() {
+      stale.dispose();
+      fresh.dispose();
+    });
+    var showStale = false;
+    var showFresh = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return Row(
+                children: [
+                  if (showStale)
+                    Focus(
+                      focusNode: stale,
+                      child: const SizedBox(width: 80, height: 40),
+                    ),
+                  if (showFresh)
+                    Focus(
+                      focusNode: fresh,
+                      child: const SizedBox(width: 80, height: 40),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    // 旧链先发起（目标未构建），新链随后发起并先构建：
+    // 旧目标之后才构建出来，也不能把焦点抢回去。
+    ensureFocus(stale, scrollIntoView: () {});
+    ensureFocus(
+      fresh,
+      scrollIntoView: () => rebuild(() => showFresh = true),
+    );
+    await tester.pump();
+    await tester.pump();
+    expect(fresh.hasPrimaryFocus, isTrue);
+    rebuild(() => showStale = true);
+    await tester.pump();
+    await tester.pump();
+    expect(fresh.hasPrimaryFocus, isTrue, reason: '旧链已作废，不抢焦');
+    expect(stale.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
 }

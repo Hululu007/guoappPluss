@@ -91,6 +91,10 @@ String _focusLabel(FocusNode? node) =>
 /// 视口（不连带滚外层竖向列表，右键不让整页纵向跳动）；
 /// 目标未构建（懒列表屏外）时不静默作废，下一帧重试，
 /// 最多两帧，仍不在树上则交回调用方的段表处理。
+/// 落焦代际号：每次新的落焦请求作废上一条未完成的重试链，
+/// 连续按键时旧链不再把焦点抢回上一格（新造的「乱跑」）。
+int _focusGeneration = 0;
+
 void revealFocus(
   FocusNode node, {
   ScrollPositionAlignmentPolicy? alignmentPolicy,
@@ -98,7 +102,10 @@ void revealFocus(
   Duration? duration,
   Curve? curve,
   int attempt = 0,
+  int? generation,
 }) {
+  final gen = generation ?? ++_focusGeneration;
+  if (gen != _focusGeneration) return;
   final context = node.context;
   if (context == null || !context.mounted) {
     if (attempt < 2) {
@@ -110,6 +117,7 @@ void revealFocus(
           duration: duration,
           curve: curve,
           attempt: attempt + 1,
+          generation: gen,
         ),
       );
     } else {
@@ -141,29 +149,46 @@ void revealFocus(
   );
 }
 
-/// 先滚再落焦：目标不在构建树时先让宿主把该 index 滚进视口
-/// （[scrollIntoView] 只发起一次），随后按帧重试约 300ms，
-/// 动画滚动（180ms）期间目标构建出来即落焦，不提前判 miss。
+/// 先滚再落焦：目标不在构建树时先让宿主把该 index 滚进视口，
+/// 随后按帧重试约 300ms，动画滚动（180ms）期间目标构建出来
+/// 即落焦，不提前判 miss。滚动每 6 帧补发一次：一次半屏不够
+/// 时继续滚，不再静默 miss 还吞键。代际号保证新按键立刻
+/// 作废旧链，多条链不并发抢焦。
 /// 横滑带/网格屏外目标统一走这里，不再 context==null 直接放弃
 /// 还返回 handled 让下键像没反应。
 void ensureFocus(
   FocusNode node, {
   VoidCallback? scrollIntoView,
   int attempt = 0,
+  int? generation,
 }) {
+  final gen = generation ?? ++_focusGeneration;
+  if (gen != _focusGeneration) return;
   if (node.context != null) {
-    revealFocus(node);
+    revealFocus(node, generation: gen);
     return;
   }
   if (attempt >= 18) {
     traceFocus('ensure-miss ${_focusLabel(node)}');
     return;
   }
-  if (attempt == 0) scrollIntoView?.call();
+  if (attempt % 6 == 0) scrollIntoView?.call();
   WidgetsBinding.instance.addPostFrameCallback(
-    (_) => ensureFocus(node, scrollIntoView: scrollIntoView, attempt: attempt + 1),
+    (_) => ensureFocus(
+      node,
+      scrollIntoView: scrollIntoView,
+      attempt: attempt + 1,
+      generation: gen,
+    ),
   );
 }
+
+/// 本页路由已被弹窗/新页面盖住（不管是不是 PopupRoute：
+/// showGeneralDialog、底部弹层、自定义 Overlay 路由都算）。
+/// 页面段表此时必须让位，否则焦点还停在页面节点时方向键
+/// 被页面表吃掉，弹层里按了没反应。
+bool pageRouteCovered(BuildContext context) =>
+    ModalRoute.of(context)?.isCurrent == false;
 
 /// 显式焦点段标记：挂在已接段表的页面（首页/分类页）根部。
 /// 段内方向键只走页面显式表，表里查不到就停住，不再回落
@@ -182,10 +207,9 @@ class ExplicitFocusScope extends InheritedWidget {
 bool _explicitOnly(FocusNode node) {
   final context = node.context;
   if (context == null) return false;
-  // 弹窗/底部弹层是独立路由，方向键仍需遍历钮组，
-  // 页面段表必须让位，不能把弹窗焦点困死。
-  final route = ModalRoute.of(context);
-  if (route is PopupRoute) return false;
+  // 弹层是独立路由（不限 PopupRoute），方向键仍需遍历钮组；
+  // 本页被盖住时页面段表让位，不能把弹层焦点困死或抢键。
+  if (pageRouteCovered(context)) return false;
   return ExplicitFocusScope.of(context);
 }
 

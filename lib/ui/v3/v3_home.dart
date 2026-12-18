@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
@@ -89,6 +90,12 @@ class V3HomeState extends State<V3Home> {
   /// 分类下键依次进继续观看/热门/漫剧/真人/AI/为你推荐等板块，
   /// 不再靠几何遍历在 Hero、顶栏、侧栏之间乱跳。
   List<_RailFocusGroup> _focusRails = const [];
+  // 板块锚点：落焦按锚点 RenderBox 精确算 offset，不盲滚撞目标。
+  final _railAnchors = <String, GlobalKey>{};
+  GlobalKey _railAnchor(String scope) =>
+      _railAnchors.putIfAbsent(scope, () => GlobalKey());
+  // 板块落焦代际：新按键作废旧的滚动重试链，不并发抢焦。
+  int _railFocusGen = 0;
   final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
@@ -465,21 +472,51 @@ class V3HomeState extends State<V3Home> {
     return false;
   }
 
-  bool _focusRailAt(int index, {int attempt = 0}) {
-    if (index < 0 || index >= _focusRails.length) return false;
-    if (_focusRailEntry(_focusRails[index])) return true;
-    // 板块在屏外时 sliver 未构建、焦点节点不在树上：
-    // 先往下滚一屏再落焦，不能让下键像没反应。
-    if (attempt >= 4 || !_scroll.hasClients) return false;
+  /// 按锚点精确滚动到板块顶部：锚点已构建时用视口
+  /// getOffsetToReveal 算 offset 一次 jumpTo，不盲滚 0.7 屏
+  /// ×4 跳过板块；锚点未构建（超出 cacheExtent）时才按屏
+  /// 步进逼近，每步复查锚点，构建出来立刻精确对齐。
+  bool _scrollToRail(_RailFocusGroup group, {required bool down}) {
+    final anchorContext = group.anchor.currentContext;
+    if (anchorContext != null && _scroll.hasClients) {
+      final box = anchorContext.findRenderObject();
+      if (box is RenderBox && box.attached) {
+        final viewport = RenderAbstractViewport.of(box);
+        final target = viewport
+            .getOffsetToReveal(box, 0)
+            .offset
+            .clamp(0.0, _scroll.position.maxScrollExtent);
+        if ((target - _scroll.position.pixels).abs() > 1) {
+          _scroll.jumpTo(target);
+        }
+        return true;
+      }
+    }
+    if (!_scroll.hasClients) return false;
     final position = _scroll.position;
-    final target = (position.pixels + position.viewportDimension * 0.7).clamp(
+    final step = position.viewportDimension * 0.9 * (down ? 1 : -1);
+    final target = (position.pixels + step).clamp(
       0.0,
       position.maxScrollExtent,
     );
-    if (target <= position.pixels) return false;
+    if (target == position.pixels) return false;
     _scroll.jumpTo(target);
+    return true;
+  }
+
+  bool _focusRailAt(int index, {int attempt = 0, int? generation}) {
+    if (index < 0 || index >= _focusRails.length) return false;
+    final gen = generation ?? ++_railFocusGen;
+    if (gen != _railFocusGen) return true;
+    final group = _focusRails[index];
+    if (_focusRailEntry(group)) return true;
+    if (attempt >= 6) {
+      traceFocus('rail-miss ${group.scope}');
+      return false;
+    }
+    if (!_scrollToRail(group, down: true)) return false;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _focusRailAt(index, attempt: attempt + 1);
+      if (mounted) _focusRailAt(index, attempt: attempt + 1, generation: gen);
     });
     return true;
   }
@@ -487,21 +524,19 @@ class V3HomeState extends State<V3Home> {
   /// 回到上一分区：上一板块的卡片行（不是它的标题，
   /// 否则上键要在标题与卡片间多走一步且容易绕圈），
   /// 第一板块上方回分类行。
-  bool _focusAboveRail(int index, {int attempt = 0}) {
+  bool _focusAboveRail(int index, {int attempt = 0, int? generation}) {
+    final gen = generation ?? ++_railFocusGen;
+    if (gen != _railFocusGen) return true;
     for (var i = index - 1; i >= 0; i--) {
       if (_focusRailCard(_focusRails[i])) return true;
       if (_focusRailEntry(_focusRails[i])) return true;
     }
-    if (index > 0 && attempt < 4 && _scroll.hasClients) {
-      final position = _scroll.position;
-      final target = (position.pixels - position.viewportDimension * 0.7).clamp(
-        0.0,
-        position.maxScrollExtent,
-      );
-      if (target < position.pixels) {
-        _scroll.jumpTo(target);
+    if (index > 0 && attempt < 6) {
+      if (_scrollToRail(_focusRails[index - 1], down: false)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) _focusAboveRail(index, attempt: attempt + 1);
+          if (mounted) {
+            _focusAboveRail(index, attempt: attempt + 1, generation: gen);
+          }
         });
         return true;
       }
@@ -535,9 +570,8 @@ class V3HomeState extends State<V3Home> {
     // 弹窗/输入框抢键边界：焦点在弹窗路由或文本框里时
     // 页面段表让位，不吃方向键。
     final primaryContext = primary?.context;
-    if (primaryContext != null &&
-        (ModalRoute.of(primaryContext) is PopupRoute ||
-            focusedTextField() != null)) {
+    if (pageRouteCovered(context) ||
+        (primaryContext != null && focusedTextField() != null)) {
       return KeyEventResult.ignored;
     }
     // 冷启动/返回后焦点悬空（null 或只剩 scope）：第一下
@@ -646,18 +680,7 @@ class V3HomeState extends State<V3Home> {
       } else if (down) {
         // 分类下键进第一板块（继续观看/热门剧…），
         // 不再回上方 Hero 立即播放把下行链堵死。
-        debugPrint(
-          'RAILDEBUG down rails=${_focusRails.length} '
-          'scopes=${_focusRails.map((g) => g.scope).toList()} '
-          'titleCtx=${_focusRails.map((g) => g.titleNode?.context != null).toList()} '
-          'scroll=${_scroll.hasClients ? _scroll.position.pixels : -1}/'
-          '${_scroll.hasClients ? _scroll.position.maxScrollExtent : -1}',
-        );
         _focusRailAt(0);
-        debugPrint(
-          'RAILDEBUG after primary='
-          '${FocusManager.instance.primaryFocus?.debugLabel}',
-        );
       }
       return KeyEventResult.handled;
     }
@@ -904,6 +927,7 @@ class V3HomeState extends State<V3Home> {
           bool title = true,
           bool action = false,
         }) => _RailFocusGroup(
+          anchor: _railAnchor(scope),
           scope: scope,
           itemIds: [for (final drama in items) drama.id],
           titleNode: remote && title ? _railTitleNode(scope) : null,
@@ -968,6 +992,9 @@ class V3HomeState extends State<V3Home> {
                 onRefresh: _refreshAll,
                 child: CustomScrollView(
                   controller: _scroll,
+                  // TV/平板预构建全部板块：锚点与焦点节点都在树上，
+                  // 下键按锚点精确落焦，不靠盲滚撞未构建板块。
+                  cacheExtent: remote ? 4000 : null,
                   physics: const AlwaysScrollableScrollPhysics(),
                   slivers: [
                     SliverToBoxAdapter(
@@ -1061,6 +1088,7 @@ class V3HomeState extends State<V3Home> {
                     if (form != FormFactor.television && history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:continue'),
                           padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
                           child: _ContinueRail(
                             entries: history,
@@ -1085,6 +1113,7 @@ class V3HomeState extends State<V3Home> {
                     if (rankItems.isNotEmpty && _rankTab != null)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:rank:${_rankTab!.id}'),
                           padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
                           child: _Rail(
                             title: tr('热门剧'),
@@ -1120,6 +1149,7 @@ class V3HomeState extends State<V3Home> {
                               _sectionFeeds[section.tab.id]!.error.isNotEmpty))
                         SliverToBoxAdapter(
                           child: Padding(
+                            key: _railAnchor('home:section:${source.id}:${section.tab.id}'),
                             padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                             child: _EmptyRail(
                               title: section.title,
@@ -1159,6 +1189,7 @@ class V3HomeState extends State<V3Home> {
                           .isNotEmpty)
                         SliverToBoxAdapter(
                           child: Padding(
+                            key: _railAnchor('home:section:${source.id}:${section.tab.id}'),
                             padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                             child: _Rail(
                               title: section.title,
@@ -1196,6 +1227,7 @@ class V3HomeState extends State<V3Home> {
                     if (recommend.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:recommend:${source.id}'),
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('为你推荐'),
@@ -1238,6 +1270,7 @@ class V3HomeState extends State<V3Home> {
                     if (form == FormFactor.television && history.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:continue'),
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _ContinueRail(
                             entries: history,
@@ -1263,6 +1296,7 @@ class V3HomeState extends State<V3Home> {
                     if (_tmdbTrends.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:tmdb'),
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('TMDB 每周趋势'),
@@ -1291,6 +1325,7 @@ class V3HomeState extends State<V3Home> {
                     if (favorites.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
+                          key: _railAnchor('home:favorites'),
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('追剧速递'),
@@ -1565,11 +1600,13 @@ class _HomeSection {
 /// 首页板块焦点分区：标题/动作钮 + 卡片行，方向键按分区走。
 class _RailFocusGroup {
   const _RailFocusGroup({
+    required this.anchor,
     required this.scope,
     required this.itemIds,
     this.titleNode,
     this.actionNode,
   });
+  final GlobalKey anchor;
   final String scope;
   final List<String> itemIds;
   final FocusNode? titleNode;
