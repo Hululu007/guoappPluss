@@ -23,7 +23,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: FocusTraversalGroup(
-            policy: NearestTraversalPolicy(requestFocusCallback: revealFocus),
+            policy: NearestTraversalPolicy(),
             child: Stack(
               children: [
                 // 顶栏宽搜索框：默认方向算法会抢走分类行右键。
@@ -88,7 +88,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: FocusTraversalGroup(
-            policy: NearestTraversalPolicy(requestFocusCallback: revealFocus),
+            policy: NearestTraversalPolicy(),
             child: ExplicitFocusScope(
               child: Row(
                 children: [
@@ -284,13 +284,16 @@ void main() {
     expect(target.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  testWidgets('independent 壳层恢复不被页面级请求作废', (tester) async {
+  testWidgets('壳层 token 恢复不被页面级请求作废，页面先抢焦也能抢回', (
+    tester,
+  ) async {
     final shell = FocusNode(debugLabel: 'shell-entry');
     final page = FocusNode(debugLabel: 'page-target');
     addTearDown(() {
       shell.dispose();
       page.dispose();
     });
+    final shellToken = FocusChainToken();
     var shown = false;
     late StateSetter rebuild;
     await tester.pumpWidget(
@@ -299,24 +302,125 @@ void main() {
           body: StatefulBuilder(
             builder: (context, setState) {
               rebuild = setState;
-              return shown
-                  ? Focus(
+              return Row(
+                children: [
+                  if (shown)
+                    Focus(
                       focusNode: shell,
                       child: const SizedBox(width: 80, height: 40),
-                    )
-                  : const SizedBox(width: 80, height: 40);
+                    ),
+                  Focus(
+                    focusNode: page,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
+                ],
+              );
             },
           ),
         ),
       ),
     );
-    ensureFocus(shell, independent: true, scrollIntoView: () {});
-    // 页面级新请求只作废页面链，不能让壳层恢复静默返回。
+    ensureFocus(shell, token: shellToken, scrollIntoView: () {});
+    // 页面级新请求只作废页面链，不能让壳层恢复静默返回；
+    // 页面节点真实构建并先抢到焦点，壳层目标构建后仍抢回。
     revealFocus(page);
+    await tester.pump();
+    await tester.pump();
+    expect(page.hasPrimaryFocus, isTrue, reason: '页面先抢焦');
     rebuild(() => shown = true);
     for (var i = 0; i < 6; i++) {
       await tester.pump();
     }
-    expect(shell.hasPrimaryFocus, isTrue, reason: '独立代际链仍落焦');
+    expect(shell.hasPrimaryFocus, isTrue, reason: '独立 token 链仍落焦');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('壳层两条恢复链 token 分开，互不作废', (tester) async {
+    final sidebar = FocusNode(debugLabel: 'sidebar-entry');
+    final header = FocusNode(debugLabel: 'header-entry');
+    addTearDown(() {
+      sidebar.dispose();
+      header.dispose();
+    });
+    final sidebarToken = FocusChainToken();
+    final headerToken = FocusChainToken();
+    var showSidebar = false;
+    var showHeader = false;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: StatefulBuilder(
+            builder: (context, setState) {
+              rebuild = setState;
+              return Row(
+                children: [
+                  if (showSidebar)
+                    Focus(
+                      focusNode: sidebar,
+                      child: const SizedBox(width: 80, height: 40),
+                    ),
+                  if (showHeader)
+                    Focus(
+                      focusNode: header,
+                      child: const SizedBox(width: 80, height: 40),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    // 两条链先后发起：后发的顶栏链不能作废先发的侧栏链
+    // （此前共用一个全局独立计数器正是这个坑）。
+    ensureFocus(sidebar, token: sidebarToken, scrollIntoView: () {});
+    ensureFocus(header, token: headerToken, scrollIntoView: () {});
+    rebuild(() => showSidebar = true);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(sidebar.hasPrimaryFocus, isTrue, reason: '侧栏链未被顶栏链作废');
+    rebuild(() => showHeader = true);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(header.hasPrimaryFocus, isTrue, reason: '顶栏链随后也落焦');
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('几何遍历同步落焦，连续按键不互相作废', (tester) async {
+    final nodes = [
+      for (var i = 0; i < 3; i++) FocusNode(debugLabel: 'capsule-$i'),
+    ];
+    addTearDown(() {
+      for (final node in nodes) {
+        node.dispose();
+      }
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: FocusTraversalGroup(
+            policy: NearestTraversalPolicy(),
+            child: Row(
+              children: [
+                for (final node in nodes)
+                  Focus(
+                    focusNode: node,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    nodes[0].requestFocus();
+    await tester.pump();
+    // 不等帧连按两次右键：同步落焦时第二下已站在第二格，
+    // 应落到第三格；延迟链代际作废时只会落到第二格。
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump();
+    expect(nodes[2].hasPrimaryFocus, isTrue, reason: '连按两下走两格');
   }, timeout: const Timeout(Duration(seconds: 90)));
 }

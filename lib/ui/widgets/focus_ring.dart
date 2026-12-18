@@ -86,22 +86,22 @@ void traceFocus(String message) {
 String _focusLabel(FocusNode? node) =>
     node?.debugLabel ?? node?.runtimeType.toString() ?? 'null';
 
-/// 保证可见再落焦（借鉴 THL remote_target 机制，自行实现）：
-/// 目标已构建时先只滚最近的滚动祖先把目标带入视口（不连带
-/// 滚外层竖向列表，右键不让整页纵向跳动），下一帧再请求
-/// 焦点——同帧先落焦再 jumpTo 会触发 sliver 重建把刚聚焦的
-/// 节点 detach，焦点回落上一格（分类下键进板块标题实证）；
-/// 目标未构建（懒列表屏外）时不静默作废，下一帧重试，
-/// 最多两帧，仍不在树上则交回调用方的段表处理。
-/// 落焦代际号：每次新的落焦请求作废上一条未完成的重试链，
-/// 连续按键时旧链不再把焦点抢回上一格（新造的「乱跑」）。
-int _focusGeneration = 0;
-/// 壳层顶栏恢复独立代际：页面级新请求不得作废壳层恢复链，
-/// 否则切 tab 后第二帧静默返回、焦点停路由 scope。
-int _independentGeneration = 0;
+/// 落焦链 token：同一用途共用一个 token，每次新请求递增
+/// 其代际、作废该用途上一条未完成的重试链，连续按键时旧链
+/// 不再把焦点抢回上一格（新造的「乱跑」）。不同用途各用
+/// 各的 token 互不作废：页面级请求不能作废壳层恢复链
+/// （否则切 tab 后第二帧静默返回、焦点停路由 scope），壳层
+/// 侧栏右键进内容与顶栏下键进内容两条恢复链也不能互相
+/// 作废——此前共用一个全局独立计数器正是这个坑。
+class FocusChainToken {
+  int _generation = 0;
+  int _next() => ++_generation;
+  bool _valid(int generation) => generation == _generation;
+}
 
-bool _generationValid(int gen, bool independent) =>
-    gen == (independent ? _independentGeneration : _focusGeneration);
+/// 页面级落焦链默认 token：显式段表内的 reveal/ensure 共用，
+/// 新按键作废旧链。
+final _pageFocusToken = FocusChainToken();
 
 /// 静止画面无新帧时 postFrame 永远不跑：登记后强制调度一帧。
 void _nextFrame(FrameCallback callback) {
@@ -109,6 +109,55 @@ void _nextFrame(FrameCallback callback) {
   WidgetsBinding.instance.ensureVisualUpdate();
 }
 
+/// 几何遍历同步落焦：未接显式段表的页面方向键走最近邻，
+/// 落点当场 requestFocus，不走 revealFocus 的「先滚、下一帧
+/// 落焦」延迟链——延迟链带代际作废，连续按键互相作废只剩
+/// 最后一次生效，真机表现为卡键迟滞。几何候选本就限定在
+/// 视口内，滚动只作下一帧的补正（目标被裁边时带入视口），
+/// 且焦点已移走就不滚，避免把页面拽回上一格。
+void focusSync(
+  FocusNode node, {
+  ScrollPositionAlignmentPolicy? alignmentPolicy,
+  double? alignment,
+  Duration? duration,
+  Curve? curve,
+}) {
+  traceFocus(
+    '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
+    '${_focusLabel(node)} (sync)',
+  );
+  node.requestFocus();
+  final context = node.context;
+  if (context == null || !context.mounted) return;
+  _nextFrame((_) {
+    if (!node.hasPrimaryFocus) return;
+    final targetContext = node.context;
+    if (targetContext == null || !targetContext.mounted) return;
+    final box = targetContext.findRenderObject();
+    if (box is! RenderBox || !box.attached || !box.hasSize) return;
+    final scrollable = Scrollable.maybeOf(targetContext);
+    if (scrollable == null) {
+      box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+    } else {
+      scrollable.position.ensureVisible(
+        box,
+        alignment: alignment ?? 0,
+        alignmentPolicy:
+            alignmentPolicy ?? ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+        duration: duration ?? Duration.zero,
+        curve: curve ?? Curves.ease,
+      );
+    }
+  });
+}
+
+/// 保证可见再落焦（借鉴 THL remote_target 机制，自行实现）：
+/// 目标已构建时先只滚最近的滚动祖先把目标带入视口（不连带
+/// 滚外层竖向列表，右键不让整页纵向跳动），下一帧再请求
+/// 焦点——同帧先落焦再 jumpTo 会触发 sliver 重建把刚聚焦的
+/// 节点 detach，焦点回落上一格（分类下键进板块标题实证）；
+/// 目标未构建（懒列表屏外）时不静默作废，下一帧重试，
+/// 最多两帧，仍不在树上则交回调用方的段表处理。
 void revealFocus(
   FocusNode node, {
   ScrollPositionAlignmentPolicy? alignmentPolicy,
@@ -118,11 +167,11 @@ void revealFocus(
   int attempt = 0,
   int? generation,
   VoidCallback? fallback,
-  bool independent = false,
+  FocusChainToken? token,
 }) {
-  final gen =
-      generation ?? (independent ? ++_independentGeneration : ++_focusGeneration);
-  if (!_generationValid(gen, independent)) return;
+  final chain = token ?? _pageFocusToken;
+  final gen = generation ?? chain._next();
+  if (!chain._valid(gen)) return;
   final context = node.context;
   if (context == null || !context.mounted) {
     if (attempt < 2) {
@@ -136,7 +185,7 @@ void revealFocus(
           attempt: attempt + 1,
           generation: gen,
           fallback: fallback,
-          independent: independent,
+          token: chain,
         ),
       );
     } else {
@@ -174,7 +223,7 @@ void revealFocus(
   // 聚焦就被 detach 回落上一格。代际号作废被新按键取代的链；
   // 目标若在这一帧被移出树，交回重试/miss 口径，不静默吞。
   _nextFrame((_) {
-    if (!_generationValid(gen, independent)) return;
+    if (!chain._valid(gen)) return;
     final targetContext = node.context;
     if (targetContext == null || !targetContext.mounted) {
       if (attempt < 2) {
@@ -187,7 +236,7 @@ void revealFocus(
           attempt: attempt + 1,
           generation: gen,
           fallback: fallback,
-          independent: independent,
+          token: chain,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
@@ -201,7 +250,7 @@ void revealFocus(
     // 没落上且焦点悬空，就回本段 entry（fallback）或重试，
     // 不停在 _ModalScope；焦点已在别的真实节点上则不抢。
     _nextFrame((_) {
-      if (!_generationValid(gen, independent) || node.hasPrimaryFocus) return;
+      if (!chain._valid(gen) || node.hasPrimaryFocus) return;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
       traceFocus('reveal-fallback ${_focusLabel(node)}');
@@ -216,7 +265,7 @@ void revealFocus(
           curve: curve,
           attempt: attempt + 1,
           generation: gen,
-          independent: independent,
+          token: chain,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
@@ -238,17 +287,17 @@ void ensureFocus(
   int attempt = 0,
   int? generation,
   VoidCallback? fallback,
-  bool independent = false,
+  FocusChainToken? token,
 }) {
-  final gen =
-      generation ?? (independent ? ++_independentGeneration : ++_focusGeneration);
-  if (!_generationValid(gen, independent)) return;
+  final chain = token ?? _pageFocusToken;
+  final gen = generation ?? chain._next();
+  if (!chain._valid(gen)) return;
   if (node.context != null) {
     revealFocus(
       node,
       generation: gen,
       fallback: fallback,
-      independent: independent,
+      token: chain,
     );
     return;
   }
@@ -265,7 +314,7 @@ void ensureFocus(
       attempt: attempt + 1,
       generation: gen,
       fallback: fallback,
-      independent: independent,
+      token: chain,
     ),
   );
 }
@@ -433,8 +482,12 @@ double _axisGap(double aStart, double aEnd, double bStart, double bEnd) {
 }
 
 /// 全局方向遍历：Tab 走阅读序，方向键走最近邻。
+/// 落焦回调写死同步的 focusSync，不再注入延迟两帧的
+/// revealFocus：显式段表命中的按键由页面 handler 返回
+/// handled、根本到不了这里；到这里的都是未接段表页面的
+/// 几何遍历，必须当场落焦，连续按键不互相作废。
 class NearestTraversalPolicy extends ReadingOrderTraversalPolicy {
-  NearestTraversalPolicy({super.requestFocusCallback});
+  NearestTraversalPolicy() : super(requestFocusCallback: focusSync);
 
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction) {
@@ -456,11 +509,14 @@ class NearestTraversalPolicy extends ReadingOrderTraversalPolicy {
 /// 侧栏等显式顺序组：Tab 走 NumericFocusOrder，方向键走最近邻，
 /// 与全局口径一致，不再由默认算法跨行乱跳。
 class OrderedNearestTraversalPolicy extends OrderedTraversalPolicy {
-  OrderedNearestTraversalPolicy({super.requestFocusCallback});
+  OrderedNearestTraversalPolicy() : super(requestFocusCallback: focusSync);
 
   @override
   bool inDirection(FocusNode currentNode, TraversalDirection direction) {
-    if (_explicitOnly(currentNode)) return false;
+    if (_explicitOnly(currentNode)) {
+      traceFocus('explicit-stop ${_focusLabel(currentNode)} $direction');
+      return false;
+    }
     return focusNearestInDirection(
           currentNode,
           direction,

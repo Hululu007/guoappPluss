@@ -160,9 +160,11 @@ class DuanjuApp extends StatefulWidget {
 
 class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
-  final _traversalPolicy = NearestTraversalPolicy(
-    requestFocusCallback: revealFocus,
-  );
+  // 几何遍历同步落焦（策略内写死 focusSync）：显式段表命中
+  // 的按键由页面 handler handled，未接段表页面走几何当场
+  // 落焦，不再注入延迟两帧、带代际作废的 revealFocus，
+  // 连续按键不互相作废卡键。
+  final _traversalPolicy = NearestTraversalPolicy();
   GlobalKey<AppShellState>? _shell;
   int? _shellEpoch;
   Color? _systemColor;

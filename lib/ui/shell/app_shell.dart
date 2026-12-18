@@ -358,6 +358,25 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  /// 进内容恢复链落不上时的兜底：焦点已在内容区真实节点上
+  /// （用户已自行进入/切页）就不抢回顶栏；只有焦点悬空
+  /// （null/路由 scope）或还停在壳层导航钮上，才回当前 tab，
+  /// 不停在 _ModalScope 整页按键失效。ensureFocus 重试耗尽
+  /// 直接调 fallback，此前无条件同步抢焦会把刚进内容的
+  /// 焦点拉回顶部。
+  void _entryFallback() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null &&
+        primary is! FocusScopeNode &&
+        !_tabFocus.contains(primary) &&
+        primary != _sideMenuFocus &&
+        primary != _sideCalendarFocus &&
+        primary != _sideSettingsFocus) {
+      return;
+    }
+    _tabFocus[_tab.index].requestFocus();
+  }
+
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
@@ -367,6 +386,10 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   final _tabScrolls = [for (final _ in AppTab.values) ScrollController()];
   final _followEntry = FocusNode();
   final _mineEntry = FocusNode();
+  // 壳层两条进内容恢复链各用独立 token：侧栏右键与顶栏
+  // 下键同时触发时互不作废，也不受页面级落焦请求影响。
+  final _sidebarEntryToken = FocusChainToken();
+  final _headerEntryToken = FocusChainToken();
   final _header = FocusNode();
   final _sideMenuFocus = FocusNode(debugLabel: 'side-menu');
   final _sideCalendarFocus = FocusNode(debugLabel: 'side-calendar');
@@ -676,8 +699,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (entry?.context != null) {
       ensureFocus(
         entry!,
-        independent: true,
-        fallback: () => _tabFocus[_tab.index].requestFocus(),
+        token: _sidebarEntryToken,
+        fallback: _entryFallback,
       );
       return KeyEventResult.handled;
     }
@@ -994,9 +1017,8 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     }
                     ensureFocus(
                       entry!,
-                      independent: true,
-                      fallback: () =>
-                          _tabFocus[_tab.index].requestFocus(),
+                      token: _headerEntryToken,
+                      fallback: _entryFallback,
                     );
                     return KeyEventResult.handled;
                   },
@@ -1748,9 +1770,8 @@ class _SideBarState extends State<_SideBar> {
               12,
             ),
             child: FocusTraversalGroup(
-              policy: OrderedNearestTraversalPolicy(
-                requestFocusCallback: revealFocus,
-              ),
+              // 侧栏几何遍历同样同步落焦（策略内写死 focusSync）。
+              policy: OrderedNearestTraversalPolicy(),
               child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: metrics.spacing,
