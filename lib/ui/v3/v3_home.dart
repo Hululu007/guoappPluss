@@ -473,17 +473,10 @@ class V3HomeState extends State<V3Home> {
       position.maxScrollExtent,
     );
     if (target <= position.pixels) return false;
-    unawaited(
-      _scroll
-          .animateTo(
-            target,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-          )
-          .then((_) {
-            if (mounted) _focusRailAt(index, attempt: attempt + 1);
-          }),
-    );
+    _scroll.jumpTo(target);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusRailAt(index, attempt: attempt + 1);
+    });
     return true;
   }
 
@@ -502,17 +495,10 @@ class V3HomeState extends State<V3Home> {
         position.maxScrollExtent,
       );
       if (target < position.pixels) {
-        unawaited(
-          _scroll
-              .animateTo(
-                target,
-                duration: const Duration(milliseconds: 220),
-                curve: Curves.easeOutCubic,
-              )
-              .then((_) {
-                if (mounted) _focusAboveRail(index, attempt: attempt + 1);
-              }),
-        );
+        _scroll.jumpTo(target);
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _focusAboveRail(index, attempt: attempt + 1);
+        });
         return true;
       }
     }
