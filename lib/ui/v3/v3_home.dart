@@ -33,9 +33,9 @@ import 'squircle.dart';
 import 'v3_header.dart';
 import 'v3_tokens.dart';
 
-/// 首页焦点记忆 scope 带页面前缀：详情/发现页若有同名板块
-/// （继续观看/热门剧）不共用一个记忆池，返回不落错卡。
-String _homeFocusScope(String title) => 'home:$title';
+/// 首页焦点记忆 scope 与显示标题分离：固定排用固定 id，
+/// 板块用 home:section:<站源>:<分类>，同名板块/换站源/切语言
+/// 都不串记忆池，返回不落错卡。
 
 /// V3 首页（短剧之家风格，Jordan 定版）：暖黑底 #17120F。
 ///
@@ -77,11 +77,11 @@ class V3HomeState extends State<V3Home> {
   final _railTitleFocus = <String, FocusNode>{};
   final _railActionFocus = <String, FocusNode>{};
   FocusNode _railTitleNode(String scope) => _railTitleFocus.putIfAbsent(
-    _homeFocusScope(scope),
+    scope,
     () => FocusNode(debugLabel: 'home-rail-title-$scope'),
   );
   FocusNode _railActionNode(String scope) => _railActionFocus.putIfAbsent(
-    _homeFocusScope(scope),
+    scope,
     () => FocusNode(debugLabel: 'home-rail-action-$scope'),
   );
 
@@ -254,7 +254,7 @@ class V3HomeState extends State<V3Home> {
         future.then((_) {
           if (!mounted) return;
           WidgetsBinding.instance.addPostFrameCallback((_) {
-            if (mounted) TvFocusMemory.restore(_homeFocusScope(scope));
+            if (mounted) TvFocusMemory.restore(scope);
           });
         }),
       );
@@ -264,7 +264,7 @@ class V3HomeState extends State<V3Home> {
   /// 卡片获焦：记焦点记忆（行+条目），TV 端防抖联动背景剧照。
   void _cardFocused(String scope, Drama drama) {
     _lastRailScope = scope;
-    TvFocusMemory.record(_homeFocusScope(scope), drama.id);
+    TvFocusMemory.record(scope, drama.id);
     if (AppScope.formFactorOf(context) != FormFactor.television) return;
     if (_backdrop.value?.id == drama.id) return;
     _backdropTimer?.cancel();
@@ -431,10 +431,10 @@ class V3HomeState extends State<V3Home> {
   /// 第一张可见卡（横滑带懒构建，屏外首卡节点不在树上，
   /// 硬 requestFocus 会落空像焦点消失）。
   bool _focusRailCard(_RailFocusGroup group) {
-    final remembered = TvFocusMemory.recall(_homeFocusScope(group.scope));
+    final remembered = TvFocusMemory.recall(group.scope);
     FocusNode? firstBuilt;
     for (final id in group.itemIds) {
-      final node = TvFocusMemory.nodeFor(_homeFocusScope(group.scope), id);
+      final node = TvFocusMemory.nodeFor(group.scope, id);
       if (node.context == null) continue;
       firstBuilt ??= node;
       if (id == remembered) {
@@ -670,7 +670,7 @@ class V3HomeState extends State<V3Home> {
         return KeyEventResult.handled;
       }
       final cardAt = group.itemIds.indexWhere(
-        (id) => TvFocusMemory.nodeFor(_homeFocusScope(group.scope), id) == primary,
+        (id) => TvFocusMemory.nodeFor(group.scope, id) == primary,
       );
       if (cardAt < 0) continue;
       if (right || left) {
@@ -682,7 +682,7 @@ class V3HomeState extends State<V3Home> {
           exitLeft();
         } else if (targetAt < group.itemIds.length) {
           final node = TvFocusMemory.nodeFor(
-            _homeFocusScope(group.scope),
+            group.scope,
             group.itemIds[targetAt],
           );
           if (node.context != null) {
@@ -803,11 +803,15 @@ class V3HomeState extends State<V3Home> {
         final feed = recommendTab == null
             ? null
             : _explore.feedOf(recommendTab);
-        final favorites = widget.store.favorites.take(12).toList();
-        final history = widget.store.history.take(12).toList();
-        final rankItems = (_rankFeed?.items ?? const <Drama>[])
-            .take(12)
-            .toList();
+        final favorites = _unique(widget.store.favorites).take(12).toList();
+        final historySeen = <String>{};
+        final history = [
+          for (final entry in widget.store.history)
+            if (historySeen.add(entry.drama.id)) entry,
+        ].take(12).toList();
+        final rankItems = _unique(
+          _rankFeed?.items ?? const <Drama>[],
+        ).take(12).toList();
         final sections = _homeSections(hasRank: _rankTab != null);
         _scheduleSections(source.id, sections);
         // 同一剧在榜单与多个板块重复出现时 Hero 只留一页，
@@ -894,7 +898,7 @@ class V3HomeState extends State<V3Home> {
           titleNode: remote && title ? _railTitleNode(scope) : null,
           actionNode: remote && action ? _railActionNode(scope) : null,
         );
-        final continueGroup = railGroup(tr('继续观看'), [
+        final continueGroup = railGroup('home:continue', [
           for (final entry in history) entry.drama,
         ]);
         final sectionGroups = <_RailFocusGroup>[];
@@ -903,33 +907,41 @@ class V3HomeState extends State<V3Home> {
             _sectionFeeds[section.tab.id]?.items ?? const <Drama>[],
           ).take(12).toList();
           if (items.isNotEmpty) {
-            sectionGroups.add(railGroup(section.title, items));
+            sectionGroups.add(
+              railGroup('home:section:${source.id}:${section.tab.id}', items),
+            );
           } else if (section.isHot &&
               (_sectionFeeds[section.tab.id] == null ||
                   _sectionFeeds[section.tab.id]!.loading ||
                   _sectionFeeds[section.tab.id]!.error.isNotEmpty)) {
-            sectionGroups.add(railGroup(section.title, const [], action: true));
+            sectionGroups.add(
+              railGroup(
+                'home:section:${source.id}:${section.tab.id}',
+                const [],
+                action: true,
+              ),
+            );
           }
         }
         _focusRails = [
           if (form != FormFactor.television && history.isNotEmpty)
             continueGroup,
           if (rankItems.isNotEmpty && _rankTab != null)
-            railGroup(tr('热门剧'), rankItems),
+            railGroup('home:rank:${_rankTab!.id}', rankItems),
           ...sectionGroups,
           if (recommend.isNotEmpty)
             railGroup(
-              tr('为你推荐'),
+              'home:recommend:${source.id}',
               recommend,
               action: recommendAll.length > recommend.length,
             ),
           if (form == FormFactor.television && history.isNotEmpty)
             continueGroup,
           if (_tmdbTrends.isNotEmpty)
-            railGroup(tr('TMDB 每周趋势'), [
+            railGroup('home:tmdb', [
               for (final trend in _tmdbTrends) trend.toDrama(),
             ], title: false),
-          if (favorites.isNotEmpty) railGroup(tr('追剧速递'), favorites),
+          if (favorites.isNotEmpty) railGroup('home:favorites', favorites),
         ];
 
         final homeScaffold = Scaffold(
@@ -1051,11 +1063,11 @@ class V3HomeState extends State<V3Home> {
                                 _open(entry.drama, autoplay: true),
                             note: widget.store.historyAutoSwitchNote,
                             titleFocusNode: remote
-                                ? _railTitleNode(tr('继续观看'))
+                                ? _railTitleNode('home:continue')
                                 : null,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('继续观看'), drama),
+                                _cardFocused('home:continue', drama),
                           ),
                         ),
                       ),
@@ -1065,6 +1077,7 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 18, 0, 0),
                           child: _Rail(
                             title: tr('热门剧'),
+                            scope: 'home:rank:${_rankTab!.id}',
                             onTitleTap: () => openPage(
                               context,
                               (_) => RankingsPage(store: widget.store),
@@ -1074,11 +1087,11 @@ class V3HomeState extends State<V3Home> {
                             inset: inset,
                             landscape: form == FormFactor.television,
                             titleFocusNode: remote
-                                ? _railTitleNode(tr('热门剧'))
+                                ? _railTitleNode('home:rank:${_rankTab!.id}')
                                 : null,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('热门剧'), drama),
+                                _cardFocused('home:rank:${_rankTab!.id}', drama),
                             onOpen: _open,
                             scoreOf: _tmdbScoreOf,
                           ),
@@ -1102,10 +1115,14 @@ class V3HomeState extends State<V3Home> {
                               inset: inset,
                               television: form == FormFactor.television,
                               titleFocusNode: remote
-                                  ? _railTitleNode(section.title)
+                                  ? _railTitleNode(
+                                    'home:section:${source.id}:${section.tab.id}',
+                                  )
                                   : null,
                               retryFocusNode: remote
-                                  ? _railActionNode(section.title)
+                                  ? _railActionNode(
+                                    'home:section:${source.id}:${section.tab.id}',
+                                  )
                                   : null,
                               loading:
                                   _sectionFeeds[section.tab.id] == null ||
@@ -1134,6 +1151,8 @@ class V3HomeState extends State<V3Home> {
                             padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                             child: _Rail(
                               title: section.title,
+                              scope:
+                                  'home:section:${source.id}:${section.tab.id}',
                               onTitleTap: () => openPage(
                                 context,
                                 (_) => ExplorePage(
@@ -1148,11 +1167,16 @@ class V3HomeState extends State<V3Home> {
                               inset: inset,
                               landscape: form == FormFactor.television,
                               titleFocusNode: remote
-                                  ? _railTitleNode(section.title)
+                                  ? _railTitleNode(
+                                    'home:section:${source.id}:${section.tab.id}',
+                                  )
                                   : null,
                               remoteFocus: remote,
                               onCardFocus: (drama) =>
-                                  _cardFocused(section.title, drama),
+                                  _cardFocused(
+                                    'home:section:${source.id}:${section.tab.id}',
+                                    drama,
+                                  ),
                               onOpen: _open,
                               scoreOf: _tmdbScoreOf,
                             ),
@@ -1164,6 +1188,7 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('为你推荐'),
+                            scope: 'home:recommend:${source.id}',
                             onTitleTap: () => openPage(
                               context,
                               (_) => ExplorePage(
@@ -1185,15 +1210,15 @@ class V3HomeState extends State<V3Home> {
                             inset: inset,
                             landscape: form == FormFactor.television,
                             titleFocusNode: remote
-                                ? _railTitleNode(tr('为你推荐'))
+                                ? _railTitleNode('home:recommend:${source.id}')
                                 : null,
                             actionFocusNode:
                                 remote && recommendAll.length > recommend.length
-                                ? _railActionNode(tr('为你推荐'))
+                                ? _railActionNode('home:recommend:${source.id}')
                                 : null,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('为你推荐'), drama),
+                                _cardFocused('home:recommend:${source.id}', drama),
                             onOpen: _open,
                             scoreOf: _tmdbScoreOf,
                           ),
@@ -1216,11 +1241,11 @@ class V3HomeState extends State<V3Home> {
                                 _open(entry.drama, autoplay: true),
                             note: widget.store.historyAutoSwitchNote,
                             titleFocusNode: remote
-                                ? _railTitleNode(tr('继续观看'))
+                                ? _railTitleNode('home:continue')
                                 : null,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('继续观看'), drama),
+                                _cardFocused('home:continue', drama),
                           ),
                         ),
                       ),
@@ -1230,6 +1255,7 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('TMDB 每周趋势'),
+                            scope: 'home:tmdb',
                             items: [
                               for (final trend in _tmdbTrends) trend.toDrama(),
                             ],
@@ -1238,7 +1264,7 @@ class V3HomeState extends State<V3Home> {
                             landscape: form == FormFactor.television,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('TMDB 每周趋势'), drama),
+                                _cardFocused('home:tmdb', drama),
                             scoreOf: (drama) =>
                                 drama.score.isEmpty ? null : drama.score,
                             // 趋势不是站源内容：点开去当前站源搜片名。
@@ -1257,6 +1283,7 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('追剧速递'),
+                            scope: 'home:favorites',
                             // 只保留标题 > 进追剧 tab，右侧不再重复放「全部」。
                             onTitleTap: () => AppShellState.of(
                               context,
@@ -1266,11 +1293,11 @@ class V3HomeState extends State<V3Home> {
                             inset: inset,
                             landscape: form == FormFactor.television,
                             titleFocusNode: remote
-                                ? _railTitleNode(tr('追剧速递'))
+                                ? _railTitleNode('home:favorites')
                                 : null,
                             remoteFocus: remote,
                             onCardFocus: (drama) =>
-                                _cardFocused(tr('追剧速递'), drama),
+                                _cardFocused('home:favorites', drama),
                             onOpen: _open,
                             scoreOf: _tmdbScoreOf,
                           ),
@@ -2586,6 +2613,7 @@ class _EmptyRail extends StatelessWidget {
 class _Rail extends StatefulWidget {
   const _Rail({
     required this.title,
+    required this.scope,
     required this.items,
     required this.width,
     required this.inset,
@@ -2602,6 +2630,9 @@ class _Rail extends StatefulWidget {
     this.remoteFocus = false,
   });
   final String title;
+
+  /// 焦点记忆 scope（与标题分离，见文件头说明）。
+  final String scope;
   final List<Drama> items;
   final double width;
   final double inset;
@@ -2628,17 +2659,14 @@ class _Rail extends StatefulWidget {
 
 class _RailState extends State<_Rail> {
   late final _scroll = ScrollController(
-    initialScrollOffset: TvFocusMemory.offsetOf(_homeFocusScope(widget.title)),
+    initialScrollOffset: TvFocusMemory.offsetOf(widget.scope),
   );
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(
-      () => TvFocusMemory.recordOffset(
-        _homeFocusScope(widget.title),
-        _scroll.offset,
-      ),
+      () => TvFocusMemory.recordOffset(widget.scope, _scroll.offset),
     );
   }
 
@@ -2688,7 +2716,7 @@ class _RailState extends State<_Rail> {
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: TvFocusMemory.nodeFor(
-                      _homeFocusScope(title),
+                      widget.scope,
                       items[i].id,
                     ),
                     onFocusChanged: (focused) {
@@ -2701,7 +2729,7 @@ class _RailState extends State<_Rail> {
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
                     focusNode: widget.remoteFocus
-                        ? TvFocusMemory.nodeFor(_homeFocusScope(title), items[i].id)
+                        ? TvFocusMemory.nodeFor(widget.scope, items[i].id)
                         : null,
                     onFocusChanged: (focused) {
                       if (focused) widget.onCardFocus?.call(items[i]);
@@ -2748,19 +2776,14 @@ class _ContinueRail extends StatefulWidget {
 
 class _ContinueRailState extends State<_ContinueRail> {
   late final _scroll = ScrollController(
-    initialScrollOffset: TvFocusMemory.offsetOf(
-      _homeFocusScope(tr('继续观看')),
-    ),
+    initialScrollOffset: TvFocusMemory.offsetOf('home:continue'),
   );
 
   @override
   void initState() {
     super.initState();
     _scroll.addListener(
-      () => TvFocusMemory.recordOffset(
-        _homeFocusScope(tr('继续观看')),
-        _scroll.offset,
-      ),
+      () => TvFocusMemory.recordOffset('home:continue', _scroll.offset),
     );
   }
 
@@ -2845,7 +2868,7 @@ class _ContinueRailState extends State<_ContinueRail> {
                       progress: progress.clamp(0.0, 1.0),
                       onTap: () => widget.onOpen(entry),
                       focusNode: TvFocusMemory.nodeFor(
-                        _homeFocusScope(tr('继续观看')),
+                        'home:continue',
                         entry.drama.id,
                       ),
                       onFocusChanged: (focused) {
@@ -2860,7 +2883,7 @@ class _ContinueRailState extends State<_ContinueRail> {
                       onTap: () => widget.onOpen(entry),
                       focusNode: widget.remoteFocus
                           ? TvFocusMemory.nodeFor(
-                              _homeFocusScope(tr('继续观看')),
+                              'home:continue',
                               entry.drama.id,
                             )
                           : null,

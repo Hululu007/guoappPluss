@@ -142,7 +142,8 @@ void revealFocus(
 }
 
 /// 先滚再落焦：目标不在构建树时先让宿主把该 index 滚进视口
-/// （[scrollIntoView]），下一帧目标构建后再落焦，最多重试两帧。
+/// （[scrollIntoView] 只发起一次），随后按帧重试约 300ms，
+/// 动画滚动（180ms）期间目标构建出来即落焦，不提前判 miss。
 /// 横滑带/网格屏外目标统一走这里，不再 context==null 直接放弃
 /// 还返回 handled 让下键像没反应。
 void ensureFocus(
@@ -154,11 +155,11 @@ void ensureFocus(
     revealFocus(node);
     return;
   }
-  if (attempt >= 2) {
+  if (attempt >= 18) {
     traceFocus('ensure-miss ${_focusLabel(node)}');
     return;
   }
-  scrollIntoView?.call();
+  if (attempt == 0) scrollIntoView?.call();
   WidgetsBinding.instance.addPostFrameCallback(
     (_) => ensureFocus(node, scrollIntoView: scrollIntoView, attempt: attempt + 1),
   );

@@ -1232,7 +1232,7 @@ class ExplorePageState extends State<ExplorePage> {
                         AppScope.formFactorOf(context) == FormFactor.pad)),
             showScore: tab.id != recommendTab.id,
             exploreBlur: true,
-            firstFocusNode: _firstTileFocus,
+            firstFocusNode: tab.id == explore.tab.id ? _firstTileFocus : null,
             onUpEdge: () {
               if (_heroPlay.context != null) {
                 revealFocus(_heroPlay);
@@ -1313,8 +1313,8 @@ class ExplorePageState extends State<ExplorePage> {
             : tr('看到第 {0} 集', [entry.episode]),
         progress: total > 0 ? entry.episode / total : null,
         action: tr('继续第 {0} 集', [next]),
-        playFocusNode: _remote ? _heroPlay : null,
-        detailFocusNode: _remote ? _heroDetail : null,
+        playFocusNode: _remote && tab.id == explore.tab.id ? _heroPlay : null,
+        detailFocusNode: _remote && tab.id == explore.tab.id ? _heroDetail : null,
         onPlay: () => _open(drama, autoplay: true),
         onDetail: () => _open(drama),
       );
@@ -1341,8 +1341,8 @@ class ExplorePageState extends State<ExplorePage> {
           if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
         ].join(' · '),
         action: tr('立即观看'),
-        playFocusNode: _remote ? _heroPlay : null,
-        detailFocusNode: _remote ? _heroDetail : null,
+        playFocusNode: _remote && tab.id == explore.tab.id ? _heroPlay : null,
+        detailFocusNode: _remote && tab.id == explore.tab.id ? _heroDetail : null,
         onPlay: () => play(drama),
         onDetail: () => detail(drama),
       );

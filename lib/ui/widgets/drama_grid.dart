@@ -254,7 +254,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   /// 先滚再落焦：目标行未构建时先把页面滚半屏，
   /// 下一帧目标构建后再落焦（ensureFocus 两帧重试），
   /// 不再 context==null 直接放弃还吞键。
-  void _focusAt(int index) {
+  void _focusAt(int index, {int direction = 1}) {
     if (index < 0 || index >= widget.items.length) return;
     final node = _nodeFor(index, widget.items[index]);
     if (node.context != null) {
@@ -266,7 +266,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
       scrollIntoView: () {
         final position = Scrollable.maybeOf(context)?.position;
         if (position == null || position.axis != Axis.vertical) return;
-        final step = position.viewportDimension * 0.5;
+        final step = position.viewportDimension * 0.5 * direction;
         final target = (position.pixels + step).clamp(
           position.minScrollExtent,
           position.maxScrollExtent,
@@ -294,7 +294,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowRight:
         if (index + 1 >= count) return KeyEventResult.handled;
-        _focusAt(index + 1);
+        _focusAt(index + 1, direction: 1);
       case LogicalKeyboardKey.arrowLeft:
         if (index % columns == 0) {
           final exit = widget.onLeftEdge;
@@ -302,10 +302,10 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
           exit();
           return KeyEventResult.handled;
         }
-        _focusAt(index - 1);
+        _focusAt(index - 1, direction: -1);
       case LogicalKeyboardKey.arrowDown:
-        if (index + columns >= count) return KeyEventResult.ignored;
-        _focusAt(index + columns);
+        if (index + columns >= count) return KeyEventResult.handled;
+        _focusAt(index + columns, direction: 1);
       case LogicalKeyboardKey.arrowUp:
         if (index < columns) {
           final exit = widget.onUpEdge;
@@ -313,7 +313,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
           exit();
           return KeyEventResult.handled;
         }
-        _focusAt(index - columns);
+        _focusAt(index - columns, direction: -1);
       default:
         return KeyEventResult.ignored;
     }
@@ -330,7 +330,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
     itemBuilder: (context, index) {
       final drama = widget.items[index];
       final tile = Focus(
-        key: ValueKey(drama.id),
+        key: ValueKey('$index:${drama.id}'),
         canRequestFocus: false,
         skipTraversal: true,
         onKeyEvent: (_, event) => _onTileKey(index, event),
@@ -349,7 +349,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
       final played = widget.entered;
       if (played == null) return tile;
       return EnterOnce(
-        key: ValueKey(drama.id),
+        key: ValueKey('$index:${drama.id}'),
         id: drama.id,
         played: played,
         index: index,
