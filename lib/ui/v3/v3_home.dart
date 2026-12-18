@@ -460,11 +460,13 @@ class V3HomeState extends State<V3Home> {
   /// 历史），无标题焦点的板块（TMDB）直接落卡片；空板块
   /// 落重试钮。标题再按下才进卡片行，顺序可预测。
   bool _focusRailEntry(_RailFocusGroup group) {
+    // 下行进板块直接落卡片（可 OK 进详情），标题在卡片上键；
+    // 空板块才落标题/重试。
+    if (_focusRailCard(group)) return true;
     if (group.titleNode?.context != null) {
       revealFocus(group.titleNode!);
       return true;
     }
-    if (_focusRailCard(group)) return true;
     if (group.actionNode?.context != null) {
       revealFocus(group.actionNode!);
       return true;
@@ -729,16 +731,13 @@ class V3HomeState extends State<V3Home> {
                     ? null
                     : Scrollable.maybeOf(primary.context!);
                 final position = scrollable?.position;
-                if (position == null ||
-                    position.axis != Axis.horizontal) {
+                if (position == null || position.axis != Axis.horizontal) {
                   return;
                 }
-                final target = (position.pixels +
-                        (right ? 320 : -320))
-                    .clamp(
-                      position.minScrollExtent,
-                      position.maxScrollExtent,
-                    );
+                final target = (position.pixels + (right ? 320 : -320)).clamp(
+                  position.minScrollExtent,
+                  position.maxScrollExtent,
+                );
                 if (repeat) {
                   position.jumpTo(target);
                 } else {
@@ -1130,8 +1129,10 @@ class V3HomeState extends State<V3Home> {
                                 ? _railTitleNode('home:rank:${_rankTab!.id}')
                                 : null,
                             remoteFocus: remote,
-                            onCardFocus: (drama) =>
-                                _cardFocused('home:rank:${_rankTab!.id}', drama),
+                            onCardFocus: (drama) => _cardFocused(
+                              'home:rank:${_rankTab!.id}',
+                              drama,
+                            ),
                             onOpen: _open,
                             scoreOf: _tmdbScoreOf,
                           ),
@@ -1149,7 +1150,9 @@ class V3HomeState extends State<V3Home> {
                               _sectionFeeds[section.tab.id]!.error.isNotEmpty))
                         SliverToBoxAdapter(
                           child: Padding(
-                            key: _railAnchor('home:section:${source.id}:${section.tab.id}'),
+                            key: _railAnchor(
+                              'home:section:${source.id}:${section.tab.id}',
+                            ),
                             padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                             child: _EmptyRail(
                               title: section.title,
@@ -1157,13 +1160,13 @@ class V3HomeState extends State<V3Home> {
                               television: form == FormFactor.television,
                               titleFocusNode: remote
                                   ? _railTitleNode(
-                                    'home:section:${source.id}:${section.tab.id}',
-                                  )
+                                      'home:section:${source.id}:${section.tab.id}',
+                                    )
                                   : null,
                               retryFocusNode: remote
                                   ? _railActionNode(
-                                    'home:section:${source.id}:${section.tab.id}',
-                                  )
+                                      'home:section:${source.id}:${section.tab.id}',
+                                    )
                                   : null,
                               loading:
                                   _sectionFeeds[section.tab.id] == null ||
@@ -1189,7 +1192,9 @@ class V3HomeState extends State<V3Home> {
                           .isNotEmpty)
                         SliverToBoxAdapter(
                           child: Padding(
-                            key: _railAnchor('home:section:${source.id}:${section.tab.id}'),
+                            key: _railAnchor(
+                              'home:section:${source.id}:${section.tab.id}',
+                            ),
                             padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                             child: _Rail(
                               title: section.title,
@@ -1210,15 +1215,14 @@ class V3HomeState extends State<V3Home> {
                               landscape: form == FormFactor.television,
                               titleFocusNode: remote
                                   ? _railTitleNode(
-                                    'home:section:${source.id}:${section.tab.id}',
-                                  )
+                                      'home:section:${source.id}:${section.tab.id}',
+                                    )
                                   : null,
                               remoteFocus: remote,
-                              onCardFocus: (drama) =>
-                                  _cardFocused(
-                                    'home:section:${source.id}:${section.tab.id}',
-                                    drama,
-                                  ),
+                              onCardFocus: (drama) => _cardFocused(
+                                'home:section:${source.id}:${section.tab.id}',
+                                drama,
+                              ),
                               onOpen: _open,
                               scoreOf: _tmdbScoreOf,
                             ),
@@ -1260,8 +1264,10 @@ class V3HomeState extends State<V3Home> {
                                 ? _railActionNode('home:recommend:${source.id}')
                                 : null,
                             remoteFocus: remote,
-                            onCardFocus: (drama) =>
-                                _cardFocused('home:recommend:${source.id}', drama),
+                            onCardFocus: (drama) => _cardFocused(
+                              'home:recommend:${source.id}',
+                              drama,
+                            ),
                             onOpen: _open,
                             scoreOf: _tmdbScoreOf,
                           ),
@@ -2762,10 +2768,7 @@ class _RailState extends State<_Rail> {
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
-                    focusNode: TvFocusMemory.nodeFor(
-                      widget.scope,
-                      items[i].id,
-                    ),
+                    focusNode: TvFocusMemory.nodeFor(widget.scope, items[i].id),
                     onFocusChanged: (focused) {
                       if (focused) widget.onCardFocus?.call(items[i]);
                     },
