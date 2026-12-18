@@ -104,6 +104,22 @@ class FocusChainToken {
 /// 新按键作废旧链。
 final _pageFocusToken = FocusChainToken();
 
+/// 节点是否真在焦点树上。不能只看 `node.context != null`：
+/// FocusAttachment.detach 不清 context，节点被移出树后
+/// context 仍指向旧 element；旧 element 被同类型控件复用
+/// （Row 增删子项错位复用）时 mounted 甚至还是 true，
+/// 拿它当「已构建」会 reveal 一个已脱离的节点、requestFocus
+/// 落空还吞掉 fallback/滚动重试。detach 同时把节点从父
+/// 节点摘下，故 parent 为空即不在树上（根 scope 除外，
+/// 落焦目标不会是它）。
+bool focusNodeAttached(FocusNode? node) {
+  final context = node?.context;
+  return node != null &&
+      context != null &&
+      context.mounted &&
+      node.parent != null;
+}
+
 /// 静止画面无新帧时 postFrame 永远不跑：登记后强制调度一帧。
 void _nextFrame(FrameCallback callback) {
   WidgetsBinding.instance.addPostFrameCallback(callback);
@@ -195,8 +211,7 @@ void revealFocus(
   final chain = token ?? _pageFocusToken;
   final gen = generation ?? chain._next();
   if (!chain._valid(gen)) return;
-  final context = node.context;
-  if (context == null || !context.mounted) {
+  if (!focusNodeAttached(node)) {
     if (attempt < 2) {
       _nextFrame(
         (_) => revealFocus(
@@ -219,6 +234,7 @@ void revealFocus(
     }
     return;
   }
+  final context = node.context!;
   traceFocus(
     '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
     '${_focusLabel(node)}',
@@ -247,8 +263,7 @@ void revealFocus(
   // 目标若在这一帧被移出树，交回重试/miss 口径，不静默吞。
   _nextFrame((_) {
     if (!chain._valid(gen)) return;
-    final targetContext = node.context;
-    if (targetContext == null || !targetContext.mounted) {
+    if (!focusNodeAttached(node)) {
       if (attempt < 2) {
         revealFocus(
           node,
@@ -268,12 +283,21 @@ void revealFocus(
       return;
     }
     node.requestFocus();
-    // 延迟落焦校验：这一帧目标被 detach（形态切换/重建）时
-    // 焦点会掉到路由 scope，后续按键整页失效。下一帧确认
-    // 没落上且焦点悬空，就回本段 entry（fallback）或重试，
+    // 是否真落上：FocusManager 在微任务里应用焦点变更，
+    // 本微任务排在其后，查到的即落焦结果。已落焦的链到此
+    // 完成——之后节点因重建错位被 detach/reattach（焦点
+    // 暂时掉回 scope）是新状态，校验不能再重试把焦点从
+    // 后续落焦链（如壳层恢复链）手里抢回来；只有从未
+    // 落上的才走下面的 fallback/重试。
+    var landed = node.hasPrimaryFocus;
+    if (!landed) {
+      scheduleMicrotask(() => landed = node.hasPrimaryFocus);
+    }
+    // 延迟落焦校验：从未落上且焦点悬空（目标被 detach/
+    // 形态切换），就回本段 entry（fallback）或重试，
     // 不停在 _ModalScope；焦点已在别的真实节点上则不抢。
     _nextFrame((_) {
-      if (!chain._valid(gen) || node.hasPrimaryFocus) return;
+      if (!chain._valid(gen) || landed || node.hasPrimaryFocus) return;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
       traceFocus('reveal-fallback ${_focusLabel(node)}');
@@ -315,7 +339,7 @@ void ensureFocus(
   final chain = token ?? _pageFocusToken;
   final gen = generation ?? chain._next();
   if (!chain._valid(gen)) return;
-  if (node.context != null) {
+  if (focusNodeAttached(node)) {
     revealFocus(
       node,
       generation: gen,

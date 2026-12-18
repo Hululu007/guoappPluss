@@ -413,7 +413,7 @@ class V3HomeState extends State<V3Home> {
       future.then((_) {
         if (!mounted) return;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && node.context != null) node.requestFocus();
+          if (mounted && focusNodeAttached(node)) node.requestFocus();
         });
       }),
     );
@@ -422,7 +422,7 @@ class V3HomeState extends State<V3Home> {
   bool get _padForm => AppScope.formFactorOf(context) == FormFactor.pad;
 
   void _focusNode(FocusNode? node) {
-    if (node != null && node.context != null) revealFocus(node);
+    if (focusNodeAttached(node)) revealFocus(node!);
   }
 
   FocusNode? get _categoryEntry {
@@ -431,7 +431,7 @@ class V3HomeState extends State<V3Home> {
     final last = _lastCategoryId;
     final tab = tabs.where((tab) => tab.id == last).firstOrNull ?? tabs.first;
     final node = _categoryFocus[tab.id];
-    return node?.context != null ? node : null;
+    return focusNodeAttached(node) ? node : null;
   }
 
   /// 进某板块的卡片行：优先上次停留的卡，其次当前已构建的
@@ -442,7 +442,7 @@ class V3HomeState extends State<V3Home> {
     FocusNode? firstBuilt;
     for (final id in group.itemIds) {
       final node = TvFocusMemory.nodeFor(group.scope, id);
-      if (node.context == null) continue;
+      if (!focusNodeAttached(node)) continue;
       firstBuilt ??= node;
       if (id == remembered) {
         revealFocus(node);
@@ -460,14 +460,18 @@ class V3HomeState extends State<V3Home> {
   /// 历史），无标题焦点的板块（TMDB）直接落卡片；空板块
   /// 落重试钮。标题再按下才进卡片行，顺序可预测。
   bool _focusRailEntry(_RailFocusGroup group) {
-    // 下行进板块直接落卡片（可 OK 进详情），标题在卡片上键；
-    // 空板块才落标题/重试。
-    if (_focusRailCard(group)) return true;
-    if (group.titleNode?.context != null) {
+    // 下行进板块先落标题，再下才进卡片行，卡片上键回标题、
+    // 标题上键回上一板块卡片，逐排顺序可预测（口述清单/
+    // 验收表口径）；无标题板块直接落卡片，空板块落重试。
+    // 标题/卡片都是懒构建节点，在树判定必须用 attached：
+    // detach 不清 context，只看 context 会把已回收的标题
+    // 当已构建 reveal 落空、还吞掉 _focusRailAt 的滚动重试。
+    if (focusNodeAttached(group.titleNode)) {
       revealFocus(group.titleNode!);
       return true;
     }
-    if (group.actionNode?.context != null) {
+    if (_focusRailCard(group)) return true;
+    if (focusNodeAttached(group.actionNode)) {
       revealFocus(group.actionNode!);
       return true;
     }
@@ -548,7 +552,7 @@ class V3HomeState extends State<V3Home> {
       revealFocus(category);
       return true;
     }
-    if (_heroPlay.context != null) {
+    if (focusNodeAttached(_heroPlay)) {
       revealFocus(_heroPlay);
       return true;
     }
@@ -579,9 +583,9 @@ class V3HomeState extends State<V3Home> {
     // 冷启动/返回后焦点悬空（null 或只剩 scope）：第一下
     // 方向键先落本页首个落点，不让遥控像没反应。
     if (primary == null || primary is FocusScopeNode) {
-      if (_headerSource.context != null) {
+      if (focusNodeAttached(_headerSource)) {
         revealFocus(_headerSource);
-      } else if (_heroPlay.context != null) {
+      } else if (focusNodeAttached(_heroPlay)) {
         revealFocus(_heroPlay);
       } else if (_categoryEntry case final category?) {
         revealFocus(category);
@@ -603,19 +607,19 @@ class V3HomeState extends State<V3Home> {
       _headerHide,
       _headerSwipe,
       _headerRanking,
-    ].where((node) => node.context != null).toList();
+    ].where(focusNodeAttached).toList();
     // 节点与分类成对登记：部分胶囊未构建被过滤时，
     // 下标不能再回查 _categoryTabs 造成错位串号。
     final categoryPairs = [
       for (final tab in _categoryTabs)
-        if (_categoryFocus[tab.id]?.context != null)
+        if (focusNodeAttached(_categoryFocus[tab.id]))
           (tab, _categoryFocus[tab.id]!),
     ];
     final categories = [for (final pair in categoryPairs) pair.$2];
     final headerAt = header.indexOf(primary);
     if (headerAt >= 0) {
       if (down) {
-        if (_heroPlay.context != null) {
+        if (focusNodeAttached(_heroPlay)) {
           revealFocus(_heroPlay);
         } else if (categories.isNotEmpty) {
           revealFocus(categories.first);
@@ -651,7 +655,7 @@ class V3HomeState extends State<V3Home> {
         }
       }
       if (up) {
-        if (_headerSource.context != null) {
+        if (focusNodeAttached(_headerSource)) {
           revealFocus(_headerSource);
         } else {
           // 电视形态 Hero 上方是壳层顶胶囊，回当前 tab。
@@ -672,9 +676,9 @@ class V3HomeState extends State<V3Home> {
           exitLeft();
         }
       } else if (up) {
-        if (_heroPlay.context != null) {
+        if (focusNodeAttached(_heroPlay)) {
           revealFocus(_heroPlay);
-        } else if (_headerSource.context != null) {
+        } else if (focusNodeAttached(_headerSource)) {
           revealFocus(_headerSource);
         } else {
           AppShellState.of(context)?.focusSideHome();
@@ -697,7 +701,7 @@ class V3HomeState extends State<V3Home> {
         } else if (right) {
           if (onTitle) _focusNode(group.actionNode);
         } else if (left) {
-          if (!onTitle && group.titleNode?.context != null) {
+          if (!onTitle && focusNodeAttached(group.titleNode)) {
             revealFocus(group.titleNode!);
           } else {
             exitLeft();
@@ -721,7 +725,7 @@ class V3HomeState extends State<V3Home> {
             group.scope,
             group.itemIds[targetAt],
           );
-          if (node.context != null) {
+          if (focusNodeAttached(node)) {
             revealFocus(node);
           } else {
             ensureFocus(
