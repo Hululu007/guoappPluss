@@ -16,6 +16,7 @@ import '../app_scope.dart';
 import '../shell/app_shell.dart';
 import '../v3/v3_chips.dart';
 import '../v3/v3_tokens.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/page_header.dart';
 import 'music_player_page.dart';
@@ -439,25 +440,48 @@ class _MusicPageState extends State<MusicPage>
   Future<void> _pickPlaylist(MusicSong song) async {
     final chosen = await showModalBottomSheet<String>(
       context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.add),
-              title: Text(tr('新建歌单')),
-              onTap: () => Navigator.pop(context, ''),
-            ),
-            for (final playlist in _music.playlists)
-              ListTile(
-                leading: const Icon(Icons.queue_music),
-                title: Text(playlist.name),
-                subtitle: Text(tr('{0} 首', [playlist.songs.length])),
-                onTap: () => Navigator.pop(context, playlist.id),
+      builder: (context) {
+        // 歌单多时原 Column 罗列溢出屏外、遥控够不到底部，
+        // 且无 autofocus 打开不知焦点在哪（283 自审 P0
+        // 同类）。限高可滚动列表 + 遥控形态 autofocus 首项
+        // + remotePageKey 逐格（240 放宽/先滚再找，下键
+        // 不在折叠处卡死）；手机/PC 触摸鼠标不变。
+        final remote =
+            AppScope.televisionOf(context) ||
+            AppScope.formFactorOf(context) == FormFactor.pad;
+        return SafeArea(
+          child: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (_, event) => remote
+                ? remotePageKey(context, event)
+                : KeyEventResult.ignored,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.7,
               ),
-          ],
-        ),
-      ),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  ListTile(
+                    autofocus: remote,
+                    leading: const Icon(Icons.add),
+                    title: Text(tr('新建歌单')),
+                    onTap: () => Navigator.pop(context, ''),
+                  ),
+                  for (final playlist in _music.playlists)
+                    ListTile(
+                      leading: const Icon(Icons.queue_music),
+                      title: Text(playlist.name),
+                      subtitle: Text(tr('{0} 首', [playlist.songs.length])),
+                      onTap: () => Navigator.pop(context, playlist.id),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
     );
     if (chosen == null || !mounted) return;
     var playlistId = chosen;

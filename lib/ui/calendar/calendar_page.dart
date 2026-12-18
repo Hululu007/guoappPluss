@@ -238,6 +238,11 @@ class _CalendarPageState extends State<CalendarPage> {
   int _pagerDesiredIndex = 0;
   final _segmentScrolls = <_Segment, ScrollController>{};
 
+  /// 正文区（胶囊行+列表）元素锚点：遥控候选只限正文
+  /// 子树，AppBar 返回/刷新不在候选内，胶囊行右缘不跳
+  /// 刷新钮串区；回顶栏走 onUpEdge 出口。
+  final _bodyKey = GlobalKey();
+
   ReservationBook get _book => ReservationBook(
     widget.store.preferences,
     profileId: widget.store.profile.id,
@@ -1007,6 +1012,41 @@ class _CalendarPageState extends State<CalendarPage> {
     _animatePagerTo(pager, index, page.round().clamp(0, count - 1));
   }
 
+  /// 正文上边缘出口：回顶栏（左胶囊回返回钮、右胶囊回
+  /// 刷新钮，几何最近），顶栏再下键回正文走全局遍历。
+  void _exitUp() {
+    FocusManager.instance.primaryFocus?.focusInDirection(
+      TraversalDirection.up,
+    );
+  }
+
+  /// TV/pad 遥控方向键只在正文子树内逐格走（段/类型
+  /// 胶囊、列表行、预约钮同一区，懒列表下键先滚再找由
+  /// remotePageKey 提供），候选不串顶栏、壳层侧栏与
+  /// 相邻 tab；左边缘 ignored 交壳层。手机/PC 窗口不
+  /// 接，行为不变。pageContext 传正文锚点元素：它是
+  /// 正文全部焦点节点的祖先，顶栏节点不在其子树内
+  /// （同设置详情收窄 scope 口径）；锚点未挂载时退回
+  /// build context。
+  Widget _remoteWrap(BuildContext context, Widget child) => KeyedSubtree(
+    key: _bodyKey,
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        final form = AppScope.formFactorOf(context);
+        return form == FormFactor.television || form == FormFactor.pad
+            ? remotePageKey(
+                _bodyKey.currentContext ?? context,
+                event,
+                onUpEdge: _exitUp,
+              )
+            : KeyEventResult.ignored;
+      },
+      child: child,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final form = AppScope.formFactorOf(context);
@@ -1050,103 +1090,115 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
         ],
       ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (_busy && segments.isNotEmpty)
-            const LinearProgressIndicator(minHeight: 2),
-          if (segments.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 8, bottom: 4),
-              child: _ChipRow(
-                labels: [
-                  for (final item in segments)
-                    '${item.label} · ${snapshot.bySegment[item]!.length}',
-                ],
-                selected: segmentIndex,
-                inset: inset,
-                television: television,
-                autofocusFirst: television,
-                onTap: (index) => _selectSegment(segments[index], segments),
+      body: _remoteWrap(
+        context,
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (_busy && segments.isNotEmpty)
+              const LinearProgressIndicator(minHeight: 2),
+            if (segments.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 8, bottom: 4),
+                child: _ChipRow(
+                  labels: [
+                    for (final item in segments)
+                      '${item.label} · ${snapshot.bySegment[item]!.length}',
+                  ],
+                  selected: segmentIndex,
+                  inset: inset,
+                  television: television,
+                  autofocusFirst: television,
+                  onTap: (index) => _selectSegment(segments[index], segments),
+                ),
               ),
-            ),
-          if (segments.isNotEmpty && reserveKindRow)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 8),
-              child: kinds.length > 1
-                  ? _ChipRow(
-                      labels: [
-                        tr('全部'),
-                        for (final item in kinds)
-                          '$item · ${kindCounts[item]}',
-                      ],
-                      selected: kind == null ? 0 : kinds.indexOf(kind) + 1,
+            if (segments.isNotEmpty && reserveKindRow)
+              Padding(
+                padding: const EdgeInsets.only(top: 4, bottom: 8),
+                child: kinds.length > 1
+                    ? _ChipRow(
+                        labels: [
+                          tr('全部'),
+                          for (final item in kinds)
+                            '$item · ${kindCounts[item]}',
+                        ],
+                        selected: kind == null ? 0 : kinds.indexOf(kind) + 1,
+                        inset: inset,
+                        television: television,
+                        onTap: (index) => setState(
+                          () => _kind = index == 0 ? null : kinds[index - 1],
+                        ),
+                      )
+                    : SizedBox(
+                        height: television
+                            ? V3.chipRowHeightTv
+                            : V3.chipRowHeight,
+                      ),
+              ),
+            Expanded(
+              child: _loading && segments.isEmpty
+                  ? StatusView.loading()
+                  : _error != null && segments.isEmpty
+                  ? StatusView(
+                      title: tr('新剧日历加载失败'),
+                      message: _error,
+                      icon: Icons.calendar_month_outlined,
+                      action: tr('重试'),
+                      autofocus: television,
+                      onAction: () => unawaited(_load(force: true)),
+                    )
+                  : segment == null
+                  ? StatusView(
+                      title: tr('当前站源暂无带上线日期的新剧'),
+                      message: tr('换个站源看看，或追剧后在这里看上线日历'),
+                      icon: Icons.calendar_month_outlined,
+                      action: tr('刷新'),
+                      autofocus: television,
+                      onAction: () => unawaited(_load(force: true)),
+                    )
+                  : paged
+                  ? NotificationListener<ScrollNotification>(
+                      onNotification: _pageScrolled,
+                      child: PageViewEdgeGuard(child: PageView.builder(
+                        controller: _pagerFor(segmentIndex),
+                        allowImplicitScrolling: true,
+                        itemCount: segments.length,
+                        onPageChanged: _pageChanged,
+                        itemBuilder: (context, index) {
+                          final item = segments[index];
+                          // pad 遥控候选放宽一截先滚再找时，
+                          // 相邻离屏段的行会进候选集、右键
+                          // 串到邻段；非当前段整页排除焦点
+                          // （手机不排除，触摸滑切与原遍历
+                          // 行为不变）。
+                          return ExcludeFocus(
+                            excluding:
+                                form == FormFactor.pad && item != segment,
+                            child: _segmentPage(
+                              context,
+                              snapshot: snapshot,
+                              segment: item,
+                              // 类型筛选只作用于当前段：邻页是滑切预览，
+                              // 落定即重置筛选，不让邻页先闪空。
+                              kind: item == segment ? kind : null,
+                              inset: inset,
+                              television: television,
+                            ),
+                          );
+                        },
+                      )),
+                    )
+                  : _segmentPage(
+                      context,
+                      snapshot: snapshot,
+                      segment: segment,
+                      kind: kind,
                       inset: inset,
                       television: television,
-                      onTap: (index) => setState(
-                        () => _kind = index == 0 ? null : kinds[index - 1],
-                      ),
-                    )
-                  : SizedBox(
-                      height: television
-                          ? V3.chipRowHeightTv
-                          : V3.chipRowHeight,
                     ),
             ),
-          Expanded(
-            child: _loading && segments.isEmpty
-                ? StatusView.loading()
-                : _error != null && segments.isEmpty
-                ? StatusView(
-                    title: tr('新剧日历加载失败'),
-                    message: _error,
-                    icon: Icons.calendar_month_outlined,
-                    action: tr('重试'),
-                    autofocus: television,
-                    onAction: () => unawaited(_load(force: true)),
-                  )
-                : segment == null
-                ? StatusView(
-                    title: tr('当前站源暂无带上线日期的新剧'),
-                    message: tr('换个站源看看，或追剧后在这里看上线日历'),
-                    icon: Icons.calendar_month_outlined,
-                    action: tr('刷新'),
-                    autofocus: television,
-                    onAction: () => unawaited(_load(force: true)),
-                  )
-                : paged
-                ? NotificationListener<ScrollNotification>(
-                    onNotification: _pageScrolled,
-                    child: PageViewEdgeGuard(child: PageView.builder(
-                      controller: _pagerFor(segmentIndex),
-                      allowImplicitScrolling: true,
-                      itemCount: segments.length,
-                      onPageChanged: _pageChanged,
-                      itemBuilder: (context, index) {
-                        final item = segments[index];
-                        return _segmentPage(
-                          context,
-                          snapshot: snapshot,
-                          segment: item,
-                          // 类型筛选只作用于当前段：邻页是滑切预览，
-                          // 落定即重置筛选，不让邻页先闪空。
-                          kind: item == segment ? kind : null,
-                          inset: inset,
-                          television: television,
-                        );
-                      },
-                    )),
-                  )
-                : _segmentPage(
-                    context,
-                    snapshot: snapshot,
-                    segment: segment,
-                    kind: kind,
-                    inset: inset,
-                    television: television,
-                  ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

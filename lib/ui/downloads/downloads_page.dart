@@ -221,7 +221,8 @@ class _DownloadsPageState extends State<DownloadsPage>
               icon: Icons.lock_outline_rounded,
             )
           : _page(context, index, view);
-      final touch = switch (AppScope.formFactorOf(context)) {
+      final form = AppScope.formFactorOf(context);
+      final touch = switch (form) {
         FormFactor.phone || FormFactor.pad => true,
         FormFactor.window || FormFactor.television => false,
       };
@@ -233,7 +234,21 @@ class _DownloadsPageState extends State<DownloadsPage>
                   : const NeverScrollableScrollPhysics(),
               children: [
                 for (var page = 0; page < _tabs.length; page++)
-                  _page(context, page, page == index ? view : _viewFor(page)),
+                  // pad 遥控：相邻 tab 页会被 TabBarView 预构建，
+                  // 不排除的话方向键候选（放宽视口一截）会串到
+                  // 屏外相邻页。结构恒定只翻 excluding，不重挂
+                  // 子树丢滚动/搜索焦点；手机不加这一层。
+                  if (form == FormFactor.pad)
+                    ExcludeFocus(
+                      excluding: page != index,
+                      child: _page(
+                        context,
+                        page,
+                        page == index ? view : _viewFor(page),
+                      ),
+                    )
+                  else
+                    _page(context, page, page == index ? view : _viewFor(page)),
               ],
             )
           : body;
@@ -523,7 +538,31 @@ class _DownloadsPageState extends State<DownloadsPage>
     );
   }
 
-  Widget _wide(BuildContext context, _View view, Widget body) => Scaffold(
+  /// TV 全接、pad 遥控形态接（与追剧/历史 _wide 同口径），
+  /// PC 窗口方向键不动：只在本页子树内逐格走，不串侧栏；
+  /// 左边缘 ignored 交外层/全局，返回靠返回键。网格行内
+  /// wrapGridRow 是内层 Focus，先接键：handled 的不到这里，
+  /// ignored 的（非行首尾左右、上下）才落到 remotePageKey，
+  /// 不双重处理。pageContext 用 build 的 builder context，
+  /// 是本页全部焦点节点的祖先元素。
+  Widget _wide(BuildContext context, _View view, Widget body) {
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.television || form == FormFactor.pad;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          remote ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: _wideScaffold(context, view, body, remote: remote),
+    );
+  }
+
+  Widget _wideScaffold(
+    BuildContext context,
+    _View view,
+    Widget body, {
+    required bool remote,
+  }) => Scaffold(
     body: SafeArea(
       bottom: false,
       child: Column(
@@ -538,9 +577,27 @@ class _DownloadsPageState extends State<DownloadsPage>
                 children: [
                   ToggleIconSwitcher(
                     child: view.selection == null
-                        ? const BackButton(key: ValueKey('back'))
+                        // 遥控进页落点：返回钮恒在（空态/无权限也
+                        // 在），是首个可达项；BackButton 不暴露
+                        // autofocus，遥控形态换等价 IconButton
+                        // （同图标/提示/maybePop），PC 保持原样。
+                        ? remote
+                              ? IconButton(
+                                  key: const ValueKey('back'),
+                                  autofocus: true,
+                                  tooltip: MaterialLocalizations.of(
+                                    context,
+                                  ).backButtonTooltip,
+                                  onPressed: () =>
+                                      Navigator.maybePop(context),
+                                  icon: Icon(Icons.adaptive.arrow_back),
+                                )
+                              : const BackButton(key: ValueKey('back'))
                         : IconButton(
                             key: const ValueKey('close'),
+                            // 进编辑时头部控件换位，遥控落点给 ×，
+                            // 不让焦点掉回 scope 首键被自救吞。
+                            autofocus: remote,
                             tooltip: tr('退出编辑'),
                             onPressed: () => setState(() => _selection = null),
                             icon: const Icon(Icons.close_rounded),

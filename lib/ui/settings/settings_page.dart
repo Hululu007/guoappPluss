@@ -9,8 +9,10 @@ import '../../local_store.dart';
 import '../../resource_settings_editor.dart';
 import '../app_scope.dart';
 import '../shell/app_shell.dart';
+import '../theme/app_skin.dart';
 import '../theme/motion.dart';
 import '../users/users_view.dart';
+import '../v3/v3_tokens.dart';
 import '../widgets/bar_button.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
@@ -137,7 +139,15 @@ class _SettingsPageState extends State<SettingsPage> {
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
   final _searchFocus = FocusNode(debugLabel: 'settings-search');
+  final _clearFocus = FocusNode(debugLabel: 'settings-search-clear');
+
+  /// 搜索结果行焦点节点（按结果序号复用，页销毁时统一释放；
+  /// 结果变少时多余节点只是不在树上，不逐个 dispose 免得
+  /// 拆掉正挂着的节点）。SettingsTile 不收 focusNode，遥控
+  /// 形态结果行自建 ListTile 挂这些节点，链路才确定。
+  final _resultFocus = <FocusNode>[];
   final _groupScroll = ScrollController();
+  final _resultScroll = ScrollController();
   late var _group = widget.initialGroup ?? SettingsGroup.playback;
 
   /// 手机深链直达的分组；返回先回分组列表，再返回才离开设置。
@@ -145,6 +155,8 @@ class _SettingsPageState extends State<SettingsPage> {
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
+  var _resultsFocused = false;
+  var _clearFocused = false;
   final _search = TextEditingController();
   String _query = '';
 
@@ -167,7 +179,12 @@ class _SettingsPageState extends State<SettingsPage> {
       node.dispose();
     }
     _searchFocus.dispose();
+    _clearFocus.dispose();
+    for (final node in _resultFocus) {
+      node.dispose();
+    }
     _groupScroll.dispose();
+    _resultScroll.dispose();
     super.dispose();
   }
 
@@ -234,19 +251,33 @@ class _SettingsPageState extends State<SettingsPage> {
     child: FormTextField(
       focusNode: _searchFocus,
       controller: _search,
-      onChanged: (value) => setState(() => _query = value),
+      onChanged: (value) => setState(() {
+        _query = value;
+        if (value.trim().isEmpty) {
+          _resultsFocused = false;
+          _clearFocused = false;
+        }
+      }),
       decoration: InputDecoration(
         hintText: tr('搜索设置，如：倍速、详情页、重置'),
         prefixIcon: const Icon(Icons.search_rounded),
         suffixIcon: _query.isEmpty
             ? null
-            : IconButton(
-                icon: const Icon(Icons.clear_rounded),
-                tooltip: tr('清除'),
-                onPressed: () => setState(() {
-                  _search.clear();
-                  _query = '';
-                }),
+            : Focus(
+                canRequestFocus: false,
+                skipTraversal: true,
+                onFocusChange: (focused) =>
+                    setState(() => _clearFocused = focused),
+                child: FocusRing(
+                  radius: 999,
+                  scale: 1,
+                  child: IconButton(
+                    focusNode: _clearFocus,
+                    icon: const Icon(Icons.clear_rounded),
+                    tooltip: tr('清除'),
+                    onPressed: _clearSearch,
+                  ),
+                ),
               ),
         border: OutlineInputBorder(borderRadius: BorderRadius.circular(16)),
         focusedBorder: OutlineInputBorder(
@@ -260,29 +291,152 @@ class _SettingsPageState extends State<SettingsPage> {
     ),
   );
 
-  Widget _searchResultsCard({required void Function(SettingsGroup) onPick}) {
+  FocusNode _resultNodeAt(int index) {
+    while (_resultFocus.length <= index) {
+      _resultFocus.add(
+        FocusNode(debugLabel: 'settings-result-${_resultFocus.length}'),
+      );
+    }
+    return _resultFocus[index];
+  }
+
+  void _clearSearch() {
+    final wasClearFocused =
+        FocusManager.instance.primaryFocus == _clearFocus;
+    setState(() {
+      _search.clear();
+      _query = '';
+      // 结果/清除钮随即拆掉，焦点观察的 onFocusChange 不保证
+      // 在拆树时回调，手动复位免得返回键被 canPop 永久拦住。
+      _resultsFocused = false;
+      _clearFocused = false;
+    });
+    // 焦点原在清除钮上（遥控 OK）时拆掉后回搜索框不停在
+    // scope；触摸清除不抢焦点（平板不弹键盘，手机/PC 同）。
+    if (wasClearFocused) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => focusSync(_searchFocus),
+      );
+    }
+  }
+
+  void _pickSearchResult(SettingsGroup group) {
+    _select(group);
+    if (_remote) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
+    }
+  }
+
+  /// 遥控形态搜索结果行：与 SettingsTile 同尺寸同配色，但挂
+  /// 自有焦点节点进左栏上下链（SettingsTile 内部节点拿不到，
+  /// 结果行此前遥控根本选不了）。
+  Widget _remoteResultTile(
+    SettingsSearchEntry entry,
+    int index,
+    void Function(SettingsGroup) onPick,
+  ) {
+    final dark = glassDarkOf(context);
+    final skin = appSkinOf(context);
+    final tertiary = dark ? V3.textTertiary : skin.tertiaryText;
+    return Theme(
+      data: Theme.of(context).copyWith(focusColor: Colors.transparent),
+      child: FocusRing(
+        radius: 20,
+        scale: 1,
+        child: ListTile(
+          focusNode: _resultNodeAt(index),
+          minTileHeight: 68,
+          contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
+          horizontalTitleGap: 14,
+          leading: SettingsIconBadge(
+            icon: entry.group.icon,
+            color: entry.group.color,
+          ),
+          title: Text(
+            entry.title,
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w500,
+              color: dark ? V3.textPrimary : skin.primaryText,
+            ),
+          ),
+          subtitle: Text(
+            entry.group.label,
+            style: TextStyle(fontSize: 13, color: tertiary),
+          ),
+          trailing: Icon(
+            Icons.chevron_right_rounded,
+            size: 18,
+            color: tertiary,
+          ),
+          onTap: () => onPick(entry.group),
+        ),
+      ),
+    );
+  }
+
+  Widget _searchResultsCard({
+    required void Function(SettingsGroup) onPick,
+    bool remote = false,
+  }) {
     final results = _searchResults;
     if (_query.trim().isEmpty) return const SizedBox.shrink();
+    final card = SettingsCard(
+      children: results.isEmpty
+          ? [
+              SettingsTile(
+                title: tr('没有找到相关设置'),
+                subtitle: tr('换个词试试，或到「高级」里重置'),
+              ),
+            ]
+          : remote
+          ? [
+              for (final (index, entry) in results.indexed)
+                _remoteResultTile(entry, index, onPick),
+            ]
+          : [
+              for (final entry in results)
+                SettingsTile(
+                  icon: entry.group.icon,
+                  iconColor: entry.group.color,
+                  title: entry.title,
+                  subtitle: entry.group.label,
+                  onTap: () => onPick(entry.group),
+                ),
+            ],
+    );
+    if (!remote) {
+      return Padding(padding: const EdgeInsets.only(bottom: 12), child: card);
+    }
+    // 遥控形态结果区限高可滚动：此前卡片在左栏非滚动区，
+    // 结果多时溢出屏外够不到、还挤掉分组列。限高后逐格下键
+    // 靠 focusSync 的 ensureVisible 把行滚入；分组列仍占
+    // Expanded 剩余高度可滚。手机/PC 走上面原样不变。
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
-      child: SettingsCard(
-        children: results.isEmpty
-            ? [
-                SettingsTile(
-                  title: tr('没有找到相关设置'),
-                  subtitle: tr('换个词试试，或到「高级」里重置'),
-                ),
-              ]
-            : [
-                for (final entry in results)
-                  SettingsTile(
-                    icon: entry.group.icon,
-                    iconColor: entry.group.color,
-                    title: entry.title,
-                    subtitle: entry.group.label,
-                    onTap: () => onPick(entry.group),
-                  ),
-              ],
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (focused) =>
+            setState(() => _resultsFocused = focused),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: (MediaQuery.sizeOf(context).height * 0.42)
+                .clamp(180.0, 460.0)
+                .toDouble(),
+          ),
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(
+              context,
+            ).copyWith(scrollbars: false),
+            child: ListView(
+              controller: _resultScroll,
+              shrinkWrap: true,
+              padding: EdgeInsets.zero,
+              children: [card],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -356,77 +510,133 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
+  /// 左栏链落焦：目标已构建同步落焦（连按逐格，不走延迟链）；
+  /// 分组绕回目标在 ListView 屏外未构建时先滚分组列到该端
+  /// 再落焦。滚动方向按目标所在端定（搜索上键绕末组要滚到
+  /// 尾，此前按按键方向滚到头、末组永远构建不出来）。
+  void _focusLeftNode(FocusNode target, List<FocusNode> groupNodes) {
+    if (focusNodeAttached(target)) {
+      focusSync(target);
+      return;
+    }
+    ensureFocus(
+      target,
+      scrollIntoView: () {
+        if (!_groupScroll.hasClients) return;
+        final position = _groupScroll.position;
+        position.jumpTo(
+          target == groupNodes.lastOrNull
+              ? position.maxScrollExtent
+              : position.minScrollExtent,
+        );
+      },
+      fallback: () => focusSync(_groupFocus[_group.index]),
+    );
+  }
+
   KeyEventResult _onGroupsKey(KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
-    // 设置分组上下循环，OK/右键进右侧详情区。
+    final key = event.logicalKey;
+    final primary = FocusManager.instance.primaryFocus;
+    // 遥控形态左栏一条链：搜索框 -> 搜索结果逐格 -> 各分组
+    // -> 绕回搜索框。此前上下键只在搜索框+分组循环，下键从
+    // 搜索框跳首分组、结果行根本选不了（283 自审 P0 同类）。
+    // 清除钮不在竖链里：搜索框光标到末尾按右到清除钮，左回
+    // 搜索框，上下同搜索框位置进链。结果行左键回当前分组、
+    // 右键/OK 进该分组详情，返回键先回分组（见 PopScope）。
+    final results = _remote && _query.trim().isNotEmpty
+        ? _searchResults
+        : const <SettingsSearchEntry>[];
+    final resultNodes = [
+      for (var i = 0; i < results.length; i++) _resultNodeAt(i),
+    ];
     if (_remote &&
-        (event.logicalKey == LogicalKeyboardKey.arrowUp ||
-            event.logicalKey == LogicalKeyboardKey.arrowDown)) {
+        (key == LogicalKeyboardKey.arrowUp ||
+            key == LogicalKeyboardKey.arrowDown)) {
       final visible = [
         for (final group in SettingsGroup.values)
           if (group.visibleFor(television: AppScope.of(context).television))
             group,
       ];
-      final primary = FocusManager.instance.primaryFocus;
-      // 搜索框纳入循环：首组上键到搜索，再上绕末组，不孤立。
-      final nodes = [
-        _searchFocus,
+      final groupNodes = [
         for (final group in visible) _groupFocus[group.index],
       ];
+      final down = key == LogicalKeyboardKey.arrowDown;
+      if (primary == _clearFocus) {
+        _focusLeftNode(
+          down
+              ? (resultNodes.firstOrNull ?? groupNodes.first)
+              : groupNodes.last,
+          groupNodes,
+        );
+        return KeyEventResult.handled;
+      }
+      final nodes = [_searchFocus, ...resultNodes, ...groupNodes];
       final at = nodes.indexOf(primary ?? _searchFocus);
       if (at >= 0 && nodes.length > 1) {
-        final delta =
-            event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
-        final target = nodes[(at + delta) % nodes.length];
-        // 分组连按必须逐格同步落焦：revealFocus 延迟链带
-        // 代际作废，连按三下只走一格（282 审计 P1），与
-        // 详情区 focusSync 手感一致。绕回目标在 ListView
-        // 屏外未构建时先滚分组列到头/尾再落焦，不落空。
-        if (focusNodeAttached(target)) {
-          focusSync(target);
-        } else {
-          ensureFocus(
-            target,
-            scrollIntoView: () {
-              if (!_groupScroll.hasClients) return;
-              final position = _groupScroll.position;
-              position.jumpTo(
-                delta > 0
-                    ? position.maxScrollExtent
-                    : position.minScrollExtent,
-              );
-            },
-            fallback: () => focusSync(_groupFocus[_group.index]),
-          );
-        }
+        final delta = down ? 1 : -1;
+        _focusLeftNode(nodes[(at + delta) % nodes.length], groupNodes);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
     }
-    // 分组列最左再按左交壳层侧栏设置钮，不只能靠返回键
-    // 退出（282 审计 P2）。
-    if (_remote &&
-        event.logicalKey == LogicalKeyboardKey.arrowLeft &&
-        _groupFocus.contains(FocusManager.instance.primaryFocus)) {
-      final shell = AppShellState.of(context);
-      if (shell == null) return KeyEventResult.ignored;
-      shell.focusSideSettings();
-      return KeyEventResult.handled;
+    if (_remote && key == LogicalKeyboardKey.arrowLeft) {
+      if (primary == _clearFocus) {
+        focusSync(_searchFocus);
+        return KeyEventResult.handled;
+      }
+      if (resultNodes.contains(primary)) {
+        focusSync(_groupFocus[_group.index]);
+        return KeyEventResult.handled;
+      }
+      // 分组列最左再按左交壳层侧栏设置钮，不只能靠返回键
+      // 退出（282 审计 P2）。
+      if (_groupFocus.contains(primary)) {
+        final shell = AppShellState.of(context);
+        if (shell == null) return KeyEventResult.ignored;
+        shell.focusSideSettings();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
     }
-    if (event.logicalKey != LogicalKeyboardKey.arrowRight &&
+    if (key != LogicalKeyboardKey.arrowRight &&
         !(_remote &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA ||
+            (key == LogicalKeyboardKey.select ||
+                key == LogicalKeyboardKey.gameButtonA ||
                 // ENTER 型遥控盒子 OK 发 enter/numpadEnter，
                 // 只认 select 时分组 OK 进不了详情。
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter))) {
+                key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.numpadEnter))) {
       return KeyEventResult.ignored;
     }
-    // OK/右键只在分组上进详情；搜索框按 OK 是开输入，不误跳。
-    if (_remote &&
-        !_groupFocus.contains(FocusManager.instance.primaryFocus)) {
-      return KeyEventResult.ignored;
+    if (_remote) {
+      // 搜索框右键：光标未到末尾先移光标（交回输入框），到
+      // 末尾且有清除钮时到清除钮；OK 是开输入，不误跳详情。
+      if (primary == _searchFocus) {
+        if (key == LogicalKeyboardKey.arrowRight &&
+            _query.isNotEmpty &&
+            !textFieldKeepsKey(key)) {
+          focusSync(_clearFocus);
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      }
+      // 结果行右键/OK 进该分组详情（与分组右键/OK 同义）。
+      final resultAt = resultNodes.indexOf(primary ?? _searchFocus);
+      if (resultAt >= 0) {
+        _pickSearchResult(results[resultAt].group);
+        return KeyEventResult.handled;
+      }
+      if (primary == _clearFocus) {
+        // OK 交清除钮原生激活；右键是边缘停住，不横跳详情。
+        return key == LogicalKeyboardKey.arrowRight
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored;
+      }
+      // OK/右键只在分组上进详情。
+      if (!_groupFocus.contains(primary)) {
+        return KeyEventResult.ignored;
+      }
     }
     final target = _detailTarget(resume: true);
     if (target == null) return KeyEventResult.ignored;
@@ -532,7 +742,11 @@ class _SettingsPageState extends State<SettingsPage> {
     final television = AppScope.of(context).television;
     final remote = _remote;
     return PopScope(
-      canPop: _subpage == null && !(remote && _detailFocused),
+      // 详情/搜索结果/清除钮上按返回先回当前分组，不直接
+      // 退出设置；分组上按返回才离开（与左键回分组同义）。
+      canPop:
+          _subpage == null &&
+          !(remote && (_detailFocused || _resultsFocused || _clearFocused)),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_subpage != null) {
@@ -621,14 +835,8 @@ class _SettingsPageState extends State<SettingsPage> {
           Padding(
             padding: EdgeInsets.fromLTRB(left, 0, 12, 0),
             child: _searchResultsCard(
-              onPick: (group) {
-                _select(group);
-                if (_remote) {
-                  WidgetsBinding.instance.addPostFrameCallback(
-                    (_) => _focusDetail(),
-                  );
-                }
-              },
+              onPick: _pickSearchResult,
+              remote: _remote,
             ),
           ),
         Expanded(

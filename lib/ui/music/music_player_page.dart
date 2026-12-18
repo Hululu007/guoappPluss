@@ -7,6 +7,8 @@ import '../../local_store.dart';
 import '../../music/music_player.dart';
 import '../../music/music_store.dart';
 import '../v3/v3_tokens.dart';
+import '../widgets/contained_slider.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/page_header.dart';
 
 /// 正在播放页：封面、同步歌词、进度与播放控制。返回不停止播放（后台继续）。
@@ -202,26 +204,39 @@ class _MusicPlayerPageState extends State<MusicPlayerPage> {
                         thumbColor: V3.accentSolid,
                         inactiveTrackColor: V3.bgTertiary,
                       ),
-                      child: Slider(
-                        value: duration.inMilliseconds <= 0
-                            ? 0
-                            : (position.inMilliseconds /
-                                      duration.inMilliseconds)
-                                  .clamp(0.0, 1.0),
-                        onChanged: duration.inMilliseconds <= 0
-                            ? null
-                            : (value) => setState(() => _seeking = value),
-                        onChangeEnd: (value) {
-                          setState(() => _seeking = null);
-                          unawaited(
-                            _player.seek(
-                              Duration(
-                                milliseconds: (value * duration.inMilliseconds)
-                                    .round(),
-                              ),
-                            ),
-                          );
-                        },
+                      // 裸 Slider 上下键原生调进度，遥控焦点困在
+                      // 进度条上到不了收藏/队列/播放控制（283
+                      // 自审 P0 同类）。套 ContainedSlider 与其
+                      // 他播放进度条同款：上下移焦、左右调进度，
+                      // FocusRing 让遥控焦点可见。
+                      child: FocusRing(
+                        radius: 12,
+                        scale: 1,
+                        child: ContainedSlider(
+                          slider: Slider(
+                            value: duration.inMilliseconds <= 0
+                                ? 0
+                                : (position.inMilliseconds /
+                                          duration.inMilliseconds)
+                                      .clamp(0.0, 1.0),
+                            onChanged: duration.inMilliseconds <= 0
+                                ? null
+                                : (value) =>
+                                      setState(() => _seeking = value),
+                            onChangeEnd: (value) {
+                              setState(() => _seeking = null);
+                              unawaited(
+                                _player.seek(
+                                  Duration(
+                                    milliseconds:
+                                        (value * duration.inMilliseconds)
+                                            .round(),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                       ),
                     ),
                     Row(

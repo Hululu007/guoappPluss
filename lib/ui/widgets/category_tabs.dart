@@ -85,7 +85,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
   /// 胶囊先滚再落焦：下一胶囊未构建时先滚本行再落焦，
   /// 长按连发 immediate 不叠动画。
   void _focusTabNode(FocusNode node, {required bool forward, required bool repeat}) {
-    if (node.context != null) {
+    if (focusNodeAttached(node)) {
       revealFocus(node);
       return;
     }
@@ -130,7 +130,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
             forward: true,
             repeat: event is KeyRepeatEvent,
           );
-        } else if (_showAllFocus.context != null) {
+        } else if (focusNodeAttached(_showAllFocus)) {
           revealFocus(_showAllFocus);
         }
       case LogicalKeyboardKey.arrowLeft:
@@ -161,7 +161,7 @@ class _CategoryTabsState<T> extends State<CategoryTabs<T>> {
       case LogicalKeyboardKey.arrowLeft:
         if (widget.options.isNotEmpty) {
           final node = widget.focusNodeOf!(widget.options.last.value);
-          if (node.context != null) revealFocus(node);
+          if (focusNodeAttached(node)) revealFocus(node);
         }
       case LogicalKeyboardKey.arrowDown:
         widget.onDown?.call();

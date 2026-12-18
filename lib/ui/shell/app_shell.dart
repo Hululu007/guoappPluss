@@ -353,7 +353,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// 首页分类行左键回侧栏首页钮、顶栏右端续到日历钮。
   void focusSideHome() => _tabFocus[AppTab.explore.index].requestFocus();
   void focusSideCalendar() {
-    if (_sideCalendarFocus.context != null) {
+    if (focusNodeAttached(_sideCalendarFocus)) {
       _sideCalendarFocus.requestFocus();
     }
   }
@@ -626,7 +626,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
       final node = _tabFocus[_tab.index];
-      if (node.context != null) node.requestFocus();
+      if (focusNodeAttached(node)) node.requestFocus();
     }
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -648,7 +648,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final primary = FocusManager.instance.primaryFocus;
       if (!force && primary != null && primary is! FocusScopeNode) return;
       final node = _tabFocus[_tab.index];
-      if (node.context != null) {
+      if (focusNodeAttached(node)) {
         node.requestFocus();
         _padInitialFocusLanded = true;
       }
@@ -673,7 +673,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// （不可见 tab 与无日历数据时自动跳过）。
   List<FocusNode> get _sideNodes => [
     for (final tab in _tabs) _tabFocus[tab.index],
-    if (_sideCalendarFocus.context != null) _sideCalendarFocus,
+    if (focusNodeAttached(_sideCalendarFocus)) _sideCalendarFocus,
     _sideSettingsFocus,
   ];
 
@@ -731,7 +731,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.mine => _mineEntry,
       AppTab.explore => null,
     };
-    if (entry?.context != null) {
+    if (focusNodeAttached(entry)) {
       ensureFocus(
         entry!,
         token: _sidebarEntryToken,
@@ -1052,7 +1052,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     };
                     if (event is KeyUpEvent ||
                         event.logicalKey != LogicalKeyboardKey.arrowDown ||
-                        entry?.context == null) {
+                        !focusNodeAttached(entry)) {
                       return KeyEventResult.ignored;
                     }
                     ensureFocus(

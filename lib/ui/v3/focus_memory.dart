@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/focus_ring.dart' show focusNodeAttached;
+
 /// TV 焦点记忆（借鉴 ArcaneTV HomeFocusMemory / HomeRowFocusMemory 思路）：
 /// 记住每行最后聚焦的卡片与行横滑位置，进详情再返回、上下切行再回来，
 /// 焦点与位置都不丢，不用从头方向键找。
@@ -58,7 +60,7 @@ class TvFocusMemory {
       String? victim;
       for (final entry in _nodes.entries) {
         if (entry.key == key) continue;
-        if (!entry.value.hasFocus && entry.value.context == null) {
+        if (!entry.value.hasFocus && !focusNodeAttached(entry.value)) {
           victim = entry.key;
           break;
         }
@@ -75,7 +77,7 @@ class TvFocusMemory {
     final itemKey = _focused[scope];
     if (itemKey == null) return false;
     final node = _nodes['$scope:$itemKey'];
-    if (node == null || node.context == null || !node.canRequestFocus) {
+    if (!focusNodeAttached(node) || !node!.canRequestFocus) {
       return false;
     }
     node.requestFocus();

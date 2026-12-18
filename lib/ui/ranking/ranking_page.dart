@@ -73,6 +73,11 @@ class _RankingsPageState extends State<RankingsPage> {
   String? _pendingTopResetId;
   final _boardScrolls = <String, ScrollController>{};
 
+  /// 正文区（胶囊行+榜单）元素锚点：遥控候选只限正文
+  /// 子树，顶栏返回/刷新不在候选内，胶囊行右缘不跳
+  /// 刷新钮串区；回顶栏走 onUpEdge 出口。
+  final _bodyKey = GlobalKey();
+
   AppRepository get _repository => AppScope.of(context).repository;
 
   RankingGroup? get _group => _groups.isEmpty
@@ -540,6 +545,40 @@ class _RankingsPageState extends State<RankingsPage> {
     );
   }
 
+  /// 正文上边缘出口：回顶栏（左胶囊回返回钮、右胶囊回
+  /// 刷新钮，几何最近），顶栏再下键回正文走全局遍历。
+  void _exitUp() {
+    FocusManager.instance.primaryFocus?.focusInDirection(
+      TraversalDirection.up,
+    );
+  }
+
+  /// TV/pad 遥控方向键只在正文子树内逐格走（胶囊行/榜单
+  /// 行/预约钮同一区，懒列表下键先滚再找由 remotePageKey
+  /// 提供），候选不串顶栏、壳层侧栏与相邻 tab；左边缘
+  /// ignored 交壳层。手机/PC 窗口不接，行为不变。
+  /// pageContext 传正文锚点元素：它是正文全部焦点节点
+  /// 的祖先，顶栏节点不在其子树内（同设置详情收窄
+  /// scope 口径）；锚点未挂载时退回 build context。
+  Widget _remoteWrap(BuildContext context, Widget child) => KeyedSubtree(
+    key: _bodyKey,
+    child: Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        final form = AppScope.formFactorOf(context);
+        return form == FormFactor.television || form == FormFactor.pad
+            ? remotePageKey(
+                _bodyKey.currentContext ?? context,
+                event,
+                onUpEdge: _exitUp,
+              )
+            : KeyEventResult.ignored;
+      },
+      child: child,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final inset = V3.pageInset(AppScope.formFactorOf(context));
@@ -581,7 +620,7 @@ class _RankingsPageState extends State<RankingsPage> {
             ),
             if (_busy && _groups.isNotEmpty)
               const LinearProgressIndicator(minHeight: 2),
-            Expanded(child: _body(inset)),
+            Expanded(child: _remoteWrap(context, _body(inset))),
           ],
         ),
       ),
@@ -675,7 +714,8 @@ class _RankingsPageState extends State<RankingsPage> {
     final page = _pages[board.id];
     final boardIndex = group.boards.indexWhere((b) => b.id == board.id);
     final showGroups = _groups.length > 1;
-    final paged = _swipes(AppScope.formFactorOf(context));
+    final form = AppScope.formFactorOf(context);
+    final paged = _swipes(form);
     // 分页期望值以最新 build 为准，build 后统一收敛
     // （同步页码/补拉当前榜/回顶），不在 build 里动控制器。
     _pagerBoards = group.boards;
@@ -719,8 +759,16 @@ class _RankingsPageState extends State<RankingsPage> {
                       allowImplicitScrolling: true,
                       itemCount: group.boards.length,
                       onPageChanged: _pageChanged,
-                      itemBuilder: (context, index) =>
-                          _boardPage(group.boards[index], inset),
+                      // pad 遥控候选放宽一截先滚再找时，相邻
+                      // 离屏榜的行会进候选集、右键串到邻榜；
+                      // 非当前榜整页排除焦点（手机不排除，
+                      // 触摸滑切与原遍历行为不变）。
+                      itemBuilder: (context, index) => ExcludeFocus(
+                        excluding:
+                            form == FormFactor.pad &&
+                            group.boards[index].id != board.id,
+                        child: _boardPage(group.boards[index], inset),
+                      ),
                     ),
                   ),
                 )

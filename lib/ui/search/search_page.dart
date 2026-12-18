@@ -212,6 +212,29 @@ class _SearchPageState extends State<SearchPage> {
     (_) => DetailPage(store: widget.store, drama: drama),
   );
 
+  /// TV/pad 遥控方向键只在本页子树内逐格走：字母键盘、
+  /// 输入框、模式胶囊、联想/历史/结果同一区，候选不串
+  /// 壳层侧栏与相邻 tab；左边缘 ignored 交壳层，上边缘
+  /// 无出口停住（结果上键几何回胶囊/搜索框）。本站网格
+  /// 显式链在内层先接，边缘 ignored 才冒泡到这里，不
+  /// 破坏网格链；输入框光标左右由 textFieldKeepsKey
+  /// 在 remotePageKey 内让行。手机/PC 窗口不接。
+  /// pageContext 传 build context：它是本页全部焦点节点
+  /// 的祖先元素（同追剧/历史页口径）。
+  KeyEventResult _remoteKey(BuildContext context, KeyEvent event) {
+    final form = AppScope.formFactorOf(context);
+    return form == FormFactor.television || form == FormFactor.pad
+        ? remotePageKey(context, event)
+        : KeyEventResult.ignored;
+  }
+
+  Widget _remoteWrap(BuildContext context, Widget child) => Focus(
+    canRequestFocus: false,
+    skipTraversal: true,
+    onKeyEvent: (_, event) => _remoteKey(context, event),
+    child: child,
+  );
+
   @override
   Widget build(BuildContext context) {
     final field = SearchField(
@@ -249,49 +272,58 @@ class _SearchPageState extends State<SearchPage> {
           Expanded(child: FadeSwitcher(child: _body(context))),
         ],
       );
-      return Scaffold(
-        body: keyboard
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      televisionInset,
-                      27,
-                      20,
-                      27,
-                    ),
-                    child: SizedBox(
-                      width: 360,
-                      child: ListenableBuilder(
-                        listenable: _controller,
-                        builder: (context, _) => LetterKeyboardPanel(
-                          text: _controller.text,
-                          autofocus: widget.query.isEmpty,
-                          onChanged: (text) {
-                            _controller.text = text;
-                            _changed(text);
-                          },
-                          onSubmit: _submit,
+      return _remoteWrap(
+        context,
+        Scaffold(
+          body: keyboard
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        televisionInset,
+                        27,
+                        20,
+                        27,
+                      ),
+                      child: SizedBox(
+                        width: 360,
+                        child: ListenableBuilder(
+                          listenable: _controller,
+                          builder: (context, _) => LetterKeyboardPanel(
+                            text: _controller.text,
+                            autofocus: widget.query.isEmpty,
+                            onChanged: (text) {
+                              _controller.text = text;
+                              _changed(text);
+                            },
+                            onSubmit: _submit,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Expanded(child: content),
-                ],
-              )
-            : content,
+                    Expanded(child: content),
+                  ],
+                )
+              : content,
+        ),
       );
     }
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 0,
-        title: Padding(padding: const EdgeInsets.only(right: 16), child: field),
-      ),
-      body: SafeArea(
-        top: false,
-        bottom: false,
-        child: FadeSwitcher(child: _body(context)),
+    return _remoteWrap(
+      context,
+      Scaffold(
+        appBar: AppBar(
+          titleSpacing: 0,
+          title: Padding(
+            padding: const EdgeInsets.only(right: 16),
+            child: field,
+          ),
+        ),
+        body: SafeArea(
+          top: false,
+          bottom: false,
+          child: FadeSwitcher(child: _body(context)),
+        ),
       ),
     );
   }
@@ -404,8 +436,18 @@ class _SearchPageState extends State<SearchPage> {
             ),
             subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
             children: [
-              for (final drama in group.variants)
-                AggregateDramaTile(drama: drama, onTap: () => _open(drama)),
+              for (final (variantIndex, drama) in group.variants.indexed)
+                AggregateDramaTile(
+                  drama: drama,
+                  // 首组多版本时首个子行给落点：此前只有单
+                  // 版本首行 autofocus，多版本首组结果到达
+                  // 后焦点悬空在 scope、方向键无落点（P1）。
+                  // 首组默认展开，子行可见；已有键盘/输入框
+                  // 焦点时 autofocus 不抢，与本站网格口径
+                  // 一致；上键经组标题回模式胶囊。
+                  autofocus: index == 0 && variantIndex == 0,
+                  onTap: () => _open(drama),
+                ),
             ],
           );
         },

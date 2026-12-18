@@ -286,7 +286,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   void _focusAt(int index, {int direction = 1}) {
     if (index < 0 || index >= widget.items.length) return;
     final node = _nodeFor(index, widget.items[index]);
-    if (node.context != null) {
+    if (focusNodeAttached(node)) {
       revealFocus(node);
       return;
     }

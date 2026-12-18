@@ -124,7 +124,7 @@ class ExplorePageState extends State<ExplorePage> {
   bool get _pad => AppScope.formFactorOf(context) == FormFactor.pad;
 
   void _focus(FocusNode node) {
-    if (node.context != null) revealFocus(node);
+    if (focusNodeAttached(node)) revealFocus(node);
   }
 
   /// 分类胶囊下键：筛选首钮 → Hero 立即播放 → 网格首图。
@@ -137,12 +137,12 @@ class ExplorePageState extends State<ExplorePage> {
         group.values.length - 1,
       );
       final node = _filterFocus['${group.key}=${group.values[at].value}'];
-      if (node?.context != null) {
+      if (focusNodeAttached(node)) {
         revealFocus(node!);
         return;
       }
     }
-    if (_heroPlay.context != null) {
+    if (focusNodeAttached(_heroPlay)) {
       revealFocus(_heroPlay);
     } else {
       _focus(_firstTileFocus);
@@ -150,7 +150,7 @@ class ExplorePageState extends State<ExplorePage> {
   }
 
   void _tabUp() {
-    if (_headerSource.context != null) {
+    if (focusNodeAttached(_headerSource)) {
       revealFocus(_headerSource);
     } else {
       AppShellState.of(context)?.focusSideHome();
@@ -175,7 +175,7 @@ class ExplorePageState extends State<ExplorePage> {
     }
     if (primary == null || primary is FocusScopeNode) {
       // 冷启动/返回悬空：第一下先落分类胶囊。
-      if (_selectedTabFocus.context != null) {
+      if (focusNodeAttached(_selectedTabFocus)) {
         revealFocus(_selectedTabFocus);
         return KeyEventResult.handled;
       }
@@ -192,7 +192,7 @@ class ExplorePageState extends State<ExplorePage> {
       _headerHide,
       _headerSwipe,
       _headerRanking,
-    ].where((node) => node.context != null).toList();
+    ].where((node) => focusNodeAttached(node)).toList();
     final headerAt = header.indexOf(primary);
     if (headerAt >= 0) {
       if (down) {
@@ -246,7 +246,7 @@ class ExplorePageState extends State<ExplorePage> {
               next.values.length - 1,
             );
             _focus(_filterNode('${next.key}=${next.values[at].value}'));
-          } else if (_heroPlay.context != null) {
+          } else if (focusNodeAttached(_heroPlay)) {
             revealFocus(_heroPlay);
           } else {
             _focus(_firstTileFocus);
@@ -369,7 +369,7 @@ class ExplorePageState extends State<ExplorePage> {
     }
     if (remote) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _firstTileFocus.context != null) {
+        if (mounted && focusNodeAttached(_firstTileFocus)) {
           _pendingFirstTile = false;
           _firstTileFocus.requestFocus();
         }
@@ -849,7 +849,7 @@ class ExplorePageState extends State<ExplorePage> {
           if (_backToCategoryUsed &&
               FocusManager.instance.primaryFocus == _selectedTabFocus) {
             Navigator.of(context).pop();
-          } else if (_selectedTabFocus.context != null) {
+          } else if (focusNodeAttached(_selectedTabFocus)) {
             // 第一次返回只回分类列停住，第二次才退页；
             // 焦点已在分类列时同样先停一次，不直接退。
             _backToCategoryUsed = true;
@@ -1135,7 +1135,7 @@ class ExplorePageState extends State<ExplorePage> {
     final selected = tab.id == explore.tab.id;
     if (_pendingFirstTile && selected && items.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pendingFirstTile && _firstTileFocus.context != null) {
+        if (mounted && _pendingFirstTile && focusNodeAttached(_firstTileFocus)) {
           _pendingFirstTile = false;
           _firstTileFocus.requestFocus();
         }
@@ -1256,7 +1256,7 @@ class ExplorePageState extends State<ExplorePage> {
             exploreBlur: true,
             firstFocusNode: tab.id == explore.tab.id ? _firstTileFocus : null,
             onUpEdge: () {
-              if (_heroPlay.context != null) {
+              if (focusNodeAttached(_heroPlay)) {
                 revealFocus(_heroPlay);
               } else {
                 _focus(_selectedTabFocus);

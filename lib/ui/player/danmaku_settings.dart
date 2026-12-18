@@ -4,6 +4,7 @@ import '../../app_language.dart';
 import '../../catalog_sort.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import '../app_scope.dart';
 import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/slider_tile.dart';
@@ -41,23 +42,63 @@ class DanmakuSettingsList extends StatelessWidget {
     }
   }
 
+  // 调用形态：TV 播放页 AlertDialog 内容（宿主「关闭」钮已
+  // autofocus 落点）/ 非 TV 播放页右侧抽屉（showGeneralDialog，
+  // 宿主只有标题栏 ×、无落点）。两者都是独立路由，不在
+  // ExplicitFocusScope 内。只包这一层面板列表：遥控方向键
+  // 在本面板子树内逐格走、先滚再找，不串播放页底下控件；
+  // 内嵌的 DanmakuSettings（设置页详情/播放设置展开区）不包，
+  // 它已在宿主的 remotePageKey 范围内，再包会把上/下出口
+  // 困死在弹幕段内。滑杆上下逃逸在 SliderTile 的
+  // HardwareKeyboard 层先拦截（focusInDirection），不经这里，
+  // 左右调值由 Slider 自己 handled，也不到这里。
+  // pageContext 用 builder context，是面板全部焦点节点的祖先。
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([session, session.danmaku]),
-    builder: (context, _) => ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      children: [
-        _focusRing(
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(tr('显示弹幕')),
-            value: session.danmakuEnabled,
-            onChanged: (_) => _toggle(),
-          ),
+    builder: (context, _) {
+      final form = AppScope.formFactorOf(context);
+      final remote = form == FormFactor.television || form == FormFactor.pad;
+      return Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onKeyEvent: (_, event) => remote
+            ? remotePageKey(
+                context,
+                event,
+                // 上边缘交宿主：抽屉标题栏 × 在面板外，靠全局
+                // 最近邻（路由内过滤）上去，不困死在面板里；
+                // TV 弹窗上方无可达项则停住，关闭靠返回键/
+                // 宿主「关闭」钮（进面板前落点就在那）。
+                onUpEdge: () =>
+                    (intendedFocusNode() ??
+                            FocusManager.instance.primaryFocus)
+                        ?.focusInDirection(TraversalDirection.up),
+              )
+            : KeyEventResult.ignored,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          children: [
+            _focusRing(
+              SwitchListTile(
+                // 抽屉（pad 遥控）打开落首行；TV 弹窗不抢宿主
+                // 「关闭」钮的 autofocus 落点，手机/PC 不动。
+                autofocus: form == FormFactor.pad,
+                contentPadding: EdgeInsets.zero,
+                title: Text(tr('显示弹幕')),
+                value: session.danmakuEnabled,
+                onChanged: (_) => _toggle(),
+              ),
+            ),
+            DanmakuSettings(
+              session: session,
+              onFailure: onFailure,
+              dense: true,
+            ),
+          ],
         ),
-        DanmakuSettings(session: session, onFailure: onFailure, dense: true),
-      ],
-    ),
+      );
+    },
   );
 }
 
