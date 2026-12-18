@@ -106,11 +106,19 @@ class V3HomeState extends State<V3Home> {
   String? _tmdbKeyLoaded;
 
   /// 分类板块的 feed 与待加载队列：首屏后分批串行加载，不抢首屏请求。
+  /// 遥控形态（TV/平板）例外立即加载：板块晚到会插到已聚焦的
+  /// 推荐排上方，分类下键先落推荐、卡片下键无下一板块，
+  /// 逐排链当场断掉（口述清单用例实证）。
   final _sectionFeeds = <String, DramaFeed>{};
   final _sectionQueue = <CatalogCategory>[];
   String? _sectionSourceId;
   bool _sectionPumping = false;
+  bool _sectionImmediate = false;
   int _sectionEpoch = 0;
+
+  bool get _sectionsPending =>
+      _sectionQueue.isNotEmpty ||
+      _sectionFeeds.values.any((feed) => feed.loading);
 
   /// Hero 轮播时钟：按住海报暂停、松手恢复（见 [HeroCarouselClock]）。
   late final _heroClock = HeroCarouselClock(
@@ -357,7 +365,12 @@ class V3HomeState extends State<V3Home> {
   /// 板块懒加载：首屏渲染后延迟启动，逐个串行拉取（等上一个结束
   /// 或超时 5 秒再下一个），避免多个分类请求同时挤占首屏带宽。
   /// 失败/为空的普通板块在 build 里不渲染；热门剧留空态+重试。
-  void _scheduleSections(String sourceId, List<_HomeSection> sections) {
+  void _scheduleSections(
+    String sourceId,
+    List<_HomeSection> sections, {
+    bool immediate = false,
+  }) {
+    if (immediate) _sectionImmediate = true;
     if (_sectionSourceId != sourceId) {
       _sectionSourceId = sourceId;
       _sectionEpoch++;
@@ -377,22 +390,31 @@ class V3HomeState extends State<V3Home> {
 
   Future<void> _pumpSections(int epoch) async {
     _sectionPumping = true;
+    // 遥控形态不走 600ms 首屏让路 + 板块间 250ms：板块必须
+    // 在用户方向键到达前登记进焦点分区，否则晚插到推荐排
+    // 上方逐排链断裂。手机/PC 保持原延迟不抢首屏。
+    final immediate = _sectionImmediate;
     try {
-      await Future<void>.delayed(const Duration(milliseconds: 600));
+      if (!immediate) {
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+      }
       while (mounted && epoch == _sectionEpoch && _sectionQueue.isNotEmpty) {
         final tab = _sectionQueue.removeAt(0);
         if (_sectionFeeds.containsKey(tab.id)) continue;
         final feed = _explore.feedOf(tab);
         _sectionFeeds[tab.id] = feed;
         var waited = Duration.zero;
+        final poll = Duration(milliseconds: immediate ? 50 : 200);
         while (mounted &&
             epoch == _sectionEpoch &&
             feed.loading &&
             waited < const Duration(seconds: 5)) {
-          await Future<void>.delayed(const Duration(milliseconds: 200));
-          waited += const Duration(milliseconds: 200);
+          await Future<void>.delayed(poll);
+          waited += poll;
         }
-        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!immediate) {
+          await Future<void>.delayed(const Duration(milliseconds: 250));
+        }
       }
     } finally {
       _sectionPumping = false;
@@ -527,6 +549,44 @@ class V3HomeState extends State<V3Home> {
     return true;
   }
 
+  /// 卡片下键时下一板块还没登记（分类板块网络慢、晚于推荐
+  /// 排到达）：等它登记进 _focusRails 再落其标题，不把下键
+  /// 吞成没反应。新方向键递增 _railFocusGen 作废等待，
+  /// 焦点已被用户移走/页面被盖住也放弃，不事后抢焦。
+  void _waitNextRail(
+    int index,
+    FocusNode from, {
+    int attempt = 0,
+    required int generation,
+  }) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          generation != _railFocusGen ||
+          pageRouteCovered(context)) {
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode && primary != from) {
+        return;
+      }
+      if (index < _focusRails.length) {
+        _focusRailAt(index, generation: generation);
+        return;
+      }
+      if (attempt < 180) {
+        _waitNextRail(
+          index,
+          from,
+          attempt: attempt + 1,
+          generation: generation,
+        );
+      } else {
+        traceFocus('rail-wait-miss $index');
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   /// 回到上一分区：上一板块的卡片行（不是它的标题，
   /// 否则上键要在标题与卡片间多走一步且容易绕圈），
   /// 第一板块上方回分类行。
@@ -580,6 +640,9 @@ class V3HomeState extends State<V3Home> {
         (primaryContext != null && focusedTextField() != null)) {
       return KeyEventResult.ignored;
     }
+    // 新方向键作废上一条板块滚动/等待重试链，不事后抢焦；
+    // 本键新起的链在 _focusRailAt/_focusAboveRail 里再递增。
+    _railFocusGen++;
     // 冷启动/返回后焦点悬空（null 或只剩 scope）：第一下
     // 方向键先落本页首个落点，不让遥控像没反应。
     if (primary == null || primary is FocusScopeNode) {
@@ -759,7 +822,13 @@ class V3HomeState extends State<V3Home> {
         }
         // 行尾右键停住，不跨区。
       } else if (down) {
-        _focusRailAt(i + 1);
+        if (i + 1 < _focusRails.length) {
+          _focusRailAt(i + 1);
+        } else if (_sectionsPending) {
+          // 下一板块还没登记（晚到板块插到推荐排上方）：
+          // 等它登记再落标题，不吞下键。
+          _waitNextRail(i + 1, primary, generation: _railFocusGen);
+        }
       } else if (up) {
         // 卡上键回本板块标题：标题在屏外未构建时先按锚点
         // 滚回再落焦（ensureFocus），不能直接 revealFocus
@@ -858,7 +927,11 @@ class V3HomeState extends State<V3Home> {
           _rankFeed?.items ?? const <Drama>[],
         ).take(12).toList();
         final sections = _homeSections(hasRank: _rankTab != null);
-        _scheduleSections(source.id, sections);
+        _scheduleSections(
+          source.id,
+          sections,
+          immediate: form == FormFactor.pad || form == FormFactor.television,
+        );
         // 同一剧在榜单与多个板块重复出现时 Hero 只留一页，
         // 轮播不重复翻同一张封面（推荐 feed 同样去重）。
         final heroSeen = <String>{};

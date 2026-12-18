@@ -82,6 +82,12 @@ class ExplorePageState extends State<ExplorePage> {
   final _selectedTabFocus = FocusNode(debugLabel: 'explore-selected-tab');
   final _firstTileFocus = FocusNode(debugLabel: 'explore-first-tile');
   bool _pendingFirstTile = false;
+
+  /// 返回拦截已用过一次：第一次返回只回分类列（哪怕焦点
+  /// 已经在分类列也停住），第二次才退页。焦点离开分类列
+  /// 后复位，下次返回重新先回分类列。只看当前焦点判断会
+  /// 在「上键已回分类列」时第一次返回就直接退页。
+  bool _backToCategoryUsed = false;
   // TV/平板分类页显式焦点链：顶栏 → 分类胶囊 → 筛选 →
   // Hero → 网格，逐区走，不靠几何遍历乱跳（第二图问题）。
   final _headerSource = FocusNode(debugLabel: 'explore-source');
@@ -263,10 +269,15 @@ class ExplorePageState extends State<ExplorePage> {
     return KeyEventResult.ignored;
   }
 
+  void _selectedTabFocusChanged() {
+    if (!_selectedTabFocus.hasFocus) _backToCategoryUsed = false;
+  }
+
   @override
   void initState() {
     super.initState();
     _scroll.addListener(_recordScrollOffset);
+    _selectedTabFocus.addListener(_selectedTabFocusChanged);
   }
 
   void _recordScrollOffset() {
@@ -298,6 +309,7 @@ class ExplorePageState extends State<ExplorePage> {
     _scroll.removeListener(_recordScrollOffset);
     _scroll.dispose();
     _search.dispose();
+    _selectedTabFocus.removeListener(_selectedTabFocusChanged);
     _selectedTabFocus.dispose();
     _firstTileFocus.dispose();
     for (final node in [
@@ -834,9 +846,13 @@ class ExplorePageState extends State<ExplorePage> {
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (didPop) return;
-          if (FocusManager.instance.primaryFocus == _selectedTabFocus) {
+          if (_backToCategoryUsed &&
+              FocusManager.instance.primaryFocus == _selectedTabFocus) {
             Navigator.of(context).pop();
           } else if (_selectedTabFocus.context != null) {
+            // 第一次返回只回分类列停住，第二次才退页；
+            // 焦点已在分类列时同样先停一次，不直接退。
+            _backToCategoryUsed = true;
             _selectedTabFocus.requestFocus();
           } else {
             Navigator.of(context).pop();
@@ -1113,7 +1129,11 @@ class ExplorePageState extends State<ExplorePage> {
   ) {
     final hero = _hero(explore, tab);
     final items = explore.itemsIn(tab);
-    if (_pendingFirstTile && items.isNotEmpty) {
+    // 分页模式相邻页也会构建：只有当前选中页能落首图，
+    // 相邻页的 autofocus/pending 会把焦点抢到屏外页首图
+    // （grid-tile 标签、不是 explore-first-tile，实证）。
+    final selected = tab.id == explore.tab.id;
+    if (_pendingFirstTile && selected && items.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _pendingFirstTile && _firstTileFocus.context != null) {
           _pendingFirstTile = false;
@@ -1122,7 +1142,7 @@ class ExplorePageState extends State<ExplorePage> {
       });
     }
     if (feed.items.isEmpty) {
-      return _ExploreContent(status: _status(feed, inset));
+      return _ExploreContent(status: _status(feed, inset, selected: selected));
     }
     final phone = AppScope.formFactorOf(context) == FormFactor.phone;
     final desktop = AppScope.formFactorOf(context) == FormFactor.window;
@@ -1144,7 +1164,7 @@ class ExplorePageState extends State<ExplorePage> {
     );
   }
 
-  Widget _status(DramaFeed feed, double inset) {
+  Widget _status(DramaFeed feed, double inset, {bool selected = true}) {
     if (feed.loading) {
       final desktop = AppScope.formFactorOf(context) == FormFactor.window;
       return DramaGridSkeleton(
@@ -1159,7 +1179,7 @@ class ExplorePageState extends State<ExplorePage> {
         message: feed.error,
         icon: Icons.cloud_off_rounded,
         action: tr('重试'),
-        autofocus: _remote,
+        autofocus: _remote && selected,
         onAction: () => feed.reload(force: true),
       );
     }
@@ -1169,7 +1189,7 @@ class ExplorePageState extends State<ExplorePage> {
       message: tr('换一个分类看看'),
       icon: Icons.inbox_outlined,
       action: tr('刷新'),
-      autofocus: _remote,
+      autofocus: _remote && selected,
       onAction: () => feed.reload(force: true),
     );
   }
@@ -1228,6 +1248,7 @@ class ExplorePageState extends State<ExplorePage> {
             // TV 无 Hero 时同样落第一张。返回由首页还焦分类列。
             autofocus:
                 ShellForeground.of(context) &&
+                tab.id == explore.tab.id &&
                 ((television && hero == null) ||
                     (widget.initialTabId != null &&
                         AppScope.formFactorOf(context) == FormFactor.pad)),

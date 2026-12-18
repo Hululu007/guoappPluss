@@ -104,6 +104,24 @@ class FocusChainToken {
 /// 新按键作废旧链。
 final _pageFocusToken = FocusChainToken();
 
+/// 全局落焦意图代际：每次新的 reveal/ensure/focusSync 意图
+/// 递增。落焦校验只认「落焦之后有没有更新的意图」：已落焦
+/// 的节点被重建错位 detach/reattach、焦点掉回 scope 时，
+/// 没有新意图就必须重试抢回（否则焦点悬空整页按键失效）；
+/// 已有新意图（哪怕走的另一个 token，如壳层恢复链）时旧
+/// 校验让位，不把焦点从新链手里抢回来跳过板块标题。
+/// 只看 landed 一刀切不重试正是前者实证：新目标刚落焦就被
+/// 同类型控件错位复用 detach，校验放弃、焦点停在 scope。
+int _focusIntentEpoch = 0;
+
+/// 在途落焦意图（ensure 等目标构建/reveal 等下一帧落焦/
+/// 落焦校验未完）：校验抢回前还要看有没有别的链在途——
+/// 壳层恢复链先发起、页面链后落焦，页面节点被壳层目标
+/// 插入错位 detach 时壳层链还没落，页面校验抢回会把壳层
+/// 落点顶掉。意图落稳/miss/被作废时摘除。
+int _nextFocusIntentId = 0;
+final _activeFocusIntents = <int>{};
+
 /// 节点是否真在焦点树上。不能只看 `node.context != null`：
 /// FocusAttachment.detach 不清 context，节点被移出树后
 /// context 仍指向旧 element；旧 element 被同类型控件复用
@@ -143,6 +161,7 @@ void focusSync(
     '${_focusLabel(FocusManager.instance.primaryFocus)} -> '
     '${_focusLabel(node)} (sync)',
   );
+  _focusIntentEpoch++;
   node.requestFocus();
   final context = node.context;
   if (context == null || !context.mounted) return;
@@ -207,10 +226,19 @@ void revealFocus(
   int? generation,
   VoidCallback? fallback,
   FocusChainToken? token,
+  int? intentId,
 }) {
   final chain = token ?? _pageFocusToken;
+  // generation 为空才是新意图（内部重试带 generation 不算），
+  // 递增全局代际让更早落焦的校验让位，并登记在途意图。
+  if (generation == null) _focusIntentEpoch++;
+  final intent = intentId ?? ++_nextFocusIntentId;
+  _activeFocusIntents.add(intent);
   final gen = generation ?? chain._next();
-  if (!chain._valid(gen)) return;
+  if (!chain._valid(gen)) {
+    _activeFocusIntents.remove(intent);
+    return;
+  }
   if (!focusNodeAttached(node)) {
     if (attempt < 2) {
       _nextFrame(
@@ -224,10 +252,12 @@ void revealFocus(
           generation: gen,
           fallback: fallback,
           token: chain,
+          intentId: intent,
         ),
       );
     } else {
       traceFocus('reveal-miss ${_focusLabel(node)}');
+      _activeFocusIntents.remove(intent);
       // 目标始终不在树上：回调用方的本段 entry，不让焦点
       // 停在路由 scope 上整页按键失效。
       fallback?.call();
@@ -262,7 +292,10 @@ void revealFocus(
   // 聚焦就被 detach 回落上一格。代际号作废被新按键取代的链；
   // 目标若在这一帧被移出树，交回重试/miss 口径，不静默吞。
   _nextFrame((_) {
-    if (!chain._valid(gen)) return;
+    if (!chain._valid(gen)) {
+      _activeFocusIntents.remove(intent);
+      return;
+    }
     if (!focusNodeAttached(node)) {
       if (attempt < 2) {
         revealFocus(
@@ -275,33 +308,61 @@ void revealFocus(
           generation: gen,
           fallback: fallback,
           token: chain,
+          intentId: intent,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
+        _activeFocusIntents.remove(intent);
         fallback?.call();
       }
       return;
     }
     node.requestFocus();
-    // 是否真落上：FocusManager 在微任务里应用焦点变更，
-    // 本微任务排在其后，查到的即落焦结果。已落焦的链到此
-    // 完成——之后节点因重建错位被 detach/reattach（焦点
-    // 暂时掉回 scope）是新状态，校验不能再重试把焦点从
-    // 后续落焦链（如壳层恢复链）手里抢回来；只有从未
-    // 落上的才走下面的 fallback/重试。
-    var landed = node.hasPrimaryFocus;
-    if (!landed) {
-      scheduleMicrotask(() => landed = node.hasPrimaryFocus);
-    }
-    // 延迟落焦校验：从未落上且焦点悬空（目标被 detach/
-    // 形态切换），就回本段 entry（fallback）或重试，
-    // 不停在 _ModalScope；焦点已在别的真实节点上则不抢。
+    // 记落焦时刻的全局意图代际：校验帧里代际没变，说明
+    // 落焦后没有更新的落焦意图，此时焦点掉回 scope 只能是
+    // 节点被重建错位 detach/reattach（同类型控件增删复用）
+    // 或根本没落上，必须重试抢回本节点、不能放弃停在
+    // _ModalScope；代际已变说明新链（哪怕另一个 token）
+    // 已接管，旧校验让位，不抢回跳过新链的落点（如标题）。
+    final epochAtLanding = _focusIntentEpoch;
     _nextFrame((_) {
-      if (!chain._valid(gen) || landed || node.hasPrimaryFocus) return;
+      if (!chain._valid(gen) || node.hasPrimaryFocus) {
+        _activeFocusIntents.remove(intent);
+        return;
+      }
+      if (epochAtLanding != _focusIntentEpoch) {
+        _activeFocusIntents.remove(intent);
+        return;
+      }
       final primary = FocusManager.instance.primaryFocus;
-      if (primary != null && primary is! FocusScopeNode) return;
+      if (primary != null && primary is! FocusScopeNode) {
+        _activeFocusIntents.remove(intent);
+        return;
+      }
+      // 别的落焦链还在途（如壳层恢复等目标构建）：它落焦
+      // 后焦点自然恢复，本校验不抢回顶掉它的落点。
+      if (_activeFocusIntents.length > 1) {
+        _activeFocusIntents.remove(intent);
+        return;
+      }
       traceFocus('reveal-fallback ${_focusLabel(node)}');
-      if (fallback != null) {
+      if (focusNodeAttached(node) && attempt < 2) {
+        // 节点还在树上（错位复用后已 reattach）：先重试本
+        // 节点，fallback 留给重试耗尽/节点真不在树时。
+        revealFocus(
+          node,
+          alignmentPolicy: alignmentPolicy,
+          alignment: alignment,
+          duration: duration,
+          curve: curve,
+          attempt: attempt + 1,
+          generation: gen,
+          fallback: fallback,
+          token: chain,
+          intentId: intent,
+        );
+      } else if (fallback != null) {
+        _activeFocusIntents.remove(intent);
         fallback();
       } else if (attempt < 2) {
         revealFocus(
@@ -313,9 +374,11 @@ void revealFocus(
           attempt: attempt + 1,
           generation: gen,
           token: chain,
+          intentId: intent,
         );
       } else {
         traceFocus('reveal-miss ${_focusLabel(node)}');
+        _activeFocusIntents.remove(intent);
       }
     });
   });
@@ -335,21 +398,30 @@ void ensureFocus(
   int? generation,
   VoidCallback? fallback,
   FocusChainToken? token,
+  int? intentId,
 }) {
   final chain = token ?? _pageFocusToken;
+  if (generation == null) _focusIntentEpoch++;
+  final intent = intentId ?? ++_nextFocusIntentId;
+  _activeFocusIntents.add(intent);
   final gen = generation ?? chain._next();
-  if (!chain._valid(gen)) return;
+  if (!chain._valid(gen)) {
+    _activeFocusIntents.remove(intent);
+    return;
+  }
   if (focusNodeAttached(node)) {
     revealFocus(
       node,
       generation: gen,
       fallback: fallback,
       token: chain,
+      intentId: intent,
     );
     return;
   }
   if (attempt >= 18) {
     traceFocus('ensure-miss ${_focusLabel(node)}');
+    _activeFocusIntents.remove(intent);
     fallback?.call();
     return;
   }
@@ -362,6 +434,7 @@ void ensureFocus(
       generation: gen,
       fallback: fallback,
       token: chain,
+      intentId: intent,
     ),
   );
 }
@@ -495,6 +568,7 @@ bool focusFirstInContent(
     return a.$1.left.compareTo(b.$1.left);
   });
   traceFocus('entry-fallback-first ${_focusLabel(candidates.first.$2)}');
+  _focusIntentEpoch++;
   candidates.first.$2.requestFocus();
   return true;
 }
