@@ -120,6 +120,23 @@ int _focusIntentEpoch = 0;
 /// 插入错位 detach 时壳层链还没落，页面校验抢回会把壳层
 /// 落点顶掉。意图落稳/miss/被作废时摘除。
 int _nextFocusIntentId = 0;
+
+/// 最近一次落焦意图目标：requestFocus 要到帧末才更新
+/// primaryFocus，连按方向键时 handler 读 primary 会读到
+/// 上一格、每下都算同一格（按五次才挪一格）。handler
+/// 优先认意图目标，落稳后下一帧清除。
+FocusNode? _intendedFocus;
+FocusNode? intendedFocusNode() =>
+    focusNodeAttached(_intendedFocus) ? _intendedFocus : null;
+void _recordIntended(FocusNode node) {
+  _intendedFocus = node;
+  _nextFrame((_) {
+    if (_intendedFocus == node &&
+        FocusManager.instance.primaryFocus == node) {
+      _intendedFocus = null;
+    }
+  });
+}
 final _activeFocusIntents = <int>{};
 
 /// 节点是否真在焦点树上。不能只看 `node.context != null`：
@@ -162,6 +179,7 @@ void focusSync(
     '${_focusLabel(node)} (sync)',
   );
   _focusIntentEpoch++;
+  _recordIntended(node);
   node.requestFocus();
   final context = node.context;
   if (context == null || !context.mounted) return;
@@ -231,7 +249,10 @@ void revealFocus(
   final chain = token ?? _pageFocusToken;
   // generation 为空才是新意图（内部重试带 generation 不算），
   // 递增全局代际让更早落焦的校验让位，并登记在途意图。
-  if (generation == null) _focusIntentEpoch++;
+  if (generation == null) {
+    _focusIntentEpoch++;
+    _recordIntended(node);
+  }
   final intent = intentId ?? ++_nextFocusIntentId;
   _activeFocusIntents.add(intent);
   final gen = generation ?? chain._next();
@@ -287,7 +308,21 @@ void revealFocus(
     if (viewport.contains(rect.topLeft) &&
         viewport.contains(rect.bottomRight)) {
       node.requestFocus();
-      _activeFocusIntents.remove(intent);
+      // 同步落焦也要校验：下一帧目标被重建移出树、焦点
+      // 掉回 scope 时走 fallback，不停在路由 scope。
+      final epochAtLanding = _focusIntentEpoch;
+      _nextFrame((_) {
+        _activeFocusIntents.remove(intent);
+        if (!chain._valid(gen) || node.hasPrimaryFocus) return;
+        if (epochAtLanding != _focusIntentEpoch) return;
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary != null && primary is! FocusScopeNode) return;
+        if (focusNodeAttached(node)) {
+          node.requestFocus();
+        } else {
+          fallback?.call();
+        }
+      });
       return;
     }
   }

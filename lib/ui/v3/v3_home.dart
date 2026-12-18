@@ -404,8 +404,7 @@ class V3HomeState extends State<V3Home> {
       _sectionFeeds.clear();
       _sectionQueue.clear();
     }
-    if (!remote)
-                      for (final section in sections) {
+    for (final section in sections) {
       final tab = section.tab;
       if (_sectionFeeds.containsKey(tab.id)) continue;
       if (_sectionQueue.any((queued) => queued.id == tab.id)) continue;
@@ -660,7 +659,9 @@ class V3HomeState extends State<V3Home> {
     final left = key == LogicalKeyboardKey.arrowLeft;
     final right = key == LogicalKeyboardKey.arrowRight;
     if (!down && !up && !left && !right) return KeyEventResult.ignored;
-    final primary = FocusManager.instance.primaryFocus;
+    // 连按时 primaryFocus 还没更新到上一键落点，认意图目标。
+    final primary =
+        intendedFocusNode() ?? FocusManager.instance.primaryFocus;
     // 弹窗/输入框抢键边界：焦点在弹窗路由或文本框里时
     // 页面段表让位，不吃方向键。
     final primaryContext = primary?.context;
@@ -1360,7 +1361,8 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    for (final section in sections)
+                    if (!remote)
+                      for (final section in sections)
                       // 热门剧板块：加载中留骨架、失败留重试；
                       // 加载完确实没数据就整排隐藏，不留空白板块。
                       if (section.isHot &&

@@ -291,8 +291,10 @@ void main() {
     // 不 pump 就连发两次：同步落焦时第二次读到的已是 b，
     // 不会五次下键都算同一格。
     revealFocus(b);
-    expect(b.hasPrimaryFocus, isTrue, reason: '视口内目标当场落焦');
+    expect(intendedFocusNode(), same(b), reason: '连按读意图落点');
     revealFocus(c);
+    expect(intendedFocusNode(), same(c));
+    await tester.pump();
     expect(c.hasPrimaryFocus, isTrue);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
@@ -390,11 +392,13 @@ void main() {
                 children: [
                   if (showStale)
                     Focus(
+                      key: const ValueKey('stale'),
                       focusNode: stale,
                       child: const SizedBox(width: 80, height: 40),
                     ),
                   if (showFresh)
                     Focus(
+                      key: const ValueKey('fresh'),
                       focusNode: fresh,
                       child: const SizedBox(width: 80, height: 40),
                     ),
