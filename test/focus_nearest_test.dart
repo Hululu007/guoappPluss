@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/pump_until.dart';
+
 void main() {
   testWidgets('方向键落最近控件：分类行右键依次走相邻胶囊，不跳搜索框', (tester) async {
     final nodes = <String, FocusNode>{};
@@ -148,9 +150,11 @@ void main() {
     category.requestFocus();
     await tester.pump();
     revealFocus(title);
-    await tester.pump();
-    await tester.pump();
-    expect(title.hasPrimaryFocus, isTrue, reason: '先滚后下一帧落焦，不回落分类胶囊');
+    await pumpUntil(
+      tester,
+      () => title.hasPrimaryFocus,
+      reason: '先滚后下一帧落焦，不回落分类胶囊',
+    );
     expect(category.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
@@ -180,10 +184,11 @@ void main() {
       target,
       scrollIntoView: () => rebuild(() => shown = true),
     );
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    expect(target.hasPrimaryFocus, isTrue, reason: '滚入构建后下一帧落焦');
+    await pumpUntil(
+      tester,
+      () => target.hasPrimaryFocus,
+      reason: '滚入构建后下一帧落焦',
+    );
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('ensureFocus 新请求作废旧链，不抢回上一格', (tester) async {
@@ -228,13 +233,10 @@ void main() {
       fresh,
       scrollIntoView: () => rebuild(() => showFresh = true),
     );
-    await tester.pump();
-    await tester.pump();
-    await tester.pump();
-    expect(fresh.hasPrimaryFocus, isTrue);
+    await pumpUntil(tester, () => fresh.hasPrimaryFocus);
     rebuild(() => showStale = true);
-    await tester.pump();
-    await tester.pump();
+    // 否定断言：给旧链留足帧数，确认它始终不抢焦。
+    await pumpFrames(tester, 20);
     expect(fresh.hasPrimaryFocus, isTrue, reason: '旧链已作废，不抢焦');
     expect(stale.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
@@ -242,9 +244,11 @@ void main() {
   testWidgets('revealFocus 延迟期间目标被移出树时回 fallback', (tester) async {
     final entry = FocusNode(debugLabel: 'entry');
     final target = FocusNode(debugLabel: 'gone-target');
+    final other = FocusNode(debugLabel: 'other');
     addTearDown(() {
       entry.dispose();
       target.dispose();
+      other.dispose();
     });
     var showTarget = true;
     late StateSetter rebuild;
@@ -265,6 +269,10 @@ void main() {
                       focusNode: target,
                       child: const SizedBox(width: 80, height: 40),
                     ),
+                  Focus(
+                    focusNode: other,
+                    child: const SizedBox(width: 80, height: 40),
+                  ),
                 ],
               );
             },
@@ -272,14 +280,22 @@ void main() {
         ),
       ),
     );
-    entry.requestFocus();
+    // 焦点先停在无关节点上：entry 全程持焦的话 fallback
+    // 删掉用例也照样过，等于没测到新逻辑。
+    other.requestFocus();
     await tester.pump();
+    expect(other.hasPrimaryFocus, isTrue);
     revealFocus(target, fallback: () => revealFocus(entry));
     // 落焦延后一帧期间目标被重建移出树：不能停在路由 scope。
     rebuild(() => showTarget = false);
-    for (var i = 0; i < 8; i++) {
-      await tester.pump();
-    }
+    await pumpUntil(
+      tester,
+      () => entry.hasPrimaryFocus && !target.hasPrimaryFocus,
+      reason: '落焦失败回本段 entry',
+    );
+    // 再泵足帧数，确认延迟链没有把焦点打到 scope
+    // 或已移除的目标上。
+    await pumpFrames(tester, 20);
     expect(entry.hasPrimaryFocus, isTrue, reason: '落焦失败回本段 entry');
     expect(target.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
@@ -324,14 +340,17 @@ void main() {
     // 页面级新请求只作废页面链，不能让壳层恢复静默返回；
     // 页面节点真实构建并先抢到焦点，壳层目标构建后仍抢回。
     revealFocus(page);
-    await tester.pump();
-    await tester.pump();
-    expect(page.hasPrimaryFocus, isTrue, reason: '页面先抢焦');
+    await pumpUntil(
+      tester,
+      () => page.hasPrimaryFocus,
+      reason: '页面先抢焦',
+    );
     rebuild(() => shown = true);
-    for (var i = 0; i < 6; i++) {
-      await tester.pump();
-    }
-    expect(shell.hasPrimaryFocus, isTrue, reason: '独立 token 链仍落焦');
+    await pumpUntil(
+      tester,
+      () => shell.hasPrimaryFocus,
+      reason: '独立 token 链仍落焦',
+    );
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('壳层两条恢复链 token 分开，互不作废', (tester) async {
@@ -376,15 +395,17 @@ void main() {
     ensureFocus(sidebar, token: sidebarToken, scrollIntoView: () {});
     ensureFocus(header, token: headerToken, scrollIntoView: () {});
     rebuild(() => showSidebar = true);
-    for (var i = 0; i < 4; i++) {
-      await tester.pump();
-    }
-    expect(sidebar.hasPrimaryFocus, isTrue, reason: '侧栏链未被顶栏链作废');
+    await pumpUntil(
+      tester,
+      () => sidebar.hasPrimaryFocus,
+      reason: '侧栏链未被顶栏链作废',
+    );
     rebuild(() => showHeader = true);
-    for (var i = 0; i < 4; i++) {
-      await tester.pump();
-    }
-    expect(header.hasPrimaryFocus, isTrue, reason: '顶栏链随后也落焦');
+    await pumpUntil(
+      tester,
+      () => header.hasPrimaryFocus,
+      reason: '顶栏链随后也落焦',
+    );
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('几何遍历同步落焦，连续按键不互相作废', (tester) async {
