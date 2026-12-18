@@ -100,6 +100,7 @@ class V3HomeState extends State<V3Home> {
   String? _sectionSourceId;
   bool _sectionPumping = false;
   int _sectionEpoch = 0;
+
   /// Hero 轮播时钟：按住海报暂停、松手恢复（见 [HeroCarouselClock]）。
   late final _heroClock = HeroCarouselClock(
     interval: _heroInterval,
@@ -407,11 +408,104 @@ class V3HomeState extends State<V3Home> {
     );
   }
 
-  KeyEventResult _onPadKey(FocusNode _, KeyEvent event) {
+  bool get _padForm => AppScope.formFactorOf(context) == FormFactor.pad;
+
+  void _focusNode(FocusNode? node) {
+    if (node != null && node.context != null) revealFocus(node);
+  }
+
+  FocusNode? get _categoryEntry {
+    final tabs = _categoryTabs;
+    if (tabs.isEmpty) return null;
+    final last = _lastCategoryId;
+    final tab = tabs.where((tab) => tab.id == last).firstOrNull ?? tabs.first;
+    final node = _categoryFocus[tab.id];
+    return node?.context != null ? node : null;
+  }
+
+  /// 进某板块的卡片行：优先上次停留的卡，其次当前已构建的
+  /// 第一张可见卡（横滑带懒构建，屏外首卡节点不在树上，
+  /// 硬 requestFocus 会落空像焦点消失）。
+  bool _focusRailCard(_RailFocusGroup group) {
+    final remembered = TvFocusMemory.recall(group.scope);
+    FocusNode? firstBuilt;
+    for (final id in group.itemIds) {
+      final node = TvFocusMemory.nodeFor(group.scope, id);
+      if (node.context == null) continue;
+      firstBuilt ??= node;
+      if (id == remembered) {
+        revealFocus(node);
+        return true;
+      }
+    }
+    if (firstBuilt != null) {
+      revealFocus(firstBuilt);
+      return true;
+    }
+    return false;
+  }
+
+  /// 从上方/下方进板块：先落板块标题（可 OK 进分类/榜单/
+  /// 历史），无标题焦点的板块（TMDB）直接落卡片；空板块
+  /// 落重试钮。标题再按下才进卡片行，顺序可预测。
+  bool _focusRailEntry(_RailFocusGroup group) {
+    if (group.titleNode?.context != null) {
+      revealFocus(group.titleNode!);
+      return true;
+    }
+    if (_focusRailCard(group)) return true;
+    if (group.actionNode?.context != null) {
+      revealFocus(group.actionNode!);
+      return true;
+    }
+    return false;
+  }
+
+  bool _focusRailAt(int index) {
+    if (index < 0 || index >= _focusRails.length) return false;
+    return _focusRailEntry(_focusRails[index]);
+  }
+
+  /// 回到上一分区：上一板块的卡片行（不是它的标题，
+  /// 否则上键要在标题与卡片间多走一步且容易绕圈），
+  /// 第一板块上方回分类行。
+  bool _focusAboveRail(int index) {
+    for (var i = index - 1; i >= 0; i--) {
+      if (_focusRailCard(_focusRails[i])) return true;
+      if (_focusRailEntry(_focusRails[i])) return true;
+    }
+    final category = _categoryEntry;
+    if (category != null) {
+      revealFocus(category);
+      return true;
+    }
+    if (_heroPlay.context != null) {
+      revealFocus(_heroPlay);
+      return true;
+    }
+    return false;
+  }
+
+  /// TV/平板首页显式焦点链（Jordan 口述 + 板块下行）：
+  /// 顶栏 → Hero 立即播放/收藏 → 分类行 → 继续观看 →
+  /// 热门剧 → 漫剧/真人/AI 等分类板块 → 为你推荐 →
+  /// 追剧速递，逐排下行、上键原路返回；行内左右走，
+  /// 左边缘回侧栏（平板）/停住（电视，不误切顶栏 tab）。
+  KeyEventResult _onRemoteKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final primary = FocusManager.instance.primaryFocus;
     if (primary == null) return KeyEventResult.ignored;
     final key = event.logicalKey;
+    final down = key == LogicalKeyboardKey.arrowDown;
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final left = key == LogicalKeyboardKey.arrowLeft;
+    final right = key == LogicalKeyboardKey.arrowRight;
+    if (!down && !up && !left && !right) return KeyEventResult.ignored;
+
+    void exitLeft() {
+      if (_padForm) AppShellState.of(context)?.focusSideHome();
+    }
+
     final header = [
       _headerSource,
       _headerSearch,
@@ -425,61 +519,131 @@ class V3HomeState extends State<V3Home> {
     ];
     final headerAt = header.indexOf(primary);
     if (headerAt >= 0) {
-      if (key == LogicalKeyboardKey.arrowDown) {
-        final target = categories.firstOrNull ?? _heroPlay;
-        if (target.context != null) target.requestFocus();
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowRight) {
+      if (down) {
+        if (_heroPlay.context != null) {
+          revealFocus(_heroPlay);
+        } else if (categories.isNotEmpty) {
+          revealFocus(categories.first);
+        } else {
+          _focusRailAt(0);
+        }
+      } else if (right) {
         if (headerAt + 1 < header.length) {
-          header[headerAt + 1].requestFocus();
+          revealFocus(header[headerAt + 1]);
         } else {
           // 顶栏右端续到追剧日历（侧栏日历钮）。
           AppShellState.of(context)?.focusSideCalendar();
         }
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
+      } else if (left) {
         if (headerAt > 0) {
-          header[headerAt - 1].requestFocus();
+          revealFocus(header[headerAt - 1]);
         } else {
+          exitLeft();
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (primary == _heroPlay || primary == _heroFavorite) {
+      if (right && primary == _heroPlay) _focusNode(_heroFavorite);
+      if (left && primary == _heroFavorite) _focusNode(_heroPlay);
+      if (left && primary == _heroPlay) exitLeft();
+      if (down) {
+        final category = _categoryEntry;
+        if (category != null) {
+          revealFocus(category);
+        } else {
+          _focusRailAt(0);
+        }
+      }
+      if (up) {
+        if (_headerSource.context != null) {
+          revealFocus(_headerSource);
+        } else {
+          // 电视形态 Hero 上方是壳层顶胶囊，回当前 tab。
           AppShellState.of(context)?.focusSideHome();
         }
-        return KeyEventResult.handled;
       }
-      return KeyEventResult.ignored;
+      return KeyEventResult.handled;
     }
     final categoryAt = categories.indexOf(primary);
     if (categoryAt >= 0) {
-      if (key == LogicalKeyboardKey.arrowRight) {
-        if (categoryAt + 1 < categories.length) {
-          categories[categoryAt + 1].requestFocus();
-        }
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowLeft) {
+      _lastCategoryId = _categoryTabs[categoryAt].id;
+      if (right && categoryAt + 1 < categories.length) {
+        revealFocus(categories[categoryAt + 1]);
+      } else if (left) {
         if (categoryAt > 0) {
-          categories[categoryAt - 1].requestFocus();
+          revealFocus(categories[categoryAt - 1]);
+        } else {
+          exitLeft();
+        }
+      } else if (up) {
+        if (_heroPlay.context != null) {
+          revealFocus(_heroPlay);
+        } else if (_headerSource.context != null) {
+          revealFocus(_headerSource);
         } else {
           AppShellState.of(context)?.focusSideHome();
         }
-        return KeyEventResult.handled;
+      } else if (down) {
+        // 分类下键进第一板块（继续观看/热门剧…），
+        // 不再回上方 Hero 立即播放把下行链堵死。
+        _focusRailAt(0);
       }
-      if (key == LogicalKeyboardKey.arrowUp) {
-        if (_headerSource.context != null) _headerSource.requestFocus();
-        return KeyEventResult.handled;
-      }
-      if (key == LogicalKeyboardKey.arrowDown) {
-        // Hero 无数据时不困焦，放行几何落到下方板块。
-        if (_heroPlay.context == null) return KeyEventResult.ignored;
-        _heroPlay.requestFocus();
-        return KeyEventResult.handled;
-      }
-      return KeyEventResult.ignored;
+      return KeyEventResult.handled;
     }
-    if (primary == _heroPlay && key == LogicalKeyboardKey.arrowUp) {
-      final target = categories.firstOrNull ?? _headerSource;
-      if (target.context != null) target.requestFocus();
+    for (var i = 0; i < _focusRails.length; i++) {
+      final group = _focusRails[i];
+      if (primary == group.titleNode || primary == group.actionNode) {
+        final onTitle = primary == group.titleNode;
+        if (down) {
+          if (!_focusRailCard(group)) _focusRailAt(i + 1);
+        } else if (up) {
+          _focusAboveRail(i);
+        } else if (right) {
+          if (onTitle) _focusNode(group.actionNode);
+        } else if (left) {
+          if (!onTitle && group.titleNode?.context != null) {
+            revealFocus(group.titleNode!);
+          } else {
+            exitLeft();
+          }
+        }
+        return KeyEventResult.handled;
+      }
+      final cardAt = group.itemIds.indexWhere(
+        (id) => TvFocusMemory.nodeFor(group.scope, id) == primary,
+      );
+      if (cardAt < 0) continue;
+      if (right) {
+        // 行内右走；下一张未构建（懒横滑）时先滚行再落焦，
+        // 不能把焦点送到别的分区。
+        for (var j = cardAt + 1; j < group.itemIds.length; j++) {
+          final node = TvFocusMemory.nodeFor(group.scope, group.itemIds[j]);
+          if (node.context != null) {
+            revealFocus(node);
+            break;
+          }
+        }
+      } else if (left) {
+        var moved = false;
+        for (var j = cardAt - 1; j >= 0; j--) {
+          final node = TvFocusMemory.nodeFor(group.scope, group.itemIds[j]);
+          if (node.context != null) {
+            revealFocus(node);
+            moved = true;
+            break;
+          }
+        }
+        if (!moved) exitLeft();
+      } else if (down) {
+        _focusRailAt(i + 1);
+      } else if (up) {
+        if (group.titleNode?.context != null) {
+          revealFocus(group.titleNode!);
+        } else {
+          _focusAboveRail(i);
+        }
+      }
       return KeyEventResult.handled;
     }
     return KeyEventResult.ignored;
@@ -630,6 +794,58 @@ class V3HomeState extends State<V3Home> {
           _recommendOffset,
         ).take(12).toList();
 
+        final remote = form == FormFactor.pad || form == FormFactor.television;
+        // 焦点分区按视觉顺序登记，与下方 slivers 一一对应：
+        // 平板继续观看在热门前，电视继续观看在推荐后。
+        _RailFocusGroup railGroup(
+          String scope,
+          List<Drama> items, {
+          bool title = true,
+          bool action = false,
+        }) => _RailFocusGroup(
+          scope: scope,
+          itemIds: [for (final drama in items) drama.id],
+          titleNode: remote && title ? _railTitleNode(scope) : null,
+          actionNode: remote && action ? _railActionNode(scope) : null,
+        );
+        final continueGroup = railGroup(tr('继续观看'), [
+          for (final entry in history) entry.drama,
+        ]);
+        final sectionGroups = <_RailFocusGroup>[];
+        for (final section in sections) {
+          final items = _unique(
+            _sectionFeeds[section.tab.id]?.items ?? const <Drama>[],
+          ).take(12).toList();
+          if (items.isNotEmpty) {
+            sectionGroups.add(railGroup(section.title, items));
+          } else if (section.isHot &&
+              (_sectionFeeds[section.tab.id] == null ||
+                  _sectionFeeds[section.tab.id]!.loading ||
+                  _sectionFeeds[section.tab.id]!.error.isNotEmpty)) {
+            sectionGroups.add(railGroup(section.title, const [], action: true));
+          }
+        }
+        _focusRails = [
+          if (form != FormFactor.television && history.isNotEmpty)
+            continueGroup,
+          if (rankItems.isNotEmpty && _rankTab != null)
+            railGroup(tr('热门剧'), rankItems),
+          ...sectionGroups,
+          if (recommend.isNotEmpty)
+            railGroup(
+              tr('为你推荐'),
+              recommend,
+              action: recommendAll.length > recommend.length,
+            ),
+          if (form == FormFactor.television && history.isNotEmpty)
+            continueGroup,
+          if (_tmdbTrends.isNotEmpty)
+            railGroup(tr('TMDB 每周趋势'), [
+              for (final trend in _tmdbTrends) trend.toDrama(),
+            ], title: false),
+          if (favorites.isNotEmpty) railGroup(tr('追剧速递'), favorites),
+        ];
+
         final homeScaffold = Scaffold(
           backgroundColor: V3.bgPrimary,
           body: Stack(
@@ -666,8 +882,7 @@ class V3HomeState extends State<V3Home> {
                           child: _HeroCard(
                             form: form,
                             items: hero,
-                            loading:
-                                (feed?.loading ?? false) || heroPending,
+                            loading: (feed?.loading ?? false) || heroPending,
                             error: feed?.error ?? '',
                             onRetry: feed == null
                                 ? null
@@ -699,9 +914,8 @@ class V3HomeState extends State<V3Home> {
                             onDetail: _open,
                             onToggleFavorite: _toggleFavorite,
                             onFocusChanged: _heroFocusChanged,
-                            playFocusNode: form == FormFactor.pad
-                                ? _heroPlay
-                                : null,
+                            playFocusNode: remote ? _heroPlay : null,
+                            favoriteFocusNode: remote ? _heroFavorite : null,
                             tmdbScoreOf: _tmdbScoreOf,
                           ),
                         ),
@@ -716,9 +930,7 @@ class V3HomeState extends State<V3Home> {
                           child: _CategoryRow(
                             tabs: _categoryTabs,
                             inset: inset,
-                            nodeOf: form == FormFactor.pad
-                                ? _categoryNode
-                                : null,
+                            nodeOf: remote ? _categoryNode : null,
                             onTap: _openCategory,
                           ),
                         ),
@@ -732,6 +944,7 @@ class V3HomeState extends State<V3Home> {
                             tabs: _categoryTabs,
                             inset: inset,
                             television: true,
+                            nodeOf: _categoryNode,
                             onTap: _openCategory,
                           ),
                         ),
@@ -751,6 +964,10 @@ class V3HomeState extends State<V3Home> {
                             onOpen: (entry) =>
                                 _open(entry.drama, autoplay: true),
                             note: widget.store.historyAutoSwitchNote,
+                            titleFocusNode: remote
+                                ? _railTitleNode(tr('继续观看'))
+                                : null,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('继续观看'), drama),
                           ),
@@ -770,6 +987,10 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
+                            titleFocusNode: remote
+                                ? _railTitleNode(tr('热门剧'))
+                                : null,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('热门剧'), drama),
                             onOpen: _open,
@@ -794,6 +1015,12 @@ class V3HomeState extends State<V3Home> {
                               title: section.title,
                               inset: inset,
                               television: form == FormFactor.television,
+                              titleFocusNode: remote
+                                  ? _railTitleNode(section.title)
+                                  : null,
+                              retryFocusNode: remote
+                                  ? _railActionNode(section.title)
+                                  : null,
                               loading:
                                   _sectionFeeds[section.tab.id] == null ||
                                   _sectionFeeds[section.tab.id]!.loading,
@@ -834,6 +1061,10 @@ class V3HomeState extends State<V3Home> {
                               width: cardWidth,
                               inset: inset,
                               landscape: form == FormFactor.television,
+                              titleFocusNode: remote
+                                  ? _railTitleNode(section.title)
+                                  : null,
+                              remoteFocus: remote,
                               onCardFocus: (drama) =>
                                   _cardFocused(section.title, drama),
                               onOpen: _open,
@@ -847,6 +1078,13 @@ class V3HomeState extends State<V3Home> {
                           padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
                           child: _Rail(
                             title: tr('为你推荐'),
+                            onTitleTap: () => openPage(
+                              context,
+                              (_) => ExplorePage(
+                                store: widget.store,
+                                initialTabId: recommendTabConst.id,
+                              ),
+                            ),
                             actionLabel: tr('换一换'),
                             actionIcon: Icons.refresh_rounded,
                             onAction: recommendAll.length > recommend.length
@@ -860,6 +1098,14 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
+                            titleFocusNode: remote
+                                ? _railTitleNode(tr('为你推荐'))
+                                : null,
+                            actionFocusNode:
+                                remote && recommendAll.length > recommend.length
+                                ? _railActionNode(tr('为你推荐'))
+                                : null,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('为你推荐'), drama),
                             onOpen: _open,
@@ -883,6 +1129,10 @@ class V3HomeState extends State<V3Home> {
                             onOpen: (entry) =>
                                 _open(entry.drama, autoplay: true),
                             note: widget.store.historyAutoSwitchNote,
+                            titleFocusNode: remote
+                                ? _railTitleNode(tr('继续观看'))
+                                : null,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('继续观看'), drama),
                           ),
@@ -900,6 +1150,7 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('TMDB 每周趋势'), drama),
                             scoreOf: (drama) =>
@@ -928,6 +1179,10 @@ class V3HomeState extends State<V3Home> {
                             width: cardWidth,
                             inset: inset,
                             landscape: form == FormFactor.television,
+                            titleFocusNode: remote
+                                ? _railTitleNode(tr('追剧速递'))
+                                : null,
+                            remoteFocus: remote,
                             onCardFocus: (drama) =>
                                 _cardFocused(tr('追剧速递'), drama),
                             onOpen: _open,
@@ -940,10 +1195,7 @@ class V3HomeState extends State<V3Home> {
                         // 悬浮底栏高 64 + 上下 padding 20，再加安全区与间距，
                         // 最后一排卡片副标题不被底栏遮住。
                         height: form == FormFactor.phone
-                            ? 64 +
-                                  10 +
-                                  ShellTabBar.bottomInsetOf(context) +
-                                  36
+                            ? 64 + 10 + ShellTabBar.bottomInsetOf(context) + 36
                             : form == FormFactor.television
                             ? 48
                             : 40,
@@ -983,12 +1235,9 @@ class V3HomeState extends State<V3Home> {
                       SafeArea(
                         bottom: false,
                         child: Padding(
-                          padding:
-                              const EdgeInsets.only(bottom: 14),
+                          padding: const EdgeInsets.only(bottom: 14),
                           child: V3SourceHeader(
-                            inset: form == FormFactor.phone
-                                ? 16
-                                : inset,
+                            inset: form == FormFactor.phone ? 16 : inset,
                             showSearch: false,
                             wideSearch:
                                 form == FormFactor.window ||
@@ -999,11 +1248,8 @@ class V3HomeState extends State<V3Home> {
                             searchFocusNode: form == FormFactor.pad
                                 ? _headerSearch
                                 : null,
-                            onSearch: () => openSearch(
-                              context,
-                              widget.store,
-                              source,
-                            ),
+                            onSearch: () =>
+                                openSearch(context, widget.store, source),
                             sourceName: source.name,
                             onSwitchSource: (anchor) =>
                                 pickSource(anchor, widget.store),
@@ -1015,8 +1261,7 @@ class V3HomeState extends State<V3Home> {
                               // 必须能当场恢复（与原版顶栏一致）。
                               // 极窄屏六钮挤不下时让位，发现页仍有。
                               if (widget.store.blurCoversButton &&
-                                  MediaQuery.sizeOf(context).width >=
-                                      360)
+                                  MediaQuery.sizeOf(context).width >= 360)
                                 if (CoverBlurScope.of(context)
                                     case final blur?) ...[
                                   V3CircleButton(
@@ -1026,8 +1271,7 @@ class V3HomeState extends State<V3Home> {
                                     icon: blur.mode != CoverBlur.off
                                         ? Icons.visibility_off_rounded
                                         : Icons.visibility_rounded,
-                                    tooltip:
-                                        blur.mode != CoverBlur.off
+                                    tooltip: blur.mode != CoverBlur.off
                                         ? tr('显示封面')
                                         : tr('模糊封面'),
                                     onTap: blur.onToggle,
@@ -1066,9 +1310,8 @@ class V3HomeState extends State<V3Home> {
                                       tooltip: tr('排行榜'),
                                       onTap: () => openPage(
                                         context,
-                                        (_) => RankingsPage(
-                                          store: widget.store,
-                                        ),
+                                        (_) =>
+                                            RankingsPage(store: widget.store),
                                       ),
                                     ),
                                   ],
@@ -1087,14 +1330,12 @@ class V3HomeState extends State<V3Home> {
                                     children: [
                                       const SizedBox(width: 5),
                                       V3CircleButton(
-                                        icon: Icons
-                                            .calendar_month_rounded,
+                                        icon: Icons.calendar_month_rounded,
                                         tooltip: tr('新剧日历'),
                                         onTap: () => openPage(
                                           context,
-                                          (_) => CalendarPage(
-                                            store: widget.store,
-                                          ),
+                                          (_) =>
+                                              CalendarPage(store: widget.store),
                                         ),
                                       ),
                                     ],
@@ -1110,11 +1351,11 @@ class V3HomeState extends State<V3Home> {
             ],
           ),
         );
-        if (form != FormFactor.pad) return homeScaffold;
+        if (!remote) return homeScaffold;
         return Focus(
           canRequestFocus: false,
           skipTraversal: true,
-          onKeyEvent: _onPadKey,
+          onKeyEvent: _onRemoteKey,
           child: homeScaffold,
         );
       },
@@ -1193,6 +1434,20 @@ class _HomeSection {
   final bool isHot;
 }
 
+/// 首页板块焦点分区：标题/动作钮 + 卡片行，方向键按分区走。
+class _RailFocusGroup {
+  const _RailFocusGroup({
+    required this.scope,
+    required this.itemIds,
+    this.titleNode,
+    this.actionNode,
+  });
+  final String scope;
+  final List<String> itemIds;
+  final FocusNode? titleNode;
+  final FocusNode? actionNode;
+}
+
 /// 推荐 tab 常量别名，避免与局部变量重名。
 const recommendTabConst = recommendTab;
 
@@ -1218,48 +1473,53 @@ class _CategoryRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => SizedBox(
     height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
-    child: ListView.separated(
+    // 全量构建（分类约二十个）：懒 ListView 会让屏外胶囊
+    // 没有焦点节点，遥控右走落空像焦点消失；全建后
+    // requestFocus + ensureVisible 把目标滚入。
+    child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      // 电视焦点放大与光晕不被横滑视口裁掉。
       clipBehavior: television ? Clip.none : Clip.hardEdge,
       padding: EdgeInsets.only(right: inset),
-      itemCount: tabs.length,
-      separatorBuilder: (_, _) =>
-          SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
-      itemBuilder: (context, i) {
-        final tab = tabs[i];
-        return V3Pressable(
-          focusNode: nodeOf?.call(tab.id),
-          onTap: () => onTap(tab),
-          focusRadius: V3.radiusChip,
-          child: Center(
-            // 深色玻璃胶囊：叠在 Hero 封面或暖黑底上都可读。
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: V3.circleButton,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: V3.glassCardBorder),
-              ),
-              child: Container(
-                height: television ? V3.chipHeightTv : V3.chipHeight,
-                alignment: Alignment.center,
-                padding: EdgeInsets.symmetric(
-                  horizontal: television ? V3.chipPaddingHTv : V3.chipPaddingH,
-                ),
-                child: Text(
-                  _categoryLabel(tab),
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: television ? V3.fontChipTv : V3.fontChip,
-                    fontWeight: FontWeight.w600,
-                    color: Colors.white,
+      child: Row(
+        children: [
+          for (var i = 0; i < tabs.length; i++) ...[
+            if (i > 0) SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
+            V3Pressable(
+              focusNode: nodeOf?.call(tabs[i].id),
+              onTap: () => onTap(tabs[i]),
+              focusRadius: V3.radiusChip,
+              child: Center(
+                // 深色玻璃胶囊：叠在 Hero 封面或暖黑底上都可读。
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: V3.circleButton,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: V3.glassCardBorder),
+                  ),
+                  child: Container(
+                    height: television ? V3.chipHeightTv : V3.chipHeight,
+                    alignment: Alignment.center,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: television
+                          ? V3.chipPaddingHTv
+                          : V3.chipPaddingH,
+                    ),
+                    child: Text(
+                      _categoryLabel(tabs[i]),
+                      maxLines: 1,
+                      style: TextStyle(
+                        fontSize: television ? V3.fontChipTv : V3.fontChip,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-        );
-      },
+          ],
+        ],
+      ),
     ),
   );
 }
@@ -1317,6 +1577,7 @@ class _HeroCard extends StatelessWidget {
     required this.onFocusChanged,
     this.tmdbScoreOf,
     this.playFocusNode,
+    this.favoriteFocusNode,
   });
   final FormFactor form;
   final List<Drama> items;
@@ -1340,6 +1601,7 @@ class _HeroCard extends StatelessWidget {
   final void Function(Drama drama) onToggleFavorite;
   final ValueChanged<bool> onFocusChanged;
   final FocusNode? playFocusNode;
+  final FocusNode? favoriteFocusNode;
 
   /// 按片名匹配到的 TMDB 评分（无匹配返回 null，元信息不显示）。
   final String? Function(Drama drama)? tmdbScoreOf;
@@ -1419,31 +1681,36 @@ class _HeroCard extends StatelessWidget {
                     if (notification.dragDetails != null) onUserDrag();
                     return false;
                   },
-                  child: PageViewEdgeGuard(child: PageView.builder(
-                    controller: pager,
-                    itemCount: items.length,
-                    onPageChanged: onPageChanged,
-                    itemBuilder: (context, i) => ExcludeFocus(
-                      // 电视端只让当前页按钮进焦点序，左右键不会跳到屏外页。
-                      excluding: i != index,
-                      child: _HeroPage(
-                        drama: items[i],
-                        television: television,
-                        inset: inset,
-                        favorite: isFavorite(items[i]),
-                        autofocusPlay:
-                            television &&
-                            i == index &&
-                            ShellForeground.of(context),
-                        onPlay: () => onPlay(items[i]),
-                        onDetail: () => onDetail(items[i]),
-                        onToggleFavorite: () => onToggleFavorite(items[i]),
-                        onFocusChanged: onFocusChanged,
-                        playFocusNode: i == index ? playFocusNode : null,
-                        tmdbScore: tmdbScoreOf?.call(items[i]),
+                  child: PageViewEdgeGuard(
+                    child: PageView.builder(
+                      controller: pager,
+                      itemCount: items.length,
+                      onPageChanged: onPageChanged,
+                      itemBuilder: (context, i) => ExcludeFocus(
+                        // 电视端只让当前页按钮进焦点序，左右键不会跳到屏外页。
+                        excluding: i != index,
+                        child: _HeroPage(
+                          drama: items[i],
+                          television: television,
+                          inset: inset,
+                          favorite: isFavorite(items[i]),
+                          autofocusPlay:
+                              television &&
+                              i == index &&
+                              ShellForeground.of(context),
+                          onPlay: () => onPlay(items[i]),
+                          onDetail: () => onDetail(items[i]),
+                          onToggleFavorite: () => onToggleFavorite(items[i]),
+                          onFocusChanged: onFocusChanged,
+                          playFocusNode: i == index ? playFocusNode : null,
+                          favoriteFocusNode: i == index
+                              ? favoriteFocusNode
+                              : null,
+                          tmdbScore: tmdbScoreOf?.call(items[i]),
+                        ),
                       ),
                     ),
-                  )),
+                  ),
                 ),
                 if (items.length > 1)
                   Positioned(
@@ -1534,6 +1801,7 @@ class _HeroPage extends StatelessWidget {
     this.onFocusChanged,
     this.tmdbScore,
     this.playFocusNode,
+    this.favoriteFocusNode,
   });
   final Drama drama;
   final VoidCallback onPlay;
@@ -1545,6 +1813,7 @@ class _HeroPage extends StatelessWidget {
   final VoidCallback? onToggleFavorite;
   final ValueChanged<bool>? onFocusChanged;
   final FocusNode? playFocusNode;
+  final FocusNode? favoriteFocusNode;
 
   /// TMDB 评分（趋势匹配命中才有），进 Hero 元信息行。
   final String? tmdbScore;
@@ -1721,6 +1990,8 @@ class _HeroPage extends StatelessWidget {
                         : Icons.favorite_border_rounded,
                     label: favorite ? tr('已收藏') : tr('加入收藏'),
                     onTap: onToggleFavorite,
+                    focusNode: favoriteFocusNode,
+                    onFocusChanged: onFocusChanged,
                   ),
                 ],
               ),
@@ -1849,6 +2120,7 @@ class _HeroPage extends StatelessWidget {
                     fontSize: V3.fontButton,
                     iconSize: 20,
                     autofocus: autofocusPlay,
+                    focusNode: playFocusNode,
                     onFocusChanged: onFocusChanged,
                     focusRadius: V3.radiusButton,
                     revealOnly: true,
@@ -1860,6 +2132,7 @@ class _HeroPage extends StatelessWidget {
                         : Icons.favorite_border_rounded,
                     label: favorite ? tr('已收藏') : tr('加入收藏'),
                     onTap: onToggleFavorite,
+                    focusNode: favoriteFocusNode,
                     onFocusChanged: onFocusChanged,
                   ),
                 ],
@@ -2029,12 +2302,16 @@ class _RailHeader extends StatelessWidget {
     this.onAction,
     this.onTitleTap,
     this.television = false,
+    this.titleFocusNode,
+    this.actionFocusNode,
   });
   final String title;
   final double inset;
   final String? actionLabel;
   final IconData? actionIcon;
   final VoidCallback? onAction;
+  final FocusNode? titleFocusNode;
+  final FocusNode? actionFocusNode;
 
   /// 分类板块：标题带 > 箭头，点标题进发现页对应分类。
   final VoidCallback? onTitleTap;
@@ -2057,6 +2334,7 @@ class _RailHeader extends StatelessWidget {
         children: [
           if (onTitleTap != null)
             V3Pressable(
+              focusNode: titleFocusNode,
               onTap: onTitleTap,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
@@ -2079,6 +2357,7 @@ class _RailHeader extends StatelessWidget {
           const Spacer(),
           if (onAction != null && actionLabel != null)
             V3Pressable(
+              focusNode: actionFocusNode,
               onTap: onAction,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
@@ -2121,9 +2400,13 @@ class _EmptyRail extends StatelessWidget {
     required this.onRetry,
     this.onTitleTap,
     this.television = false,
+    this.titleFocusNode,
+    this.retryFocusNode,
   });
   final String title;
   final double inset;
+  final FocusNode? titleFocusNode;
+  final FocusNode? retryFocusNode;
   final bool loading;
   final String error;
   final VoidCallback onRetry;
@@ -2139,6 +2422,7 @@ class _EmptyRail extends StatelessWidget {
         inset: inset,
         onTitleTap: onTitleTap,
         television: television,
+        titleFocusNode: titleFocusNode,
       ),
       Padding(
         padding: EdgeInsets.only(right: inset, top: 10),
@@ -2172,6 +2456,7 @@ class _EmptyRail extends StatelessWidget {
             ),
             if (!loading)
               V3Pressable(
+                focusNode: retryFocusNode,
                 onTap: onRetry,
                 focusRadius: 999,
                 child: DecoratedBox(
@@ -2219,6 +2504,9 @@ class _Rail extends StatefulWidget {
     this.scoreOf,
     this.landscape = false,
     this.onCardFocus,
+    this.titleFocusNode,
+    this.actionFocusNode,
+    this.remoteFocus = false,
   });
   final String title;
   final List<Drama> items;
@@ -2234,6 +2522,12 @@ class _Rail extends StatefulWidget {
   /// TMDB 评分徽章来源（按片名匹配趋势，命中才显示）。
   final String? Function(Drama drama)? scoreOf;
   final bool landscape;
+  final FocusNode? titleFocusNode;
+  final FocusNode? actionFocusNode;
+
+  /// TV/平板遥控：卡片挂焦点记忆节点，方向键按分区走；
+  /// 手机/PC 不挂，触摸鼠标行为不变。
+  final bool remoteFocus;
 
   @override
   State<_Rail> createState() => _RailState();
@@ -2276,6 +2570,8 @@ class _RailState extends State<_Rail> {
           onAction: widget.onAction,
           onTitleTap: widget.onTitleTap,
           television: landscape,
+          titleFocusNode: widget.titleFocusNode,
+          actionFocusNode: widget.actionFocusNode,
         ),
         const SizedBox(height: V3.railGap),
         SizedBox(
@@ -2305,6 +2601,12 @@ class _RailState extends State<_Rail> {
                     width: width,
                     tmdbScore: widget.scoreOf?.call(items[i]),
                     onTap: () => widget.onOpen(items[i]),
+                    focusNode: widget.remoteFocus
+                        ? TvFocusMemory.nodeFor(title, items[i].id)
+                        : null,
+                    onFocusChanged: (focused) {
+                      if (focused) widget.onCardFocus?.call(items[i]);
+                    },
                   ),
           ),
         ),
@@ -2325,6 +2627,8 @@ class _ContinueRail extends StatefulWidget {
     this.landscape = false,
     this.onCardFocus,
     this.note,
+    this.titleFocusNode,
+    this.remoteFocus = false,
   });
   final List<WatchEntry> entries;
 
@@ -2336,6 +2640,8 @@ class _ContinueRail extends StatefulWidget {
   final void Function(WatchEntry entry) onOpen;
   final bool landscape;
   final void Function(Drama drama)? onCardFocus;
+  final FocusNode? titleFocusNode;
+  final bool remoteFocus;
 
   @override
   State<_ContinueRail> createState() => _ContinueRailState();
@@ -2374,6 +2680,7 @@ class _ContinueRailState extends State<_ContinueRail> {
           inset: inset,
           onTitleTap: widget.onTitleTap,
           television: landscape,
+          titleFocusNode: widget.titleFocusNode,
         ),
         if (widget.note case final note?)
           Padding(
@@ -2447,6 +2754,12 @@ class _ContinueRailState extends State<_ContinueRail> {
                       subtitle: subtitle,
                       progress: progress.clamp(0.0, 1.0),
                       onTap: () => widget.onOpen(entry),
+                      focusNode: widget.remoteFocus
+                          ? TvFocusMemory.nodeFor(tr('继续观看'), entry.drama.id)
+                          : null,
+                      onFocusChanged: (focused) {
+                        if (focused) widget.onCardFocus?.call(entry.drama);
+                      },
                     );
             },
           ),
@@ -2640,12 +2953,16 @@ class _PosterCard extends StatelessWidget {
     this.subtitle,
     this.progress,
     this.tmdbScore,
+    this.focusNode,
+    this.onFocusChanged,
   });
   final Drama drama;
   final double width;
   final VoidCallback onTap;
   final String? subtitle;
   final double? progress;
+  final FocusNode? focusNode;
+  final ValueChanged<bool>? onFocusChanged;
 
   /// TMDB 评分徽章（命中趋势才有，优先于站源评分显示）。
   final String? tmdbScore;
@@ -2665,6 +2982,8 @@ class _PosterCard extends StatelessWidget {
     // 整卡可点（含标题/副标题），此前只有封面能点，点字没反应。
     child: V3Pressable(
       onTap: onTap,
+      focusNode: focusNode,
+      onFocusChanged: onFocusChanged,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -2849,15 +3168,18 @@ class _GlassPill extends StatelessWidget {
     required this.label,
     required this.onTap,
     this.onFocusChanged,
+    this.focusNode,
   });
   final IconData icon;
   final String label;
   final VoidCallback? onTap;
   final ValueChanged<bool>? onFocusChanged;
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) => V3Pressable(
     onTap: onTap,
+    focusNode: focusNode,
     focusRadius: V3.radiusButton,
     onFocusChanged: onFocusChanged,
     revealOnly: true,

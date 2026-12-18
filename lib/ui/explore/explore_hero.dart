@@ -113,6 +113,8 @@ class ExploreHero extends StatelessWidget {
     required this.onPlay,
     required this.onDetail,
     this.progress,
+    this.playFocusNode,
+    this.detailFocusNode,
   });
   final Drama drama;
   final String kicker;
@@ -121,6 +123,8 @@ class ExploreHero extends StatelessWidget {
   final VoidCallback onPlay;
   final VoidCallback onDetail;
   final double? progress;
+  final FocusNode? playFocusNode;
+  final FocusNode? detailFocusNode;
 
   _HeroMetrics _metrics(BuildContext context) =>
       switch (AppScope.formFactorOf(context)) {
@@ -523,6 +527,7 @@ class ExploreHero extends StatelessWidget {
                   FocusRing(
                     radius: 999,
                     child: FilledButton(
+                      focusNode: detailFocusNode,
                       onPressed: onDetail,
                       style: FilledButton.styleFrom(
                         backgroundColor: V3.glassCard,

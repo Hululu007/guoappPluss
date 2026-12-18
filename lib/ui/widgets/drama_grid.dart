@@ -173,6 +173,8 @@ class DramaSliverGrid extends StatefulWidget {
     this.showScore = false,
     this.exploreBlur = false,
     this.firstFocusNode,
+    this.onUpEdge,
+    this.onLeftEdge,
   });
   final bool exploreBlur;
   final FocusNode? firstFocusNode;
@@ -185,12 +187,77 @@ class DramaSliverGrid extends StatefulWidget {
   final Set<Object>? entered;
   final bool showScore;
 
+  /// 首行上键 / 首列左键的出口（回分类胶囊 / 回侧栏）；
+  /// 不传则停在原地，不靠几何遍历乱跳到顶栏或侧栏。
+  final VoidCallback? onUpEdge;
+  final VoidCallback? onLeftEdge;
+
   @override
   State<DramaSliverGrid> createState() => _DramaSliverGridState();
 }
 
 class _DramaSliverGridState extends State<DramaSliverGrid> {
   final _columns = GridColumnsRef();
+  final _tileFocus = <String, FocusNode>{};
+
+  FocusNode _nodeFor(int index, Drama drama) {
+    if (index == 0 && widget.firstFocusNode != null) {
+      return widget.firstFocusNode!;
+    }
+    // 键带下标：同剧在网格里重复出现时不共用一个节点。
+    return _tileFocus.putIfAbsent(
+      '$index:${drama.id}',
+      () => FocusNode(debugLabel: 'grid-tile-${drama.id}'),
+    );
+  }
+
+  @override
+  void dispose() {
+    for (final node in _tileFocus.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  /// TV/平板网格显式方向键：左右行内走（行尾续下一行首）、
+  /// 上下同列走，首行上/首列左走出口，其余边缘停住。
+  /// 不用 nextFocus/几何遍历，避免焦点串到侧栏、顶栏、
+  /// 相邻分页或屏外卡（分类页焦点乱跑的根源）。
+  KeyEventResult _onTileKey(int index, KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final form = AppScope.formFactorOf(context);
+    if (form != FormFactor.pad && form != FormFactor.television) {
+      return wrapGridRow(index, _columns.value, widget.items.length, event);
+    }
+    final columns = _columns.value < 1 ? 1 : _columns.value;
+    final count = widget.items.length;
+    int? target;
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowRight:
+        target = index + 1 < count ? index + 1 : null;
+      case LogicalKeyboardKey.arrowLeft:
+        if (index % columns == 0) {
+          widget.onLeftEdge?.call();
+          return KeyEventResult.handled;
+        }
+        target = index - 1;
+      case LogicalKeyboardKey.arrowDown:
+        target = index + columns < count ? index + columns : null;
+      case LogicalKeyboardKey.arrowUp:
+        if (index < columns) {
+          widget.onUpEdge?.call();
+          return KeyEventResult.handled;
+        }
+        target = index - columns;
+      default:
+        return KeyEventResult.ignored;
+    }
+    if (target != null) {
+      final node = _nodeFor(target, widget.items[target]);
+      if (node.context != null) revealFocus(node);
+    }
+    return KeyEventResult.handled;
+  }
 
   @override
   Widget build(BuildContext context) => SliverGrid.builder(
@@ -205,13 +272,12 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
         key: ValueKey(drama.id),
         canRequestFocus: false,
         skipTraversal: true,
-        onKeyEvent: (_, event) =>
-            wrapGridRow(index, _columns.value, widget.items.length, event),
+        onKeyEvent: (_, event) => _onTileKey(index, event),
         child: DramaTile(
           drama: drama,
           rank: widget.rankOf?.call(drama),
           watched: widget.watchedOf?.call(drama) ?? false,
-          focusNode: index == 0 ? widget.firstFocusNode : null,
+          focusNode: _nodeFor(index, drama),
           autofocus: widget.autofocus && index == 0,
           showScore: widget.showScore,
           exploreBlur: widget.exploreBlur,

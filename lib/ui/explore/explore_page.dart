@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../content_translation.dart';
@@ -81,6 +82,157 @@ class ExplorePageState extends State<ExplorePage> {
   final _selectedTabFocus = FocusNode(debugLabel: 'explore-selected-tab');
   final _firstTileFocus = FocusNode(debugLabel: 'explore-first-tile');
   bool _pendingFirstTile = false;
+  // TV/平板分类页显式焦点链：顶栏 → 分类胶囊 → 筛选 →
+  // Hero → 网格，逐区走，不靠几何遍历乱跳（第二图问题）。
+  final _headerSource = FocusNode(debugLabel: 'explore-source');
+  final _headerSearch = FocusNode(debugLabel: 'explore-search');
+  final _headerHide = FocusNode(debugLabel: 'explore-hide');
+  final _headerSwipe = FocusNode(debugLabel: 'explore-swipe');
+  final _headerRanking = FocusNode(debugLabel: 'explore-ranking');
+  final _heroPlay = FocusNode(debugLabel: 'explore-hero-play');
+  final _heroDetail = FocusNode(debugLabel: 'explore-hero-detail');
+  final _tabFocus = <String, FocusNode>{};
+  final _filterFocus = <String, FocusNode>{};
+
+  FocusNode _tabNode(String id) => id == _explore?.tab.id
+      ? _selectedTabFocus
+      : _tabFocus.putIfAbsent(
+          id,
+          () => FocusNode(debugLabel: 'explore-tab-$id'),
+        );
+
+  FocusNode _filterNode(String key) => _filterFocus.putIfAbsent(
+    key,
+    () => FocusNode(debugLabel: 'explore-filter-$key'),
+  );
+
+  bool get _remote {
+    final form = AppScope.formFactorOf(context);
+    return form == FormFactor.pad || form == FormFactor.television;
+  }
+
+  bool get _pad => AppScope.formFactorOf(context) == FormFactor.pad;
+
+  void _focus(FocusNode node) {
+    if (node.context != null) revealFocus(node);
+  }
+
+  /// 分类胶囊下键：筛选首钮 → Hero 立即播放 → 网格首图。
+  void _tabDown() {
+    final filters = _explore?.tab.filters ?? const [];
+    for (final group in filters) {
+      for (final value in group.values) {
+        final node = _filterFocus['${group.key}=${value.value}'];
+        if (node?.context != null) {
+          revealFocus(node!);
+          return;
+        }
+      }
+    }
+    if (_heroPlay.context != null) {
+      revealFocus(_heroPlay);
+    } else {
+      _focus(_firstTileFocus);
+    }
+  }
+
+  void _tabUp() {
+    if (_headerSource.context != null) {
+      revealFocus(_headerSource);
+    } else {
+      AppShellState.of(context)?.focusSideHome();
+    }
+  }
+
+  void _exitLeft() {
+    if (_pad) AppShellState.of(context)?.focusSideHome();
+  }
+
+  /// 顶栏/Hero/筛选区的方向键（胶囊与网格各自处理后
+  /// 不会冒泡到这里）。
+  KeyEventResult _onRemoteKey(FocusNode _, KeyEvent event) {
+    if (event is KeyUpEvent || !_remote) return KeyEventResult.ignored;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    final down = key == LogicalKeyboardKey.arrowDown;
+    final up = key == LogicalKeyboardKey.arrowUp;
+    final left = key == LogicalKeyboardKey.arrowLeft;
+    final right = key == LogicalKeyboardKey.arrowRight;
+    if (!down && !up && !left && !right) return KeyEventResult.ignored;
+    final header = [
+      _headerSource,
+      _headerSearch,
+      _headerHide,
+      _headerSwipe,
+      _headerRanking,
+    ].where((node) => node.context != null).toList();
+    final headerAt = header.indexOf(primary);
+    if (headerAt >= 0) {
+      if (down) {
+        _focus(_selectedTabFocus);
+      } else if (right) {
+        if (headerAt + 1 < header.length) {
+          revealFocus(header[headerAt + 1]);
+        } else {
+          AppShellState.of(context)?.focusSideCalendar();
+        }
+      } else if (left) {
+        if (headerAt > 0) {
+          revealFocus(header[headerAt - 1]);
+        } else {
+          _exitLeft();
+        }
+      }
+      return KeyEventResult.handled;
+    }
+    if (primary == _heroPlay || primary == _heroDetail) {
+      if (right && primary == _heroPlay) _focus(_heroDetail);
+      if (left && primary == _heroDetail) _focus(_heroPlay);
+      if (left && primary == _heroPlay) _exitLeft();
+      if (down) _focus(_firstTileFocus);
+      if (up) _focus(_selectedTabFocus);
+      return KeyEventResult.handled;
+    }
+    // 筛选胶囊：组内左右、组间上下，首组上回分类胶囊，
+    // 末组下进 Hero/网格。
+    final filters = _explore?.tab.filters ?? const [];
+    for (var g = 0; g < filters.length; g++) {
+      final group = filters[g];
+      for (var i = 0; i < group.values.length; i++) {
+        if (_filterFocus['${group.key}=${group.values[i].value}'] != primary) {
+          continue;
+        }
+        if (right && i + 1 < group.values.length) {
+          _focus(_filterNode('${group.key}=${group.values[i + 1].value}'));
+        } else if (left) {
+          if (i > 0) {
+            _focus(_filterNode('${group.key}=${group.values[i - 1].value}'));
+          } else {
+            _exitLeft();
+          }
+        } else if (down) {
+          if (g + 1 < filters.length && filters[g + 1].values.isNotEmpty) {
+            final next = filters[g + 1];
+            _focus(_filterNode('${next.key}=${next.values.first.value}'));
+          } else if (_heroPlay.context != null) {
+            revealFocus(_heroPlay);
+          } else {
+            _focus(_firstTileFocus);
+          }
+        } else if (up) {
+          if (g > 0 && filters[g - 1].values.isNotEmpty) {
+            final prev = filters[g - 1];
+            _focus(_filterNode('${prev.key}=${prev.values.first.value}'));
+          } else {
+            _focus(_selectedTabFocus);
+          }
+        }
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
 
   @override
   void initState() {
@@ -119,6 +271,19 @@ class ExplorePageState extends State<ExplorePage> {
     _search.dispose();
     _selectedTabFocus.dispose();
     _firstTileFocus.dispose();
+    for (final node in [
+      _headerSource,
+      _headerSearch,
+      _headerHide,
+      _headerSwipe,
+      _headerRanking,
+      _heroPlay,
+      _heroDetail,
+      ..._tabFocus.values,
+      ..._filterFocus.values,
+    ]) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -378,6 +543,13 @@ class ExplorePageState extends State<ExplorePage> {
             ],
             selected: explore.tab.id,
             selectedFocusNode: _selectedTabFocus,
+            focusNodeOf:
+                (form == FormFactor.pad || form == FormFactor.television)
+                ? _tabNode
+                : null,
+            onDown: _tabDown,
+            onUp: _tabUp,
+            onLeftEdge: _exitLeft,
             v3: widget.store.v3Ui,
             pager: _paged ? _pagerFor(explore) : null,
             onSelected: _selectTab,
@@ -405,6 +577,12 @@ class ExplorePageState extends State<ExplorePage> {
                                 form == FormFactor.window ||
                                 form == FormFactor.pad,
                             sourceName: source.name,
+                            sourceFocusNode: form == FormFactor.pad
+                                ? _headerSource
+                                : null,
+                            searchFocusNode: form == FormFactor.pad
+                                ? _headerSearch
+                                : null,
                             onSwitchSource: (anchor) =>
                                 pickSource(anchor, widget.store),
                             onSearch: () =>
@@ -414,9 +592,11 @@ class ExplorePageState extends State<ExplorePage> {
                             // 圆钮同用 V3CircleButton，不分叉。
                             actions: [
                               if (widget.store.blurCoversButton)
-                                if (CoverBlurScope.of(context)
-                                    case final blur?)
+                                if (CoverBlurScope.of(context) case final blur?)
                                   V3CircleButton(
+                                    focusNode: form == FormFactor.pad
+                                        ? _headerHide
+                                        : null,
                                     icon: blur.mode != CoverBlur.off
                                         ? Icons.visibility_off_rounded
                                         : Icons.visibility_rounded,
@@ -427,6 +607,9 @@ class ExplorePageState extends State<ExplorePage> {
                                   ),
                               const SizedBox(width: 5),
                               V3CircleButton(
+                                focusNode: form == FormFactor.pad
+                                    ? _headerSwipe
+                                    : null,
                                 icon: Icons.shuffle_rounded,
                                 tooltip: tr('刷一刷'),
                                 onTap: () => openPage(
@@ -448,6 +631,9 @@ class ExplorePageState extends State<ExplorePage> {
                                   children: [
                                     const SizedBox(width: 5),
                                     V3CircleButton(
+                                      focusNode: form == FormFactor.pad
+                                          ? _headerRanking
+                                          : null,
                                       icon: Icons.leaderboard_rounded,
                                       tooltip: tr('排行榜'),
                                       onTap: () => openPage(
@@ -473,9 +659,8 @@ class ExplorePageState extends State<ExplorePage> {
                                         tooltip: tr('新剧日历'),
                                         onTap: () => openPage(
                                           context,
-                                          (_) => CalendarPage(
-                                            store: widget.store,
-                                          ),
+                                          (_) =>
+                                              CalendarPage(store: widget.store),
                                         ),
                                       ),
                                     ],
@@ -602,11 +787,18 @@ class ExplorePageState extends State<ExplorePage> {
           ),
         ),
       );
+      final remotePage = (television || form == FormFactor.pad)
+          ? Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: _onRemoteKey,
+              child: page,
+            )
+          : page;
       // 分类页返回先回分类列，再返回才退页（TV/平板）。
       final remoteCategory =
-          widget.initialTabId != null &&
-          (television || form == FormFactor.pad);
-      if (!remoteCategory) return page;
+          widget.initialTabId != null && (television || form == FormFactor.pad);
+      if (!remoteCategory) return remotePage;
       return PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
@@ -619,7 +811,7 @@ class ExplorePageState extends State<ExplorePage> {
             Navigator.of(context).pop();
           }
         },
-        child: page,
+        child: remotePage,
       );
     },
   );
@@ -635,6 +827,7 @@ class ExplorePageState extends State<ExplorePage> {
     Widget chip(CategoryFilter group, CategoryFilterValue value) => FocusRing(
       radius: 999,
       child: GlassChip(
+        focusNode: _remote ? _filterNode('${group.key}=${value.value}') : null,
         label: value.name,
         selected: (selection[group.key] ?? '') == value.value,
         television: television,
@@ -769,43 +962,45 @@ class ExplorePageState extends State<ExplorePage> {
     }
     return NotificationListener<ScrollNotification>(
       onNotification: _pageScrolled,
-      child: PageViewEdgeGuard(child: PageView.builder(
-        key: ValueKey(explore.source?.id),
-        controller: pager,
-        allowImplicitScrolling: true,
-        itemCount: pages.length,
-        itemBuilder: (context, index) {
-          final tab = pages[index];
-          final offsetKey = '${explore.source?.id}|${tab.id}';
-          return _CategoryPage(
-            key: ValueKey(tab.id),
-            id: tab.id,
-            pages: _pages,
-            initialOffset: _tabOffsets[offsetKey] ?? 0,
-            onOffsetChanged: (offset, maxExtent) {
-              final saved = _tabOffsets[offsetKey] ?? 0;
-              if (maxExtent < saved && offset >= maxExtent) return;
-              _tabOffsets[offsetKey] = offset;
-            },
-            builder: (context, page) {
-              final feed = explore.feedOf(tab);
-              return ListenableBuilder(
-                listenable: feed,
-                builder: (context, _) => _content(
-                  explore,
-                  tab,
-                  feed,
-                  inset,
-                  false,
-                  tabs,
-                  page.scroll,
-                  page.refresh,
-                ),
-              );
-            },
-          );
-        },
-      )),
+      child: PageViewEdgeGuard(
+        child: PageView.builder(
+          key: ValueKey(explore.source?.id),
+          controller: pager,
+          allowImplicitScrolling: true,
+          itemCount: pages.length,
+          itemBuilder: (context, index) {
+            final tab = pages[index];
+            final offsetKey = '${explore.source?.id}|${tab.id}';
+            return _CategoryPage(
+              key: ValueKey(tab.id),
+              id: tab.id,
+              pages: _pages,
+              initialOffset: _tabOffsets[offsetKey] ?? 0,
+              onOffsetChanged: (offset, maxExtent) {
+                final saved = _tabOffsets[offsetKey] ?? 0;
+                if (maxExtent < saved && offset >= maxExtent) return;
+                _tabOffsets[offsetKey] = offset;
+              },
+              builder: (context, page) {
+                final feed = explore.feedOf(tab);
+                return ListenableBuilder(
+                  listenable: feed,
+                  builder: (context, _) => _content(
+                    explore,
+                    tab,
+                    feed,
+                    inset,
+                    false,
+                    tabs,
+                    page.scroll,
+                    page.refresh,
+                  ),
+                );
+              },
+            );
+          },
+        ),
+      ),
     );
   }
 
@@ -1006,6 +1201,14 @@ class ExplorePageState extends State<ExplorePage> {
             showScore: tab.id != recommendTab.id,
             exploreBlur: true,
             firstFocusNode: _firstTileFocus,
+            onUpEdge: () {
+              if (_heroPlay.context != null) {
+                revealFocus(_heroPlay);
+              } else {
+                _focus(_selectedTabFocus);
+              }
+            },
+            onLeftEdge: _exitLeft,
             onOpen: _open,
             onMore: (drama) => quickFollow(context, widget.store, drama),
           ),
@@ -1078,6 +1281,8 @@ class ExplorePageState extends State<ExplorePage> {
             : tr('看到第 {0} 集', [entry.episode]),
         progress: total > 0 ? entry.episode / total : null,
         action: tr('继续第 {0} 集', [next]),
+        playFocusNode: _remote ? _heroPlay : null,
+        detailFocusNode: _remote ? _heroDetail : null,
         onPlay: () => _open(drama, autoplay: true),
         onDetail: () => _open(drama),
       );
@@ -1104,6 +1309,8 @@ class ExplorePageState extends State<ExplorePage> {
           if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
         ].join(' · '),
         action: tr('立即观看'),
+        playFocusNode: _remote ? _heroPlay : null,
+        detailFocusNode: _remote ? _heroDetail : null,
         onPlay: () => play(drama),
         onDetail: () => detail(drama),
       );

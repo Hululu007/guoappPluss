@@ -9,6 +9,12 @@
 更新清单与 remote-switch.json 等机器读的文件永远不加密，软件内更新不受影响；
 密码只锁给人看的下载页。Release 安装包本身仍在公开仓库，知道仓库地址的人
 仍能直接下载，页面密码挡的是下载页入口，不是文件本身。
+
+只推电视版（TV-only Release，只有 guoapp-tv 两个包）时：页面与更新清单以
+最新含手机包的正式 Release 为基准，手机/桌面更新保持该版——清单版本若指向
+TV-only 版，手机端会按版本号构造不存在的手机包；电视下载卡则跨 Release
+取最新电视包并标明其版本，历史表也保留 TV-only 版的电视下载链接。
+没有 TV-only 版时行为与从前一致。
 """
 
 from __future__ import annotations
@@ -131,6 +137,45 @@ def pick(assets: list[dict], suffix: str, flavor: str = "") -> dict | None:
     return None
 
 
+def phone_asset(release: dict) -> dict | None:
+    """该 Release 的手机包（arm64 优先，armeabi 兜底），没有返回 None。"""
+    assets = release.get("assets", [])
+    return pick(assets, "-arm64-v8a.apk", "mobile") or pick(
+        assets, "-armeabi-v7a.apk", "mobile"
+    )
+
+
+def tv_asset(release: dict, abi: str = "arm64-v8a") -> dict | None:
+    return pick(release.get("assets", []), f"-{abi}.apk", "tv")
+
+
+def latest_phone_release(items: list[dict]) -> dict | None:
+    """最新含手机包的正式 Release：下载页与更新清单的基准。
+
+    只推电视版的新 Release 没有手机包，不能当基准——清单版本指向它时，
+    手机/桌面端会按版本号构造该版不存在的安装包。items 须已按版本
+    降序（releases() 的输出）；预发布防御性跳过。
+    """
+    for release in items:
+        if not is_prerelease(release) and phone_asset(release):
+            return release
+    return None
+
+
+def latest_tv_release(items: list[dict]) -> dict | None:
+    """跨 Release 最新含电视包的正式 Release：电视下载卡的来源。
+
+    TV-only 版比基准新时电视卡取它；没有 TV-only 版时就是基准本身，
+    电视卡与从前一致。items 须已按版本降序。
+    """
+    for release in items:
+        if not is_prerelease(release) and (
+            tv_asset(release) or tv_asset(release, "armeabi-v7a")
+        ):
+            return release
+    return None
+
+
 def mirror_urls(url: str) -> list[tuple[str, str, str]]:
     return [(title, note, (prefix + url) if prefix else url) for title, note, prefix in MIRRORS]
 
@@ -173,9 +218,7 @@ def _cst_date(iso: str) -> str:
 
 def _latest_data(release: dict) -> dict:
     assets = release.get("assets", [])
-    phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(
-        assets, "-armeabi-v7a.apk", "mobile"
-    )
+    phone = phone_asset(release)
     match = re.search(r"SHA-256：([0-9a-fA-F]{64})", release.get("body") or "")
     return {
         "assets": assets,
@@ -188,22 +231,35 @@ def _latest_data(release: dict) -> dict:
     }
 
 
-def render_hero(release: dict) -> str:
+def render_hero(release: dict, tv_release: dict | None = None) -> str:
+    # release 是含手机包的基准版；tv_release 是跨 Release 最新电视包
+    # 所在版（只推电视版时比基准新），主按钮的电视地址与版本标注取它。
     data = _latest_data(release)
     phone = data["phone"]
+    tv_release = tv_release or release
+    tv_version = display(tv_release.get("tag_name", ""), tv_release.get("name", ""))
+    base_version = display(release.get("tag_name", ""), release.get("name", ""))
+    tv_meta = (
+        f'<span>电视版 <strong>{html.escape(tv_version)}</strong></span>'
+        if tv_version != base_version
+        else ""
+    )
     primary = ""
     if phone:
         title, note, url = mirror_urls(phone["browser_download_url"])[0]
         # 主按钮带上各平台加速地址，页面脚本按访客设备自动换成对应包。
+        # 电视地址取最新电视包（可能是 TV-only 新版），其余平台取基准版。
         platform_urls = {}
         for key, needle, flavor in (
             ("win", "windows-x64-setup.exe", ""), ("mac", "macos-universal.dmg", ""),
             ("linux", "linux-x86_64.AppImage", ""), ("ios", "ios-unsigned.ipa", ""),
-            ("tv", "-arm64-v8a.apk", "tv"),
         ):
             asset = pick(data["assets"], needle, flavor)
             if asset:
                 platform_urls[key] = accelerated(asset["browser_download_url"])
+        tv = tv_asset(tv_release) or tv_asset(tv_release, "armeabi-v7a")
+        if tv:
+            platform_urls["tv"] = accelerated(tv["browser_download_url"])
         data_attrs = "".join(
             f' data-{key}="{html.escape(value)}"' for key, value in platform_urls.items()
         )
@@ -224,7 +280,7 @@ def render_hero(release: dict) -> str:
     <span><b>开源</b> GPL-3.0</span>
   </div>
   <div class="meta">
-    <span>版本 <strong>{html.escape(data["version"])}</strong></span>
+    <span>版本 <strong>{html.escape(data["version"])}</strong></span>{tv_meta}
     <span>安卓包 <strong>{data["size"]}</strong></span>
     <span>支持 <strong>Android 7.0 及以上 · 电视 · 桌面</strong></span>
   </div>
@@ -233,9 +289,38 @@ def render_hero(release: dict) -> str:
 """
 
 
-def render_download(release: dict) -> str:
+def render_download(release: dict, tv_release: dict | None = None) -> str:
+    # release 是含手机包的基准版（手机/桌面卡与本次更新取它）；
+    # 电视卡跨 Release 取最新电视包，只推电视版时取 TV-only 新版
+    # 并在组标题与说明里标明电视版本，手机/桌面版本不变。
     data = _latest_data(release)
     assets, phone = data["assets"], data["phone"]
+    tv_release = tv_release or release
+    tv_version = display(tv_release.get("tag_name", ""), tv_release.get("name", ""))
+    base_version = display(release.get("tag_name", ""), release.get("name", ""))
+    tv_differs = tv_version != base_version
+    tv_date = _cst_date(
+        tv_release.get("published_at") or tv_release.get("created_at") or ""
+    )
+    if tv_differs and release_key(tv_release) > release_key(release):
+        tv_note = (
+            f"电视版已更新到 {html.escape(tv_version)}（{html.escape(tv_date)} 发布，"
+            f"本次仅电视版），手机与桌面仍为 {html.escape(base_version)}。"
+        )
+    elif tv_differs:
+        # 基准版没带电视包（如仅手机版更新）时，电视卡取最近的电视包，
+        # 版本比基准旧，如实标明，不说成新版。
+        tv_note = (
+            f"电视版为 {html.escape(tv_version)}（{html.escape(tv_date)} 发布），"
+            f"手机与桌面为 {html.escape(base_version)}。"
+        )
+    else:
+        tv_note = ""
+    tv_title = (
+        f"安卓电视 / 盒子 · {html.escape(tv_version)} 电视版 · 加速下载"
+        if tv_differs
+        else "安卓电视 / 盒子 · 加速下载"
+    )
     buttons = "".join(
         f'<a class="mirror" href="{html.escape(url)}"><span class="mirror-title">{html.escape(title)}</span>'
         f'<span class="mirror-note">{html.escape(note)}</span></a>'
@@ -244,7 +329,7 @@ def render_download(release: dict) -> str:
     tv_cards = "".join(
         asset_chip(asset, label)
         for abi, label in TV_LABELS.items()
-        if (asset := pick(assets, f"-{abi}.apk", "tv"))
+        if (asset := tv_asset(tv_release, abi))
     )
     mobile_cards = "".join(
         asset_chip(asset, label)
@@ -268,14 +353,14 @@ def render_download(release: dict) -> str:
 <section class="section" id="download">
   <p class="kicker">下载糖果</p>
   <h2>选你的设备，直接装。</h2>
-  <p class="sub">当前版本 {html.escape(data["version"])}（{html.escape(data["date"])} 发布）。
+  <p class="sub">当前版本 {html.escape(data["version"])}（{html.escape(data["date"])} 发布）。{tv_note}
   安卓手机与电视是分开的安装包，别装错；覆盖安装可保留追剧与观看记录。
   所有平台链接默认走 GitHub 加速线路，点不动时用旁边小字的直连或备用线路。</p>
   {f'<div class="notes-box"><h3>本次更新</h3><ul class="notes">{note_html}</ul></div>' if note_html else ''}
   <h3 class="group-title">安卓手机 / 平板 · 加速线路</h3>
   <div class="mirrors">{buttons}</div>
   <div class="group"><h3 class="group-title">安卓手机 / 平板 · 按架构</h3><div class="chips">{mobile_cards}</div></div>
-  <div class="group"><h3 class="group-title">安卓电视 / 盒子 · 加速下载</h3><div class="chips">{tv_cards}</div></div>
+  <div class="group"><h3 class="group-title">{tv_title}</h3><div class="chips">{tv_cards}</div></div>
   <div class="group"><h3 class="group-title">电脑与 iOS · 加速下载</h3><div class="chips">{desktop_cards}</div></div>
   <details class="digest"><summary>Android 签名证书 SHA-256 指纹（核对安装包真伪）</summary><code>{html.escape(data["digest"])}</code></details>
 </section>
@@ -288,21 +373,37 @@ def render_history(items: list[dict]) -> str:
         # 防御：调用方直接传未过滤列表时预发布也不进表。
         if is_prerelease(release):
             continue
-        assets = release.get("assets", [])
-        phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(
-            assets, "-armeabi-v7a.apk", "mobile"
-        )
-        if phone is None:
+        phone = phone_asset(release)
+        tv = tv_asset(release) or tv_asset(release, "armeabi-v7a")
+        # 只推电视版的 Release 没有手机包，也要进历史表（标电视版、
+        # 给电视下载链接）；手机与电视包都没有的才跳过。
+        primary = phone or tv
+        if primary is None:
             continue
+        tv_only = phone is None
         notes = changelog(release.get("body") or "")
         summary = " · ".join(notes[:2])
+        version_label = display(release.get("tag_name", ""), release.get("name", ""))
+        if tv_only:
+            version_label += " · 电视版"
+        download_label = "电视版加速下载" if tv_only else "加速下载"
+        # TV-only 版两个电视架构都给链接：主链接 arm64，老电视 armeabi。
+        tv_alt = ""
+        if tv_only:
+            armeabi = tv_asset(release, "armeabi-v7a")
+            if armeabi is not None and armeabi is not primary:
+                tv_alt = (
+                    f'<a href="{html.escape(accelerated(armeabi["browser_download_url"]))}">'
+                    "电视 armeabi</a>"
+                )
         rows.append(
             "<tr>"
-            f'<td class="v">{html.escape(display(release.get("tag_name", ""), release.get("name", "")))}</td>'
+            f'<td class="v">{html.escape(version_label)}</td>'
             f"<td>{html.escape(summary)}</td>"
-            f'<td class="d">{html.escape(_cst_date(release.get("published_at") or ""))}<br>{size_label(phone["size"])}</td>'
-            f'<td class="a"><a href="{html.escape(accelerated(phone["browser_download_url"]))}">加速下载</a>'
-            f'<span class="alt">{alt_links(phone["browser_download_url"])}</span>'
+            f'<td class="d">{html.escape(_cst_date(release.get("published_at") or ""))}<br>{size_label(primary["size"])}</td>'
+            f'<td class="a"><a href="{html.escape(accelerated(primary["browser_download_url"]))}">{download_label}</a>'
+            f'<span class="alt">{alt_links(primary["browser_download_url"])}</span>'
+            f"{tv_alt}"
             f'<a href="{html.escape(release["html_url"])}">Release</a></td>'
             "</tr>"
         )
@@ -869,11 +970,15 @@ def main() -> None:
     data = releases()
     if not data:
         raise SystemExit("没有可用的 Release")
-    latest = data[0]
+    # 基准 = 最新含手机包的正式 Release。只推电视版的新 Release
+    # 没有手机包，绝不能当基准：更新清单版本指向它时，手机/桌面端
+    # 会按版本号构造不存在的安装包。电视卡另取跨 Release 最新电视包。
+    latest = latest_phone_release(data)
+    if latest is None:
+        raise SystemExit("没有含安卓手机包的正式 Release，无法生成下载页与更新清单")
+    tv_latest = latest_tv_release(data) or latest
     assets = latest.get("assets", [])
-    phone = pick(assets, "-arm64-v8a.apk", "mobile") or pick(assets, "-armeabi-v7a.apk", "mobile")
-    if phone is None:
-        raise SystemExit("最新 Release 缺少安卓安装包")
+    phone = phone_asset(latest)
     version = display(latest.get("tag_name", ""), latest.get("name", ""))
     version_row = re.search(r"\d+\.\d+\.\d+\+\d+", latest.get("body") or "")
     version_full = version_row.group(0) if version_row else version
@@ -911,7 +1016,8 @@ def main() -> None:
     (OUT / "update.json").write_text(manifest, encoding="utf-8")
 
     page = (
-        PAGE.replace("__HERO__", render_hero(latest)).replace("__DOWNLOAD__", render_download(latest))
+        PAGE.replace("__HERO__", render_hero(latest, tv_latest))
+        .replace("__DOWNLOAD__", render_download(latest, tv_latest))
         .replace("__HISTORY__", render_history(data))
         .replace("__REPO__", REPO)
     )
@@ -931,6 +1037,9 @@ def main() -> None:
         )
     index_path.write_text(page, encoding="utf-8")
     print("生成完成：", datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"), version_full)
+    tv_version = display(tv_latest.get("tag_name", ""), tv_latest.get("name", ""))
+    if tv_version != version:
+        print(f"电视包取 {tv_version} 版，手机/桌面与更新清单保持 {version_full}。")
 
 
 if __name__ == "__main__":

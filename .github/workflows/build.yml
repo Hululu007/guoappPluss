@@ -21,6 +21,7 @@ on:
           - all
           - android
           - android-mobile
+          - android-tv
 
 permissions:
   contents: read
@@ -96,9 +97,16 @@ jobs:
             platforms="${INPUT_PLATFORMS:-all}"
           fi
           case "$platforms" in
-            all|android|android-mobile) ;;
+            all|android|android-mobile|android-tv) ;;
             *) echo "不支持的 platforms：$platforms" >&2; exit 1 ;;
           esac
+          # 只推电视版是正式发布路径：预发布步按全端生成说明与
+          # AltStore 源（无 ipa 必失败），组合无意义，提前拦住，
+          # 不让它编完电视包才在发布步报错。
+          if [ "$platforms" = "android-tv" ] && [ "$release_type" = "pre-release" ]; then
+            echo "android-tv 仅支持正式发布（release/supplement），预发布请用 platforms=all。" >&2
+            exit 1
+          fi
           echo "platforms=$platforms" >> "$GITHUB_OUTPUT"
           if [ "$release_type" = "pre-release" ]; then
             if [ "$EVENT_NAME" = "schedule" ]; then
@@ -434,6 +442,10 @@ jobs:
       - run: |
           if [ "${{ needs.prepare.outputs.platforms }}" = "android-mobile" ]; then
             python scripts/build_android.py --device mobile
+          elif [ "${{ needs.prepare.outputs.platforms }}" = "android-tv" ]; then
+            # 只编电视版：build_android --device tv 只出
+            # guoapp-tv arm64 + armeabi 两个 APK（无 x86_64）。
+            python scripts/build_android.py --device tv
           else
             python scripts/build_android.py
           fi
@@ -689,8 +701,10 @@ jobs:
     # 首版不进 release needs：模拟器启动本身 flaky（KVM/镜像），
     # 先跑稳若干轮再决定是否阻塞发版；job 失败在运行详情可见，
     # 不静默、不 continue-on-error 掩盖。
+    # android-tv 只出电视 arm64/armeabi 包、没有 x86_64 模拟器包，
+    # 冒烟脚本无包可装，跳过本 job（硬跑必红、只会误导排查）。
     needs: [prepare, android]
-    if: needs.prepare.outputs.should_build == 'true'
+    if: needs.prepare.outputs.should_build == 'true' && needs.prepare.outputs.platforms != 'android-tv'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -769,7 +783,8 @@ jobs:
           merge-multiple: true
       # upload-artifact 的 if-no-files-found 只保证每个平台至少一个文件；
       # 发布前核对产物白名单与数量：正式版全端应为 11 个资产
-      # （10 个安装包 + altstore.json；缺 macOS dmg 时 10 个）。
+      # （10 个安装包 + altstore.json；缺 macOS dmg 时 10 个），
+      # android-tv 只推电视版应恰好 2 个电视包、无手机/桌面包。
       # altstore.json 在发布步才生成，本步数到的是安装包
       # （含 dmg 10 个 / 缺 dmg 9 个），按 +1 对账最终资产数。
       # 出现 mapping/smoke/截图等非安装包文件或数量不对，
@@ -815,6 +830,23 @@ jobs:
               missing=1
             fi
             expected=3
+          elif [ "$PLATFORMS" = "android-tv" ]; then
+            # 只推电视版：恰好电视 arm64 + armeabi 两个包，
+            # 手机包与桌面/iOS 包一个都不许混进来（混入会让
+            # 下载页/更新清单误以为本版有手机/桌面新版）。
+            patterns=('guoapp-tv-*-arm64-v8a.apk' 'guoapp-tv-*-armeabi-v7a.apk')
+            if compgen -G 'release/guoapp-[0-9]*.apk' >/dev/null; then
+              echo "::error::仅电视版不应包含手机包。"
+              missing=1
+            fi
+            for desktop in 'release/*.exe' 'release/*.zip' 'release/*.ipa' \
+              'release/*.dmg' 'release/*.AppImage' 'release/altstore.json'; do
+              if compgen -G "$desktop" >/dev/null; then
+                echo "::error::仅电视版不应包含桌面/iOS 产物 $desktop。"
+                missing=1
+              fi
+            done
+            expected=2
           else
             patterns=('*-arm64-v8a.apk' '*-windows-x64-setup.exe' '*-windows-x64.zip' '*-ios-unsigned.ipa' '*-linux-x86_64.AppImage')
             if compgen -G 'release/*-macos-universal.dmg' >/dev/null; then
@@ -841,9 +873,11 @@ jobs:
               missing=1
             fi
           }
-          exact_one 'guoapp-[0-9]*-arm64-v8a.apk'
-          exact_one 'guoapp-[0-9]*-armeabi-v7a.apk'
-          exact_one 'guoapp-[0-9]*-x86_64.apk'
+          if [ "$PLATFORMS" != "android-tv" ]; then
+            exact_one 'guoapp-[0-9]*-arm64-v8a.apk'
+            exact_one 'guoapp-[0-9]*-armeabi-v7a.apk'
+            exact_one 'guoapp-[0-9]*-x86_64.apk'
+          fi
           if [ "$PLATFORMS" != "android-mobile" ]; then
             exact_one 'guoapp-tv-*-arm64-v8a.apk'
             exact_one 'guoapp-tv-*-armeabi-v7a.apk'
@@ -855,7 +889,7 @@ jobs:
             exact_one 'guoapp-*-linux-x86_64.AppImage'
           fi
           if [ "$count" -ne "$expected" ]; then
-            echo "::error::产物数量 $count 与期望 $expected 不符（正式版含 altstore.json 应为 11/10 个资产），拒绝发布。"
+            echo "::error::产物数量 $count 与期望 $expected 不符（platforms=$PLATFORMS；全端含 altstore.json 应为 11/10 个资产、仅电视版应为 2 个），拒绝发布。"
             missing=1
           fi
           exit "$missing"
@@ -895,6 +929,18 @@ jobs:
           - *-arm64-v8a.apk：适用于较新的安卓设备
           - *-armeabi-v7a.apk：适用于较老的安卓设备
           - *-x86_64.apk：适用于模拟器
+
+          国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
+
+          Android 签名证书 SHA-256：${SIGNING_CERT_SHA256}
+          EOF
+          elif [ "$PLATFORMS" = "android-tv" ]; then
+            cat > notes.md <<EOF
+          版本 ${VERSION}。本次仅发布电视版（安卓电视/盒子），不含手机与桌面版；手机与桌面保持上一正式版不变，无需更新。安装包内置红果站源，其余站源在 设置 › 站源 › 模块管理 的模块商店安装。
+
+          Android 电视：
+          - guoapp-tv-*-arm64-v8a.apk：电视首选
+          - guoapp-tv-*-armeabi-v7a.apk：老电视/盒子
 
           国内下载加速：在任意安装包直链前加上镜像前缀即可下载，例如 https://gh-proxy.org/、https://gh-proxy.com/、https://edgeone.gh-proxy.org/、https://ghfast.top/ 。
 
@@ -996,6 +1042,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ vars.TELEGRAM_CHAT_ID }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
+          PLATFORMS: ${{ needs.prepare.outputs.platforms }}
         run: |
           set -euo pipefail
           if [ -z "$TELEGRAM_BOT_TOKEN" ] || [ -z "$TELEGRAM_CHAT_ID" ]; then
@@ -1004,7 +1051,11 @@ jobs:
           fi
           changes="$(cat changes.md 2>/dev/null || true)"
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/tag/$TAG"
-          text="糖果 ${VERSION%%+*} 已发布"
+          if [ "$PLATFORMS" = "android-tv" ]; then
+            text="糖果 ${VERSION%%+*} 电视版已发布（本次仅电视版，手机与桌面保持上一正式版）"
+          else
+            text="糖果 ${VERSION%%+*} 已发布"
+          fi
           if [ -n "$changes" ]; then
             text="$(printf '%s\n\n更新内容：\n\n%s' "$text" "${changes:0:3500}")"
           fi

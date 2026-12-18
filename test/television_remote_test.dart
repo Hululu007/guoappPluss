@@ -407,7 +407,6 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
-
   testWidgets(
     'TV口述清单：侧栏六钮循环无展开钮，顶栏分类立即播放焦点链',
     variant: TargetPlatformVariant.only(TargetPlatform.android),
@@ -421,7 +420,7 @@ void main() {
       addTearDown(store.dispose);
       await tester.runAsync(() => store.setAcceptedTerms(termsVersion));
       await tester.runAsync(() => store.setDisplayMode('pad'));
-      final repository = FakeRepository()
+      final repository = _GridRepository()
         ..recommended = [
           const Drama(
             id: 'hongguo:r1',
@@ -469,27 +468,91 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       expect(label(), isIn(['home-hide', 'home-swipe']));
+      // 顶栏下先到 Hero 立即播放，再下到分类行（视觉顺序）。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(label(), 'home-hero-play');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      expect(label(), 'home-hero-favorite');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(label(), 'home-hero-play');
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
       expect(label(), startsWith('home-category-'));
-      // 分类左右、左回首页侧栏；下到立即播放、上回分类。
+      // 分类左右依次走；下键进第一板块标题（继续观看/热门/
+      // 分类板块），不再回上方 Hero 把下行链堵死。
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pump();
       final secondCategory = label();
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
       await tester.pump();
       expect(label(), isNot(secondCategory));
+      await tester.pump(const Duration(milliseconds: 800));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await tester.pump();
-      expect(label(), 'home-hero-play');
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), startsWith('home-rail-title-'));
+      final firstRailTitle = label();
+      // 板块标题下进卡片行，卡片下进下一板块，上键原路返回。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), contains(':'));
+      expect(label(), isNot(startsWith('home-')));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), startsWith('home-rail-title-'));
+      expect(label(), isNot(firstRailTitle));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), contains(':'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), firstRailTitle);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(label(), startsWith('home-category-'));
       // 分类 OK 落第一张图；返回先回分类列，再返回回首页分类。
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 800));
       expect(label(), 'explore-first-tile');
+      // 分类页网格显式行列：右走相邻、下走同列、上原路回、
+      // 首行上回分类胶囊，不串到侧栏/顶栏/相邻分页。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), 'grid-tile-hongguo:grid-1');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final belowTile = label();
+      expect(belowTile, startsWith('grid-tile-'));
+      expect(belowTile, isNot('grid-tile-hongguo:grid-1'));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), 'grid-tile-hongguo:grid-1');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pump();
+      expect(label(), 'explore-first-tile');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(label(), isIn(['explore-selected-tab', 'explore-hero-play']));
+      if (label() == 'explore-hero-play') {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+        await tester.pump();
+        expect(label(), 'explore-selected-tab');
+      }
       final navigator = Navigator.of(
         tester.element(find.byType(Scaffold).last),
       );
@@ -719,4 +782,14 @@ class _RankingRepository extends FakeRepository {
     page: page,
     hasMore: false,
   );
+}
+
+/// 分类页网格给足条目，验方向键行列落点。
+class _GridRepository extends FakeRepository {
+  @override
+  CatalogPage pageFor(String source, String category, String query, int page) =>
+      CatalogPage([
+        for (var i = 0; i < 24; i++)
+          drama('grid-$i', source: source, title: '网格剧$i'),
+      ], page: page);
 }
