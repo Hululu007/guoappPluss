@@ -4,6 +4,7 @@ import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
+import '../../follow_updater.dart';
 import '../../listen/listen_page.dart';
 import '../../local_store.dart';
 import '../../models.dart';
@@ -13,6 +14,7 @@ import '../../stats/watch_stats_page.dart';
 import '../app_scope.dart';
 import '../detail/detail_page.dart';
 import '../downloads/downloads_page.dart';
+import '../follow/follow_page.dart';
 import '../history/history_page.dart';
 import '../modules/modules_page.dart';
 import '../music/music_page.dart';
@@ -35,6 +37,7 @@ class MinePage extends StatelessWidget {
     required this.merges,
     required this.entryFocus,
     required this.onExitUp,
+    this.followUpdater,
   });
   final LocalStore store;
   final DownloadOverview downloads;
@@ -42,6 +45,10 @@ class MinePage extends StatelessWidget {
   final MergeQueue merges;
   final FocusNode entryFocus;
   final VoidCallback onExitUp;
+
+  /// TV「追剧」瓷砖 push 追剧页时透传壳层更新器，
+  /// 手动刷新钮与自动更新都保留（与原追剧 tab 同源）。
+  final FollowUpdater? followUpdater;
 
   bool get _v3 => store.v3Ui;
 
@@ -63,6 +70,13 @@ class MinePage extends StatelessWidget {
 
   void _openHistory(BuildContext context) =>
       openPage<void>(context, (_) => HistoryPage(store: store));
+
+  /// TV 追剧不再是 tab，入口收进「我的」瓷砖 push 打开
+  /// （下载/设置已在侧栏，瓷砖不再重复一份）。
+  void _openFollow(BuildContext context) => openPage<void>(
+    context,
+    (_) => FollowPage(store: store, updater: followUpdater),
+  );
 
   /// 最近观看自动换源标注（与历史页同文案），未换源不显示。
   Widget? _historyNote({EdgeInsetsGeometry? padding}) {
@@ -103,8 +117,8 @@ class MinePage extends StatelessWidget {
         target: ('settings', group),
       );
 
-  /// 页顶齿轮直达设置页（手机「我的」页顶栏；TV/PC 齿轮在
-  /// 壳层顶栏/侧栏，口径一致：齿轮=设置，「我的」=个人中心）。
+  /// 页顶齿轮直达设置页（手机「我的」页顶栏；TV/PC 设置在
+  /// 壳层侧栏，口径一致：齿轮=设置，「我的」=个人中心）。
   Widget _settingsGear(BuildContext context) => BarButton(
     icon: Icons.settings_outlined,
     tooltip: tr('设置'),
@@ -528,14 +542,12 @@ class MinePage extends StatelessWidget {
                       ),
                     Expanded(
                       child: _TelevisionEntry(
-                        icon: Icons.download_rounded,
+                        icon: Icons.bookmark_rounded,
                         v3: _v3,
-                        color: const Color(0xFF8B5CF6),
-                        title: tr('我的下载'),
-                        subtitle: store.canDownload
-                            ? tr('离线观看 · 下载管理')
-                            : tr('无权限'),
-                        onTap: () => _openDownloads(context),
+                        color: const Color(0xFFF97316),
+                        title: tr('追剧'),
+                        subtitle: tr('收藏的剧 · 有更新提醒'),
+                        onTap: () => _openFollow(context),
                       ),
                     ),
                     Expanded(
@@ -546,16 +558,6 @@ class MinePage extends StatelessWidget {
                         title: tr('听歌'),
                         subtitle: tr('落雪音源 · 歌单与歌词'),
                         onTap: () => _openMusic(context),
-                      ),
-                    ),
-                    Expanded(
-                      child: _TelevisionEntry(
-                        icon: Icons.settings_outlined,
-                        v3: _v3,
-                        color: const Color(0xFF6B7280),
-                        title: tr('设置'),
-                        subtitle: tr('外观、播放、站源与网络'),
-                        onTap: () => _openSettings(context),
                       ),
                     ),
                   ],
@@ -610,8 +612,8 @@ class MinePage extends StatelessWidget {
           ),
         );
         // 四方向只在本页内逐格走（残留 P1：此前只有上键且
-        // 走全局遍历，下/左/右可串相邻 tab，上键可串顶栏
-        // 绕开 onExitUp），上边缘交壳层回顶栏。
+        // 走全局遍历，下/左/右可串相邻 tab，上键可串顶功能区
+        // 绕开 onExitUp），上边缘交壳层回顶功能区。
         return Focus(
           canRequestFocus: false,
           skipTraversal: true,

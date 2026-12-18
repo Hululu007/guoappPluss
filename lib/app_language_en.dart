@@ -1148,6 +1148,12 @@ const englishTexts = <String, String>{
   '弹幕 开': 'Danmaku on',
   '弹幕 关': 'Danmaku off',
   '比例 {0}': 'Ratio {0}',
+  '比例': 'Ratio',
+  '定时': 'Sleep timer',
+  '音量': 'Volume',
+  '当前站源没有弹幕': 'This source has no danmaku',
+  '方向键移动 · OK 确认 · 菜单隐藏时 ←→ 快退/快进 10 秒 · 菜单键呼出 · 返回上一级':
+      'Arrow keys to move · OK to confirm · ←→ rewind/fast-forward 10s when the menu is hidden · Menu key to show · Back to go up a level',
   '播放进度': 'Playback progress',
   '在 {0} 中搜索': 'Search in {0}',
   '正在搜索': 'Searching',

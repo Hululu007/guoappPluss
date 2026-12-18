@@ -208,6 +208,22 @@ class V3HomeState extends State<V3Home> {
   /// 返回键回到首页时刷新。
   void refresh() => _refreshAll();
 
+  /// 壳层顶功能区下键进内容：落分类胶囊（上次停留的
+  /// 分类），无分类时落栅格第一张图；都没有返回 false
+  /// 交壳层兜底，不停在顶栏装死。
+  bool focusCategoryEntry() {
+    final entry = _categoryEntry;
+    if (entry != null) {
+      revealFocus(entry);
+      return true;
+    }
+    if (focusNodeAttached(_gridFirstFocus)) {
+      revealFocus(_gridFirstFocus);
+      return true;
+    }
+    return false;
+  }
+
   Future<void> _refreshAll() async {
     unawaited(_loadTmdb(widget.store.tmdbApiKey, force: true));
     for (final feed in _sectionFeeds.values) {
@@ -468,8 +484,6 @@ class V3HomeState extends State<V3Home> {
     );
   }
 
-  bool get _padForm => AppScope.formFactorOf(context) == FormFactor.pad;
-
   void _focusNode(FocusNode? node) {
     if (focusNodeAttached(node)) revealFocus(node!);
   }
@@ -647,10 +661,10 @@ class V3HomeState extends State<V3Home> {
   }
 
   /// TV/平板首页显式焦点链（Jordan 口述 + 板块下行）：
-  /// 顶栏 → Hero 立即播放/收藏 → 分类行 → 继续观看 →
-  /// 热门剧 → 漫剧/真人/AI 等分类板块 → 为你推荐 →
-  /// 追剧速递，逐排下行、上键原路返回；行内左右走，
-  /// 左边缘回侧栏（平板）/停住（电视，不误切顶栏 tab）。
+  /// 顶栏/顶功能区 → Hero 立即播放/收藏 → 分类行 →
+  /// 继续观看 → 热门剧 → 漫剧/真人/AI 等分类板块 →
+  /// 为你推荐 → 追剧速递，逐排下行、上键原路返回；
+  /// 行内左右走，左边缘回侧栏发现钮（平板/TV 同口径）。
   KeyEventResult _onRemoteKey(FocusNode _, KeyEvent event) {
     if (event is KeyUpEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
@@ -660,8 +674,7 @@ class V3HomeState extends State<V3Home> {
     final right = key == LogicalKeyboardKey.arrowRight;
     if (!down && !up && !left && !right) return KeyEventResult.ignored;
     // 连按时 primaryFocus 还没更新到上一键落点，认意图目标。
-    final primary =
-        intendedFocusNode() ?? FocusManager.instance.primaryFocus;
+    final primary = intendedFocusNode() ?? FocusManager.instance.primaryFocus;
     // 弹窗/输入框抢键边界：焦点在弹窗路由或文本框里时
     // 页面段表让位，不吃方向键。
     final primaryContext = primary?.context;
@@ -690,7 +703,9 @@ class V3HomeState extends State<V3Home> {
     final repeat = event is KeyRepeatEvent;
 
     void exitLeft() {
-      if (_padForm) AppShellState.of(context)?.focusSideHome();
+      // 平板/TV 左边缘都回侧栏发现钮（TV 壳层已是左侧栏，
+      // 不再停住装死）。
+      AppShellState.of(context)?.focusSideHome();
     }
 
     final header = [
@@ -749,8 +764,8 @@ class V3HomeState extends State<V3Home> {
         if (focusNodeAttached(_headerSource)) {
           revealFocus(_headerSource);
         } else {
-          // 电视形态 Hero 上方是壳层顶胶囊，回当前 tab。
-          AppShellState.of(context)?.focusSideHome();
+          // 电视形态 Hero 上方是壳层顶功能区（站源首钮）。
+          AppShellState.of(context)?.focusTopFunctional();
         }
       }
       return KeyEventResult.handled;
@@ -778,7 +793,8 @@ class V3HomeState extends State<V3Home> {
         if (focusNodeAttached(_headerSource)) {
           revealFocus(_headerSource);
         } else {
-          AppShellState.of(context)?.focusSideHome();
+          // TV 分类胶囊上键回壳层顶功能区（站源首钮）。
+          AppShellState.of(context)?.focusTopFunctional();
         }
       } else if (down) {
         // 分类胶囊下键进单栅格第一张图。
@@ -1141,95 +1157,93 @@ class V3HomeState extends State<V3Home> {
                     // 是悬浮 overlay，先留出其高度；电视顶栏
                     // 在壳层，不占首页。
                     if (remote && form == FormFactor.pad)
-                      const SliverToBoxAdapter(
-                        child: SizedBox(height: 76),
-                      ),
+                      const SliverToBoxAdapter(child: SizedBox(height: 76)),
                     if (!remote)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        // 整幅 Hero 贴顶：手机/平板/窗口顶部叠站源与
-                        // 圆形图标组，电视端分类行在 Hero 上方。
-                        padding: EdgeInsets.only(
-                          top: form == FormFactor.television ? 14 : 0,
-                        ),
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            maxHeight: switch (form) {
-                              FormFactor.television =>
-                                MediaQuery.sizeOf(context).height / 3,
-                              FormFactor.window =>
-                                (MediaQuery.sizeOf(context).height * 0.58)
-                                    .clamp(440.0, 640.0),
-                              _ => double.infinity,
-                            },
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          // 整幅 Hero 贴顶：手机/平板/窗口顶部叠站源与
+                          // 圆形图标组，电视端分类行在 Hero 上方。
+                          padding: EdgeInsets.only(
+                            top: form == FormFactor.television ? 14 : 0,
                           ),
-                          child: _HeroCard(
-                            form: form,
-                            items: hero,
-                            loading: (feed?.loading ?? false) || heroPending,
-                            error: feed?.error ?? '',
-                            onRetry: feed == null
-                                ? null
-                                : () => unawaited(feed.reload(force: true)),
-                            pager: _pager,
-                            index: _heroIndex,
-                            inset: inset,
-                            isFavorite: (drama) =>
-                                widget.store.isFavorite(drama.id),
-                            onPageChanged: (i) {
-                              // 换页前焦点在 Hero 按钮上时，换页后
-                              // 节点迁到新页、焦点可能掉回 scope，
-                              // 下一帧抢回同一按钮，不回侧栏首页。
-                              final heroNode =
-                                  FocusManager.instance.primaryFocus ==
-                                      _heroPlay
-                                  ? _heroPlay
-                                  : FocusManager.instance.primaryFocus ==
-                                        _heroFavorite
-                                  ? _heroFavorite
-                                  : null;
-                              setState(() => _heroIndex = i);
-                              if (heroNode != null) {
-                                WidgetsBinding.instance
-                                    .addPostFrameCallback((_) {
-                                      final now = FocusManager
-                                          .instance
-                                          .primaryFocus;
-                                      if (mounted &&
-                                          (now == null ||
-                                              now is FocusScopeNode) &&
-                                          focusNodeAttached(heroNode)) {
-                                        heroNode.requestFocus();
-                                      }
-                                    });
-                              }
-                              // 自动/手动换页后都停留满 5 秒再换。
-                              _scheduleHero();
-                              if (form == FormFactor.television &&
-                                  i < hero.length) {
-                                _backdrop.value = hero[i];
-                              }
-                            },
-                            // 手动滑动先停表；换页成功由
-                            // onPageChanged 重新计时，没换页
-                            // （滑回去）则 8 秒后恢复轮播。
-                            onUserDrag: () =>
-                                _scheduleHero(const Duration(seconds: 8)),
-                            // 按住海报暂停轮播，松手重新计满 5 秒。
-                            onPressChanged: (pressed) => pressed
-                                ? _heroClock.press()
-                                : _heroClock.release(),
-                            onPlay: (drama) => _open(drama, autoplay: true),
-                            onDetail: _open,
-                            onToggleFavorite: _toggleFavorite,
-                            onFocusChanged: _heroFocusChanged,
-                            playFocusNode: remote ? _heroPlay : null,
-                            favoriteFocusNode: remote ? _heroFavorite : null,
-                            tmdbScoreOf: _tmdbScoreOf,
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: switch (form) {
+                                FormFactor.television =>
+                                  MediaQuery.sizeOf(context).height / 3,
+                                FormFactor.window =>
+                                  (MediaQuery.sizeOf(context).height * 0.58)
+                                      .clamp(440.0, 640.0),
+                                _ => double.infinity,
+                              },
+                            ),
+                            child: _HeroCard(
+                              form: form,
+                              items: hero,
+                              loading: (feed?.loading ?? false) || heroPending,
+                              error: feed?.error ?? '',
+                              onRetry: feed == null
+                                  ? null
+                                  : () => unawaited(feed.reload(force: true)),
+                              pager: _pager,
+                              index: _heroIndex,
+                              inset: inset,
+                              isFavorite: (drama) =>
+                                  widget.store.isFavorite(drama.id),
+                              onPageChanged: (i) {
+                                // 换页前焦点在 Hero 按钮上时，换页后
+                                // 节点迁到新页、焦点可能掉回 scope，
+                                // 下一帧抢回同一按钮，不回侧栏首页。
+                                final heroNode =
+                                    FocusManager.instance.primaryFocus ==
+                                        _heroPlay
+                                    ? _heroPlay
+                                    : FocusManager.instance.primaryFocus ==
+                                          _heroFavorite
+                                    ? _heroFavorite
+                                    : null;
+                                setState(() => _heroIndex = i);
+                                if (heroNode != null) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    final now =
+                                        FocusManager.instance.primaryFocus;
+                                    if (mounted &&
+                                        (now == null ||
+                                            now is FocusScopeNode) &&
+                                        focusNodeAttached(heroNode)) {
+                                      heroNode.requestFocus();
+                                    }
+                                  });
+                                }
+                                // 自动/手动换页后都停留满 5 秒再换。
+                                _scheduleHero();
+                                if (form == FormFactor.television &&
+                                    i < hero.length) {
+                                  _backdrop.value = hero[i];
+                                }
+                              },
+                              // 手动滑动先停表；换页成功由
+                              // onPageChanged 重新计时，没换页
+                              // （滑回去）则 8 秒后恢复轮播。
+                              onUserDrag: () =>
+                                  _scheduleHero(const Duration(seconds: 8)),
+                              // 按住海报暂停轮播，松手重新计满 5 秒。
+                              onPressChanged: (pressed) => pressed
+                                  ? _heroClock.press()
+                                  : _heroClock.release(),
+                              onPlay: (drama) => _open(drama, autoplay: true),
+                              onDetail: _open,
+                              onToggleFavorite: _toggleFavorite,
+                              onFocusChanged: _heroFocusChanged,
+                              playFocusNode: remote ? _heroPlay : null,
+                              favoriteFocusNode: remote ? _heroFavorite : null,
+                              tmdbScoreOf: _tmdbScoreOf,
+                            ),
                           ),
                         ),
                       ),
-                    ),
                     // 分类胶囊紧跟 Hero 首屏可见，不再沉到板块下方。
                     if (form != FormFactor.television &&
                         _categoryTabs.isNotEmpty)
@@ -1271,8 +1285,8 @@ class V3HomeState extends State<V3Home> {
                     if (remote)
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(inset, 16, inset, 40),
-                        sliver: (_explore.feed?.items ?? const <Drama>[])
-                                .isEmpty
+                        sliver:
+                            (_explore.feed?.items ?? const <Drama>[]).isEmpty
                             ? SliverToBoxAdapter(
                                 child: Padding(
                                   padding: const EdgeInsets.only(top: 80),
@@ -1300,9 +1314,8 @@ class V3HomeState extends State<V3Home> {
                                   final entry = _categoryEntry;
                                   if (entry != null) revealFocus(entry);
                                 },
-                                onLeftEdge: () => AppShellState.of(
-                                  context,
-                                )?.focusSideHome(),
+                                onLeftEdge: () =>
+                                    AppShellState.of(context)?.focusSideHome(),
                               ),
                       ),
                     if (!remote &&
@@ -1363,95 +1376,98 @@ class V3HomeState extends State<V3Home> {
                       ),
                     if (!remote)
                       for (final section in sections)
-                      // 热门剧板块：加载中留骨架、失败留重试；
-                      // 加载完确实没数据就整排隐藏，不留空白板块。
-                      if (section.isHot &&
-                          (_sectionFeeds[section.tab.id]?.items ??
-                                  const <Drama>[])
-                              .isEmpty &&
-                          (_sectionFeeds[section.tab.id] == null ||
-                              _sectionFeeds[section.tab.id]!.loading ||
-                              _sectionFeeds[section.tab.id]!.error.isNotEmpty))
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            key: _railAnchor(
-                              'home:section:${source.id}:${section.tab.id}',
-                            ),
-                            padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
-                            child: _EmptyRail(
-                              title: section.title,
-                              inset: inset,
-                              television: form == FormFactor.television,
-                              titleFocusNode: remote
-                                  ? _railTitleNode(
-                                      'home:section:${source.id}:${section.tab.id}',
-                                    )
-                                  : null,
-                              retryFocusNode: remote
-                                  ? _railActionNode(
-                                      'home:section:${source.id}:${section.tab.id}',
-                                    )
-                                  : null,
-                              loading:
-                                  _sectionFeeds[section.tab.id] == null ||
-                                  _sectionFeeds[section.tab.id]!.loading,
-                              error: _sectionFeeds[section.tab.id]?.error ?? '',
-                              onTitleTap: () => openPage(
-                                context,
-                                (_) => ExplorePage(
-                                  store: widget.store,
-                                  initialTabId: section.tab.id,
-                                ),
-                              ),
-                              onRetry: () {
-                                final feed = _explore.feedOf(section.tab);
-                                _sectionFeeds[section.tab.id] = feed;
-                                unawaited(feed.reload(force: true));
-                              },
-                            ),
-                          ),
-                        )
-                      else if ((_sectionFeeds[section.tab.id]?.items ??
-                              const <Drama>[])
-                          .isNotEmpty)
-                        SliverToBoxAdapter(
-                          child: Padding(
-                            key: _railAnchor(
-                              'home:section:${source.id}:${section.tab.id}',
-                            ),
-                            padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
-                            child: _Rail(
-                              title: section.title,
-                              scope:
-                                  'home:section:${source.id}:${section.tab.id}',
-                              onTitleTap: () => openPage(
-                                context,
-                                (_) => ExplorePage(
-                                  store: widget.store,
-                                  initialTabId: section.tab.id,
-                                ),
-                              ),
-                              items: _unique(
-                                _sectionFeeds[section.tab.id]!.items,
-                              ).take(12).toList(),
-                              width: cardWidth,
-                              inset: inset,
-                              landscape: form == FormFactor.television,
-                              titleFocusNode: remote
-                                  ? _railTitleNode(
-                                      'home:section:${source.id}:${section.tab.id}',
-                                    )
-                                  : null,
-                              remoteFocus: remote,
-                              onCardFocus: (drama) => _cardFocused(
+                        // 热门剧板块：加载中留骨架、失败留重试；
+                        // 加载完确实没数据就整排隐藏，不留空白板块。
+                        if (section.isHot &&
+                            (_sectionFeeds[section.tab.id]?.items ??
+                                    const <Drama>[])
+                                .isEmpty &&
+                            (_sectionFeeds[section.tab.id] == null ||
+                                _sectionFeeds[section.tab.id]!.loading ||
+                                _sectionFeeds[section.tab.id]!
+                                    .error
+                                    .isNotEmpty))
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              key: _railAnchor(
                                 'home:section:${source.id}:${section.tab.id}',
-                                drama,
                               ),
-                              onOpen: _open,
-                              scoreOf: _tmdbScoreOf,
+                              padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                              child: _EmptyRail(
+                                title: section.title,
+                                inset: inset,
+                                television: form == FormFactor.television,
+                                titleFocusNode: remote
+                                    ? _railTitleNode(
+                                        'home:section:${source.id}:${section.tab.id}',
+                                      )
+                                    : null,
+                                retryFocusNode: remote
+                                    ? _railActionNode(
+                                        'home:section:${source.id}:${section.tab.id}',
+                                      )
+                                    : null,
+                                loading:
+                                    _sectionFeeds[section.tab.id] == null ||
+                                    _sectionFeeds[section.tab.id]!.loading,
+                                error:
+                                    _sectionFeeds[section.tab.id]?.error ?? '',
+                                onTitleTap: () => openPage(
+                                  context,
+                                  (_) => ExplorePage(
+                                    store: widget.store,
+                                    initialTabId: section.tab.id,
+                                  ),
+                                ),
+                                onRetry: () {
+                                  final feed = _explore.feedOf(section.tab);
+                                  _sectionFeeds[section.tab.id] = feed;
+                                  unawaited(feed.reload(force: true));
+                                },
+                              ),
+                            ),
+                          )
+                        else if ((_sectionFeeds[section.tab.id]?.items ??
+                                const <Drama>[])
+                            .isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              key: _railAnchor(
+                                'home:section:${source.id}:${section.tab.id}',
+                              ),
+                              padding: EdgeInsets.fromLTRB(inset, 24, 0, 0),
+                              child: _Rail(
+                                title: section.title,
+                                scope:
+                                    'home:section:${source.id}:${section.tab.id}',
+                                onTitleTap: () => openPage(
+                                  context,
+                                  (_) => ExplorePage(
+                                    store: widget.store,
+                                    initialTabId: section.tab.id,
+                                  ),
+                                ),
+                                items: _unique(
+                                  _sectionFeeds[section.tab.id]!.items,
+                                ).take(12).toList(),
+                                width: cardWidth,
+                                inset: inset,
+                                landscape: form == FormFactor.television,
+                                titleFocusNode: remote
+                                    ? _railTitleNode(
+                                        'home:section:${source.id}:${section.tab.id}',
+                                      )
+                                    : null,
+                                remoteFocus: remote,
+                                onCardFocus: (drama) => _cardFocused(
+                                  'home:section:${source.id}:${section.tab.id}',
+                                  drama,
+                                ),
+                                onOpen: _open,
+                                scoreOf: _tmdbScoreOf,
+                              ),
                             ),
                           ),
-                        ),
                     if (recommend.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
@@ -1870,61 +1886,71 @@ class _CategoryRow extends StatelessWidget {
   final FocusNode Function(String id)? nodeOf;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    height: television ? V3.chipRowHeightTv : V3.chipRowHeight,
-    // 全量构建（分类约二十个）：懒 ListView 会让屏外胶囊
-    // 没有焦点节点，遥控右走落空像焦点消失；全建后
-    // requestFocus + ensureVisible 把目标滚入。
-    child: SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      clipBehavior: television ? Clip.none : Clip.hardEdge,
-      padding: EdgeInsets.only(right: inset),
-      child: Row(
-        children: [
-          for (var i = 0; i < tabs.length; i++) ...[
-            if (i > 0) SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
-            V3Pressable(
-              focusNode: nodeOf?.call(tabs[i].id),
-              onTap: () => onTap(tabs[i]),
-              focusRadius: V3.radiusChip,
-              child: Center(
-                // 深色玻璃胶囊：叠在 Hero 封面或暖黑底上都可读。
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: tabs[i].id == selectedId
-                        ? V3.pillWhite
-                        : V3.circleButton,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: V3.glassCardBorder),
-                  ),
-                  child: Container(
-                    height: television ? V3.chipHeightTv : V3.chipHeight,
-                    alignment: Alignment.center,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: television
-                          ? V3.chipPaddingHTv
-                          : V3.chipPaddingH,
+  Widget build(BuildContext context) {
+    // TV 分类胶囊对齐糖葫芦：高 64、行高 72、圆角 14、
+    // 字 18、横内距 24。只在本行 television 分支局部
+    // 覆盖，不改全局 chip token（十余处共用，手机/平板/
+    // 窗口与经典主题 category_tabs 不受影响）。
+    final rowHeight = television ? 72.0 : V3.chipRowHeight;
+    final chipHeight = television ? 64.0 : V3.chipHeight;
+    final radius = television ? 14.0 : V3.radiusChip;
+    return SizedBox(
+      height: rowHeight,
+      // 全量构建（分类约二十个）：懒 ListView 会让屏外胶囊
+      // 没有焦点节点，遥控右走落空像焦点消失；全建后
+      // requestFocus + ensureVisible 把目标滚入。
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: television ? Clip.none : Clip.hardEdge,
+        padding: EdgeInsets.only(right: inset),
+        child: Row(
+          children: [
+            for (var i = 0; i < tabs.length; i++) ...[
+              if (i > 0)
+                SizedBox(width: television ? V3.chipGapTv : V3.chipGap),
+              V3Pressable(
+                focusNode: nodeOf?.call(tabs[i].id),
+                onTap: () => onTap(tabs[i]),
+                focusRadius: radius,
+                child: Center(
+                  // 深色玻璃胶囊：叠在 Hero 封面或暖黑底上都可读。
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tabs[i].id == selectedId
+                          ? V3.pillWhite
+                          : V3.circleButton,
+                      borderRadius: BorderRadius.circular(
+                        television ? 14 : 999,
+                      ),
+                      border: Border.all(color: V3.glassCardBorder),
                     ),
-                    child: Text(
-                      _categoryLabel(tabs[i]),
-                      maxLines: 1,
-                      style: TextStyle(
-                        fontSize: television ? V3.fontChipTv : V3.fontChip,
-                        fontWeight: FontWeight.w600,
-                        color: tabs[i].id == selectedId
-                            ? V3.onPillWhite
-                            : Colors.white,
+                    child: Container(
+                      height: chipHeight,
+                      alignment: Alignment.center,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: television ? 24 : V3.chipPaddingH,
+                      ),
+                      child: Text(
+                        _categoryLabel(tabs[i]),
+                        maxLines: 1,
+                        style: TextStyle(
+                          fontSize: television ? 18 : V3.fontChip,
+                          fontWeight: FontWeight.w600,
+                          color: tabs[i].id == selectedId
+                              ? V3.onPillWhite
+                              : Colors.white,
+                        ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Hero 长标题平衡断行：Flutter 贪心排版会把第一行塞满，
@@ -2179,10 +2205,7 @@ class _HeroCard extends StatelessWidget {
       ),
       // TV/平板 Hero 高度占屏高三分之一（Jordan 2026-12-18
       // 定版）：原 52%/56% 把分类与板块挤到首屏外。
-      FormFactor.pad => SizedBox(
-        height: screenHeight / 3,
-        child: pressable,
-      ),
+      FormFactor.pad => SizedBox(height: screenHeight / 3, child: pressable),
       FormFactor.television => SizedBox(
         height: screenHeight / 3,
         child: pressable,

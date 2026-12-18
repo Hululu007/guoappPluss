@@ -44,6 +44,90 @@ int nearestMenuIndex(List<Object> values, num selected) {
   return best;
 }
 
+/// TV 播放设置卡的行（顺序同旧底栏次要项：弹幕开关、弹幕
+/// 设置、片头尾、倍速、清晰度、比例、音量、定时）。主行只
+/// 留上一集/播放暂停/下一集/选集/播放设置，次要项收进卡里。
+enum TvPlaybackSetting {
+  danmaku,
+  danmakuSettings,
+  skip,
+  speed,
+  quality,
+  fit,
+  volume,
+  sleep,
+}
+
+class TvPlaybackSettingRow {
+  const TvPlaybackSettingRow(this.setting, {required this.enabled});
+  final TvPlaybackSetting setting;
+  final bool enabled;
+}
+
+/// 设置行清单：弹幕设置仅站源支持弹幕时出现，比例仅非音频
+/// 出现；倍速未就绪、清晰度未就绪/本地文件时禁用（同旧
+/// 底栏口径）。弹幕行无弹幕时仍启用，OK 给提示不装死。
+List<TvPlaybackSettingRow> tvPlaybackSettingRows({
+  required bool danmakuSupported,
+  required bool audio,
+  required bool ready,
+  required bool local,
+}) => [
+  const TvPlaybackSettingRow(TvPlaybackSetting.danmaku, enabled: true),
+  if (danmakuSupported)
+    const TvPlaybackSettingRow(
+      TvPlaybackSetting.danmakuSettings,
+      enabled: true,
+    ),
+  const TvPlaybackSettingRow(TvPlaybackSetting.skip, enabled: true),
+  TvPlaybackSettingRow(TvPlaybackSetting.speed, enabled: ready),
+  TvPlaybackSettingRow(TvPlaybackSetting.quality, enabled: ready && !local),
+  if (!audio) const TvPlaybackSettingRow(TvPlaybackSetting.fit, enabled: true),
+  const TvPlaybackSettingRow(TvPlaybackSetting.volume, enabled: true),
+  const TvPlaybackSettingRow(TvPlaybackSetting.sleep, enabled: true),
+];
+
+/// 开卡落焦：记忆行仍可见且启用就落它，否则钳制到首个
+/// 启用行（记忆行被条件隐藏/变禁用时不落空）。
+int tvPlaybackSettingFocusIndex(
+  List<TvPlaybackSettingRow> rows,
+  TvPlaybackSetting? remembered,
+) {
+  final index = rows.indexWhere(
+    (row) => row.setting == remembered && row.enabled,
+  );
+  if (index >= 0) return index;
+  final first = rows.indexWhere((row) => row.enabled);
+  return first < 0 ? 0 : first;
+}
+
+/// 卡内上下移动：钳制在首尾、跳过禁用行；无可达行时原地。
+int tvPlaybackSettingMove(
+  List<TvPlaybackSettingRow> rows,
+  int from,
+  int direction,
+) {
+  for (
+    var index = from + direction;
+    index >= 0 && index < rows.length;
+    index += direction
+  ) {
+    if (rows[index].enabled) return index;
+  }
+  return from.clamp(0, rows.length - 1).toInt();
+}
+
+/// 聚焦行中途变禁用时移最近启用行（同距优先下方）。
+int tvPlaybackSettingNearestEnabled(List<TvPlaybackSettingRow> rows, int from) {
+  for (var distance = 1; distance < rows.length; distance++) {
+    final down = from + distance;
+    if (down < rows.length && rows[down].enabled) return down;
+    final up = from - distance;
+    if (up >= 0 && rows[up].enabled) return up;
+  }
+  return tvPlaybackSettingFocusIndex(rows, null);
+}
+
 enum _Menu { speed, quality, fit, skip, sleep, volume }
 
 enum _SkipItem { intro, outro, clear }
@@ -86,11 +170,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   final _sleep = FocusNode();
   final _volume = FocusNode();
   final _episodesButton = FocusNode();
+  final _settingsButton = FocusNode();
   final _panelFocus = FocusNode(debugLabel: 'tv-player-episodes');
   final _retry = FocusNode();
   final _options = <FocusNode>[];
   final _menuScroll = ScrollController();
-  final _links = {for (final menu in _Menu.values) menu: LayerLink()};
+  final _settingsScroll = ScrollController();
   StreamSubscription<bool>? _playing;
   Player? _bound;
   Timer? _hideTimer;
@@ -102,7 +187,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   bool _failed = false;
   _Menu? _menu;
   bool _panel = false;
-  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 正倒序 / 3 选集分组（清晰度只在底胶囊）
+  // 播放设置卡与子菜单两级：_menu 开时卡仍在（子菜单卡内
+  // 渲染），关子菜单回卡还焦该行，可连调多项。
+  bool _settings = false;
+  int _settingsIndex = 0;
+  TvPlaybackSetting? _settingsMemory;
+  bool _danmakuDialog = false;
+  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 正倒序 / 3 选集分组（清晰度只在播放设置卡）
   int _groupIndex = 0;
   final _groupKeys = <GlobalKey>[];
   int _groupChipRevealed = -1;
@@ -174,6 +265,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _seekDisplay?.cancel();
     _seekTarget.dispose();
     _menuScroll.dispose();
+    _settingsScroll.dispose();
     _noticeTimer?.cancel();
     for (final node in [
       _surface,
@@ -190,6 +282,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _sleep,
       _volume,
       _episodesButton,
+      _settingsButton,
       _panelFocus,
       _retry,
       ..._options,
@@ -222,8 +315,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     final failed = _session.error != null;
     if (failed == _failed) return;
     _failed = failed;
-    if (failed && _panel) setState(() => _panel = false);
-    _closeMenu(refocus: false);
+    // 报错清全部浮层状态（选集/设置卡/子菜单），焦点交重试钮。
+    if (failed && (_panel || _settings || _menu != null)) {
+      setState(() {
+        _panel = false;
+        _settings = false;
+        _menu = null;
+      });
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (failed) {
@@ -240,6 +339,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (!mounted ||
           !_visible ||
           _menu != null ||
+          _settings ||
           _panel ||
           !_session.player.state.playing ||
           _session.error != null) {
@@ -255,6 +355,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     setState(() {
       _visible = false;
       _panel = false;
+      _settings = false;
+      _menu = null;
     });
   }
 
@@ -262,7 +364,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (_visible && !force) return _scheduleHide();
     setState(() => _visible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _visible && _menu == null && !_panel) {
+      if (mounted && _visible && _menu == null && !_settings && !_panel) {
         _play.requestFocus();
       }
     });
@@ -282,11 +384,15 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
   }
 
+  /// 返回逐层：子菜单→设置卡（还焦该行）→底栏（还焦播放
+  /// 设置钮）→隐藏菜单；选集面板同级先关面板。
   void _back() {
     if (_menu != null) {
       _closeMenu();
     } else if (_panel) {
       _closePanel();
+    } else if (_settings) {
+      _closeSettings();
     } else if (_visible) {
       _hide();
     }
@@ -300,6 +406,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _closeMenu();
     } else if (_panel) {
       _closePanel();
+    } else if (_settings) {
+      _closeSettings();
     } else if (_visible &&
         !_session.paused &&
         !_session.stalled &&
@@ -315,6 +423,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 无面板时双击暂停/继续（TV 面单击只显隐菜单，遥控 OK 暂停不走这里）。
     if (_menu != null) return _closeMenu();
     if (_panel) return _closePanel();
+    if (_settings) return _closeSettings();
     _togglePause();
   }
 
@@ -400,19 +509,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
   }
 
+  /// 主行 5 项：上一集/播放暂停/下一集/选集/播放设置。
+  /// 次要项节点保留改作设置卡行节点（_enabled 口径不变）。
   List<FocusNode> get _row => [
     _previous,
     _play,
     _next,
-    _danmaku,
-    if (_session.danmakuSupported) _danmakuSettings,
-    _skip,
-    _speed,
-    _quality,
-    if (!_session.audio) _fit,
-    _volume,
-    _sleep,
     _episodesButton,
+    _settingsButton,
   ];
 
   bool _enabled(FocusNode node) =>
@@ -427,6 +531,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       node == _danmakuSettings ||
       node == _sleep ||
       node == _volume ||
+      node == _settingsButton ||
       node == _episodesButton && _session.detail.episodes.isNotEmpty;
 
   void _moveInRow(FocusNode from, int direction) {
@@ -437,19 +542,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       index += direction
     ) {
       if (_enabled(row[index])) {
-        final node = row[index];
-        node.requestFocus();
-        // 右胶囊功能多可横滚：焦点项滚入可见，不溢出屏幕。
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          final context = node.context;
-          if (context != null && context.mounted) {
-            Scrollable.ensureVisible(
-              context,
-              alignment: 0.5,
-              duration: const Duration(milliseconds: 150),
-            );
-          }
-        });
+        row[index].requestFocus();
         return;
       }
     }
@@ -490,8 +583,147 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _Menu.volume => _volume,
   };
 
+  List<TvPlaybackSettingRow> get _settingRows => tvPlaybackSettingRows(
+    danmakuSupported: _session.danmakuSupported,
+    audio: _session.audio,
+    ready: _session.ready,
+    local: _session.local,
+  );
+
+  FocusNode _settingNode(TvPlaybackSetting setting) => switch (setting) {
+    TvPlaybackSetting.danmaku => _danmaku,
+    TvPlaybackSetting.danmakuSettings => _danmakuSettings,
+    TvPlaybackSetting.skip => _skip,
+    TvPlaybackSetting.speed => _speed,
+    TvPlaybackSetting.quality => _quality,
+    TvPlaybackSetting.fit => _fit,
+    TvPlaybackSetting.volume => _volume,
+    TvPlaybackSetting.sleep => _sleep,
+  };
+
+  void _focusSettingRow(int index) {
+    final rows = _settingRows;
+    if (rows.isEmpty) return;
+    final target = index.clamp(0, rows.length - 1).toInt();
+    _settingsIndex = target;
+    _settingsMemory = rows[target].setting;
+    final node = _settingNode(rows[target].setting);
+    if (focusNodeAttached(node)) node.requestFocus();
+  }
+
+  /// 打开播放设置卡：落记忆行，记忆行不可见/禁用钳制首个
+  /// 启用行（见 tvPlaybackSettingFocusIndex）。
+  void _openSettings() {
+    _hideTimer?.cancel();
+    setState(() {
+      _settings = true;
+      _visible = true;
+      _menu = null;
+      _panel = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_settings || _menu != null) return;
+      _focusSettingRow(
+        tvPlaybackSettingFocusIndex(_settingRows, _settingsMemory),
+      );
+    });
+  }
+
+  /// 关设置卡回底栏：还焦播放设置钮并恢复自动藏计时。
+  void _closeSettings() {
+    if (!_settings && _menu == null) return;
+    setState(() {
+      _settings = false;
+      _menu = null;
+    });
+    if (_visible && focusNodeAttached(_settingsButton)) {
+      _settingsButton.requestFocus();
+    }
+    _scheduleHide();
+  }
+
+  /// 设置行激活（搬旧底栏 pill onPressed）：弹幕原地切换不
+  /// 关卡，弹幕设置开现有 Dialog 还焦回行，其余开子菜单。
+  void _pressSetting(TvPlaybackSetting setting) {
+    final rows = _settingRows;
+    final index = rows.indexWhere((row) => row.setting == setting);
+    if (index >= 0) {
+      _settingsIndex = index;
+      _settingsMemory = setting;
+    }
+    switch (setting) {
+      case TvPlaybackSetting.danmaku:
+        if (_session.danmakuSupported) {
+          unawaited(_change(_session.toggleDanmaku));
+        } else {
+          _sayNotice(tr('当前站源没有弹幕'));
+        }
+      case TvPlaybackSetting.danmakuSettings:
+        _openDanmakuSettings();
+      case TvPlaybackSetting.skip:
+        _openMenu(_Menu.skip);
+      case TvPlaybackSetting.speed:
+        _openMenu(_Menu.speed);
+      case TvPlaybackSetting.quality:
+        _openMenu(_Menu.quality);
+      case TvPlaybackSetting.fit:
+        _openMenu(_Menu.fit);
+      case TvPlaybackSetting.volume:
+        _openMenu(_Menu.volume);
+      case TvPlaybackSetting.sleep:
+        _openMenu(_Menu.sleep);
+    }
+  }
+
+  /// 设置卡开时焦点修复：聚焦行变禁用移最近启用行，焦点
+  /// 掉到 scope/画面/主行时落回记忆行。Dialog 与换线路钮
+  /// 的焦点不抢。
+  void _repairSettingsFocus() {
+    if (!mounted ||
+        !_settings ||
+        _menu != null ||
+        _danmakuDialog ||
+        !_visible ||
+        _session.error != null) {
+      return;
+    }
+    final rows = _settingRows;
+    if (rows.isEmpty) return;
+    final node = FocusManager.instance.primaryFocus;
+    final focused = rows.indexWhere((row) => _settingNode(row.setting) == node);
+    if (focused >= 0) {
+      if (rows[focused].enabled) {
+        _settingsIndex = focused;
+      } else {
+        _focusSettingRow(tvPlaybackSettingNearestEnabled(rows, focused));
+      }
+      return;
+    }
+    if (node != null &&
+        node is! FocusScopeNode &&
+        node != _surface &&
+        node != _bar &&
+        !_row.contains(node)) {
+      return;
+    }
+    final last = _settingsIndex.clamp(0, rows.length - 1).toInt();
+    final memory = rows.indexWhere((row) => row.setting == _settingsMemory);
+    // 记忆行还在且启用落它；变禁用落其最近启用行；已消失
+    // 落原位置行（启用时）或其最近启用行，不跳回首行。
+    _focusSettingRow(
+      memory >= 0 && rows[memory].enabled
+          ? memory
+          : memory >= 0
+          ? tvPlaybackSettingNearestEnabled(rows, memory)
+          : rows[last].enabled
+          ? last
+          : tvPlaybackSettingNearestEnabled(rows, last),
+    );
+  }
+
   void _openDanmakuSettings() {
     _hideTimer?.cancel();
+    _danmakuDialog = true;
     showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -516,8 +748,12 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         ],
       ),
     ).whenComplete(() {
-      if (mounted) {
-        _danmakuSettings.requestFocus();
+      _danmakuDialog = false;
+      if (mounted && _session.error == null) {
+        // 还焦回设置卡的弹幕设置行（验 attached，卡已关不抢）。
+        if (_settings && focusNodeAttached(_danmakuSettings)) {
+          _danmakuSettings.requestFocus();
+        }
         _scheduleHide();
       }
     });
@@ -530,6 +766,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _options.add(FocusNode());
     }
     _hideTimer?.cancel();
+    // 子菜单卡内渲染：不清 _settings，只清选集面板。
     setState(() {
       _menu = menu;
       _panel = false;
@@ -551,11 +788,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     });
   }
 
+  /// 只关子菜单回设置卡：行在子菜单期间未挂载，还焦须等
+  /// 下一帧行重挂载后验 attached 再落（值已刷新，可连调）。
   void _closeMenu({bool refocus = true}) {
     final menu = _menu;
     if (menu == null) return;
     setState(() => _menu = null);
-    if (refocus) _button(menu).requestFocus();
+    if (refocus) {
+      final node = _button(menu);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _settings && _menu == null && focusNodeAttached(node)) {
+          node.requestFocus();
+        }
+      });
+    }
     _scheduleHide();
   }
 
@@ -587,7 +833,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   // 选集面板底部只放片源：多线路时接真实片源切换（detail.playLines +
-  // session.switchLine），单线路只展示片源名。清晰度已在底胶囊有带
+  // session.switchLine），单线路只展示片源名。清晰度已在播放设置卡有带
   // 当前值的入口，面板内不重复。
 
   bool get _grouped => _session.detail.episodes.length > episodeGroupSize;
@@ -643,6 +889,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       _panel = true;
       _visible = true;
       _menu = null;
+      _settings = false;
       _panelZone = 0;
       _lineIndex = math.max(
         0,
@@ -733,8 +980,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       // 不存在的区（单集的正倒序、未分组的分组行）不许停留：
       // 焦点会落在没渲染的控件上看不见。先归位到选集网格，
       // 再按本次方向键正常移动。
-      if ((_panelZone == 2 && count <= 1) ||
-          (_panelZone == 3 && !_grouped)) {
+      if ((_panelZone == 2 && count <= 1) || (_panelZone == 3 && !_grouped)) {
         _panelZone = 0;
       }
       if (_panelZone == 2) {
@@ -795,7 +1041,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           } else if (count > 1) {
             _panelZone = 2;
           }
-          // 单集：上方没有正倒序区，焦点原地留在这一集上可见。
+        // 单集：上方没有正倒序区，焦点原地留在这一集上可见。
         case LogicalKeyboardKey.arrowDown:
           if (offset + 2 < size) {
             _panelIndex = _indexAt(offset + 2);
@@ -892,6 +1138,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 留在按钮），再按方向键才进播控行。
     if (_menu == null &&
         !_panel &&
+        !_settings &&
         FocusManager.instance.primaryFocus?.debugLabel ==
             switchLineFocusLabel) {
       if (_confirms.contains(key) || key == LogicalKeyboardKey.space) {
@@ -914,8 +1161,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         if (down) _togglePause();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.mediaPlay || LogicalKeyboardKey.mediaPause:
-        if (down &&
-            !_session.paused != (key == LogicalKeyboardKey.mediaPlay)) {
+        if (down && !_session.paused != (key == LogicalKeyboardKey.mediaPlay)) {
           _togglePause();
         }
         return KeyEventResult.handled;
@@ -933,21 +1179,25 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         return KeyEventResult.handled;
     }
     // 菜单键呼出播控菜单（Jordan 2026-12-17 定版），不暂停；
-    // 选集走底栏「选集」钮。子菜单/选集面板开着时菜单键先关它。
+    // 选集走底栏「选集」钮。子菜单/设置卡/选集面板开着时
+    // 菜单键逐层先关它。
     if (key == LogicalKeyboardKey.contextMenu) {
       if (down) {
         if (_menu != null) {
           _closeMenu();
         } else if (_panel) {
           _closePanel();
+        } else if (_settings) {
+          _closeSettings();
         } else {
           _reveal();
         }
       }
       return KeyEventResult.handled;
     }
-    if (_menu case final menu?) return _menuKey(menu, key);
+    if (_menu case final menu?) return _menuKey(menu, key, down);
     if (_panel) return _panelKey(key, down);
+    if (_settings) return _settingsKey(key, down);
     final horizontal = key == LogicalKeyboardKey.arrowLeft
         ? -1
         : key == LogicalKeyboardKey.arrowRight
@@ -1006,7 +1256,50 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     return KeyEventResult.handled;
   }
 
-  KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key) {
+  /// 设置卡开时方向键全拦截：上下在可见启用行间钳制移动
+  /// （跳禁用），左右吞键防 seek；OK 在行上放行激活，焦点
+  /// 丢失时吞掉不落暂停分支。Esc/返回关卡回底栏。
+  KeyEventResult _settingsKey(LogicalKeyboardKey key, bool down) {
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      if (down) _closeSettings();
+      return KeyEventResult.handled;
+    }
+    final node = FocusManager.instance.primaryFocus;
+    if (_confirms.contains(key)) {
+      final onRow = _settingRows.any(
+        (row) => row.enabled && _settingNode(row.setting) == node,
+      );
+      if (onRow || node?.debugLabel == switchLineFocusLabel) {
+        return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
+    if (!_arrows.contains(key)) return KeyEventResult.ignored;
+    if (key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight) {
+      return KeyEventResult.handled;
+    }
+    final rows = _settingRows;
+    if (rows.isEmpty) return KeyEventResult.handled;
+    final focused = rows.indexWhere((row) => _settingNode(row.setting) == node);
+    final from = focused >= 0
+        ? focused
+        : _settingsIndex.clamp(0, rows.length - 1).toInt();
+    _focusSettingRow(
+      tvPlaybackSettingMove(
+        rows,
+        from,
+        key == LogicalKeyboardKey.arrowUp ? -1 : 1,
+      ),
+    );
+    return KeyEventResult.handled;
+  }
+
+  KeyEventResult _menuKey(_Menu menu, LogicalKeyboardKey key, bool down) {
+    if (key == LogicalKeyboardKey.escape || key == LogicalKeyboardKey.goBack) {
+      if (down) _closeMenu();
+      return KeyEventResult.handled;
+    }
     if (!_arrows.contains(key)) return KeyEventResult.ignored;
     // 倍速菜单左右键自定义倍速（0.01 微调，菜单不关，实时生效）。
     if (menu == _Menu.speed &&
@@ -1064,7 +1357,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         builder: (context, _) {
           final failed = _session.error != null;
           return PopScope(
-            canPop: failed || !_visible && _menu == null && !_panel,
+            canPop:
+                failed || !_visible && _menu == null && !_settings && !_panel,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) _back();
             },
@@ -1159,6 +1453,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 图标以播放意图为准，缓冲时内核 playing=false 不误画播放键。
     final playing = !_session.paused;
     final menu = _menu;
+    if (_settings && menu == null && !_danmakuDialog) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _repairSettingsFocus(),
+      );
+    }
     final preferences = _session.preferences;
     return Stack(
       fit: StackFit.expand,
@@ -1201,13 +1500,17 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             ],
           ),
         ),
-        _progress(bottom: 109, focusable: true),
+        _progress(bottom: 142, focusable: true),
+        // 主行单胶囊 5 项右对齐（播放设置钮在卡正下方）：
+        // 上一集/播放暂停/下一集/选集/播放设置，次要项收
+        // 进播放设置卡，不再横滚一排小胶囊。
         Positioned(
           left: televisionInset,
           right: televisionInset,
-          bottom: 27,
+          bottom: 60,
           height: 66,
           child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
               _capsule([
                 _round(
@@ -1229,124 +1532,55 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   tr('下一集'),
                   () => _episode(1),
                 ),
-              ]),
-              const SizedBox(width: 16),
-              Flexible(
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: _capsule([
-                    _pill(
-                      _danmaku,
-                      !_session.danmakuSupported
-                          ? tr('弹幕 无')
-                          : _session.danmakuEnabled
-                          ? tr('弹幕 开')
-                          : tr('弹幕 关'),
-                      tr('弹幕开关'),
-                      () => _session.danmakuSupported
-                          ? unawaited(_change(_session.toggleDanmaku))
-                          : _sayNotice(tr('当前站源没有弹幕')),
-                      color:
-                          _session.danmakuSupported && _session.danmakuEnabled
-                          ? V3.switchOn
-                          : null,
-                    ),
-                    if (_session.danmakuSupported)
-                      _pill(
-                        _danmakuSettings,
-                        tr('弹幕设置'),
-                        tr('弹幕设置'),
-                        _openDanmakuSettings,
-                      ),
-                    CompositedTransformTarget(
-                      link: _links[_Menu.skip]!,
-                      child: _pill(
-                        _skip,
-                        _session.skipRange.enabled ? tr('跳过 开') : tr('片头尾'),
-                        tr('跳过片头片尾'),
-                        () => _openMenu(_Menu.skip),
-                        color: _session.skipRange.enabled ? V3.switchOn : null,
-                      ),
-                    ),
-                    CompositedTransformTarget(
-                      link: _links[_Menu.speed]!,
-                      child: _pill(
-                        _speed,
-                        speedLabel(_session.speed),
-                        tr('倍速'),
-                        () => _openMenu(_Menu.speed),
-                      ),
-                    ),
-                    CompositedTransformTarget(
-                      link: _links[_Menu.quality]!,
-                      child: _pill(
-                        _quality,
-                        _session.qualityLabelWithInterpolation,
-                        tr('清晰度'),
-                        () => _openMenu(_Menu.quality),
-                      ),
-                    ),
-                    if (!_session.audio)
-                      CompositedTransformTarget(
-                        link: _links[_Menu.fit]!,
-                        child: _pill(
-                          _fit,
-                          tr('比例 {0}', [_session.videoFit.label]),
-                          tr('画面比例'),
-                          () => _openMenu(_Menu.fit),
-                        ),
-                      ),
-                    CompositedTransformTarget(
-                      link: _links[_Menu.volume]!,
-                      child: _pill(
-                        _volume,
-                        tr('音量 {0}', [_session.player.state.volume.round()]),
-                        tr('音量'),
-                        () => _openMenu(_Menu.volume),
-                      ),
-                    ),
-                    CompositedTransformTarget(
-                      link: _links[_Menu.sleep]!,
-                      child: _pill(
-                        _sleep,
-                        _session.sleepAtEpisodeEnd || _session.sleepMinutes > 0
-                            ? tr('定时 开')
-                            : tr('定时'),
-                        tr('定时停止'),
-                        () => _openMenu(_Menu.sleep),
-                      ),
-                    ),
-                    _pill(
-                      _episodesButton,
-                      tr('选集'),
-                      tr('选集'),
-                      _openPanel,
-                      icon: Icons.format_list_bulleted_rounded,
-                    ),
-                  ]),
+                _pill(
+                  _episodesButton,
+                  tr('选集'),
+                  tr('选集'),
+                  _openPanel,
+                  icon: Icons.format_list_bulleted_rounded,
                 ),
-              ),
+                _pill(
+                  _settingsButton,
+                  tr('播放设置'),
+                  tr('播放设置'),
+                  () => _settings ? _closeSettings() : _openSettings(),
+                  icon: Icons.tune_rounded,
+                ),
+              ]),
             ],
           ),
         ),
-        if (menu != null)
-          Positioned(
-            left: 0,
-            top: 0,
-            child: CompositedTransformFollower(
-              link: _links[menu]!,
-              showWhenUnlinked: false,
-              targetAnchor: Alignment.topRight,
-              followerAnchor: Alignment.bottomRight,
-              offset: const Offset(0, -20),
-              child: _MenuEnter(key: ValueKey(menu), child: _menuBody(menu)),
+        // 按键提示行：随菜单显隐，不建焦点、不进 Semantics。
+        Positioned(
+          left: televisionInset,
+          right: televisionInset,
+          bottom: 24,
+          height: 24,
+          child: IgnorePointer(
+            child: ExcludeSemantics(
+              child: Text(
+                tr('方向键移动 · OK 确认 · 菜单隐藏时 ←→ 快退/快进 10 秒 · 菜单键呼出 · 返回上一级'),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: Colors.white.withValues(alpha: .65),
+                  fontSize: 15,
+                  fontWeight: FontWeight.w500,
+                  shadows: const [
+                    Shadow(color: Color(0x99000000), blurRadius: 3),
+                  ],
+                ),
+              ),
             ),
           ),
+        ),
+        if (_settings) _settingsCard(menu),
       ],
     );
   }
 
-  /// 双玻璃胶囊控制条（左播放控制、右弹幕/片头尾/倍速/清晰度/比例/选集）。
+  /// 主行玻璃胶囊（上一集/播放暂停/下一集/选集/播放设置）。
   Widget _capsule(List<Widget> children) => V3Glass(
     radius: V3.radiusPill,
     color: V3.glass,
@@ -1359,6 +1593,225 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       ),
     ),
   );
+
+  /// 播放设置卡（同树卡片非 Dialog）：右下主行上方，子菜单
+  /// 在卡内渲染替换行列表，关子菜单回卡连调多项。
+  Widget _settingsCard(_Menu? menu) {
+    final size = MediaQuery.sizeOf(context);
+    return Positioned(
+      right: televisionInset,
+      bottom: 138,
+      width: math.min(420, size.width - televisionInset * 2),
+      child: _MenuEnter(
+        key: ValueKey<Object>(menu ?? 'settings'),
+        child: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: V3.bgCard.withValues(alpha: .95),
+            borderRadius: BorderRadius.circular(V3.radiusCard),
+            border: Border.all(color: V3.glassCardBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x80000000),
+                blurRadius: 32,
+                offset: Offset(0, 12),
+              ),
+            ],
+          ),
+          // 矮屏（540）卡限高滚动，落焦行 showOnScreen 入可见。
+          constraints: BoxConstraints(
+            maxHeight: math.max(160.0, size.height - 140),
+          ),
+          child: menu != null ? _menuBody(menu) : _settingsRows(),
+        ),
+      ),
+    );
+  }
+
+  Widget _settingsRows() {
+    final rows = _settingRows;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Text(
+            tr('播放设置'),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        Flexible(
+          child: SingleChildScrollView(
+            controller: _settingsScroll,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              spacing: 2,
+              children: [
+                for (final (index, row) in rows.indexed)
+                  _settingRow(index, row),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 设置行文案：左名称、右当前值；on 为开关开（值显绿）。
+  (String, String, String, bool) _settingText(TvPlaybackSetting setting) =>
+      switch (setting) {
+        TvPlaybackSetting.danmaku => (
+          tr('弹幕'),
+          tr('弹幕开关'),
+          !_session.danmakuSupported
+              ? tr('无')
+              : _session.danmakuEnabled
+              ? tr('开')
+              : tr('关'),
+          _session.danmakuSupported && _session.danmakuEnabled,
+        ),
+        TvPlaybackSetting.danmakuSettings => (
+          tr('弹幕设置'),
+          tr('弹幕设置'),
+          '',
+          false,
+        ),
+        TvPlaybackSetting.skip => (
+          tr('片头尾'),
+          tr('跳过片头片尾'),
+          _session.skipRange.enabled ? tr('开') : tr('关'),
+          _session.skipRange.enabled,
+        ),
+        TvPlaybackSetting.speed => (
+          tr('倍速'),
+          tr('倍速'),
+          speedLabel(_session.speed),
+          false,
+        ),
+        TvPlaybackSetting.quality => (
+          tr('清晰度'),
+          tr('清晰度'),
+          _session.qualityLabelWithInterpolation,
+          false,
+        ),
+        TvPlaybackSetting.fit => (
+          tr('比例'),
+          tr('画面比例'),
+          _session.videoFit.label,
+          false,
+        ),
+        TvPlaybackSetting.volume => (
+          tr('音量'),
+          tr('音量'),
+          '${_session.player.state.volume.round()}%',
+          false,
+        ),
+        TvPlaybackSetting.sleep => (
+          tr('定时'),
+          tr('定时停止'),
+          _session.sleepAtEpisodeEnd
+              ? tr('播完本集')
+              : _session.sleepMinutes > 0
+              ? tr('{0} 分钟', [_session.sleepMinutes])
+              : tr('关'),
+          _session.sleepAtEpisodeEnd || _session.sleepMinutes > 0,
+        ),
+      };
+
+  Widget _settingRow(int index, TvPlaybackSettingRow row) {
+    final node = _settingNode(row.setting);
+    final (name, label, value, on) = _settingText(row.setting);
+    return ListenableBuilder(
+      listenable: node,
+      builder: (context, _) {
+        final focused = row.enabled && node.hasPrimaryFocus;
+        final ink = focused
+            ? V3.onPillWhite
+            : Colors.white.withValues(alpha: row.enabled ? .92 : .3);
+        final valueInk = focused
+            ? V3.onPillWhite
+            : !row.enabled
+            ? Colors.white.withValues(alpha: .3)
+            : on
+            ? V3.switchOn
+            : Colors.white.withValues(alpha: .72);
+        return Semantics(
+          label: value.isEmpty ? label : '$label，$value',
+          button: true,
+          enabled: row.enabled,
+          excludeSemantics: true,
+          child: InkWell(
+            focusNode: node,
+            canRequestFocus: row.enabled,
+            onTap: row.enabled ? () => _pressSetting(row.setting) : null,
+            onFocusChange: (focused) {
+              if (!focused) return;
+              _settingsIndex = index;
+              _settingsMemory = row.setting;
+              // 矮屏卡滚动时落焦行必须入可见区，最小滚动。
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                final box = node.context?.findRenderObject();
+                if (box is RenderBox && box.hasSize) {
+                  box.showOnScreen(rect: (Offset.zero & box.size).inflate(8));
+                }
+              });
+            },
+            borderRadius: BorderRadius.circular(10),
+            focusColor: Colors.transparent,
+            hoverColor: Colors.transparent,
+            highlightColor: Colors.transparent,
+            splashColor: Colors.transparent,
+            child: Container(
+              height: 48,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: focused ? V3.pillWhite : null,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: ink,
+                        fontSize: 17,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (value.isNotEmpty)
+                    Text(
+                      value,
+                      style: TextStyle(
+                        color: valueInk,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: valueInk.withValues(alpha: .65),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   static const _statusStyle = TextStyle(
     color: Colors.white,
@@ -1796,38 +2249,20 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       },
       _Menu.volume => '${value}%',
     };
-    return Container(
-      padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(
-        color: V3.bgCard.withValues(alpha: .95),
-        borderRadius: BorderRadius.circular(V3.radiusCard),
-        border: Border.all(color: V3.glassCardBorder),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x80000000),
-            blurRadius: 32,
-            offset: Offset(0, 12),
-          ),
-        ],
+    // 子菜单卡内渲染（外壳由播放设置卡提供）：档位多（清晰
+    // 度/倍速）或矮屏时限高滚动，落焦档 onFocusChange 滚入
+    // 可见区。限高为卡限高减卡内边距。
+    return ConstrainedBox(
+      constraints: BoxConstraints(
+        maxHeight: math.max(136.0, MediaQuery.sizeOf(context).height - 164),
       ),
-      // 档位多（清晰度/倍速）或矮屏时菜单限高滚动：原来整列
-      // 向上溢出屏幕，焦点档在屏外看不见。限高留出底胶囊与
-      // 顶边距，落焦项由 onFocusChange 滚入可见区。
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          maxHeight: math.max(
-            160.0,
-            MediaQuery.sizeOf(context).height - 140,
-          ),
-        ),
-        child: IntrinsicWidth(
-          child: SingleChildScrollView(
-            controller: _menuScroll,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: 2,
-              children: [
+      child: SingleChildScrollView(
+        controller: _menuScroll,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 2,
+          children: [
             for (final (index, value) in values.indexed)
               ListenableBuilder(
                 listenable: _options[index],
@@ -1919,20 +2354,18 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                   );
                 },
               ),
-                if (menu == _Menu.speed)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
-                    child: Text(
-                      tr('自定义 {0} · ←→ 调节', [speedLabel(_session.speed)]),
-                      style: TextStyle(
-                        color: Colors.white.withValues(alpha: .72),
-                        fontSize: 14,
-                      ),
-                    ),
+            if (menu == _Menu.speed)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+                child: Text(
+                  tr('自定义 {0} · ←→ 调节', [speedLabel(_session.speed)]),
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: .72),
+                    fontSize: 14,
                   ),
-              ],
-            ),
-          ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -1947,7 +2380,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     return Positioned(
       right: 32,
       top: 84,
-      bottom: 118,
+      bottom: 158,
       width: 356,
       child: _MenuEnter(
         key: const ValueKey('episodes'),
@@ -2358,142 +2791,60 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           outroSeconds: range.outroSeconds,
           durationSeconds: duration.inSeconds,
         );
-        return Container(
-          width: 396,
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xF018181A),
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x80000000),
-                blurRadius: 32,
-                offset: Offset(0, 12),
+        // 卡内渲染：卡宽 420 减内边距正好旧宽 396，不再自带外壳。
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 8,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: 6,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        tr('跳过片头片尾'),
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        tr('仅对当前剧集生效'),
+                        style: TextStyle(
+                          color: Colors.white.withValues(alpha: .56),
+                          fontSize: 13,
+                        ),
+                      ),
+                    ],
+                  ),
+                  SkipTimelineBar(
+                    range: range,
+                    position: state.position,
+                    duration: duration,
+                  ),
+                ],
               ),
-            ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: 8,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          tr('跳过片头片尾'),
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          tr('仅对当前剧集生效'),
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: .56),
-                            fontSize: 13,
-                          ),
-                        ),
-                      ],
-                    ),
-                    SkipTimelineBar(
-                      range: range,
-                      position: state.position,
-                      duration: duration,
-                    ),
-                  ],
-                ),
-              ),
-              for (final (index, item) in items.indexed)
-                ListenableBuilder(
-                  listenable: _options[index],
-                  builder: (context, _) {
-                    final focused = _options[index].hasPrimaryFocus;
-                    final ink = focused
-                        ? Colors.black
-                        : Colors.white.withValues(alpha: .92);
-                    final subInk = focused
-                        ? Colors.black.withValues(alpha: .7)
-                        : Colors.white.withValues(alpha: .56);
-                    if (item == _SkipItem.clear) {
-                      return Semantics(
-                        label: tr('重置全部'),
-                        button: true,
-                        excludeSemantics: true,
-                        child: InkWell(
-                          focusNode: _options[index],
-                          onTap: () => _pick(_Menu.skip, item),
-                          borderRadius: BorderRadius.circular(10),
-                          focusColor: Colors.transparent,
-                          hoverColor: Colors.transparent,
-                          highlightColor: Colors.transparent,
-                          splashColor: Colors.transparent,
-                          child: Container(
-                            height: 44,
-                            padding: const EdgeInsets.symmetric(horizontal: 12),
-                            decoration: BoxDecoration(
-                              color: focused
-                                  ? Colors.white
-                                  : Colors.white.withValues(alpha: .06),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              spacing: 6,
-                              children: [
-                                Icon(
-                                  Icons.restart_alt_rounded,
-                                  size: 18,
-                                  color: ink,
-                                ),
-                                Text(
-                                  tr('重置全部'),
-                                  style: TextStyle(
-                                    color: ink,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    }
-                    final isIntro = item == _SkipItem.intro;
-                    final seconds = isIntro
-                        ? range.introSeconds
-                        : range.outroSeconds;
-                    final active = seconds > 0;
-                    final title = isIntro ? tr('跳过片头') : tr('跳过片尾');
-                    final subtitle = isIntro
-                        ? tr('确认设为 {0} · 左右微调', [formatSkipClock(currentIntro)])
-                        : currentOutro == null
-                        ? tr('左右微调')
-                        : trigger != null
-                        ? tr('确认设为 {0} · 播至 {1}', [
-                            formatSkipClock(currentOutro),
-                            formatSkipClock(trigger),
-                          ])
-                        : tr('确认设为 {0} · 左右微调', [
-                            formatSkipClock(currentOutro),
-                          ]);
-                    final accent = isIntro ? colors.primary : colors.tertiary;
-                    final valueColor = focused
-                        ? Colors.black
-                        : active
-                        ? accent
-                        : Colors.white.withValues(alpha: .56);
+            ),
+            for (final (index, item) in items.indexed)
+              ListenableBuilder(
+                listenable: _options[index],
+                builder: (context, _) {
+                  final focused = _options[index].hasPrimaryFocus;
+                  final ink = focused
+                      ? Colors.black
+                      : Colors.white.withValues(alpha: .92);
+                  final subInk = focused
+                      ? Colors.black.withValues(alpha: .7)
+                      : Colors.white.withValues(alpha: .56);
+                  if (item == _SkipItem.clear) {
                     return Semantics(
-                      label:
-                          '$title ${active ? formatSkipClock(seconds) : tr('关闭')}',
+                      label: tr('重置全部'),
                       button: true,
                       excludeSemantics: true,
                       child: InkWell(
@@ -2505,10 +2856,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                         highlightColor: Colors.transparent,
                         splashColor: Colors.transparent,
                         child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
+                          height: 44,
+                          padding: const EdgeInsets.symmetric(horizontal: 12),
                           decoration: BoxDecoration(
                             color: focused
                                 ? Colors.white
@@ -2516,89 +2865,155 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
-                            spacing: 10,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            spacing: 6,
                             children: [
                               Icon(
-                                isIntro
-                                    ? Icons.first_page_rounded
-                                    : Icons.last_page_rounded,
-                                size: 22,
-                                color: focused
-                                    ? Colors.black
-                                    : active
-                                    ? accent
-                                    : Colors.white.withValues(alpha: .6),
+                                Icons.restart_alt_rounded,
+                                size: 18,
+                                color: ink,
                               ),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  spacing: 2,
-                                  children: [
-                                    Text(
-                                      title,
-                                      style: TextStyle(
-                                        color: ink,
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.w700,
-                                      ),
-                                    ),
-                                    Text(
-                                      subtitle,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: subInk,
-                                        fontSize: 12,
-                                        fontFeatures: const [
-                                          FontFeature.tabularFigures(),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                              Text(
+                                tr('重置全部'),
+                                style: TextStyle(
+                                  color: ink,
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w600,
                                 ),
-                              ),
-                              Row(
-                                mainAxisSize: MainAxisSize.min,
-                                spacing: 2,
-                                children: [
-                                  Icon(
-                                    Icons.chevron_left_rounded,
-                                    size: 18,
-                                    color: seconds > 0
-                                        ? valueColor
-                                        : valueColor.withValues(alpha: .28),
-                                  ),
-                                  Text(
-                                    active
-                                        ? formatSkipClock(seconds)
-                                        : tr('关闭'),
-                                    style: TextStyle(
-                                      color: valueColor,
-                                      fontSize: 16,
-                                      fontWeight: FontWeight.w700,
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: 18,
-                                    color: seconds < dramaSkipMaxSeconds
-                                        ? valueColor
-                                        : valueColor.withValues(alpha: .28),
-                                  ),
-                                ],
                               ),
                             ],
                           ),
                         ),
                       ),
                     );
-                  },
-                ),
-            ],
-          ),
+                  }
+                  final isIntro = item == _SkipItem.intro;
+                  final seconds = isIntro
+                      ? range.introSeconds
+                      : range.outroSeconds;
+                  final active = seconds > 0;
+                  final title = isIntro ? tr('跳过片头') : tr('跳过片尾');
+                  final subtitle = isIntro
+                      ? tr('确认设为 {0} · 左右微调', [formatSkipClock(currentIntro)])
+                      : currentOutro == null
+                      ? tr('左右微调')
+                      : trigger != null
+                      ? tr('确认设为 {0} · 播至 {1}', [
+                          formatSkipClock(currentOutro),
+                          formatSkipClock(trigger),
+                        ])
+                      : tr('确认设为 {0} · 左右微调', [formatSkipClock(currentOutro)]);
+                  final accent = isIntro ? colors.primary : colors.tertiary;
+                  final valueColor = focused
+                      ? Colors.black
+                      : active
+                      ? accent
+                      : Colors.white.withValues(alpha: .56);
+                  return Semantics(
+                    label:
+                        '$title ${active ? formatSkipClock(seconds) : tr('关闭')}',
+                    button: true,
+                    excludeSemantics: true,
+                    child: InkWell(
+                      focusNode: _options[index],
+                      onTap: () => _pick(_Menu.skip, item),
+                      borderRadius: BorderRadius.circular(10),
+                      focusColor: Colors.transparent,
+                      hoverColor: Colors.transparent,
+                      highlightColor: Colors.transparent,
+                      splashColor: Colors.transparent,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: focused
+                              ? Colors.white
+                              : Colors.white.withValues(alpha: .06),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          spacing: 10,
+                          children: [
+                            Icon(
+                              isIntro
+                                  ? Icons.first_page_rounded
+                                  : Icons.last_page_rounded,
+                              size: 22,
+                              color: focused
+                                  ? Colors.black
+                                  : active
+                                  ? accent
+                                  : Colors.white.withValues(alpha: .6),
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                spacing: 2,
+                                children: [
+                                  Text(
+                                    title,
+                                    style: TextStyle(
+                                      color: ink,
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  Text(
+                                    subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: subInk,
+                                      fontSize: 12,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              spacing: 2,
+                              children: [
+                                Icon(
+                                  Icons.chevron_left_rounded,
+                                  size: 18,
+                                  color: seconds > 0
+                                      ? valueColor
+                                      : valueColor.withValues(alpha: .28),
+                                ),
+                                Text(
+                                  active ? formatSkipClock(seconds) : tr('关闭'),
+                                  style: TextStyle(
+                                    color: valueColor,
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 18,
+                                  color: seconds < dramaSkipMaxSeconds
+                                      ? valueColor
+                                      : valueColor.withValues(alpha: .28),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+          ],
         );
       },
     );
@@ -2635,7 +3050,7 @@ class _Shade extends StatelessWidget {
       alignment: top ? Alignment.topCenter : Alignment.bottomCenter,
       child: SizedBox(
         width: double.infinity,
-        height: top ? 130 : 190,
+        height: top ? 130 : 220,
         child: DecoratedBox(
           decoration: BoxDecoration(
             gradient: LinearGradient(

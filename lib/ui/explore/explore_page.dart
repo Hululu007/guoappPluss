@@ -121,8 +121,6 @@ class ExplorePageState extends State<ExplorePage> {
     return form == FormFactor.pad || form == FormFactor.television;
   }
 
-  bool get _pad => AppScope.formFactorOf(context) == FormFactor.pad;
-
   void _focus(FocusNode node) {
     if (focusNodeAttached(node)) revealFocus(node);
   }
@@ -153,12 +151,28 @@ class ExplorePageState extends State<ExplorePage> {
     if (focusNodeAttached(_headerSource)) {
       revealFocus(_headerSource);
     } else {
-      AppShellState.of(context)?.focusSideHome();
+      // TV 分类胶囊上键回壳层顶功能区（站源首钮）。
+      AppShellState.of(context)?.focusTopFunctional();
     }
   }
 
   void _exitLeft() {
-    if (_pad) AppShellState.of(context)?.focusSideHome();
+    // 平板/TV 左边缘都回侧栏发现钮（TV 壳层已是左侧栏）。
+    AppShellState.of(context)?.focusSideHome();
+  }
+
+  /// 壳层顶功能区下键进内容：落选中分类胶囊，无胶囊时
+  /// 落网格第一张图；都没有返回 false 交壳层兜底。
+  bool focusCategoryEntry() {
+    if (focusNodeAttached(_selectedTabFocus)) {
+      revealFocus(_selectedTabFocus);
+      return true;
+    }
+    if (focusNodeAttached(_firstTileFocus)) {
+      revealFocus(_firstTileFocus);
+      return true;
+    }
+    return false;
   }
 
   /// 顶栏/Hero/筛选区的方向键（胶囊与网格各自处理后
@@ -1135,7 +1149,9 @@ class ExplorePageState extends State<ExplorePage> {
     final selected = tab.id == explore.tab.id;
     if (_pendingFirstTile && selected && items.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _pendingFirstTile && focusNodeAttached(_firstTileFocus)) {
+        if (mounted &&
+            _pendingFirstTile &&
+            focusNodeAttached(_firstTileFocus)) {
           _pendingFirstTile = false;
           _firstTileFocus.requestFocus();
         }
@@ -1336,7 +1352,9 @@ class ExplorePageState extends State<ExplorePage> {
         progress: total > 0 ? entry.episode / total : null,
         action: tr('继续第 {0} 集', [next]),
         playFocusNode: _remote && tab.id == explore.tab.id ? _heroPlay : null,
-        detailFocusNode: _remote && tab.id == explore.tab.id ? _heroDetail : null,
+        detailFocusNode: _remote && tab.id == explore.tab.id
+            ? _heroDetail
+            : null,
         onPlay: () => _open(drama, autoplay: true),
         onDetail: () => _open(drama),
       );
@@ -1364,7 +1382,9 @@ class ExplorePageState extends State<ExplorePage> {
         ].join(' · '),
         action: tr('立即观看'),
         playFocusNode: _remote && tab.id == explore.tab.id ? _heroPlay : null,
-        detailFocusNode: _remote && tab.id == explore.tab.id ? _heroDetail : null,
+        detailFocusNode: _remote && tab.id == explore.tab.id
+            ? _heroDetail
+            : null,
         onPlay: () => play(drama),
         onDetail: () => detail(drama),
       );

@@ -19,8 +19,13 @@ import 'motion/motion_widgets.dart';
 (int, double, double) _gridLayoutFor(FormFactor form, double width) =>
     switch (form) {
       FormFactor.phone => (3, V3.cardGap, 22.0),
+      // TV 对齐糖葫芦：164 侧栏后内容宽 1676（1920 屏），
+      // 卡宽目标 ~150：(1676+18)/168=10 列、卡 151；
+      // 1280→6 列卡 158，960→4 列卡 166。首页/分类页/
+      // 搜索页/骨架屏共用此公式，一处改三页对齐；
+      // 追剧/历史走 _posterGridLayoutFor 固定 5 列不动。
       FormFactor.television => (
-        ((width + V3.cardGapTv) / 120).floor().clamp(3, 8),
+        ((width + V3.cardGapTv) / 168).floor().clamp(3, 12),
         V3.cardGapTv,
         24.0,
       ),
@@ -47,6 +52,11 @@ import 'motion/motion_widgets.dart';
 
 (int, double, double) _gridLayout(BuildContext context, double width) =>
     _gridLayoutFor(AppScope.formFactorOf(context), width);
+
+/// 栅格列数公式的测试入口（TV 卡宽对齐口径见 _gridLayoutFor）。
+@visibleForTesting
+(int, double, double) dramaGridLayoutFor(FormFactor form, double width) =>
+    _gridLayoutFor(form, width);
 
 double dramaTileWidth(BuildContext context, double width) {
   final (columns, spacing, _) = _gridLayout(context, width);
@@ -326,10 +336,7 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
       case LogicalKeyboardKey.arrowRight:
         if (index + 1 >= count) return KeyEventResult.handled;
         // 同行右移不纵滚；行尾续下一行首才向下滚。
-        _focusAt(
-          index + 1,
-          direction: index % columns == columns - 1 ? 1 : 0,
-        );
+        _focusAt(index + 1, direction: index % columns == columns - 1 ? 1 : 0);
       case LogicalKeyboardKey.arrowLeft:
         if (index % columns == 0) {
           final exit = widget.onLeftEdge;
