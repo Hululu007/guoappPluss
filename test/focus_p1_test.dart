@@ -44,10 +44,12 @@ void main() {
     expect(button.hasPrimaryFocus, isFalse, reason: '禁用后焦点掉回 scope');
 
     setState(() => busy = false);
-    // 守卫 120ms 轮询恢复可用后落回。
+    // 守卫 120ms 轮询恢复可用后落回（节点可能随重建换新，
+    // 重查当前钮的焦点节点断言，不认旧引用）。
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump();
-    expect(button.hasPrimaryFocus, isTrue, reason: 'busy 结束应落回原钮');
+    final restored = Focus.of(tester.element(find.text('检查更新')));
+    expect(restored.hasPrimaryFocus, isTrue, reason: 'busy 结束应落回原钮');
   });
 
   testWidgets('SettingsTile busy 保焦：焦点不掉、OK 不触发', (tester) async {

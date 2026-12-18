@@ -200,30 +200,37 @@ class _BusyFocusGuardState extends State<BusyFocusGuard> {
     }
     final last = _lastReal;
     if (last == null || _watch != null) return;
-    // 下一帧再判：禁用与焦点回落同帧发生，重建后节点状态
-    // 才定型；节点仍可聚焦说明是主动失焦，不守。
+    // 立即判一次、下一帧再判一次：禁用与焦点回落同帧发生，
+    // 通知时节点可能已不可聚焦（直接守），也可能要等重建
+    // 定型（下一帧守）；节点仍可聚焦说明主动失焦，不守。
+    _maybeWatch(last);
     _nextFrame((_) {
-      if (!mounted || _watch != null) return;
-      final now = FocusManager.instance.primaryFocus;
-      if (now != null && now is! FocusScopeNode) return;
-      if (!focusNodeAttached(last) || last.canRequestFocus) return;
-      _watchTicks = 0;
-      _watch = Timer.periodic(const Duration(milliseconds: 120), (_) {
-        final primaryNow = FocusManager.instance.primaryFocus;
-        if ((primaryNow != null && primaryNow is! FocusScopeNode) ||
-            !focusNodeAttached(last) ||
-            ++_watchTicks > 250) {
-          _watch?.cancel();
-          _watch = null;
-          return;
-        }
-        if (last.canRequestFocus) {
-          _watch?.cancel();
-          _watch = null;
-          traceFocus('busy-restore ${_focusLabel(last)}');
-          last.requestFocus();
-        }
-      });
+      if (!mounted) return;
+      _maybeWatch(last);
+    });
+  }
+
+  void _maybeWatch(FocusNode last) {
+    if (_watch != null) return;
+    final now = FocusManager.instance.primaryFocus;
+    if (now != null && now is! FocusScopeNode) return;
+    if (!focusNodeAttached(last) || last.canRequestFocus) return;
+    _watchTicks = 0;
+    _watch = Timer.periodic(const Duration(milliseconds: 120), (_) {
+      final primaryNow = FocusManager.instance.primaryFocus;
+      if ((primaryNow != null && primaryNow is! FocusScopeNode) ||
+          !focusNodeAttached(last) ||
+          ++_watchTicks > 250) {
+        _watch?.cancel();
+        _watch = null;
+        return;
+      }
+      if (last.canRequestFocus) {
+        _watch?.cancel();
+        _watch = null;
+        traceFocus('busy-restore ${_focusLabel(last)}');
+        last.requestFocus();
+      }
     });
   }
 
