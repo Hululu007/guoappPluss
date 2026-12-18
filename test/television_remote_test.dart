@@ -300,6 +300,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       // 平板形态是 PC 式左侧栏，不是 TV 顶胶囊。
       expect(find.byKey(const ValueKey('side-bar')), findsOneWidget);
+      // TV/平板侧栏收窄（Jordan 反馈太宽）：展开宽不超过 168，
+      // 不再占电视逻辑宽度近四分之一。
+      expect(
+        tester.getSize(find.byKey(const ValueKey('side-bar'))).width,
+        lessThanOrEqualTo(168),
+      );
 
       expect(await tester.sendKeyEvent(LogicalKeyboardKey.select), isTrue);
       await tester.pump();

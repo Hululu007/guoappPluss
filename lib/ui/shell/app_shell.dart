@@ -1598,19 +1598,22 @@ _SideMetrics _sideMetrics({
         labelPadding: EdgeInsets.fromLTRB(expanded ? 15 : 13, 0, 14, 0),
       )
     : (
+        // TV/平板遥控形态侧栏收窄（Jordan 2026-12-18 反馈太宽）：
+        // 电视逻辑宽度常为 960，232 占近四分之一屏；168 仍够
+        // 图标 + 四字标签（新剧日历）完整显示，内容区多出 64。
         width: expanded
-            ? 232
+            ? 168
             : compact
             ? 64
-            : 88,
-        inset: compact ? 8 : 16,
+            : 80,
+        inset: compact ? 8 : 12,
         top: 8,
         menuGap: 12,
         spacing: 4,
-        itemHeight: 56,
-        iconSize: 24,
-        labelSize: 15,
-        labelPadding: const EdgeInsets.fromLTRB(16, 0, 20, 0),
+        itemHeight: 52,
+        iconSize: 22,
+        labelSize: 14,
+        labelPadding: const EdgeInsets.fromLTRB(14, 0, 12, 0),
       );
 
 class _FreezeOffstage extends StatefulWidget {
