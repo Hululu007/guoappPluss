@@ -136,6 +136,7 @@ class _SettingsPageState extends State<SettingsPage> {
     traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
   );
   final _groupFocus = [for (final _ in SettingsGroup.values) FocusNode()];
+  final _searchFocus = FocusNode(debugLabel: 'settings-search');
   late var _group = widget.initialGroup ?? SettingsGroup.playback;
 
   /// 手机深链直达的分组；返回先回分组列表，再返回才离开设置。
@@ -164,6 +165,7 @@ class _SettingsPageState extends State<SettingsPage> {
     for (final node in _groupFocus) {
       node.dispose();
     }
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -228,6 +230,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _searchField() => Padding(
     padding: const EdgeInsets.only(bottom: 12),
     child: FormTextField(
+      focusNode: _searchFocus,
       controller: _search,
       onChanged: (value) => setState(() => _query = value),
       decoration: InputDecoration(
@@ -344,14 +347,16 @@ class _SettingsPageState extends State<SettingsPage> {
             group,
       ];
       final primary = FocusManager.instance.primaryFocus;
-      final at = visible.indexWhere(
-        (group) => _groupFocus[group.index] == primary,
-      );
-      if (at >= 0 && visible.isNotEmpty) {
+      // 搜索框纳入循环：首组上键到搜索，再上绕末组，不孤立。
+      final nodes = [
+        _searchFocus,
+        for (final group in visible) _groupFocus[group.index],
+      ];
+      final at = nodes.indexOf(primary ?? _searchFocus);
+      if (at >= 0 && nodes.length > 1) {
         final delta =
             event.logicalKey == LogicalKeyboardKey.arrowDown ? 1 : -1;
-        _groupFocus[visible[(at + delta) % visible.length].index]
-            .requestFocus();
+        revealFocus(nodes[(at + delta) % nodes.length]);
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -360,6 +365,11 @@ class _SettingsPageState extends State<SettingsPage> {
         !(_remote &&
             (event.logicalKey == LogicalKeyboardKey.select ||
                 event.logicalKey == LogicalKeyboardKey.gameButtonA))) {
+      return KeyEventResult.ignored;
+    }
+    // OK/右键只在分组上进详情；搜索框按 OK 是开输入，不误跳。
+    if (_remote &&
+        !_groupFocus.contains(FocusManager.instance.primaryFocus)) {
       return KeyEventResult.ignored;
     }
     final target = _detailTarget(resume: true);

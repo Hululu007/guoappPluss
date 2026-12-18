@@ -645,6 +645,7 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // 遥控 OK（DPAD_CENTER/手柄 A）：InkWell 只认回车/空格，
     // 这里补确认键进入当前钮，避免焦点到了按 OK 没反应。
     if (at >= 0 &&
+        event is KeyDownEvent &&
         (event.logicalKey == LogicalKeyboardKey.select ||
             event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
       if (primary == _sideCalendarFocus) {
@@ -1017,11 +1018,12 @@ class AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // TV 走顶部导航（参考图版式），见 build 的 television 分支。
     final pad = AppScope.formFactorOf(context) == FormFactor.pad;
     final roomy = AppScope.sidebarRoomyOf(context);
-    final expanded = roomy && widget.store.sideBarExpanded;
+    // TV/平板无展开钮：存档收起态不能卡死图标态，宽屏恒展开。
+    final expanded = roomy && (pad || widget.store.sideBarExpanded);
     void cycleSidebar() {
       // 窄窗口侧栏强制图标态：菜单钮/Ctrl+B 是死键，不写偏好，
       // 免得窗口变宽后侧栏状态被窄窗时的误触改掉。
-      if (!roomy) return;
+      if (!roomy || pad) return;
       if (widget.store.sideBarHidden) {
         widget.store.setSideBarHidden(false);
       }

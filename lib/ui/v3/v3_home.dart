@@ -25,6 +25,7 @@ import '../shell/app_shell.dart';
 import '../swipe/swipe_feed_page.dart';
 import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
+import '../widgets/focus_ring.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
 import 'focus_memory.dart';
@@ -62,11 +63,28 @@ class V3HomeState extends State<V3Home> {
   final _headerSwipe = FocusNode(debugLabel: 'home-swipe');
   final _headerRanking = FocusNode(debugLabel: 'home-ranking');
   final _heroPlay = FocusNode(debugLabel: 'home-hero-play');
+  final _heroFavorite = FocusNode(debugLabel: 'home-hero-favorite');
   final _categoryFocus = <String, FocusNode>{};
   FocusNode _categoryNode(String id) => _categoryFocus.putIfAbsent(
     id,
     () => FocusNode(debugLabel: 'home-category-$id'),
   );
+  String? _lastCategoryId;
+  final _railTitleFocus = <String, FocusNode>{};
+  final _railActionFocus = <String, FocusNode>{};
+  FocusNode _railTitleNode(String scope) => _railTitleFocus.putIfAbsent(
+    scope,
+    () => FocusNode(debugLabel: 'home-rail-title-$scope'),
+  );
+  FocusNode _railActionNode(String scope) => _railActionFocus.putIfAbsent(
+    scope,
+    () => FocusNode(debugLabel: 'home-rail-action-$scope'),
+  );
+
+  /// 本帧可见板块的焦点分区（build 时按视觉顺序登记）：
+  /// 分类下键依次进继续观看/热门/漫剧/真人/AI/为你推荐等板块，
+  /// 不再靠几何遍历在 Hero、顶栏、侧栏之间乱跳。
+  List<_RailFocusGroup> _focusRails = const [];
   final _pager = PageController();
   CatalogCategory? _rankTab;
   DramaFeed? _rankFeed;
@@ -134,7 +152,10 @@ class V3HomeState extends State<V3Home> {
       _headerSwipe,
       _headerRanking,
       _heroPlay,
+      _heroFavorite,
       ..._categoryFocus.values,
+      ..._railTitleFocus.values,
+      ..._railActionFocus.values,
     ]) {
       node.dispose();
     }
