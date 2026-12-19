@@ -131,7 +131,13 @@ void main() {
     expect(_primaryTooltip, isNull, reason: '再左回行主体');
     expect(_hasRealFocus, isTrue);
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    expect(_primaryIn<FilledButton>(), isTrue, reason: '下键到候选预约钮');
+    // FilledButton.tonalIcon 运行时是子类，精确类型祖先查不到，
+    // 用落点矩形含候选行「预约」钮文字中心断言。
+    expect(
+      _primaryRect().contains(tester.getCenter(find.text('预约').last)),
+      isTrue,
+      reason: '下键到候选预约钮',
+    );
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('预约 TV：取消预约后焦点落回本页不掉 scope', (tester) async {

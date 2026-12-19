@@ -163,7 +163,13 @@ void main() {
     }
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(searchFocused(), isTrue);
-    await tester.enterText(find.byType(EditableText), '倍速');
+    // TV 搜索框是原生输入通道、无 EditableText，直接走
+    // controller + onChanged 模拟原生回填。
+    final searchField = tester.widget<FormTextField>(
+      find.byType(FormTextField),
+    );
+    searchField.controller.text = '倍速';
+    searchField.onChanged?.call('倍速');
     await _pump(tester);
     await _key(tester, LogicalKeyboardKey.arrowRight);
     final clearTooltip = FocusManager.instance.primaryFocus?.context
@@ -183,7 +189,7 @@ void main() {
     await tester.enterText(find.byType(EditableText), '倍速');
     await _pump(tester);
     final field = tester.widget<FormTextField>(find.byType(FormTextField));
-    field.controller!.selection = const TextSelection.collapsed(offset: 0);
+    field.controller.selection = const TextSelection.collapsed(offset: 0);
     await _pump(tester);
     await _key(tester, LogicalKeyboardKey.arrowRight);
     final primary = FocusManager.instance.primaryFocus;
