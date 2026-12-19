@@ -1637,7 +1637,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           child: IgnorePointer(
             child: ExcludeSemantics(
               child: Text(
-                tr('方向键移动 · OK 确认 · 菜单隐藏时 ←→ 快退/快进 10 秒 · 菜单键呼出 · 返回上一级'),
+                tr('方向键移动 · OK 确认 · 菜单隐藏时 ←→ 快退/快进 10 秒 · 上/下键呼出菜单 · 返回上一级'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,

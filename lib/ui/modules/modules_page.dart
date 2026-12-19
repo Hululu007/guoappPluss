@@ -2053,6 +2053,7 @@ class _ModulesPageState extends State<ModulesPage>
         key != LogicalKeyboardKey.select &&
         key != LogicalKeyboardKey.gameButtonA &&
         key != LogicalKeyboardKey.enter &&
+        key != LogicalKeyboardKey.space &&
         key != LogicalKeyboardKey.numpadEnter) {
       return KeyEventResult.ignored;
     }

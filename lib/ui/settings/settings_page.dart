@@ -621,6 +621,13 @@ class _SettingsPageState extends State<SettingsPage> {
         focusSync(_groupFocus[_group.index]);
         return KeyEventResult.handled;
       }
+      if (primary == _searchFocus) {
+        final shell = AppShellState.of(context);
+        if (shell == null || !shell.focusSideSettings()) {
+          Navigator.of(context).maybePop();
+        }
+        return KeyEventResult.handled;
+      }
       // 分组列最左再按左交壳层侧栏设置钮，不只能靠返回键
       // 退出（282 审计 P2）。
       if (_groupFocus.contains(primary)) {
@@ -640,6 +647,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 // ENTER 型遥控盒子 OK 发 enter/numpadEnter，
                 // 只认 select 时分组 OK 进不了详情。
                 key == LogicalKeyboardKey.enter ||
+                key == LogicalKeyboardKey.space ||
                 key == LogicalKeyboardKey.numpadEnter))) {
       return KeyEventResult.ignored;
     }

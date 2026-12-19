@@ -1345,7 +1345,8 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (rankItems.isNotEmpty && _rankTab != null)
+                    // TV 单栅格下方板块六键不可达，不渲染（热门走顶栏排行榜）。
+                    if (!remote && rankItems.isNotEmpty && _rankTab != null)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:rank:${_rankTab!.id}'),
@@ -1468,7 +1469,7 @@ class V3HomeState extends State<V3Home> {
                               ),
                             ),
                           ),
-                    if (recommend.isNotEmpty)
+                    if (!remote && recommend.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:recommend:${source.id}'),
@@ -1541,7 +1542,7 @@ class V3HomeState extends State<V3Home> {
                           ),
                         ),
                       ),
-                    if (_tmdbTrends.isNotEmpty)
+                    if (!remote && _tmdbTrends.isNotEmpty)
                       SliverToBoxAdapter(
                         child: Padding(
                           key: _railAnchor('home:tmdb'),

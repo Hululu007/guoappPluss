@@ -746,7 +746,7 @@ class _SearchPageState extends State<SearchPage> {
                   // 首行上键回搜索框，首列左键停住，
                   // 不落几何遍历乱跳。
                   onUpEdge: () => revealFocus(_focus),
-                  onLeftEdge: () {},
+                  onLeftEdge: () => revealFocus(_focus),
                   onOpen: _open,
                   onMore: (drama) => quickFollow(context, widget.store, drama),
                 ),

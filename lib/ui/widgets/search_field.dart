@@ -173,6 +173,20 @@ class _TelevisionSearchFieldState extends State<_TelevisionSearchField> {
         _controller.text = text;
         if (submit) widget.onSubmitted(text);
       },
+      // 无 IME：字母键盘兜底，不留假光标困焦点。
+      onUnavailable: () {
+        if (!mounted) return;
+        setState(() => _editing = false);
+        showLetterKeyboard(
+          context,
+          text: _controller.text,
+          matches: widget.matches,
+        ).then((text) {
+          if (text == null || !mounted) return;
+          _controller.text = text;
+          widget.onSubmitted(text);
+        });
+      },
     );
   }
 

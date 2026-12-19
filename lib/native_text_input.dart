@@ -12,12 +12,20 @@ class NativeTextInput {
     int? maxLength,
     required void Function(String text) onChanged,
     required void Function(String text, bool submit) onDone,
+    void Function()? onUnavailable,
   }) {
     _channel.setMethodCallHandler((call) async {
       final arguments = call.arguments;
       switch (call.method) {
         case 'changed' when arguments is String:
           onChanged(arguments);
+        case 'unavailable':
+          _channel.setMethodCallHandler(null);
+          if (onUnavailable != null) {
+            onUnavailable();
+          } else {
+            onDone(text, false);
+          }
         case 'done' when arguments is Map:
           _channel.setMethodCallHandler(null);
           final text = arguments['text'];

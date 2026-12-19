@@ -54,7 +54,12 @@ final _arrowKeys = {
 /// 含 enter/numpadEnter，自救漏掉它们，这类盒子误判平板后
 /// 按 OK 永远切不回电视形态。但回车也是键盘键，必须加
 /// 环境门槛（见 [remoteRescueKey]），不能无条件算遥控。
-final _enterKeys = {LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter};
+final _enterKeys = {
+  LogicalKeyboardKey.enter,
+  LogicalKeyboardKey.numpadEnter,
+  // 空格型 OK 盒子同回车门槛自救。
+  LogicalKeyboardKey.space,
+};
 
 /// 无触摸横屏大屏 = 盒子/投影的形态特征：手机/平板都有
 /// 触摸屏，外接键盘按回车/方向键不会满足。尺寸门槛取
