@@ -455,7 +455,7 @@ class PlaybackPreferences {
           DanmakuMerge.values.asNameMap()[value['danmakuMerge']] ??
           DanmakuMerge.ten,
       danmakuWords: normalizeDanmakuWords(value['danmakuWords']),
-      danmakuBlockEnabled: value['danmakuBlockEnabled'] as bool? ?? true,
+      danmakuBlockEnabled: boolOr('danmakuBlockEnabled', true),
       preload: preload,
       androidEngine:
           AndroidPlayerEngine.values.asNameMap()[value['androidEngine']] ??

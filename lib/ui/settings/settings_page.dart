@@ -251,6 +251,7 @@ class _SettingsPageState extends State<SettingsPage> {
     return [
       for (final entry in settingsSearchIndex)
         if (entry.group.visibleFor(television: television) &&
+            settingsSearchEntryVisible(entry, television: television) &&
             terms.every(
               (term) =>
                   entry.title.toLowerCase().contains(term) ||
@@ -652,16 +653,28 @@ class _SettingsPageState extends State<SettingsPage> {
       return KeyEventResult.ignored;
     }
     if (_remote) {
-      // 搜索框右键：光标未到末尾先移光标（交回输入框），到
-      // 末尾且有清除钮时到清除钮；OK 是开输入，不误跳详情。
+      // 搜索框右键：光标未到末尾/有选区先移光标（交回输入框，
+      // 平板 EditableText 光标路径不误伤）；到末尾且有查询时
+      // 到清除钮；无查询时右键是进详情（与分组右键同义），落
+      // 详情恢复位——此前无查询右键 ignored，六键下从搜索框
+      // 只能先下到分组再右进详情，多绕一圈还像没反应。
+      // OK 是开输入，不误跳详情。
       if (primary == _searchFocus) {
-        if (key == LogicalKeyboardKey.arrowRight &&
-            _query.isNotEmpty &&
-            !textFieldKeepsKey(key)) {
+        if (key != LogicalKeyboardKey.arrowRight ||
+            textFieldKeepsKey(key)) {
+          return KeyEventResult.ignored;
+        }
+        if (_query.isNotEmpty) {
           focusSync(_clearFocus);
           return KeyEventResult.handled;
         }
-        return KeyEventResult.ignored;
+        final target = _detailTarget(resume: true);
+        if (target != null) {
+          revealFocus(target, fallback: () => focusSync(_searchFocus));
+        }
+        // 详情暂无可聚焦项（异步加载）也 handled 停在搜索框，
+        // 不让右键漏到全局遍历横跳到无关控件。
+        return KeyEventResult.handled;
       }
       // 结果行右键/OK 进该分组详情（与分组右键/OK 同义）。
       final resultAt = resultNodes.indexOf(primary ?? _searchFocus);

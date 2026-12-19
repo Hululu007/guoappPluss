@@ -16,6 +16,7 @@ import 'legacy_secret_cleanup.dart';
 import 'local_files.dart';
 import 'local_profiles.dart';
 import 'local_snapshot.dart';
+import 'mini_edge_snap.dart';
 import 'models.dart';
 import 'playback_preferences.dart';
 import 'stats/watch_log.dart';
@@ -1543,7 +1544,8 @@ class LocalStore extends ChangeNotifier {
   /// 重置全部设置：偏好恢复默认（外观/播放/弹幕/下载/通知/更新等）。
   /// 保留：历史、收藏、追剧、搜索记录、当前站源与站源开关/顺序、
   /// 影视接口地址与导入历史、已安装模块、TMDB key、用户与权限、
-  /// 已接受条款。代理/下载并发等资源设置由调用方另行恢复默认。
+  /// 已接受条款、WebDAV 自动同步配置（不在本仓设置里，重置不动）。
+  /// 代理/下载并发等资源设置由调用方另行恢复默认。
   Future<void> resetAllSettings() {
     final epoch = _epoch;
     return _queue(() async {
@@ -1571,6 +1573,10 @@ class LocalStore extends ChangeNotifier {
       _incognitoSource = null;
       for (final key in [
         'sideBarExpanded',
+        'sideBarHidden',
+        'miniEdgeSnap',
+        'miniEdgePause',
+        'installedModuleSort',
         'playerWide',
         'playerVolume',
         'miniWindow',
@@ -1583,6 +1589,8 @@ class LocalStore extends ChangeNotifier {
       ]) {
         await preferences.remove(key);
       }
+      // 贴边开关有内存通知器+原生状态，只删键不够，同步复位。
+      await resetMiniEdgeSnap();
       await _saveSettings(global);
     });
   }

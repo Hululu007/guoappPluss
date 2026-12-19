@@ -245,6 +245,7 @@ class _CoverImageState extends State<CoverImage>
   bool _failed = false;
   bool _retryOnFailure = false;
   bool _retryQueued = false;
+  bool _retrying = false;
   bool _cacheRecovered = false;
   CoverAsset? _failedAsset;
 
@@ -340,7 +341,7 @@ class _CoverImageState extends State<CoverImage>
     super.dispose();
   }
 
-  void _load({bool allowCached = true}) {
+  void _load({bool allowCached = true, bool force = false}) {
     _request?.cancel();
     _request = null;
     _resetFade();
@@ -360,6 +361,7 @@ class _CoverImageState extends State<CoverImage>
     final request = _request = CoverLoader.request(
       widget.repository,
       widget.drama,
+      force: force,
     );
     _asset = request.asset;
   }
@@ -387,32 +389,49 @@ class _CoverImageState extends State<CoverImage>
   }
 
   Future<void> _retry(CoverAsset? asset) async {
-    if (asset?.path case final filePath?) {
-      await ResizeImage.resizeIfNeeded(
-        widget.decodeWidth,
-        null,
-        FileImage(File(filePath)),
-      ).evict();
-    } else if (asset?.bytes case final bytes?) {
-      await ResizeImage.resizeIfNeeded(
-        widget.decodeWidth,
-        null,
-        MemoryImage(bytes),
-      ).evict();
+    // 重入守卫：evict await 期间连点/元数据重试排队撞车，
+    // 只发一轮；守卫在新请求发出后释放，失败后可再点。
+    if (_retrying) return;
+    _retrying = true;
+    try {
+      if (asset?.path case final filePath?) {
+        await ResizeImage.resizeIfNeeded(
+          widget.decodeWidth,
+          null,
+          FileImage(File(filePath)),
+        ).evict();
+      } else if (asset?.bytes case final bytes?) {
+        await ResizeImage.resizeIfNeeded(
+          widget.decodeWidth,
+          null,
+          MemoryImage(bytes),
+        ).evict();
+      }
+    } catch (_) {
+      // evict 失败（缓存已清/解码器异常）不挡重试：
+      // 旧图大不了继续占缓存，新请求照常发。
     }
-    if (!mounted) return;
+    if (!mounted) {
+      _retrying = false;
+      return;
+    }
     _request?.cancel();
+    // 重试走 CoverLoader 限流 + force 透传，不再直连仓储
+    // 绕开并发上限；请求句柄存回 _request，dispose 可取消。
+    final request = CoverLoader.request(
+      widget.repository,
+      widget.repository.catalogUpdates.current(widget.drama),
+      force: true,
+    );
     setState(() {
-      _request = null;
+      _request = request;
       _direct = null;
       _resetFade();
       _failed = _retryOnFailure = false;
       _failedAsset = null;
-      _asset = widget.repository.cover(
-        widget.repository.catalogUpdates.current(widget.drama),
-        force: true,
-      );
+      _asset = request.asset;
     });
+    _retrying = false;
   }
 
   Widget _failure(CoverAsset? asset) {
@@ -421,7 +440,7 @@ class _CoverImageState extends State<CoverImage>
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         widget.repository.forgetCover(widget.drama);
-        setState(() => _load(allowCached: false));
+        setState(() => _load(allowCached: false, force: true));
       });
       return widget.placeholder;
     }

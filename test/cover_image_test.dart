@@ -95,6 +95,19 @@ class _CoverImageRepository extends FakeRepository {
       (pendingCover ??= Completer<CoverAsset>()).future;
 }
 
+class _RetryCoverRepository extends FakeRepository {
+  final calls = <bool>[];
+  final pending = <Completer<CoverAsset>>[];
+
+  @override
+  Future<CoverAsset> cover(Drama drama, {bool force = false}) {
+    calls.add(force);
+    final completer = Completer<CoverAsset>();
+    pending.add(completer);
+    return completer.future;
+  }
+}
+
 const _placeholderKey = ValueKey('cover-placeholder');
 
 Widget _buildSubject({
@@ -250,6 +263,48 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
   },
     // testWidgets 默认超时 10 分钟且 --timeout 压不住，显式封顶 90 秒防挂死拖整步。
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
+  testWidgets(
+    '封面失败重试走限流 force，连点只发一轮且能恢复出图',
+    (tester) async {
+      final repository = _RetryCoverRepository();
+      await tester.pumpWidget(
+        _buildSubject(drama: drama('retry-1'), repository: repository),
+      );
+      expect(repository.calls, [false]);
+      // 首轮给坏字节：解码失败进重试态（evict 坏图即使抛错也不挡重试）。
+      repository.pending.single.complete(
+        CoverAsset.memory(Uint8List.fromList(const [0, 1, 2, 3])),
+      );
+      await tester.pump();
+      for (var i = 0; i < 40; i++) {
+        if (find.byIcon(Icons.refresh_rounded).evaluate().isNotEmpty) break;
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+        await tester.pump();
+      }
+      expect(find.byIcon(Icons.refresh_rounded), findsOneWidget);
+
+      await tester.tap(find.byIcon(Icons.refresh_rounded));
+      if (find.byIcon(Icons.refresh_rounded).evaluate().isNotEmpty) {
+        await tester.tap(
+          find.byIcon(Icons.refresh_rounded),
+          warnIfMissed: false,
+        );
+      }
+      // 重试经 CoverLoader 排队（突发延迟）后以 force 发出，只一轮。
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(repository.calls, [false, true]);
+
+      repository.pending.last.complete(CoverAsset.memory(_pngBytes));
+      await tester.pump();
+      await _pumpUntilImageDecoded(tester);
+      expect(find.byType(RawImage), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 300));
+    },
     timeout: const Timeout(Duration(seconds: 90)),
   );
 }

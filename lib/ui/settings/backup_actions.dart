@@ -113,7 +113,7 @@ Future<void> _rememberExportedBackup(LocalStore store, String name) async {
     for (final item
         in store.preferences.getStringList(_exportedBackupsKey) ?? const [])
       if (item != name) item,
-  ].take(20).toList();
+  ].take(100).toList();
   await store.preferences.setStringList(_exportedBackupsKey, names);
 }
 
@@ -437,7 +437,7 @@ Future<String?> _pickBackupFromCandyDir(
         child: ListView(
           shrinkWrap: true,
           children: [
-            for (final file in files.take(20))
+            for (final file in files.take(100))
               FocusRing(
                 radius: 12,
                 child: ListTile(

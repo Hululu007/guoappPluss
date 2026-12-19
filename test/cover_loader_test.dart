@@ -9,11 +9,13 @@ import 'support/fakes.dart';
 
 class _CoverRepository extends FakeRepository {
   final started = <String>[];
+  final forces = <bool>[];
   final pending = <String, Completer<CoverAsset>>{};
 
   @override
   Future<CoverAsset> cover(Drama drama, {bool force = false}) {
     started.add(drama.id);
+    forces.add(force);
     return (pending[drama.id] = Completer<CoverAsset>()).future;
   }
 }
@@ -21,6 +23,30 @@ class _CoverRepository extends FakeRepository {
 String _id(int index) => 'hongguo:$index';
 
 void main() {
+  testWidgets(
+    'force 透传仓储且仍走限流队列',
+    (tester) async {
+      final repository = _CoverRepository();
+      final normal = CoverLoader.request(repository, drama('n1'));
+      final forced = CoverLoader.request(repository, drama('n2'), force: true);
+      // 首个立即发、第二个按突发延迟排队，force 不绕限流。
+      expect(repository.started, ['hongguo:n1']);
+      expect(repository.forces, [false]);
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(repository.started, hasLength(2));
+      expect(repository.forces, [false, true]);
+      for (final completer in repository.pending.values) {
+        if (!completer.isCompleted) {
+          completer.complete(const CoverAsset.file(''));
+        }
+      }
+      await normal.asset;
+      await forced.asset;
+      await tester.pump(const Duration(milliseconds: 250));
+    },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   testWidgets(
     'first cover starts at once, burst waits briefly, six at a time',
     (tester) async {

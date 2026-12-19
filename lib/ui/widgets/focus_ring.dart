@@ -901,15 +901,50 @@ bool _scrollPageAndRetry(
         primary is! FocusScopeNode) {
       return;
     }
-    focusNearestInDirection(
+    final moved = focusNearestInDirection(
       current,
       direction,
       focusSync,
       accept: accept,
       viewportMargin: 240,
     );
+    if (!moved) {
+      // 先滚再找仍无候选（下一项比大半屏还远/纯展示长段）：
+      // 把当前焦点滚回视口，不让焦点环停在屏外——此前滚动
+      // 已发生、焦点没动，用户看不见环、四方向像全死。
+      _ensureNodeVisible(current, direction);
+    }
   });
   return true;
+}
+
+/// 把节点滚回其最近滚动祖先的视口：已完整可见就不动（近
+/// 底部小滚后焦点仍在屏内时不回跳，屏内新内容照常看）；
+/// 出界才滚，下滚失败对齐顶边（尽量多露下方内容）、上滚
+/// 失败对齐底边。无滚动祖先时 showOnScreen 兜底。
+void _ensureNodeVisible(FocusNode node, TraversalDirection direction) {
+  if (!focusNodeAttached(node)) return;
+  final context = node.context!;
+  final box = context.findRenderObject();
+  if (box is! RenderBox || !box.attached || !box.hasSize) return;
+  final scrollable = Scrollable.maybeOf(context);
+  if (scrollable == null) {
+    box.showOnScreen(rect: (Offset.zero & box.size).inflate(16));
+    return;
+  }
+  final viewportBox = scrollable.context.findRenderObject();
+  if (viewportBox is RenderBox && viewportBox.hasSize) {
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    final viewport =
+        viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
+    if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) {
+      return;
+    }
+  }
+  scrollable.position.ensureVisible(
+    box,
+    alignment: direction == TraversalDirection.down ? 0 : 1,
+  );
 }
 
 /// 未接显式段表页面（追剧/历史/设置详情等）的遥控方向键：

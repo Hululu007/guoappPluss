@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_language.dart';
 import '../local_store.dart';
@@ -42,7 +43,41 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   LocalStore get store => widget.store;
 
   @override
-  Widget build(BuildContext context) => Theme(
+  Widget build(BuildContext context) {
+    // TV 形态接页键逐格走（只在本页子树内）；手机/PC 不接。
+    final television = AppScope.televisionOf(context);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          television ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: _page(context),
+    );
+  }
+
+  /// TV 纯展示段（趋势/画像/日历/时段）可聚焦停靠：仿
+  /// diary_view 的可聚焦滚动区，下键逐段落焦并滚入、能滚
+  /// 到底看完注脚，不再卡在分段钮下不去。段内无可聚焦
+  /// 子控件，左右键停住不横跳到分段/常看行；上下交页键。
+  /// 手机/PC 不包，版式与触摸原样。
+  Widget _displaySection(BuildContext context, Widget child) {
+    if (!AppScope.televisionOf(context)) return child;
+    return FocusRing(
+      radius: V3.radiusCard,
+      scale: 1,
+      child: Focus(
+        onKeyEvent: (_, event) =>
+            event is! KeyUpEvent &&
+                (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                    event.logicalKey == LogicalKeyboardKey.arrowRight)
+            ? KeyEventResult.handled
+            : KeyEventResult.ignored,
+        child: child,
+      ),
+    );
+  }
+
+  Widget _page(BuildContext context) => Theme(
     data: glassOverlayTheme(context),
     child: Scaffold(
       appBar: GlassAppBar(title: tr('观看统计')),
@@ -62,11 +97,11 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                 spacing: 14,
                 children: [
                   _summary(context, log),
-                  _trend(context, log),
-                  _portrait(context, stats, log),
+                  _displaySection(context, _trend(context, log)),
+                  _displaySection(context, _portrait(context, stats, log)),
                   if (stats.top.isNotEmpty) _top(context, stats),
-                  _calendar(context, log),
-                  _hours(context, stats),
+                  _displaySection(context, _calendar(context, log)),
+                  _displaySection(context, _hours(context, stats)),
                   Text(
                     tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
                     style: TextStyle(
@@ -300,6 +335,11 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                   borderRadius: BorderRadius.circular(13),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
+                    // TV 首焦落当前周期分段，进页即有落点；
+                    // 切周期后 autofocus 随选中走但节点不重挂，
+                    // 不抢焦。手机/PC 不自动聚焦。
+                    autofocus:
+                        AppScope.televisionOf(context) && period == _period,
                     onTap: () => setState(() {
                       _period = period;
                       _selectedBar = null;

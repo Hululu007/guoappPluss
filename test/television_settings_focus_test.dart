@@ -129,6 +129,71 @@ void main() {
     expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
   }, timeout: const Timeout(Duration(seconds: 90)));
 
+  testWidgets('真实设置页：搜索框无查询右键进详情恢复位，有查询右键去清除钮', (tester) async {
+    await _openSettings(tester);
+    bool searchFocused() =>
+        FocusManager.instance.primaryFocus?.context
+            ?.findAncestorWidgetOfExactType<FormTextField>() !=
+        null;
+    // 分组上键落搜索框；无查询右键直接进详情（不绕分组）。
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(searchFocused(), isTrue, reason: '上键落搜索框');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(searchFocused(), isFalse, reason: '无查询右键进详情');
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+    // 详情里挪一格，左回分组、上回搜索框，右键应回恢复位。
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    final resume = FocusManager.instance.primaryFocus;
+    for (var i = 0; i < 6 && !_groupFocused(tester, 'playback'); i++) {
+      await _key(tester, LogicalKeyboardKey.arrowLeft);
+    }
+    expect(_groupFocused(tester, 'playback'), isTrue, reason: '左边缘回分组');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(searchFocused(), isTrue);
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(
+      FocusManager.instance.primaryFocus,
+      resume,
+      reason: '无查询右键落详情恢复位',
+    );
+    // 有查询：回搜索框输入，右键去清除钮不进详情；清除后
+    // 焦点回搜索框，再右键又进详情。
+    for (var i = 0; i < 6 && !_groupFocused(tester, 'playback'); i++) {
+      await _key(tester, LogicalKeyboardKey.arrowLeft);
+    }
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(searchFocused(), isTrue);
+    await tester.enterText(find.byType(EditableText), '倍速');
+    await _pump(tester);
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    final clearTooltip = FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<IconButton>()
+        ?.tooltip;
+    expect(clearTooltip, '清除', reason: '有查询右键去清除钮');
+    await _key(tester, LogicalKeyboardKey.enter);
+    expect(searchFocused(), isTrue, reason: '清除后焦点回搜索框');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(searchFocused(), isFalse, reason: '清除后无查询右键进详情');
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('pad 设置搜索框光标未到末尾右键只移光标不跳详情', (tester) async {
+    await _openSettings(tester, formFactor: FormFactor.pad);
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    await tester.enterText(find.byType(EditableText), '倍速');
+    await _pump(tester);
+    final field = tester.widget<FormTextField>(find.byType(FormTextField));
+    field.controller!.selection = const TextSelection.collapsed(offset: 0);
+    await _pump(tester);
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    final primary = FocusManager.instance.primaryFocus;
+    expect(
+      primary?.context?.findAncestorWidgetOfExactType<FormTextField>(),
+      isNotNull,
+      reason: '光标路径不误伤，焦点仍在搜索框',
+    );
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   testWidgets('真实设置页：保存中 ValueTile 不掉焦，下键不被送搜索框', (tester) async {
     final repository = _GatedSaveRepository();
     await _openSettings(tester, repository: repository);

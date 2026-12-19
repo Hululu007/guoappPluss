@@ -178,6 +178,22 @@ void main() {
       );
     });
 
+    test('touchscreen 缺省为未知（false）：漏传不把盒子当真手机吞键', () {
+      // 与 DuanjuApp/AppDevice 同口径，默认不假设有触摸。
+      expect(
+        shouldBlockFocusKey(
+          television: false,
+          desktop: false,
+          formFactor: FormFactor.phone,
+          key: LogicalKeyboardKey.arrowDown,
+          textFieldFocused: false,
+          keyboardControls: false,
+          logicalSize: const Size(800, 360),
+        ),
+        isFalse,
+      );
+    });
+
     test('大屏横屏最短边不足600方向键也不吞（侧栏已显示）', () {
       for (final key in [
         LogicalKeyboardKey.arrowUp,

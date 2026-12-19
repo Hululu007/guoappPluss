@@ -1183,6 +1183,15 @@ const englishTexts = <String, String>{
   '关闭「跟随系统取色」后可选': 'Available after turning off "Use system colors"',
   '选一个种子色生成整套配色': 'Pick a seed color to generate the color scheme',
   '发现页显示横幅卡片': 'Show banner on Discover',
+  '关闭后发现页顶部不显示推荐横幅与继续观看大卡片，海报直接排列表':
+      'When off, Discover shows the poster list directly without the recommendation banner and Continue watching card',
+  '云端同步文件已损坏：用本机记录覆盖它，不读取云端文件':
+      'The cloud sync file is corrupted: overwrite it with local records without reading it',
+  '覆盖云端损坏文件？': 'Overwrite the corrupted cloud file?',
+  '电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。':
+      'The TV is locked, so the pairing code and QR code are hidden; unlock the admin account to manage phone remote.',
+  '当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。':
+      'The current user is not an admin, so the pairing code and QR code are hidden; switch to the admin account to manage phone remote.',
   '关闭后不显示发现页顶部的继续观看与今日推荐横幅':
       'When off, the Continue watching and Today\'s pick banner is hidden on Discover',
   '在主页导航显示历史': 'Show History in the main navigation',
@@ -2045,8 +2054,8 @@ const englishTexts = <String, String>{
       'Appearance, playback, danmaku, download, notification and update preferences return to defaults, as do proxy and download concurrency.\nKept: history, favorites, follows, searches, configs, installed modules and users.',
   '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。':
       'Only the current user\'s speed, quality, danmaku, gestures, engine and decoding return to defaults; other users are unaffected.\nHistory, favorites, follows, configs and modules are unaffected.',
-  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序。':
-      'Appearance, language, playback, danmaku, download, notification and update preferences return to defaults, as do proxy, download concurrency and the online module repository; the boss key is cleared.\nKept: history, favorites, follows, searches, configs, installed modules, users, TMDB key, privacy browsing switch, and source switches and order.',
+  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。':
+      'Appearance, language, playback, danmaku, download, notification and update preferences return to defaults, as do proxy, download concurrency and the online module repository; the boss key is cleared.\nKept: history, favorites, follows, searches, configs, installed modules, users, TMDB key, privacy browsing switch, source switches and order, and the WebDAV auto-sync configuration (address, account and auto-sync switch unchanged).',
   '重置未执行：{0}': 'Reset did not run: {0}',
   '已重置部分设置，后续步骤失败，请再点一次重置补齐：{0}':
       'Some settings were reset, but a later step failed. Tap Reset again to finish: {0}',

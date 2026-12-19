@@ -89,6 +89,16 @@ class AppearanceSettings extends StatelessWidget {
               onTap: () => _editTmdbKey(context),
             ),
             const Divider(indent: 64, endIndent: 16),
+            // 全形态（含 TV）都显示：发现页横幅在 TV 首页同样
+            // 生效，开关必须遥控可达，不能只进搜索索引。
+            SwitchTile(
+              title: tr('发现页显示横幅卡片'),
+              subtitle: tr('关闭后发现页顶部不显示推荐横幅与继续观看大卡片，海报直接排列表'),
+              value: store.exploreBanner,
+              onChanged: (value) =>
+                  saveSetting(context, () => store.setExploreBanner(value)),
+            ),
+            const Divider(indent: 64, endIndent: 16),
             if (!AppScope.of(context).television) ...[
               SwitchTile(
                 title: tr('在主页导航显示历史'),

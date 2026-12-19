@@ -170,6 +170,38 @@ KeyEventResult wrapGridRow(int index, int columns, int count, KeyEvent event) {
   }
 }
 
+/// 稳定键表：剧 id + 同 id 第几次出现（`id#occurrence`），
+/// 一趟 O(n) 算完。旧实现逐格回扫前面条目是 O(n²)，
+/// 长列表每帧构建都付一遍；键规则不变，焦点节点复用语义不变。
+@visibleForTesting
+List<String> dramaGridKeysFor(List<Drama> items) {
+  final seen = <String, int>{};
+  return [
+    for (final drama in items)
+      '${drama.id}#${seen.update(drama.id, (n) => n + 1, ifAbsent: () => 0)}',
+  ];
+}
+
+/// 网格外（页脚重试钮上键 / error 消失自救）回落网格的把手：
+/// 页脚不在网格子树内，靠它把焦点送回指定格（先滚再落焦，
+/// 目标未构建时 ensureFocus 重试）。一个网格一个把手，
+/// 多页并存（分类分页）时每页各用各的，不要共用。
+class DramaGridFocusHandle {
+  _DramaSliverGridState? _state;
+
+  void _attach(_DramaSliverGridState state) => _state = state;
+
+  void _detach(_DramaSliverGridState state) {
+    if (identical(_state, state)) _state = null;
+  }
+
+  /// 落焦到 [index] 格（越界钳到首尾）；网格不在树上/为空返回 false。
+  bool focusIndex(int index) => _state?._focusIndexExternal(index) ?? false;
+
+  /// 滚网格所在滚动区半屏（页脚未构建时先滚出来再落焦）。
+  void scrollGrid(int direction) => _state?._scrollGrid(direction);
+}
+
 class DramaSliverGrid extends StatefulWidget {
   const DramaSliverGrid({
     super.key,
@@ -185,6 +217,8 @@ class DramaSliverGrid extends StatefulWidget {
     this.firstFocusNode,
     this.onUpEdge,
     this.onLeftEdge,
+    this.onDownEdge,
+    this.focusHandle,
   });
   final bool exploreBlur;
   final FocusNode? firstFocusNode;
@@ -202,6 +236,16 @@ class DramaSliverGrid extends StatefulWidget {
   final VoidCallback? onUpEdge;
   final VoidCallback? onLeftEdge;
 
+  /// 末行下键出口（页脚 error 态落重试钮）：入参为当前格下标
+  /// （回程按同列落回末行），返回 true 表示已落焦/已受理落焦链。
+  /// 返回 false 或不传时末行下键原地停住（handled），
+  /// 不靠几何遍历跳到页脚空白/相邻区。只 TV/平板显式链走，
+  /// 手机/PC 不变。
+  final bool Function(int index)? onDownEdge;
+
+  /// 页脚回落网格的把手，见 [DramaGridFocusHandle]。
+  final DramaGridFocusHandle? focusHandle;
+
   @override
   State<DramaSliverGrid> createState() => _DramaSliverGridState();
 }
@@ -210,16 +254,25 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   final _columns = GridColumnsRef();
   final _tileFocus = <String, FocusNode>{};
 
-  /// 稳定键：剧 id + 同 id 第几次出现。刷新/头部插入后下标
-  /// 平移，键不变，焦点节点与 widget 不整格重建丢焦；
-  /// 同剧重复出现仍各用各的节点。
-  String _keyFor(int index) {
-    final id = widget.items[index].id;
-    var occurrence = 0;
-    for (var i = 0; i < index; i++) {
-      if (widget.items[i].id == id) occurrence++;
-    }
-    return '$id#$occurrence';
+  /// 缓存键表（见 [dramaGridKeysFor]）：items 换表时在
+  /// didUpdateWidget 一趟重算，构建逐格查表 O(1)。
+  /// 刷新/头部插入后下标平移，键不变，焦点节点与 widget
+  /// 不整格重建丢焦；同剧重复出现仍各用各的节点。
+  List<String> _keys = const [];
+  List<Drama>? _keysItems;
+
+  String _keyFor(int index) => _keys[index];
+
+  void _refreshKeys() {
+    _keys = dramaGridKeysFor(widget.items);
+    _keysItems = widget.items;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshKeys();
+    widget.focusHandle?._attach(this);
   }
 
   FocusNode _nodeFor(int index, Drama drama) {
@@ -235,24 +288,25 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   @override
   void didUpdateWidget(covariant DramaSliverGrid oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.focusHandle, widget.focusHandle)) {
+      oldWidget.focusHandle?._detach(this);
+      widget.focusHandle?._attach(this);
+    }
     // 数据刷新后清掉消失条目的节点；焦点若落在被清节点上，
     // 按旧 index 恢复到同位置新卡，不静默丢焦点（借鉴
     // THL remote_grid didUpdateWidget 机制，自行实现）。
+    // 旧焦点定位认旧键表：items 原地被改时 oldWidget.items
+    // 已是新内容，只有缓存的旧表还记得旧位置。
+    final oldKeys = _keys;
+    _refreshKeys();
     final primary = FocusManager.instance.primaryFocus;
     int? lostIndex;
-    final aliveKeys = {
-      for (var i = 0; i < widget.items.length; i++) _keyFor(i),
-    };
-    // 焦点所在旧卡的位置：按旧 items 找，恢复到同位置新卡。
+    final aliveKeys = _keys.toSet();
+    // 焦点所在旧卡的位置：按旧键表找，恢复到同位置新卡。
     if (primary != null) {
-      for (var i = 0; i < oldWidget.items.length; i++) {
-        final id = oldWidget.items[i].id;
-        var occurrence = 0;
-        for (var j = 0; j < i; j++) {
-          if (oldWidget.items[j].id == id) occurrence++;
-        }
-        if (_tileFocus['$id#$occurrence'] == primary &&
-            !aliveKeys.contains('$id#$occurrence')) {
+      for (var i = 0; i < oldKeys.length; i++) {
+        if (_tileFocus[oldKeys[i]] == primary &&
+            !aliveKeys.contains(oldKeys[i])) {
           lostIndex = i;
         }
       }
@@ -283,10 +337,18 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
 
   @override
   void dispose() {
+    widget.focusHandle?._detach(this);
     for (final node in _tileFocus.values) {
       node.dispose();
     }
     super.dispose();
+  }
+
+  /// 页脚回落：钳位后先滚再落焦（方向向上，末行在页脚上方）。
+  bool _focusIndexExternal(int index) {
+    if (!mounted || widget.items.isEmpty) return false;
+    _focusAt(index.clamp(0, widget.items.length - 1), direction: -1);
+    return true;
   }
 
   /// 先滚再落焦：目标行未构建时先把页面滚半屏，
@@ -320,7 +382,8 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
 
   /// TV/平板网格显式方向键：左右行内走（行尾续下一行首）、
   /// 上下同列走。边缘口径（借鉴 THL remote_grid）：
-  /// 首列左/首行上/末行下返回 ignored 交外层段表，
+  /// 首列左/首行上无出口时返回 ignored 交外层段表，
+  /// 末行下走 onDownEdge 出口、无出口原地停；
   /// 只有真正移动才 handled；行尾右键 handled 原地停。
   /// 不用 nextFocus/几何遍历，避免焦点串到侧栏、顶栏、
   /// 相邻分页或屏外卡（分类页焦点乱跑的根源）。
@@ -346,7 +409,12 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
         }
         _focusAt(index - 1, direction: 0);
       case LogicalKeyboardKey.arrowDown:
-        if (index + columns >= count) return KeyEventResult.handled;
+        if (index + columns >= count) {
+          // 末行下键：有出口（页脚重试钮）才走，
+          // 无出口/出口没落成原地停住，不跳空白。
+          widget.onDownEdge?.call(index);
+          return KeyEventResult.handled;
+        }
         _focusAt(index + columns, direction: 1);
       case LogicalKeyboardKey.arrowUp:
         if (index < columns) {
@@ -363,42 +431,50 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
   }
 
   @override
-  Widget build(BuildContext context) => SliverGrid.builder(
-    gridDelegate: AdaptivePosterGridDelegate.drama(
-      context,
-      columnsRef: _columns,
-    ),
-    itemCount: widget.items.length,
-    itemBuilder: (context, index) {
-      final drama = widget.items[index];
-      final tile = Focus(
-        key: ValueKey(_keyFor(index)),
-        canRequestFocus: false,
-        skipTraversal: true,
-        onKeyEvent: (_, event) => _onTileKey(index, event),
-        child: DramaTile(
-          drama: drama,
-          rank: widget.rankOf?.call(drama),
-          watched: widget.watchedOf?.call(drama) ?? false,
-          focusNode: _nodeFor(index, drama),
-          autofocus: widget.autofocus && index == 0,
-          showScore: widget.showScore,
-          exploreBlur: widget.exploreBlur,
-          onTap: () => widget.onOpen(drama),
-          onMore: widget.onMore == null ? null : () => widget.onMore!(drama),
-        ),
-      );
-      final played = widget.entered;
-      if (played == null) return tile;
-      return EnterOnce(
-        key: ValueKey(_keyFor(index)),
-        id: drama.id,
-        played: played,
-        index: index,
-        child: tile,
-      );
-    },
-  );
+  Widget build(BuildContext context) {
+    // items 原地增删（同表引用、长度变了）时补算键表，
+    // 免得查表越界；正常换表已在 didUpdateWidget 算好。
+    if (!identical(_keysItems, widget.items) ||
+        _keys.length != widget.items.length) {
+      _refreshKeys();
+    }
+    return SliverGrid.builder(
+      gridDelegate: AdaptivePosterGridDelegate.drama(
+        context,
+        columnsRef: _columns,
+      ),
+      itemCount: widget.items.length,
+      itemBuilder: (context, index) {
+        final drama = widget.items[index];
+        final tile = Focus(
+          key: ValueKey(_keyFor(index)),
+          canRequestFocus: false,
+          skipTraversal: true,
+          onKeyEvent: (_, event) => _onTileKey(index, event),
+          child: DramaTile(
+            drama: drama,
+            rank: widget.rankOf?.call(drama),
+            watched: widget.watchedOf?.call(drama) ?? false,
+            focusNode: _nodeFor(index, drama),
+            autofocus: widget.autofocus && index == 0,
+            showScore: widget.showScore,
+            exploreBlur: widget.exploreBlur,
+            onTap: () => widget.onOpen(drama),
+            onMore: widget.onMore == null ? null : () => widget.onMore!(drama),
+          ),
+        );
+        final played = widget.entered;
+        if (played == null) return tile;
+        return EnterOnce(
+          key: ValueKey(_keyFor(index)),
+          id: drama.id,
+          played: played,
+          index: index,
+          child: tile,
+        );
+      },
+    );
+  }
 }
 
 class AutoLoadMore extends StatefulWidget {
@@ -475,12 +551,114 @@ class _AutoLoadMoreState extends State<AutoLoadMore> {
       );
 }
 
-class FeedFooter extends StatelessWidget {
-  const FeedFooter({super.key, required this.feed});
+/// 列表页脚：加载中转圈 / error 态错误文案+重试钮 / 到底提示。
+/// TV 六键闭环：error 态重试钮由网格末行下键落焦
+/// （[retryFocusNode] + DramaSliverGrid.onDownEdge 接线），
+/// 重试钮上键经 [onRetryUp] 回网格末行，其余方向原地停；
+/// error 异步消失（重试已启动/成功）时若焦点还在重试钮上，
+/// 下一帧自动回网格，不悬空到路由 scope。手机/PC 不接方向键，
+/// 点击行为不变。
+class FeedFooter extends StatefulWidget {
+  const FeedFooter({
+    super.key,
+    required this.feed,
+    this.retryFocusNode,
+    this.onRetryUp,
+  });
   final DramaFeed feed;
+
+  /// 重试钮落点（TV/平板显式链）；不传走按钮自带节点。
+  final FocusNode? retryFocusNode;
+
+  /// 重试钮上键 / error 消失自救的回程（回网格末行）。
+  final VoidCallback? onRetryUp;
+
+  @override
+  State<FeedFooter> createState() => _FeedFooterState();
+}
+
+class _FeedFooterState extends State<FeedFooter> {
+  /// 重试钮曾持焦：error 消失通知到达时先记下，
+  /// 下一帧确认焦点没被用户移走才回程，不抢焦。
+  bool _retryWasFocused = false;
+  bool _rescueQueued = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.feed.addListener(_feedChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant FeedFooter oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.feed == widget.feed) return;
+    oldWidget.feed.removeListener(_feedChanged);
+    widget.feed.addListener(_feedChanged);
+    _retryWasFocused = false;
+  }
+
+  @override
+  void dispose() {
+    widget.feed.removeListener(_feedChanged);
+    super.dispose();
+  }
+
+  void _feedChanged() {
+    final node = widget.retryFocusNode;
+    if (node != null && node.hasFocus) _retryWasFocused = true;
+    final errorGone = widget.feed.error.isEmpty || widget.feed.loadingMore;
+    if (!errorGone || !_retryWasFocused || _rescueQueued) return;
+    if (widget.onRetryUp == null) return;
+    _rescueQueued = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _rescueQueued = false;
+      if (!mounted) return;
+      // error 又回来了（重试再失败）：焦点若还在重试钮上继续守，
+      // 不回程；已被移走则放弃。
+      if (widget.feed.error.isNotEmpty && !widget.feed.loadingMore) {
+        _retryWasFocused = widget.retryFocusNode?.hasFocus ?? false;
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null &&
+          primary is! FocusScopeNode &&
+          primary != widget.retryFocusNode) {
+        _retryWasFocused = false;
+        return;
+      }
+      _retryWasFocused = false;
+      widget.onRetryUp?.call();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  KeyEventResult _onRetryKey(KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final form = AppScope.formFactorOf(context);
+    if (form != FormFactor.pad && form != FormFactor.television) {
+      return KeyEventResult.ignored;
+    }
+    switch (event.logicalKey) {
+      case LogicalKeyboardKey.arrowUp:
+        widget.onRetryUp?.call();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowDown:
+      case LogicalKeyboardKey.arrowLeft:
+      case LogicalKeyboardKey.arrowRight:
+        // 页脚只有重试钮一个落点，其余方向原地停，
+        // 不几何遍历跳到空白/相邻区。
+        return KeyEventResult.handled;
+      default:
+        return KeyEventResult.ignored;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final feed = widget.feed;
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.pad || form == FormFactor.television;
     final theme = Theme.of(context);
     final caption = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
@@ -488,7 +666,12 @@ class FeedFooter extends StatelessWidget {
     return SizedBox(
       height: 72,
       child: FadeSwitcher(
-        duration: Motion.short,
+        // TV/平板重试钮共用外层节点：淡出保留旧子树会让同一
+        // 节点在 error 快速翻转时双挂，遥控形态直接切换；
+        // 手机/PC 不挂外层节点，保留原淡入淡出。
+        duration: remote && widget.retryFocusNode != null
+            ? Duration.zero
+            : Motion.short,
         child: KeyedSubtree(
           key: ValueKey(
             feed.loadingMore
@@ -523,15 +706,21 @@ class FeedFooter extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
-                      FocusRing(
-                        radius: 999,
-                        child: PillButton(
-                          label: tr('重试'),
-                          style: PillStyle.secondary,
-                          dense: true,
-                          onPressed: feed.hasMore
-                              ? feed.loadMore
-                              : () => feed.reload(force: true),
+                      Focus(
+                        canRequestFocus: false,
+                        skipTraversal: true,
+                        onKeyEvent: (_, event) => _onRetryKey(event),
+                        child: FocusRing(
+                          radius: 999,
+                          child: PillButton(
+                            label: tr('重试'),
+                            style: PillStyle.secondary,
+                            dense: true,
+                            focusNode: remote ? widget.retryFocusNode : null,
+                            onPressed: feed.hasMore
+                                ? feed.loadMore
+                                : () => feed.reload(force: true),
+                          ),
                         ),
                       ),
                     ],

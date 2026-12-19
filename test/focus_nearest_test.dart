@@ -800,6 +800,62 @@ void main() {
     expect(next.hasPrimaryFocus, isTrue, reason: '先滚再找落到远处下一项');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
+  testWidgets('先滚再找仍无候选：当前焦点滚回视口，环不留屏外', (tester) async {
+    final first = FocusNode(debugLabel: 'scroll-back-first');
+    final far = FocusNode(debugLabel: 'scroll-back-far');
+    final scroll = ScrollController();
+    addTearDown(() {
+      first.dispose();
+      far.dispose();
+      scroll.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => remotePageKey(context, event),
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Focus(
+                      focusNode: first,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    // 下一项远在大半屏滚动+放宽候选之外：先滚
+                    // 再找必然失败，焦点必须被滚回视口。
+                    const SizedBox(height: 2400),
+                    Focus(
+                      focusNode: far,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    const SizedBox(height: 400),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // 等先滚再找的下一帧重试与滚回都完成。
+    await tester.pump();
+    await tester.pump();
+    expect(first.hasPrimaryFocus, isTrue, reason: '无候选焦点不乱跳');
+    expect(scroll.offset, lessThan(1), reason: '当前焦点已滚回视口顶');
+    final box = first.context!.findRenderObject()! as RenderBox;
+    final rect = box.localToGlobal(Offset.zero) & box.size;
+    expect(rect.top, greaterThanOrEqualTo(0), reason: '焦点环在屏内');
+    expect(rect.bottom, lessThanOrEqualTo(600));
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
   testWidgets('设置详情候选收窄详情区，右键不横跳分组列', (tester) async {
     final group = FocusNode(debugLabel: 'settings-group');
     final detailA = FocusNode(debugLabel: 'detail-a');

@@ -460,7 +460,23 @@ class _RemotePageState extends State<RemotePage> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) {
+    // TV 形态接页键逐格走（只在本页子树内，接收开关首焦
+    // 已有 autofocus，下键可达地址胶囊/解除配对）；手机/PC
+    // 不接——手机端遥控面板/同步卡触摸原样，扫码推送入口
+    // 在 PC 也不变。本页恒为独立路由（我的页/扫码推送均
+    // push 新页），不在设置 scope 内，不重复包。
+    final television = _television;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          television ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: _page(context),
+    );
+  }
+
+  Widget _page(BuildContext context) => Scaffold(
     body: SafeArea(
       bottom: false,
       child: ListView(
@@ -546,12 +562,38 @@ class _RemotePageState extends State<RemotePage> {
             ),
             const SizedBox(height: 8),
             if (!canManage) ...[
-              Text(
-                widget.store.locked
-                    ? tr('电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。')
-                    : tr('当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。'),
-                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-              ),
+              // TV 无权限空态落点：开关/解除配对都禁用时焦点
+              // 停说明文字，不掉 scope 让六键全死。
+              if (_television)
+                FocusRing(
+                  radius: 12,
+                  scale: 1,
+                  child: Focus(
+                    autofocus: true,
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Text(
+                        widget.store.locked
+                            ? tr('电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。')
+                            : tr('当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。'),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Text(
+                  widget.store.locked
+                      ? tr('电视已锁定，配对码与二维码不显示；解锁管理员后可管理手机遥控。')
+                      : tr('当前用户不是管理员，配对码与二维码不显示；切到管理员后可管理手机遥控。'),
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
               if (receiver.running)
                 Center(
                   child: TextButton(

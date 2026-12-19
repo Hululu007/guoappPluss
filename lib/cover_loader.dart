@@ -40,8 +40,16 @@ abstract final class CoverLoader {
   static Future<CoverAsset>? cached(AppRepository repository, Drama drama) =>
       repository.coverCached(drama) ? repository.cover(drama) : null;
 
-  static CoverRequest request(AppRepository repository, Drama drama) {
-    final request = CoverRequest._(() => repository.cover(drama));
+  /// [force] 透传给仓储（封面重试绕过已知路径/旧 inflight），
+  /// 仍走同一限流队列，不因重试绕开并发上限。
+  static CoverRequest request(
+    AppRepository repository,
+    Drama drama, {
+    bool force = false,
+  }) {
+    final request = CoverRequest._(
+      () => repository.cover(drama, force: force),
+    );
     final idle = _recent == 0;
     _recent++;
     (_recentTimer ??= Timer(const Duration(milliseconds: 200), () {

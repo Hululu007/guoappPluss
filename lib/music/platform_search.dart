@@ -2,12 +2,36 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'music_models.dart';
 
 /// 平台搜索（落雪本体内置的那部分）：音源脚本只解析播放地址，
 /// 歌曲/歌单检索走各平台公开接口，产出的 musicInfo 与落雪格式一致。
 /// 咪咕搜索接口已多次变更，暂不内置（脚本仍可解析其歌曲）。
 class PlatformSearch {
+  /// 平台搜索 JSON 响应上限：搜索/歌单结果正常几十 KB，
+  /// 4MB 足够；超限抛 StateError 走现有搜索失败口径
+  /// （全平台合并时该平台记空、单平台向上报错），
+  /// 不把异常大响应整包读进内存再 jsonDecode。
+  static const maxJsonBytes = 4 * 1024 * 1024;
+
+  /// 带上限收集响应字节，累计超 [maxBytes] 立即抛 StateError。
+  @visibleForTesting
+  static Future<List<int>> collectJsonBytesLimited(
+    Stream<List<int>> stream, {
+    int maxBytes = maxJsonBytes,
+  }) async {
+    final bytes = <int>[];
+    await for (final chunk in stream) {
+      if (bytes.length + chunk.length > maxBytes) {
+        throw StateError('platform search response too large');
+      }
+      bytes.addAll(chunk);
+    }
+    return bytes;
+  }
+
   static const _ua =
       'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36';
@@ -25,10 +49,10 @@ class PlatformSearch {
       final response = await request.close().timeout(
         const Duration(seconds: 15),
       );
-      final bytes = await response.fold<List<int>>(
-        <int>[],
-        (all, chunk) => all..addAll(chunk),
-      );
+      if (response.contentLength > maxJsonBytes) {
+        throw StateError('platform search response too large');
+      }
+      final bytes = await collectJsonBytesLimited(response);
       var text = utf8.decode(bytes, allowMalformed: true).trim();
       final start = text.indexOf('{');
       final end = text.lastIndexOf('}');

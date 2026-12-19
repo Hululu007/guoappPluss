@@ -118,6 +118,19 @@ class _ListenPageState extends State<ListenPage> {
 
   @override
   Widget build(BuildContext context) {
+    // TV 形态接页键逐格走（只在本页子树内，不串侧栏）；手机/
+    // PC 不接，触摸与鼠标键盘原样。
+    final television = AppScope.televisionOf(context);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          television ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: _page(context, television),
+    );
+  }
+
+  Widget _page(BuildContext context, bool television) {
     final store = widget.store;
     return Scaffold(
       body: SafeArea(
@@ -151,15 +164,34 @@ class _ListenPageState extends State<ListenPage> {
                         ),
                       ),
                       if (history.isEmpty && favorites.isEmpty)
-                        GroupCard(
-                          padding: const EdgeInsets.all(20),
-                          children: [
-                            Text(
-                              tr('先看一部剧，这里就能接着听。'),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
+                        // TV 空态落点：无行可落时焦点停空态卡，
+                        // 不掉 scope 让首键被自救吞；手机/PC 原样。
+                        television
+                            ? FocusRing(
+                                radius: 20,
+                                scale: 1,
+                                child: Focus(
+                                  autofocus: true,
+                                  child: GroupCard(
+                                    padding: const EdgeInsets.all(20),
+                                    children: [
+                                      Text(
+                                        tr('先看一部剧，这里就能接着听。'),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : GroupCard(
+                                padding: const EdgeInsets.all(20),
+                                children: [
+                                  Text(
+                                    tr('先看一部剧，这里就能接着听。'),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              ),
                       if (history.isNotEmpty) ...[
                         _title(tr('继续听')),
                         GroupCard(
@@ -168,10 +200,12 @@ class _ListenPageState extends State<ListenPage> {
                             vertical: 6,
                           ),
                           children: [
-                            for (final entry in history)
+                            for (final (index, entry) in history.indexed)
                               _ListenRow(
                                 store: store,
                                 drama: entry.drama,
+                                // TV 首焦落第一行，六键进页即有落点。
+                                autofocus: television && index == 0,
                                 subtitle: entry.finished
                                     ? tr('已看完 · 从头听')
                                     : tr('听到第 {0} 集', [entry.episode]),
@@ -189,10 +223,14 @@ class _ListenPageState extends State<ListenPage> {
                             vertical: 6,
                           ),
                           children: [
-                            for (final drama in favorites)
+                            for (final (index, drama) in favorites.indexed)
                               _ListenRow(
                                 store: store,
                                 drama: drama,
+                                autofocus:
+                                    television &&
+                                    history.isEmpty &&
+                                    index == 0,
                                 subtitle: [
                                   SourceSite.byId(drama.source).name,
                                   if (drama.episodes > 0)
@@ -228,6 +266,7 @@ class _ListenRow extends StatelessWidget {
     required this.subtitle,
     required this.loading,
     required this.onTap,
+    this.autofocus = false,
   });
 
   final LocalStore store;
@@ -235,6 +274,7 @@ class _ListenRow extends StatelessWidget {
   final String subtitle;
   final bool loading;
   final VoidCallback onTap;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -242,6 +282,7 @@ class _ListenRow extends StatelessWidget {
     return FocusRing(
       radius: 12,
       child: InkWell(
+        autofocus: autofocus,
         borderRadius: BorderRadius.circular(12),
         onTap: loading ? null : onTap,
         child: Padding(

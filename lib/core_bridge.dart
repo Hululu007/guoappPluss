@@ -240,6 +240,27 @@ class CoverAsset {
   final Uint8List? bytes;
 }
 
+/// TMDB 封面响应上限：海报正常几百 KB，8MB 足够；
+/// 超限按封面不可用处理，不把异常大响应整包读进内存。
+const tmdbCoverMaxBytes = 8 * 1024 * 1024;
+
+/// 带上限收集响应字节：累计超 [maxBytes] 立即抛
+/// [AppFailure]（与封面不可用同口径），不继续读。
+@visibleForTesting
+Future<List<int>> collectCoverBytesLimited(
+  Stream<List<int>> stream, {
+  int maxBytes = tmdbCoverMaxBytes,
+}) async {
+  final bytes = <int>[];
+  await for (final chunk in stream) {
+    if (bytes.length + chunk.length > maxBytes) {
+      throw AppFailure(tr('海报暂不可用'));
+    }
+    bytes.addAll(chunk);
+  }
+  return bytes;
+}
+
 abstract class AppRepository {
   Future<void> syncIncognito(String mode, {bool clear = false}) async {}
   Future<void> resetNetwork() async {}
@@ -1923,12 +1944,22 @@ class NativeRepository extends AppRepository {
   @override
   Future<CoverAsset> cover(Drama drama, {bool force = false}) {
     final key = '${drama.id}\u0000${drama.cover}';
-    if (force) return _loadCover(drama, key, force: true);
-    final pending = _coverInflight[key];
+    // force 用独立 inflight key 去重：多处同时重试只发一轮，
+    // 且不与普通请求串结果（普通在途可能是旧缓存路径，
+    // force 必须真重取；force 在途也不能让普通请求搭车
+    // 拿到绕过缓存的结果语义）。两路各自完成、各自记账。
+    final inflightKey = force ? '$key\u0000force' : key;
+    final pending = _coverInflight[inflightKey];
     if (pending != null) return pending;
-    final future = _loadCover(drama, key);
-    _coverInflight[key] = future;
-    future.whenComplete(() => _coverInflight.remove(key)).ignore();
+    final future = _loadCover(drama, key, force: force);
+    _coverInflight[inflightKey] = future;
+    future
+        .whenComplete(() {
+          if (identical(_coverInflight[inflightKey], future)) {
+            _coverInflight.remove(inflightKey);
+          }
+        })
+        .ignore();
     return future;
   }
 
@@ -1970,10 +2001,10 @@ class NativeRepository extends AppRepository {
         if (response.statusCode < 200 || response.statusCode >= 300) {
           throw AppFailure(tr('海报暂不可用'));
         }
-        final bytes = await response.fold<List<int>>(
-          [],
-          (all, chunk) => all..addAll(chunk),
-        );
+        if (response.contentLength > tmdbCoverMaxBytes) {
+          throw AppFailure(tr('海报暂不可用'));
+        }
+        final bytes = await collectCoverBytesLimited(response);
         if (epoch != access?.profileEpoch) {
           throw AppFailure(tr('用户已切换，请重新操作'));
         }

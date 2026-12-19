@@ -119,7 +119,10 @@ bool shouldBlockFocusKey({
   required bool textFieldFocused,
   required bool keyboardControls,
   Size logicalSize = Size.zero,
-  bool touchscreen = true,
+  // 与 DuanjuApp/AppDevice 同口径：默认 false = 未知，不默认
+  // 有触摸，否则调用方漏传时无触摸横屏大屏（盒子误判手机
+  // 形态）的遥控键会被当真手机吞掉。
+  bool touchscreen = false,
 }) {
   if (television) return false;
   if (key == LogicalKeyboardKey.tab) return true;

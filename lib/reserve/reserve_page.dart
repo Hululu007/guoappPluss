@@ -32,6 +32,20 @@ class _ReservePageState extends State<ReservePage> {
     profileId: widget.store.profile.id,
   );
 
+  /// TV 预约/取消后原行或按钮被拆、焦点掉回 scope：下一帧
+  /// 落回本页首个可见可聚焦项（已预约行/候选预约钮/空态
+  /// 卡），六键不中断。焦点还在真实节点上就不抢。
+  void _restoreFocusAfterChange() {
+    if (!AppScope.televisionOf(context)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      focusFirstInContent(context);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
   Future<void> _reserve(Drama drama) async {
     final store = widget.store;
     // 无痕站源不落预约账本，与不新增收藏一致。
@@ -52,6 +66,7 @@ class _ReservePageState extends State<ReservePage> {
     }
     if (!mounted) return;
     setState(() {});
+    _restoreFocusAfterChange();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(tr('已预约「{0}」，更新后会提醒你', [drama.title]))),
     );
@@ -62,6 +77,7 @@ class _ReservePageState extends State<ReservePage> {
     await FollowNotifier.syncReservations(widget.store);
     if (!mounted) return;
     setState(() {});
+    _restoreFocusAfterChange();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(tr('已取消预约「{0}」（追剧保留）', [item.drama.title]))),
     );
@@ -183,6 +199,19 @@ class _ReservePageState extends State<ReservePage> {
 
   @override
   Widget build(BuildContext context) {
+    // TV 形态接页键逐格走（只在本页子树内，行尾备注/取消钮
+    // 左右可达）；手机/PC 不接，触摸与鼠标键盘原样。
+    final television = AppScope.televisionOf(context);
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) =>
+          television ? remotePageKey(context, event) : KeyEventResult.ignored,
+      child: _page(context, television),
+    );
+  }
+
+  Widget _page(BuildContext context, bool television) {
     final store = widget.store;
     return Scaffold(
       body: SafeArea(
@@ -224,15 +253,34 @@ class _ReservePageState extends State<ReservePage> {
                         ),
                       ),
                       if (reserved.isEmpty)
-                        GroupCard(
-                          padding: const EdgeInsets.all(20),
-                          children: [
-                            Text(
-                              tr('还没有预约，从下面挑一部等下一季吧。'),
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        )
+                        // TV 且无候选时空态卡是落点；有候选时首焦
+                        // 直接落首个预约钮（见下），空态卡不抢。
+                        television && candidates.isEmpty
+                            ? FocusRing(
+                                radius: 20,
+                                scale: 1,
+                                child: Focus(
+                                  autofocus: true,
+                                  child: GroupCard(
+                                    padding: const EdgeInsets.all(20),
+                                    children: [
+                                      Text(
+                                        tr('还没有预约，从下面挑一部等下一季吧。'),
+                                        textAlign: TextAlign.center,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
+                            : GroupCard(
+                                padding: const EdgeInsets.all(20),
+                                children: [
+                                  Text(
+                                    tr('还没有预约，从下面挑一部等下一季吧。'),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                ],
+                              )
                       else
                         GroupCard(
                           padding: const EdgeInsets.symmetric(
@@ -240,10 +288,11 @@ class _ReservePageState extends State<ReservePage> {
                             vertical: 6,
                           ),
                           children: [
-                            for (final item in reserved)
+                            for (final (index, item) in reserved.indexed)
                               _ReservedRow(
                                 store: store,
                                 item: item,
+                                autofocus: television && index == 0,
                                 status: _statusOf(item),
                                 onOpen: () => openPage<void>(
                                   context,
@@ -271,10 +320,14 @@ class _ReservePageState extends State<ReservePage> {
                             vertical: 6,
                           ),
                           children: [
-                            for (final drama in candidates)
+                            for (final (index, drama) in candidates.indexed)
                               _CandidateRow(
                                 store: store,
                                 drama: drama,
+                                autofocus:
+                                    television &&
+                                    reserved.isEmpty &&
+                                    index == 0,
                                 onReserve: () => unawaited(_reserve(drama)),
                               ),
                           ],
@@ -300,6 +353,7 @@ class _ReservedRow extends StatelessWidget {
     required this.onOpen,
     required this.onEdit,
     required this.onCancel,
+    this.autofocus = false,
   });
 
   final LocalStore store;
@@ -308,6 +362,7 @@ class _ReservedRow extends StatelessWidget {
   final VoidCallback onOpen;
   final VoidCallback onEdit;
   final VoidCallback onCancel;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -320,6 +375,7 @@ class _ReservedRow extends StatelessWidget {
           child: FocusRing(
             radius: 12,
             child: InkWell(
+              autofocus: autofocus,
               borderRadius: BorderRadius.circular(12),
               onTap: onOpen,
               child: Padding(
@@ -368,15 +424,25 @@ class _ReservedRow extends StatelessWidget {
             ),
           ),
         ),
-        IconButton(
-          tooltip: tr('备注与预计日期'),
-          icon: const Icon(Icons.event_note_outlined),
-          onPressed: onEdit,
+        // 行尾钮套焦点环：TV 右键逐格可达且落点可见（此前
+        // 只有默认 focusColor，环口径与全站不一致）。
+        FocusRing(
+          radius: 999,
+          scale: 1,
+          child: IconButton(
+            tooltip: tr('备注与预计日期'),
+            icon: const Icon(Icons.event_note_outlined),
+            onPressed: onEdit,
+          ),
         ),
-        IconButton(
-          tooltip: tr('取消预约'),
-          icon: const Icon(Icons.notifications_off_outlined),
-          onPressed: onCancel,
+        FocusRing(
+          radius: 999,
+          scale: 1,
+          child: IconButton(
+            tooltip: tr('取消预约'),
+            icon: const Icon(Icons.notifications_off_outlined),
+            onPressed: onCancel,
+          ),
         ),
       ],
     );
@@ -388,11 +454,13 @@ class _CandidateRow extends StatelessWidget {
     required this.store,
     required this.drama,
     required this.onReserve,
+    this.autofocus = false,
   });
 
   final LocalStore store;
   final Drama drama;
   final VoidCallback onReserve;
+  final bool autofocus;
 
   @override
   Widget build(BuildContext context) {
@@ -431,10 +499,15 @@ class _CandidateRow extends StatelessWidget {
               ],
             ),
           ),
-          FilledButton.tonalIcon(
-            onPressed: onReserve,
-            icon: const Icon(Icons.notifications_active_outlined, size: 18),
-            label: Text(tr('预约')),
+          FocusRing(
+            radius: 999,
+            scale: 1,
+            child: FilledButton.tonalIcon(
+              autofocus: autofocus,
+              onPressed: onReserve,
+              icon: const Icon(Icons.notifications_active_outlined, size: 18),
+              label: Text(tr('预约')),
+            ),
           ),
         ],
       ),

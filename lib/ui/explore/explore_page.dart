@@ -100,6 +100,44 @@ class ExplorePageState extends State<ExplorePage> {
   final _tabFocus = <String, FocusNode>{};
   final _filterFocus = <String, FocusNode>{};
 
+  /// 页脚重试钮 TV 六键链（每分类一格，分页并存不共用节点）：
+  /// 网格末行下键落重试钮、上键/ error 消失回原末行格。
+  final _footerRetryFocus = <String, FocusNode>{};
+  final _gridFocusHandles = <String, DramaGridFocusHandle>{};
+  final _footerReturnIndex = <String, int>{};
+
+  FocusNode _footerRetryNode(String tabId) => _footerRetryFocus.putIfAbsent(
+    tabId,
+    () => FocusNode(debugLabel: 'explore-footer-retry-$tabId'),
+  );
+
+  DramaGridFocusHandle _gridHandle(String tabId) =>
+      _gridFocusHandles.putIfAbsent(tabId, DramaGridFocusHandle.new);
+
+  /// 网格末行下键：error 态才落重试钮（未构建先滚页脚出来
+  /// 再落焦，落不成回原格）；无 error 返回 false 原地停住。
+  bool _footerDown(String tabId, DramaFeed feed, int index) {
+    if (feed.error.isEmpty || feed.loadingMore) return false;
+    _footerReturnIndex[tabId] = index;
+    final node = _footerRetryNode(tabId);
+    if (focusNodeAttached(node)) {
+      revealFocus(node);
+    } else {
+      final handle = _gridHandle(tabId);
+      ensureFocus(
+        node,
+        scrollIntoView: () => handle.scrollGrid(1),
+        fallback: () => handle.focusIndex(index),
+      );
+    }
+    return true;
+  }
+
+  void _footerUp(String tabId) {
+    final handle = _gridHandle(tabId);
+    handle.focusIndex(_footerReturnIndex[tabId] ?? 0);
+  }
+
   /// 筛选组上次停留下标：组间上下按记忆落点，
   /// 不再每次回首值（first value）丢位置。
   final _filterIndex = <String, int>{};
@@ -336,6 +374,7 @@ class ExplorePageState extends State<ExplorePage> {
       _heroDetail,
       ..._tabFocus.values,
       ..._filterFocus.values,
+      ..._footerRetryFocus.values,
     ]) {
       node.dispose();
     }
@@ -1279,6 +1318,8 @@ class ExplorePageState extends State<ExplorePage> {
               }
             },
             onLeftEdge: _exitLeft,
+            onDownEdge: (index) => _footerDown(tab.id, feed, index),
+            focusHandle: _gridHandle(tab.id),
             onOpen: _open,
             onMore: (drama) => quickFollow(context, widget.store, drama),
           ),
@@ -1290,7 +1331,13 @@ class ExplorePageState extends State<ExplorePage> {
             inset,
             television ? 27 : (phone ? 96 : 16),
           ),
-          sliver: SliverToBoxAdapter(child: FeedFooter(feed: feed)),
+          sliver: SliverToBoxAdapter(
+            child: FeedFooter(
+              feed: feed,
+              retryFocusNode: _footerRetryNode(tab.id),
+              onRetryUp: () => _footerUp(tab.id),
+            ),
+          ),
         ),
       ],
     );

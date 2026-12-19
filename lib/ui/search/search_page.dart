@@ -78,6 +78,28 @@ class SearchPage extends StatefulWidget {
 class _SearchPageState extends State<SearchPage> {
   late final _controller = TextEditingController(text: widget.query);
   final _focus = FocusNode();
+
+  /// 页脚重试钮 TV 六键链：网格末行下键落重试钮，
+  /// 上键/ error 消失回原末行格（见 FeedFooter）。
+  final _footerRetryFocus = FocusNode(debugLabel: 'search-footer-retry');
+  final _gridFocusHandle = DramaGridFocusHandle();
+  int _footerReturnIndex = 0;
+
+  bool _footerDown(DramaFeed feed, int index) {
+    if (feed.error.isEmpty || feed.loadingMore) return false;
+    _footerReturnIndex = index;
+    if (focusNodeAttached(_footerRetryFocus)) {
+      revealFocus(_footerRetryFocus);
+    } else {
+      ensureFocus(
+        _footerRetryFocus,
+        scrollIntoView: () => _gridFocusHandle.scrollGrid(1),
+        fallback: () => _gridFocusHandle.focusIndex(index),
+      );
+    }
+    return true;
+  }
+
   late AppRepository _repository;
   late SourceCatalog _catalog;
   DramaFeed? _results;
@@ -141,6 +163,7 @@ class _SearchPageState extends State<SearchPage> {
     unawaited(_aggSub?.cancel());
     _controller.dispose();
     _focus.dispose();
+    _footerRetryFocus.dispose();
     super.dispose();
   }
 
@@ -747,6 +770,8 @@ class _SearchPageState extends State<SearchPage> {
                   // 不落几何遍历乱跳。
                   onUpEdge: () => revealFocus(_focus),
                   onLeftEdge: () => revealFocus(_focus),
+                  onDownEdge: (index) => _footerDown(results, index),
+                  focusHandle: _gridFocusHandle,
                   onOpen: _open,
                   onMore: (drama) => quickFollow(context, widget.store, drama),
                 ),
@@ -758,7 +783,14 @@ class _SearchPageState extends State<SearchPage> {
                   inset,
                   television ? 27 : 16 + MediaQuery.paddingOf(context).bottom,
                 ),
-                sliver: SliverToBoxAdapter(child: FeedFooter(feed: results)),
+                sliver: SliverToBoxAdapter(
+                  child: FeedFooter(
+                    feed: results,
+                    retryFocusNode: _footerRetryFocus,
+                    onRetryUp: () =>
+                        _gridFocusHandle.focusIndex(_footerReturnIndex),
+                  ),
+                ),
               ),
             ],
           ),

@@ -43,6 +43,18 @@ Future<void> setMiniEdgePause(bool enabled) async {
   await preferences.setBool(_pausePreferenceKey, enabled);
 }
 
+/// 重置全部设置时复位：通知器、落盘键与原生贴边一并关，
+/// 否则设置已重置但小窗仍贴边隐藏、开关显示与实际不一致。
+Future<void> resetMiniEdgeSnap() async {
+  miniEdgeSnap.value = false;
+  miniEdgePause.value = false;
+  _pausedByEdge = false;
+  final preferences = await SharedPreferences.getInstance();
+  await preferences.remove(_preferenceKey);
+  await preferences.remove(_pausePreferenceKey);
+  await _apply(false);
+}
+
 void handleMiniEdgeCall(MethodCall call) {
   if (call.method != 'miniEdgeHidden') return;
   final media = MediaControls.instance;

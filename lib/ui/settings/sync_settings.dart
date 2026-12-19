@@ -171,28 +171,30 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                   if (context.mounted) _snack(context, service.status);
                 },
               ),
-              SettingsTile(
-                title: tr('云端文件损坏时覆盖上传'),
-                subtitle: service.remoteCorrupt
-                    ? tr('云端同步文件已损坏：用本机记录覆盖它，不读取云端文件')
-                    : tr('同步提示云端文件损坏时用：以本机记录覆盖云端，不读取云端文件'),
-                icon: Icons.cloud_off_rounded,
-                enabled: admin,
-                busy: service.busy,
-                onTap: () async {
-                  final accepted = await _confirm(
-                    context,
-                    title: tr('覆盖云端损坏文件？'),
-                    message: tr(
-                      '不读取云端文件，直接用本机记录覆盖。云端原文件（哪怕还能在其他设备恢复）会被替换，请确认本机记录是你要保留的。',
-                    ),
-                    action: tr('覆盖上传'),
-                  );
-                  if (!accepted || !context.mounted) return;
-                  await service.forceUpload();
-                  if (context.mounted) _snack(context, service.status);
-                },
-              ),
+              // 与上方「强制上传覆盖云端」同为 forceUpload：
+              // 平时只留一个，云端真损坏时才露出这个带损坏
+              // 说明的入口，消除重复控件。
+              if (service.remoteCorrupt)
+                SettingsTile(
+                  title: tr('云端文件损坏时覆盖上传'),
+                  subtitle: tr('云端同步文件已损坏：用本机记录覆盖它，不读取云端文件'),
+                  icon: Icons.cloud_off_rounded,
+                  enabled: admin,
+                  busy: service.busy,
+                  onTap: () async {
+                    final accepted = await _confirm(
+                      context,
+                      title: tr('覆盖云端损坏文件？'),
+                      message: tr(
+                        '不读取云端文件，直接用本机记录覆盖。云端原文件（哪怕还能在其他设备恢复）会被替换，请确认本机记录是你要保留的。',
+                      ),
+                      action: tr('覆盖上传'),
+                    );
+                    if (!accepted || !context.mounted) return;
+                    await service.forceUpload();
+                    if (context.mounted) _snack(context, service.status);
+                  },
+                ),
               SettingsTile(
                 title: tr('强制下载覆盖本机'),
                 subtitle: tr('以云端记录为准替换本机，失败自动回滚到本机原记录'),

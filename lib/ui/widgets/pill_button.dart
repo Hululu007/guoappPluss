@@ -28,6 +28,7 @@ class PillButton extends StatelessWidget {
     this.dense = false,
     this.expand = false,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final String label;
@@ -40,6 +41,9 @@ class PillButton extends StatelessWidget {
   final bool dense;
   final bool expand;
   final bool autofocus;
+
+  /// 外层显式焦点链（TV 页脚重试钮等）指定落点；不传走 InkWell 自带节点。
+  final FocusNode? focusNode;
 
   @override
   Widget build(BuildContext context) {
@@ -96,6 +100,7 @@ class PillButton extends StatelessWidget {
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onPressed,
+          focusNode: focusNode,
           autofocus: autofocus,
           focusColor: foreground.withValues(alpha: 0.14),
           hoverColor: foreground.withValues(alpha: 0.08),

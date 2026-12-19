@@ -255,16 +255,8 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('全屏显示时间'), keywords: '全屏 时间 时钟', group: SettingsGroup.playback),
   (title: tr('全屏显示网速'), keywords: '全屏 网速 速度', group: SettingsGroup.playback),
   (title: tr('窗口置顶'), keywords: '置顶 窗口 小窗', group: SettingsGroup.playback),
-  (
-    title: tr('纯黑深色模式'),
-    keywords: '纯黑 深色 oled',
-    group: SettingsGroup.appearance,
-  ),
-  (
-    title: tr('跟随系统取色'),
-    keywords: '取色 系统颜色 主题色',
-    group: SettingsGroup.appearance,
-  ),
+  // 纯黑深色/跟随系统取色现行界面无开关、不生效，不进索引
+  // 免得搜得到却找不到（幽灵设置）；也不要为凑索引接通纯黑。
   (
     title: tr('发现页显示横幅卡片'),
     keywords: '发现页 横幅 hero',
@@ -359,6 +351,63 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('启动时需要登录'), keywords: '启动 登录 密码 用户', group: SettingsGroup.users),
   (title: tr('锁定当前用户'), keywords: '锁定 用户 密码', group: SettingsGroup.users),
 ];
+
+/// 搜索结果的平台/形态过滤：索引是全平台一份，但不少设置项
+/// 只在特定平台或形态下渲染（如窗口置顶仅桌面、字母键盘仅
+/// TV），不过滤就会搜得到、点进去却找不到。按标题与索引原文
+/// tr() 比对（语言切换后两边同译，仍一致）；未列出的恒可见。
+/// 调用方（设置页搜索）与分组 visibleFor 一起用。
+bool settingsSearchEntryVisible(
+  SettingsSearchEntry entry, {
+  required bool television,
+}) {
+  final title = entry.title;
+  bool matches(String source) => title == tr(source);
+  // 桌面专属（窗口置顶卡 Win/Mac/Linux 都渲染，TV 形态的
+  // 桌面窗口同样有，不按 television 挡；小窗置顶仅 Windows）。
+  if (matches('窗口置顶')) return desktopPlatform;
+  if (matches('小窗置顶')) return Platform.isWindows;
+  // 控制组：分组本身桌面非 TV 才可见，组内再分平台。
+  if (matches('快捷键')) return desktopPlatform && !television;
+  if (matches('老板键') || matches('启用老板键')) {
+    return (Platform.isWindows || Platform.isMacOS) && !television;
+  }
+  if (matches('小窗贴边隐藏') || matches('贴边自动暂停')) {
+    return Platform.isWindows && !television;
+  }
+  // TV 专属（外观组电视分支）。
+  if (matches('搜索用字母键盘') || matches('TV 详情背景虚化')) return television;
+  // 非 TV 专属：外观组模糊封面/历史导航四项（+泛称「模糊封面」
+  // 入口指向同一批控件），以及播放组竖屏样式/直达播放两项。
+  if (matches('在主页导航显示历史') ||
+      matches('在主页显示模糊封面按钮') ||
+      matches('模糊所有界面的封面') ||
+      matches('开屏自动模糊封面') ||
+      matches('模糊封面') ||
+      matches('横屏视频也使用竖屏样式') ||
+      matches('点开剧集直接播放（不进入详情页）')) {
+    return !television;
+  }
+  // 安卓专属：播放内核/兼容渲染，以及下载导出整卡三项。
+  if (matches('播放内核') ||
+      matches('兼容渲染模式') ||
+      matches('下载完成后自动导出') ||
+      matches('自动导出后删除 App 内副本') ||
+      matches('手动导出后删除 App 内副本')) {
+    return Platform.isAndroid;
+  }
+  // 移动非 TV 专属：手势组与离开应用自动小窗（画中画）。
+  if (matches('离开应用时自动小窗') ||
+      matches('双击快退/快进') ||
+      matches('滑动调节亮度/音量') ||
+      matches('上下滑动切换剧集') ||
+      matches('竖屏自动隐藏播控') ||
+      matches('状态栏跟随播控隐藏') ||
+      matches('横屏底部进度线')) {
+    return (Platform.isAndroid || Platform.isIOS) && !television;
+  }
+  return true;
+}
 
 typedef OpenSubpage = void Function(String title, WidgetBuilder body);
 
@@ -1364,7 +1413,7 @@ class SettingsSection extends StatelessWidget {
                   '只重置当前用户的倍速、画质、弹幕、手势、播放内核与解码方式，其他用户不受影响。\n历史、收藏、追剧、接口和模块不受影响。',
                 )
               : tr(
-                  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序。',
+                  '外观、语言、播放、弹幕、下载、通知、更新等偏好恢复默认，代理与下载并发、在线模块仓库地址也恢复默认，老板键会被清除。\n保留：历史、收藏、追剧、搜索记录、影视接口、已安装模块、用户、TMDB 密钥、隐私浏览开关、站源开关与顺序、WebDAV 自动同步配置（地址、账号与自动同步开关不动）。',
                 ),
         ),
         actions: [
