@@ -231,15 +231,19 @@ void main() {
   });
 
   group('遥控自救键', () {
-    test('纯遥控确认键无条件算遥控，空格不算', () {
+    test('纯遥控键无条件算遥控，空格不算', () {
       expect(remoteConfirmKey(LogicalKeyboardKey.select), isTrue);
       expect(remoteConfirmKey(LogicalKeyboardKey.gameButtonA), isTrue);
+      // 菜单键同为纯遥控键：模拟器装手机包测 TV 时按菜单键
+      // 必须切电视形态，不能无效（Jordan 雷电模拟器实测）。
+      expect(remoteConfirmKey(LogicalKeyboardKey.contextMenu), isTrue);
       expect(remoteConfirmKey(LogicalKeyboardKey.enter), isFalse);
       expect(remoteConfirmKey(LogicalKeyboardKey.space), isFalse);
       // 纯遥控键不受尺寸/触摸/文本框门槛限制。
       for (final key in [
         LogicalKeyboardKey.select,
         LogicalKeyboardKey.gameButtonA,
+        LogicalKeyboardKey.contextMenu,
       ]) {
         expect(
           remoteRescueKey(
@@ -301,6 +305,49 @@ void main() {
       expect(rescue(true, const Size(1280, 720)), isFalse);
       expect(rescue(false, const Size(720, 1280)), isFalse);
       expect(rescue(false, const Size(1280, 720), textField: true), isFalse);
+    });
+
+    test('模拟器横屏方向/回车/空格算遥控，竖屏不切', () {
+      // 雷电等模拟器有虚拟触摸屏，无触摸判据永远不成立；
+      // 横屏键盘模拟遥控必须能切电视形态，竖屏测手机版不切。
+      for (final key in [
+        LogicalKeyboardKey.arrowDown,
+        LogicalKeyboardKey.enter,
+        LogicalKeyboardKey.space,
+      ]) {
+        expect(
+          remoteRescueKey(
+            key,
+            touchscreen: true,
+            logicalSize: const Size(1280, 720),
+            emulator: true,
+          ),
+          isTrue,
+          reason: '$key',
+        );
+        expect(
+          remoteRescueKey(
+            key,
+            touchscreen: true,
+            logicalSize: const Size(720, 1280),
+            emulator: true,
+          ),
+          isFalse,
+          reason: '$key 竖屏',
+        );
+        // 打字中不切。
+        expect(
+          remoteRescueKey(
+            key,
+            touchscreen: true,
+            logicalSize: const Size(1280, 720),
+            textFieldFocused: true,
+            emulator: true,
+          ),
+          isFalse,
+          reason: '$key 文本框',
+        );
+      }
     });
 
     test('touchscreen 未知默认 false，不堵死方向键自救', () {

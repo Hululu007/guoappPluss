@@ -16,6 +16,7 @@ class AppDevice {
     // 平板由 detect() 探到 FINGER 后明确报 true；未知时
     // 方向键自救还有大屏横屏尺寸门槛兜底，不误切手机。
     this.touchscreen = false,
+    this.emulator = false,
     this.version = '',
     this.usesCompatibleRendering = false,
     this.totalMemoryBytes = 0,
@@ -27,6 +28,11 @@ class AppDevice {
   /// 设备声明有触摸屏。盒子误判成平板时，遥控自救靠它区分
   /// 「无触摸的大屏横屏 = 盒子」与平板外接键盘。
   final bool touchscreen;
+
+  /// 安卓模拟器（雷电/Nox/MuMu/官方 AVD 等）：有虚拟触摸屏，
+  /// 遥控自救靠它放行横屏键盘模拟遥控（方向/回车/空格），
+  /// 否则模拟器装手机包测 TV 永远切不进电视形态。
+  final bool emulator;
   final String version;
   final bool usesCompatibleRendering;
 
@@ -95,12 +101,14 @@ class AppDevice {
       final version = data?['version'];
       final compatible = data?['compatibleRendering'];
       final touchscreen = data?['touchscreen'];
+      final emulator = data?['emulator'];
       final totalMemory = data?['totalMemory'];
       final lowMemory = data?['lowMemoryDevice'];
       final signature = data?['signatureSha256'];
       return AppDevice(
         television: television,
         touchscreen: touchscreen is bool ? touchscreen : fallback.touchscreen,
+        emulator: emulator is bool ? emulator : fallback.emulator,
         version: version is String && version.isNotEmpty
             ? version
             : fallback.version,

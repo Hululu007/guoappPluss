@@ -146,6 +146,31 @@ class MainActivity : FlutterActivity() {
         return runCatching { base.createConfigurationContext(densityOnly) }.getOrDefault(base)
     }
 
+    // 安卓模拟器判定：雷电/Nox/MuMu/官方 AVD 等。模拟器有
+    // 虚拟触摸屏，Dart 遥控自救的方向键判据（无触摸横屏）
+    // 对它永远不成立，装手机包在模拟器测 TV 切不进电视
+    // 形态、播放页菜单键无效控件选不中。判据取 qemu 系统
+    // 属性 + 指纹/型号/硬件特征词，真机不会命中。
+    private fun isEmulatorDevice(): Boolean {
+        val qemu = runCatching {
+            val props = Class.forName("android.os.SystemProperties")
+            val get = props.getMethod("get", String::class.java, String::class.java)
+            listOf("ro.kernel.qemu", "ro.boot.qemu", "ro.hardware")
+                .map { get.invoke(null, it, "") as? String ?: "" }
+        }.getOrDefault(emptyList())
+        if (qemu.take(2).any { it == "1" }) return true
+        val marks = listOf(
+            Build.FINGERPRINT, Build.MODEL, Build.MANUFACTURER, Build.BRAND,
+            Build.DEVICE, Build.PRODUCT, Build.HARDWARE, Build.BOARD,
+            qemu.joinToString(" "),
+        ).joinToString(" ").lowercase()
+        return listOf(
+            "emulator", "sdk_gphone", "generic_x86", "goldfish", "ranchu",
+            "vbox", "ldplayer", "leidian", "nox", "mumu", "genymotion",
+            "google_sdk", "android sdk built for",
+        ).any { marks.contains(it) }
+    }
+
     private val televisionDevice by lazy { computeTelevisionDevice() }
 
     private fun isTelevisionDevice(): Boolean = televisionDevice
@@ -531,6 +556,7 @@ class MainActivity : FlutterActivity() {
                                     // （无触摸大屏横屏）被误报堵死。
                                     "touchscreen" to (resources.configuration.touchscreen !=
                                         Configuration.TOUCHSCREEN_NOTOUCH),
+                                    "emulator" to isEmulatorDevice(),
                                     "version" to version,
                                     "compatibleRendering" to compatibleRendering(),
                                     // 图片缓存分档依据：总内存 + 系统低内存声明。

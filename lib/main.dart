@@ -311,6 +311,7 @@ class _AppBootstrapState extends State<AppBootstrap>
     if (!mounted ||
         (device.television == detected.television &&
             device.touchscreen == detected.touchscreen &&
+            device.emulator == detected.emulator &&
             device.version == detected.version &&
             device.signatureSha256 == detected.signatureSha256)) {
       return;
@@ -413,6 +414,7 @@ class _AppBootstrapState extends State<AppBootstrap>
       onRetry: _initialize,
       television: device.television,
       touchscreen: device.touchscreen,
+      emulator: device.emulator,
       version: device.version,
     );
   }

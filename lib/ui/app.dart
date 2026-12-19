@@ -35,12 +35,18 @@ import 'v3/v3_tokens.dart';
 import 'users/unlock_page.dart';
 import 'widgets/focus_ring.dart';
 
-/// 纯遥控确认键：DPAD_CENTER 映射为 select，手柄 A 为
-/// gameButtonA。键盘/触摸设备产生不了这两个键，任何安卓
-/// 设备上出现都证明是遥控环境。
+/// 纯遥控键：DPAD_CENTER 映射为 select，手柄 A 为
+/// gameButtonA，遥控菜单键为 contextMenu。触摸设备产生
+/// 不了这三个键，任何安卓设备上出现都证明是遥控环境——
+/// 含模拟器里装手机包测 TV：模拟器有虚拟触摸屏，此前
+/// 菜单键不在自救键里、方向/回车被触摸判据挡住，播放页
+/// 一直停在平板形态，菜单键无效、底栏控件选不中
+/// （Jordan 2026-12-19 雷电模拟器实测）。
 @visibleForTesting
 bool remoteConfirmKey(LogicalKeyboardKey key) =>
-    key == LogicalKeyboardKey.select || key == LogicalKeyboardKey.gameButtonA;
+    key == LogicalKeyboardKey.select ||
+    key == LogicalKeyboardKey.gameButtonA ||
+    key == LogicalKeyboardKey.contextMenu;
 
 final _arrowKeys = {
   LogicalKeyboardKey.arrowUp,
@@ -75,20 +81,25 @@ bool _remoteEnvironment({
     logicalSize.height >= 360;
 
 /// 是否该键证明当前是遥控环境、需要从误判形态切回电视形态：
-/// 纯遥控确认键在任何安卓设备上都算；回车/方向键只在
+/// 纯遥控键在任何安卓设备上都算；回车/方向键只在
 /// 无触摸横屏大屏（盒子）上算，且文本框聚焦时不算——
 /// 正在打字按回车是提交、按方向键是移光标，不能把
-/// 输入中的人切去电视形态。
+/// 输入中的人切去电视形态。模拟器例外：它有虚拟触摸屏，
+/// 但横屏下按方向/回车/空格就是在用键盘模拟遥控测 TV
+/// （Jordan 定版双环境验收），同样切电视形态；竖屏模拟器
+/// 测手机版不切。
 @visibleForTesting
 bool remoteRescueKey(
   LogicalKeyboardKey key, {
   required bool touchscreen,
   required Size logicalSize,
   bool textFieldFocused = false,
+  bool emulator = false,
 }) {
   if (remoteConfirmKey(key)) return true;
   if (textFieldFocused) return false;
   if (!_arrowKeys.contains(key) && !_enterKeys.contains(key)) return false;
+  if (emulator) return logicalSize.width > logicalSize.height;
   return _remoteEnvironment(touchscreen: touchscreen, logicalSize: logicalSize);
 }
 
@@ -162,6 +173,7 @@ class DuanjuApp extends StatefulWidget {
     // 与 AppDevice 同口径：默认 false = 未知，不默认有触摸，
     // 否则探不到设备信息时遥控自救方向键判据被堵死。
     this.touchscreen = false,
+    this.emulator = false,
     this.version = '',
   });
   final AppRepository repository;
@@ -170,6 +182,10 @@ class DuanjuApp extends StatefulWidget {
   final VoidCallback? onRetry;
   final bool television;
   final bool touchscreen;
+
+  /// 安卓模拟器（雷电等）：有虚拟触摸屏，遥控自救的方向键
+  /// 判据对它放行横屏键盘遥控，见 [remoteRescueKey]。
+  final bool emulator;
   final String version;
 
   @override
@@ -217,6 +233,13 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       ..addEarlyKeyEventHandler(_scrollPage)
       ..addLateKeyEventHandler(_escape);
     FocusManager.instance.addListener(_rememberFocus);
+    // 遥控自救必须排在播放页的硬件键处理之前：平板/手机
+    // 播放页把方向键当快进/音量、空格当暂停并 claim，
+    // 只挂焦点 early handler 时自救永远轮不到，误判形态
+    // 的盒子/模拟器在播放页按什么都切不回电视形态。
+    // 本 handler 在 App 启动时最先注册，播放页后注册，
+    // 硬件键按注册序分发，自救先行。
+    HardwareKeyboard.instance.addHandler(_rescueRemoteHardwareKey);
     _loadSystemColor();
   }
 
@@ -232,6 +255,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   void dispose() {
     _backgroundPlayback.dispose();
     FocusManager.instance.removeListener(_rememberFocus);
+    HardwareKeyboard.instance.removeHandler(_rescueRemoteHardwareKey);
     FocusManager.instance
       ..removeEarlyKeyEventHandler(_blockKeyboardFocus)
       ..removeEarlyKeyEventHandler(_leaveTextField)
@@ -351,6 +375,14 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
         : KeyEventResult.ignored;
   }
 
+  /// 硬件键层遥控自救（见 initState 注册处注释）：只在
+  /// 非电视形态、按下时介入，切形态这一下吞掉，下一键起
+  /// 遥控全通；其余键一律放行不影响现有处理。
+  bool _rescueRemoteHardwareKey(KeyEvent event) {
+    if (_television || event is! KeyDownEvent) return false;
+    return _rescueRemote(event.logicalKey);
+  }
+
   bool _rescueRemote(LogicalKeyboardKey key) {
     if (desktopPlatform || isTelevisionFlavor || widget.television) {
       return false;
@@ -364,6 +396,7 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
       touchscreen: widget.touchscreen,
       logicalSize: size,
       textFieldFocused: focusedTextField() != null,
+      emulator: widget.emulator,
     )) {
       return false;
     }
