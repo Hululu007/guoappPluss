@@ -724,11 +724,24 @@ void main() {
       final drama = Drama(id: 'x', source: id, sourceId: 'c1', title: '分类剧');
       final detail = await service.detail(drama);
 
+      // resolve 进实例前要 await 脚本文件存在性检查（真实文件
+      // IO），pumpEventQueue 只排空微任务/定时器，CI 负载下
+      // IO 完成可能晚于它，断言时调用还没进通道（2026-12-19
+      // 定时构建 shard 1 偶发 playerOrder 为空即此因）。有界
+      // 轮询等到进实例为止，超时仍按原断言报出实际顺序。
+      Future<void> waitPlayerOrder(List<String> expected) async {
+        for (var i = 0; i < 500; i++) {
+          if (playerOrder.join(',') == expected.join(',')) return;
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+        expect(playerOrder, expected);
+      }
+
       // 当前集解析占着实例，下一集预载排队；用户切到第 3 集：
       // 排队预载被取消让路，第 3 集紧随当前集跑，不等预载。
       gates['play/1'] = Completer<void>();
       final current = service.resolve(detail.drama, detail.episodes[0]);
-      await pumpEventQueue();
+      await waitPlayerOrder(['play/1']);
       final preload = service.resolve(
         detail.drama,
         detail.episodes[1],
@@ -746,7 +759,7 @@ void main() {
       );
       final switched = service.resolve(detail.drama, detail.episodes[2]);
       await pumpEventQueue();
-      expect(playerOrder, ['play/1']);
+      expect(playerOrder, ['play/1']); // 排队中，未进实例
       gates['play/1']!.complete();
       await Future.wait([current, switched]);
       await preloadExpectation;
@@ -762,7 +775,7 @@ void main() {
         detail.episodes[1],
         preload: true,
       );
-      await pumpEventQueue();
+      await waitPlayerOrder(['play/2']);
       final sameEpisode = service.resolve(detail.drama, detail.episodes[1]);
       await pumpEventQueue();
       expect(playerOrder, ['play/2']);
