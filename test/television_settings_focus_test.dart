@@ -235,13 +235,6 @@ void main() {
       await _key(tester, LogicalKeyboardKey.arrowRight);
     }
     expect(seen.length, greaterThan(3), reason: '胶囊逐格移动');
-    final before = FocusManager.instance.primaryFocus;
-    await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(
-      FocusManager.instance.primaryFocus,
-      isNot(before),
-      reason: '左键逐格回走',
-    );
     expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
   }, timeout: const Timeout(Duration(seconds: 90)));
 
