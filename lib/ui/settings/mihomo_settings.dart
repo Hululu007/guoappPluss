@@ -46,8 +46,9 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
   }
 
   /// 异步加载期无可聚焦项，加载完焦点常掉在 scope 上
-  /// 整页按键失效：遥控形态焦点悬空时补落首项，已有真实
-  /// 焦点（用户已操作）不抢。
+  /// 整页按键失效：遥控形态焦点悬空时补落开启/停止代理
+  /// 开关（当前状态项，不落状态卡的刷新图标钮），无开关
+  /// 时才落首项；已有真实焦点（用户已操作）不抢。
   void _focusWhenLoaded() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -58,6 +59,27 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
       }
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
+      for (final title in [tr('开启代理'), tr('停止代理'), tr('一键开启代理')]) {
+        FocusNode? found;
+        void walk(Element element) {
+          if (found != null) return;
+          final widget = element.widget;
+          if (widget is Text && widget.data == title) {
+            final node = Focus.of(element);
+            if (node.canRequestFocus && node is! FocusScopeNode) {
+              found = node;
+              return;
+            }
+          }
+          element.visitChildElements(walk);
+        }
+
+        (context as Element).visitChildElements(walk);
+        if (found != null) {
+          revealFocus(found!);
+          return;
+        }
+      }
       focusFirstInContent(context);
     });
   }

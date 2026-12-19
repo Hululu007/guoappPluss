@@ -341,7 +341,16 @@ class WebDavConfigView extends StatefulWidget {
   State<WebDavConfigView> createState() => _WebDavConfigViewState();
 }
 
-class _WebDavConfigViewState extends State<WebDavConfigView> {
+class _WebDavConfigViewState extends State<WebDavConfigView>
+    with SettingsUnsavedGuardMixin<WebDavConfigView> {
+  // 未保存判据按已保存配置比对：切组/关子页前设置页据此
+  // 拦截确认，保存成功后自动变干净不再误拦。
+  @override
+  bool get hasUnsavedText =>
+      _url.text.trim() != SyncService.instance.url ||
+      _username.text.trim() != SyncService.instance.username ||
+      _password.text.isNotEmpty;
+
   final _url = TextEditingController(text: SyncService.instance.url);
   final _username = TextEditingController(text: SyncService.instance.username);
   final _password = TextEditingController();
@@ -501,7 +510,14 @@ class MigrationView extends StatefulWidget {
   State<MigrationView> createState() => _MigrationViewState();
 }
 
-class _MigrationViewState extends State<MigrationView> {
+class _MigrationViewState extends State<MigrationView>
+    with SettingsUnsavedGuardMixin<MigrationView> {
+  // 配对码/手动地址填了一半切走就没了，同样拦截确认；
+  // 接收成功后清空（见 _receive），不再误拦。
+  @override
+  bool get hasUnsavedText =>
+      _pin.text.isNotEmpty || _manualAddress.text.isNotEmpty;
+
   MigrationSender? _sender;
   List<MigrationDevice> _devices = const [];
   MigrationDevice? _selected;
@@ -628,6 +644,8 @@ class _MigrationViewState extends State<MigrationView> {
         preserveDisplayMode: true,
       );
       if (!mounted) return;
+      _pin.clear();
+      _manualAddress.clear();
       _message = tr('迁移完成，记录已恢复');
       unawaited(offerRestoredModules(context, widget.store));
     } catch (failure) {

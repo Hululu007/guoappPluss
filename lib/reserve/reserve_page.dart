@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../app_language.dart';
 import '../follow_notifications.dart';
@@ -27,6 +28,28 @@ class ReservePage extends StatefulWidget {
 }
 
 class _ReservePageState extends State<ReservePage> {
+  /// TV 显式方向链节点：已预约行主体与候选预约钮各按
+  /// 剧 id 一份。候选预约钮上键走显式链（见 _CandidateRow
+  /// 的 onArrowUp），不再按几何落到同列的取消预约钮——
+  /// 上键后顺手 OK 就误取消，正是 P2 要堵的误操作。
+  /// 手机/PC 不挂节点，触摸鼠标原样。
+  final _reservedNodes = <String, FocusNode>{};
+  final _candidateNodes = <String, FocusNode>{};
+
+  FocusNode _nodeFor(Map<String, FocusNode> nodes, String id) =>
+      nodes.putIfAbsent(id, FocusNode.new);
+
+  @override
+  void dispose() {
+    for (final node in _reservedNodes.values) {
+      node.dispose();
+    }
+    for (final node in _candidateNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
   ReservationBook get _book => ReservationBook(
     widget.store.preferences,
     profileId: widget.store.profile.id,
@@ -292,6 +315,9 @@ class _ReservePageState extends State<ReservePage> {
                               _ReservedRow(
                                 store: store,
                                 item: item,
+                                focusNode: television
+                                    ? _nodeFor(_reservedNodes, item.id)
+                                    : null,
                                 autofocus: television && index == 0,
                                 status: _statusOf(item),
                                 onOpen: () => openPage<void>(
@@ -324,6 +350,32 @@ class _ReservePageState extends State<ReservePage> {
                               _CandidateRow(
                                 store: store,
                                 drama: drama,
+                                focusNode: television
+                                    ? _nodeFor(_candidateNodes, drama.id)
+                                    : null,
+                                // 上键显式链：上一候选的预约钮；
+                                // 首个候选去末个已预约行主体
+                                // （不是行尾取消钮）；无已预约
+                                // 时无上项，停住不乱跳。
+                                onArrowUp: !television
+                                    ? null
+                                    : () {
+                                        final target = index > 0
+                                            ? _nodeFor(
+                                                _candidateNodes,
+                                                candidates[index - 1].id,
+                                              )
+                                            : reserved.isEmpty
+                                            ? null
+                                            : _nodeFor(
+                                                _reservedNodes,
+                                                reserved.last.id,
+                                              );
+                                        if (target != null &&
+                                            focusNodeAttached(target)) {
+                                          focusSync(target);
+                                        }
+                                      },
                                 autofocus:
                                     television &&
                                     reserved.isEmpty &&
@@ -354,10 +406,12 @@ class _ReservedRow extends StatelessWidget {
     required this.onEdit,
     required this.onCancel,
     this.autofocus = false,
+    this.focusNode,
   });
 
   final LocalStore store;
   final WatchReservation item;
+  final FocusNode? focusNode;
   final String status;
   final VoidCallback onOpen;
   final VoidCallback onEdit;
@@ -376,6 +430,7 @@ class _ReservedRow extends StatelessWidget {
             radius: 12,
             child: InkWell(
               autofocus: autofocus,
+              focusNode: focusNode,
               borderRadius: BorderRadius.circular(12),
               onTap: onOpen,
               child: Padding(
@@ -455,12 +510,21 @@ class _CandidateRow extends StatelessWidget {
     required this.drama,
     required this.onReserve,
     this.autofocus = false,
+    this.focusNode,
+    this.onArrowUp,
   });
 
   final LocalStore store;
   final Drama drama;
   final VoidCallback onReserve;
   final bool autofocus;
+  final FocusNode? focusNode;
+
+  /// TV 上键显式去向（非空即 TV 形态）：回调里落焦到
+  /// 合理相邻项；无论落没落成，上键都被吞掉，绝不
+  /// 放行给几何最近邻落到同列取消预约钮。手机/PC 为
+  /// null，不包键位层。
+  final VoidCallback? onArrowUp;
 
   @override
   Widget build(BuildContext context) {
@@ -502,15 +566,39 @@ class _CandidateRow extends StatelessWidget {
           FocusRing(
             radius: 999,
             scale: 1,
-            child: FilledButton.tonalIcon(
-              autofocus: autofocus,
-              onPressed: onReserve,
-              icon: const Icon(Icons.notifications_active_outlined, size: 18),
-              label: Text(tr('预约')),
+            child: _arrowUpKey(
+              FilledButton.tonalIcon(
+                autofocus: autofocus,
+                focusNode: focusNode,
+                onPressed: onReserve,
+                icon: const Icon(
+                  Icons.notifications_active_outlined,
+                  size: 18,
+                ),
+                label: Text(tr('预约')),
+              ),
             ),
           ),
         ],
       ),
+    );
+  }
+
+  Widget _arrowUpKey(Widget child) {
+    final onArrowUp = this.onArrowUp;
+    if (onArrowUp == null) return child;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (event is KeyUpEvent ||
+            event.logicalKey != LogicalKeyboardKey.arrowUp) {
+          return KeyEventResult.ignored;
+        }
+        onArrowUp();
+        return KeyEventResult.handled;
+      },
+      child: child,
     );
   }
 }

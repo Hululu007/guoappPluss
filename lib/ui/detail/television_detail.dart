@@ -92,7 +92,7 @@ enum _Column { left, right }
 
 /// 左栏按钮稳定 id：剧评/更新已读等条件钮异步插入或消失时，
 /// 焦点认 id 不认下标，同一焦点环不换标签（287 审计 P1）。
-enum _ActionId { play, follow, update, other, reviews, description }
+enum _ActionId { play, follow, update, other, reviews, more, description }
 
 /// 右栏行序：选集标题行的排序开关在最上，其下季/线路/分组/网格。
 enum _Row { order, seasons, lines, ranges, grid }
@@ -110,6 +110,9 @@ class TelevisionDetail extends StatefulWidget {
     required this.onDescription,
     this.onOtherFollows,
     this.onReviews,
+    this.onDownload,
+    this.onSwitchSource,
+    this.onRelated,
   });
   final DramaDetails details;
   final LocalStore store;
@@ -123,6 +126,14 @@ class TelevisionDetail extends StatefulWidget {
 
   /// 剧评入口（仅有真实评论数据的站源传入，null 时不显示）。
   final VoidCallback? onReviews;
+
+  /// 「更多功能」菜单项（六键可达）：下载选集 / 换源播放 /
+  /// 相关作品，复用手机/PC 同一逻辑。null 时该项不出现
+  /// （无下载能力或集数未就绪、相关预探无数据），三项全
+  /// null 时左栏不显示「更多功能」钮，不留空白入口。
+  final VoidCallback? onDownload;
+  final VoidCallback? onSwitchSource;
+  final VoidCallback? onRelated;
 
   @override
   State<TelevisionDetail> createState() => TelevisionDetailState();
@@ -778,6 +789,64 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }),
   );
 
+  /// 「更多功能」菜单：下载选集 / 换源播放 / 相关作品收进一个
+  /// 左栏钮（直排三钮在 960×540 全钮齐全时会溢出）。弹窗首项
+  /// autofocus，上下方向 + OK（空格/回车同 OK 走 ActivateIntent）
+  /// 可达，返回/ESC 关闭；关闭后还焦左栏「更多功能」触发钮
+  /// （游标 _actionId 不动，refocus 只收回主体焦点）。选中先关
+  /// 菜单再执行回调，回调同步压入的页面/弹窗成为当前路由时
+  /// refocus 的 isCurrent 守卫不抢焦，其关闭还焦由调用方
+  /// whenComplete(refocus) 负责。
+  void _showMoreMenu() {
+    final items = <(IconData, String, VoidCallback)>[
+      if (widget.onDownload case final onDownload?)
+        (Icons.download_rounded, tr('下载选集'), onDownload),
+      if (widget.onSwitchSource case final onSwitchSource?)
+        (Icons.swap_horiz_rounded, tr('换源播放'), onSwitchSource),
+      if (widget.onRelated case final onRelated?)
+        (Icons.grid_view_rounded, tr('相关作品'), onRelated),
+    ];
+    if (items.isEmpty) return;
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (dialogContext) => Dialog(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                  child: Text(
+                    tr('更多功能'),
+                    style: Theme.of(dialogContext).textTheme.titleLarge
+                        ?.copyWith(fontWeight: FontWeight.w800),
+                  ),
+                ),
+                for (final (index, (icon, label, action)) in items.indexed)
+                  TileFocus(
+                    builder: (focusNode) => ListTile(
+                      focusNode: focusNode,
+                      autofocus: index == 0,
+                      leading: Icon(icon),
+                      title: Text(label),
+                      onTap: () {
+                        Navigator.of(dialogContext).pop();
+                        action();
+                      },
+                    ),
+                  ),
+                const SizedBox(height: 12),
+              ],
+            ),
+          ),
+        ),
+      ).whenComplete(refocus),
+    );
+  }
+
   /// 横排（季/线路/分组）焦点 reveal：最小滚动、不居中、首末钳制。
   /// 纵向换行或行内小步移动时已可见的横排不动，不再整排跳到居中。
   void _reveal() => WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1012,7 +1081,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   /// 左栏尺寸决策：海报 96×144、钮高 46 间距 10 为常态；高度吃紧
-  /// （960×540 且六钮齐全）时先逐级缩钮高，再缩海报，简介行数随
+  /// （960×540 且七钮齐全）时先逐级缩钮高，再缩海报，简介行数随
   /// 剩余高增减，保证不溢出。极端矮屏再隐藏标签行保操作钮。
   ({
     double posterWidth,
@@ -1398,6 +1467,17 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           false,
           onReviews,
         ),
+      if (widget.onDownload != null ||
+          widget.onSwitchSource != null ||
+          widget.onRelated != null)
+        (
+          _ActionId.more,
+          Icons.more_horiz_rounded,
+          tr('更多功能'),
+          FontWeight.w500,
+          false,
+          _showMoreMenu,
+        ),
       if (_details.drama.description.isNotEmpty)
         (
           _ActionId.description,
@@ -1411,7 +1491,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   /// 操作钮竖排全宽钉左栏底：立即/继续播放→追剧→更新已读→
-  /// 为其他用户追剧→剧评→简介，条件项不出现时其余上移补位。
+  /// 为其他用户追剧→剧评→更多功能→简介，条件项不出现时其余上移补位。
   Widget _actions(
     ({
       double posterWidth,

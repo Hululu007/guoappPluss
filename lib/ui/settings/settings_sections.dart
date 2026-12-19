@@ -953,6 +953,7 @@ class SettingsSection extends StatelessWidget {
             compact: compact,
           ),
           _PrefChips<double>(
+            anchorId: 'playback-speed',
             compact: compact,
             options: {
               for (final speed in playbackSpeeds) speed: _speedLabel(speed),
@@ -1000,6 +1001,7 @@ class SettingsSection extends StatelessWidget {
               value: _qualityLabel(preferences.quality),
             ),
             _PrefChips<int>(
+              anchorId: 'playback-quality',
               compact: compact,
               options: {
                 for (final quality in qualities)
@@ -2231,13 +2233,17 @@ class _PrefHeader extends StatelessWidget {
 }
 
 /// 播放偏好 chips：与全站胶囊同档（高 30 / 字 12）；选中白底黑字。
+/// 整排挂锚点、选中 chip 带 selected 语义：进详情首落点与
+/// 搜索定位落当前值 chip，不落无意义的首 chip（如 0.5×）。
 class _PrefChips<T> extends StatelessWidget {
   const _PrefChips({
+    required this.anchorId,
     required this.options,
     required this.value,
     required this.onChanged,
     this.compact = false,
   });
+  final String anchorId;
   final Map<T, String> options;
   final T value;
   final ValueChanged<T> onChanged;
@@ -2248,12 +2254,16 @@ class _PrefChips<T> extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
-    return Wrap(
-      spacing: compact ? 6 : V3.chipGap,
-      runSpacing: compact ? 6 : V3.chipGap,
-      children: [
-        for (final option in options.entries)
-          FocusRing(
+    return SettingsItemAnchor(
+      id: anchorId,
+      child: Wrap(
+        spacing: compact ? 6 : V3.chipGap,
+        runSpacing: compact ? 6 : V3.chipGap,
+        children: [
+          for (final option in options.entries)
+            Semantics(
+              selected: option.key == value,
+              child: FocusRing(
             radius: 999,
             child: Material(
               color: option.key == value
@@ -2305,8 +2315,10 @@ class _PrefChips<T> extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-      ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

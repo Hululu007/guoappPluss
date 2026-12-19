@@ -24,6 +24,127 @@ Future<void> saveSetting(
   }
 });
 
+/// 设置详情注册表：设置页持有，详情/子页往里登记两件事——
+/// ①设置项锚点（搜索定位与首落点找具体控件，如倍速 chips
+/// 落当前值而不是首 chip）；②子页未保存文本判据（切组/关
+/// 子页前拦截，不静默丢输入）。手机整页不挂注册表，锚点与
+/// 守卫都是空操作，手机形态不变。
+class SettingsDetailRegistry {
+  final _anchors = <String, BuildContext>{};
+  bool Function()? _dirtyChecker;
+
+  void registerAnchor(String id, BuildContext context) =>
+      _anchors[id] = context;
+
+  void unregisterAnchor(String id, BuildContext context) {
+    if (_anchors[id] == context) _anchors.remove(id);
+  }
+
+  BuildContext? anchorContext(String id) {
+    final context = _anchors[id];
+    return context != null && context.mounted ? context : null;
+  }
+
+  void registerDirtyChecker(bool Function() checker) =>
+      _dirtyChecker = checker;
+
+  void unregisterDirtyChecker(bool Function() checker) {
+    if (_dirtyChecker == checker) _dirtyChecker = null;
+  }
+
+  bool get hasDirtyChecker => _dirtyChecker != null;
+  bool get hasUnsavedText => _dirtyChecker?.call() ?? false;
+}
+
+class SettingsDetailScope extends InheritedWidget {
+  const SettingsDetailScope({
+    super.key,
+    required this.registry,
+    required super.child,
+  });
+  final SettingsDetailRegistry registry;
+
+  static SettingsDetailRegistry? maybeOf(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<SettingsDetailScope>()?.registry;
+
+  @override
+  bool updateShouldNotify(SettingsDetailScope oldWidget) =>
+      registry != oldWidget.registry;
+}
+
+/// 设置项锚点：包住一个设置项（或一排 chips），把位置登记
+/// 到注册表，设置页据此落焦/滚动到该项。无注册表时直通。
+class SettingsItemAnchor extends StatefulWidget {
+  const SettingsItemAnchor({super.key, required this.id, required this.child});
+  final String id;
+  final Widget child;
+
+  @override
+  State<SettingsItemAnchor> createState() => _SettingsItemAnchorState();
+}
+
+class _SettingsItemAnchorState extends State<SettingsItemAnchor> {
+  SettingsDetailRegistry? _registry;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final registry = SettingsDetailScope.maybeOf(context);
+    if (registry != _registry) {
+      _registry?.unregisterAnchor(widget.id, context);
+      _registry = registry;
+      _registry?.registerAnchor(widget.id, context);
+    }
+  }
+
+  @override
+  void didUpdateWidget(SettingsItemAnchor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.id != widget.id) {
+      _registry?.unregisterAnchor(oldWidget.id, context);
+      _registry?.registerAnchor(widget.id, context);
+    }
+  }
+
+  @override
+  void dispose() {
+    _registry?.unregisterAnchor(widget.id, context);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// 子页未保存守卫：子页表单 State 混入并实现 hasUnsavedText，
+/// 登记「有没有没保存的输入」判据；设置页切组/关子页前查它，
+/// 有未保存先弹确认（六键可操作），不再静默丢文本。判据要按
+/// 已保存值比对（保存成功后自动变干净），不要只看字段非空。
+/// 手机整页无注册表时登记为空操作。
+mixin SettingsUnsavedGuardMixin<T extends StatefulWidget> on State<T> {
+  SettingsDetailRegistry? _guardRegistry;
+  late final bool Function() _guardChecker = () => hasUnsavedText;
+
+  bool get hasUnsavedText;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final registry = SettingsDetailScope.maybeOf(context);
+    if (registry != _guardRegistry) {
+      _guardRegistry?.unregisterDirtyChecker(_guardChecker);
+      _guardRegistry = registry;
+      _guardRegistry?.registerDirtyChecker(_guardChecker);
+    }
+  }
+
+  @override
+  void dispose() {
+    _guardRegistry?.unregisterDirtyChecker(_guardChecker);
+    super.dispose();
+  }
+}
+
 /// 忙碌按钮：busy 时拦动作但保持可聚焦。onPressed 变 null
 /// 会让正停在按钮上的遥控焦点掉回 scope，下一键被焦点
 /// 自救送到页面首个控件（如设置搜索框）——全域同病统一
@@ -352,7 +473,11 @@ class SiteCapsule extends StatelessWidget {
         : dark
         ? V3.textPrimary
         : skin.primaryText;
-    return FocusRing(
+    // selected 语义与白底同源：锚点定位/读屏认当前值胶囊，
+    // 不落无意义的首个胶囊。
+    return Semantics(
+      selected: selected,
+      child: FocusRing(
       radius: 999,
       child: Material(
         color: selected
@@ -402,6 +527,7 @@ class SiteCapsule extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }

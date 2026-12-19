@@ -698,12 +698,21 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     return result;
   }
 
-  void _download() => unawaited(
-    _coveredByPage(
-      () => openPage<void>(
-        context,
-        (_) => DownloadPickerPage(store: widget.store, detail: _detail),
-      ),
+  void _download() => unawaited(_downloadPage());
+
+  /// TV「更多功能→下载选集」要等选集页返回后还焦，故单独
+  /// 暴露 Future；手机/PC 调用点仍走上面的 void 入口不变。
+  Future<void> _downloadPage() => _coveredByPage(
+    () => openPage<void>(
+      context,
+      (pageContext) {
+        final page = DownloadPickerPage(store: widget.store, detail: _detail);
+        // 下载选集页无 autofocus：TV 形态包一层初始落焦，
+        // 六键进页即有可见焦点环；手机/PC 原样不包。
+        return AppScope.formFactorOf(pageContext) == FormFactor.television
+            ? _TvInitialFocus(child: page)
+            : page;
+      },
     ),
   );
 
@@ -1443,6 +1452,28 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
             ? () => unawaited(
                 _manageOtherFollows(
                   details.drama,
+                ).whenComplete(() => _televisionDetail.currentState?.refocus()),
+              )
+            : null,
+        // 「更多功能」三项复用手机/PC 同一逻辑；无能力/未就绪/
+        // 无数据传 null 隐藏该项。关闭/返回后 whenComplete 还焦
+        // 左栏触发钮（游标仍停在「更多功能」）。
+        onDownload: _canDownload && _ready
+            ? () => unawaited(
+                _downloadPage().whenComplete(
+                  () => _televisionDetail.currentState?.refocus(),
+                ),
+              )
+            : null,
+        onSwitchSource: () => unawaited(
+          _switchSource(
+            details.drama,
+          ).whenComplete(() => _televisionDetail.currentState?.refocus()),
+        ),
+        onRelated: _relatedItems.isNotEmpty
+            ? () => unawaited(
+                _openRelatedDialog(
+                  details,
                 ).whenComplete(() => _televisionDetail.currentState?.refocus()),
               )
             : null,
@@ -2683,6 +2714,92 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
   }
 
+  /// TV 相关作品弹窗：与手机面板同一预探数据（_relatedItems，
+  /// 入口有数据才显示），形态对齐换源 TV 弹窗——首项 autofocus、
+  /// TileFocus 白色细边、方向 + OK 可达、返回关闭。选中先关
+  /// 弹窗再压新详情并等其返回，调用方 whenComplete 才能在
+  /// 回到本详情时还焦触发钮（不提前抢焦）。
+  Future<void> _openRelatedDialog(DramaDetails details) async {
+    final drama = details.drama;
+    final items = [
+      for (final item in _relatedItems)
+        if (item.id != drama.id) item,
+    ].take(12).toList();
+    if (items.isEmpty) return;
+    final picked = await showDialog<Drama>(
+      context: context,
+      builder: (dialogContext) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640, maxHeight: 720),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 20, 24, 8),
+                child: Text(
+                  tr('相关作品'),
+                  style: Theme.of(
+                    dialogContext,
+                  ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800),
+                ),
+              ),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final item = items[index];
+                    return TileFocus(
+                      builder: (focusNode) => ListTile(
+                        focusNode: focusNode,
+                        autofocus: index == 0,
+                        leading: SizedBox(
+                          width: 44,
+                          height: 60,
+                          child: DramaCover(
+                            drama: item,
+                            radius: 8,
+                            details: false,
+                          ),
+                        ),
+                        title: Text(
+                          item.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          [
+                            if (item.category.isNotEmpty) item.category,
+                            if (item.episodeLabel.isNotEmpty)
+                              item.episodeLabel,
+                            SourceSite.byId(item.source).name,
+                          ].join(' · '),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        trailing: const Icon(Icons.chevron_right_rounded),
+                        onTap: () => Navigator.of(dialogContext).pop(item),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    await _coveredByPage(
+      () => openPage<void>(
+        context,
+        (_) => DetailPage(store: widget.store, drama: picked),
+      ),
+    );
+  }
+
   /// 查全季面板：系列头（图标+剧名+全N季）+ 季卡列表（封面/季标/状态/
   /// 当前勾选）+ 去搜索。预约只留页面上的待上线季卡，面板内不再重复。
   Future<void> _openSeasonsSheet(DramaDetails details) async {
@@ -3745,6 +3862,79 @@ class _EpisodeCell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// TV 初始落焦包装：目标页（下载选集）自身无 autofocus 时，
+/// 首帧后把焦点落到页内顶栏最右的可聚焦控件（下载页即
+/// 「加入下载」，集数已预选，OK 直接加入；其禁用时落 ⋮ 菜单），
+/// 之后方向键走全局最近邻遍历、OK 激活、返回退出。页内已有
+/// 焦点（用户已操作/页面自带 autofocus）时不抢。
+class _TvInitialFocus extends StatefulWidget {
+  const _TvInitialFocus({required this.child});
+  final Widget child;
+
+  @override
+  State<_TvInitialFocus> createState() => _TvInitialFocusState();
+}
+
+class _TvInitialFocusState extends State<_TvInitialFocus> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _focusFirst());
+  }
+
+  bool _inside(BuildContext? nodeContext) {
+    if (nodeContext == null) return false;
+    var found = false;
+    nodeContext.visitAncestorElements((element) {
+      if (element == context) {
+        found = true;
+        return false;
+      }
+      return true;
+    });
+    return found;
+  }
+
+  void _focusFirst() {
+    if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null &&
+        primary is! FocusScopeNode &&
+        _inside(primary.context)) {
+      return;
+    }
+    final candidates = <(FocusNode, Rect)>[];
+    for (final node in FocusScope.of(context).descendants) {
+      if (node is FocusScopeNode ||
+          !node.canRequestFocus ||
+          node.skipTraversal ||
+          !_inside(node.context)) {
+        continue;
+      }
+      final box = node.context!.findRenderObject();
+      if (box is! RenderBox || !box.attached || !box.hasSize) continue;
+      if (box.size.isEmpty) continue;
+      candidates.add((node, box.localToGlobal(Offset.zero) & box.size));
+    }
+    if (candidates.isEmpty) return;
+    // 顶栏带（页头行）内取最右；无顶栏候选时按阅读序首个。
+    final header = candidates.where((c) => c.$2.top < 100).toList()
+      ..sort((a, b) => b.$2.right.compareTo(a.$2.right));
+    if (header.isNotEmpty) {
+      focusSync(header.first.$1);
+      return;
+    }
+    candidates.sort((a, b) {
+      final byTop = a.$2.top.compareTo(b.$2.top);
+      return byTop != 0 ? byTop : a.$2.left.compareTo(b.$2.left);
+    });
+    focusSync(candidates.first.$1);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _DescriptionDialog extends StatefulWidget {

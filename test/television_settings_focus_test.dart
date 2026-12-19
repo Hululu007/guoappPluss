@@ -144,7 +144,10 @@ void main() {
     // 详情里挪一格，左回分组、上回搜索框，右键应回恢复位。
     await _key(tester, LogicalKeyboardKey.arrowDown);
     final resume = FocusManager.instance.primaryFocus;
-    for (var i = 0; i < 6 && !_groupFocused(tester, 'playback'); i++) {
+    // 首落点为当前倍速 chip，下键可能落自定义滑杆（左键调值
+    // 不逃逸）；先上回 chips 再左出回分组。
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    for (var i = 0; i < 12 && !_groupFocused(tester, 'playback'); i++) {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
     expect(_groupFocused(tester, 'playback'), isTrue, reason: '左边缘回分组');
@@ -158,7 +161,7 @@ void main() {
     );
     // 有查询：回搜索框输入，右键去清除钮不进详情；清除后
     // 焦点回搜索框，再右键又进详情。
-    for (var i = 0; i < 6 && !_groupFocused(tester, 'playback'); i++) {
+    for (var i = 0; i < 12 && !_groupFocused(tester, 'playback'); i++) {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
     await _key(tester, LogicalKeyboardKey.arrowUp);

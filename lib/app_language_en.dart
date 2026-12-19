@@ -1,4 +1,10 @@
 const englishTexts = <String, String>{
+  '更多功能': 'More actions',
+  '有未保存的内容': 'Unsaved changes',
+  '「{0}」里有还没保存的输入，离开会丢弃。':
+      '"{0}" has unsaved input that will be discarded if you leave.',
+  '丢弃并离开': 'Discard and leave',
+  '左右选柱 · OK看当天': 'Left/Right to pick a bar · OK to view the day',
   'mihomo 内核': 'mihomo kernel',
   '代理内核 mihomo': 'Proxy kernel (mihomo)',
   '下载内核': 'Download kernel',

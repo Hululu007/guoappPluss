@@ -191,13 +191,9 @@ void main() {
     );
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(_primaryTooltip, isNot('重试海报'), reason: '上键不落封面重试钮');
-    // 预约钮在最右列，正上方同列最近的是取消预约钮（分区
-    // 最近邻口径），上键先落它，再左键逐格回行主体——不
-    // 强改全局评分让上键跳过同列钮直达行主体。
-    expect(_primaryTooltip, '取消预约', reason: '上键落同列取消钮');
-    await _key(tester, LogicalKeyboardKey.arrowLeft);
-    await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(_primaryTooltip, isNull, reason: '左键逐格回行主体');
+    // 预约钮上键走显式链回已预约行主体，绝不落同列取消钮
+    // （顺手 OK 误取消，P2）。
+    expect(_primaryTooltip, isNull, reason: '上键回行主体不落取消钮');
     expect(
       _primaryRect().contains(tester.getCenter(find.text('已预约的剧'))),
       isTrue,

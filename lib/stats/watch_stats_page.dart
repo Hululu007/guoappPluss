@@ -40,7 +40,53 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   _Period _period = _Period.week;
   int? _selectedBar;
 
+  /// TV 显式焦点链节点：周期分段与趋势柱各一份。柱节点
+  /// 按下标复用（切周期 7/31/12 柱共用同一批节点，身份
+  /// 稳定不漂移）；手机/PC 不挂这些节点，触摸原样。
+  final _segmentNodes = {
+    for (final period in _Period.values) period: FocusNode(),
+  };
+  final _barNodes = <FocusNode>[];
+
+  /// TV 当前落焦的柱下标（null = 焦点不在柱上）：返回键
+  /// 据此先还焦分段、再按才退页（钻入/钻出口径）。
+  int? _focusedBar;
+
+  /// TV 上次落焦的周期分段：柱上键还焦到这里，而不是
+  /// 几何最近邻乱落（分段与柱列宽不对齐）。
+  _Period _focusedSegment = _Period.week;
+
   LocalStore get store => widget.store;
+
+  @override
+  void dispose() {
+    for (final node in _segmentNodes.values) {
+      node.dispose();
+    }
+    for (final node in _barNodes) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  FocusNode _barNode(int index) {
+    while (_barNodes.length <= index) {
+      _barNodes.add(FocusNode());
+    }
+    return _barNodes[index];
+  }
+
+  /// 当前周期里「今天/本月/本年」对应的柱下标：分段下键
+  /// 进柱区先落这根（或已选中的那根），不按几何落到
+  /// 与分段同列的任意一根。
+  int _currentBarIndex() {
+    final now = DateTime.now();
+    return switch (_period) {
+      _Period.week => now.weekday - 1,
+      _Period.month => now.day - 1,
+      _Period.year => now.month - 1,
+    };
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -55,12 +101,18 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
     );
   }
 
-  /// TV 纯展示段（趋势/画像/日历/时段）可聚焦停靠：仿
+  /// TV 纯展示段（画像/日历/时段）可聚焦停靠：仿
   /// diary_view 的可聚焦滚动区，下键逐段落焦并滚入、能滚
   /// 到底看完注脚，不再卡在分段钮下不去。段内无可聚焦
   /// 子控件，左右键停住不横跳到分段/常看行；上下交页键。
   /// 手机/PC 不包，版式与触摸原样。
   Widget _displaySection(BuildContext context, String key, Widget child) {
+    // 趋势段 TV 例外：段内柱子逐根可聚焦，段本身再停靠
+    // 一格只会挡住下键进柱（段矩形罩住全部柱子，几何
+    // 下键直接跳到下一段）。其余纯展示段照旧整段停靠。
+    if (key == 'stats-trend' && AppScope.televisionOf(context)) {
+      return KeyedSubtree(key: ValueKey(key), child: child);
+    }
     // 四展示段各带 ValueKey：常看段（top）在画像与日历之间
     // 显隐时，无 key 的同类型 FocusRing 按位置错位复用，
     // 日历的焦点节点会被时段段接管、焦点漂移一整段；带
@@ -87,53 +139,64 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
 
   Widget _page(BuildContext context) => Theme(
     data: glassOverlayTheme(context),
-    child: Scaffold(
-      appBar: GlassAppBar(title: tr('观看统计')),
-      body: ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final stats = WatchStats.of(
-            history: store.historyAll,
-            followingCount: store.favoritesAll.length,
-          );
-          final log = WatchLog(store.preferences, profileId: store.profile.id);
-          return ListView(
-            padding: const EdgeInsets.fromLTRB(14, 6, 14, 32),
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                spacing: 14,
-                children: [
-                  _summary(context, log),
-                  _displaySection(context, 'stats-trend', _trend(context, log)),
-                  _displaySection(
-                    context,
-                    'stats-portrait',
-                    _portrait(context, stats, log),
-                  ),
-                  if (stats.top.isNotEmpty) _top(context, stats),
-                  _displaySection(
-                    context,
-                    'stats-calendar',
-                    _calendar(context, log),
-                  ),
-                  _displaySection(
-                    context,
-                    'stats-hours',
-                    _hours(context, stats),
-                  ),
-                  Text(
-                    tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    // TV 焦点在趋势柱上时返回键先钻出柱区、还焦周期
+    // 分段（选中当天保留），再按返回才退页；焦点不在
+    // 柱上、以及手机/PC，返回照常退页不拦截。
+    child: PopScope<void>(
+      canPop: !(AppScope.televisionOf(context) && _focusedBar != null),
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        final node = _segmentNodes[_focusedSegment]!;
+        if (focusNodeAttached(node)) focusSync(node);
+      },
+      child: Scaffold(
+        appBar: GlassAppBar(title: tr('观看统计')),
+        body: ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final stats = WatchStats.of(
+              history: store.historyAll,
+              followingCount: store.favoritesAll.length,
+            );
+            final log = WatchLog(store.preferences, profileId: store.profile.id);
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 32),
+              children: [
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  spacing: 14,
+                  children: [
+                    _summary(context, log),
+                    _displaySection(context, 'stats-trend', _trend(context, log)),
+                    _displaySection(
+                      context,
+                      'stats-portrait',
+                      _portrait(context, stats, log),
                     ),
-                  ),
-                ],
-              ),
-            ],
-          );
-        },
+                    if (stats.top.isNotEmpty) _top(context, stats),
+                    _displaySection(
+                      context,
+                      'stats-calendar',
+                      _calendar(context, log),
+                    ),
+                    _displaySection(
+                      context,
+                      'stats-hours',
+                      _hours(context, stats),
+                    ),
+                    Text(
+                      tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            );
+          },
+        ),
       ),
     ),
   );
@@ -331,6 +394,7 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
 
   Widget _segmented(BuildContext context) {
     final dark = glassDarkOf(context);
+    final television = AppScope.televisionOf(context);
     return Container(
       height: 36,
       padding: const EdgeInsets.all(3),
@@ -346,33 +410,37 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
             Expanded(
               child: FocusRing(
                 radius: 13,
-                child: Material(
-                  color: period == _period
-                      ? (dark
-                            ? const Color(0xFF6E675F)
-                            : const Color(0xFFD8D2CC))
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(13),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    // TV 首焦落当前周期分段，进页即有落点；
-                    // 切周期后 autofocus 随选中走但节点不重挂，
-                    // 不抢焦。手机/PC 不自动聚焦。
-                    autofocus:
-                        AppScope.televisionOf(context) && period == _period,
-                    onTap: () => setState(() {
-                      _period = period;
-                      _selectedBar = null;
-                    }),
-                    child: Center(
-                      child: Text(
-                        tr(period.label),
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: period == _period
-                              ? (dark ? Colors.white : Colors.black)
-                              : (dark ? V3.textTertiary : null),
+                child: _segmentKey(
+                  context,
+                  period,
+                  Material(
+                    color: period == _period
+                        ? (dark
+                              ? const Color(0xFF6E675F)
+                              : const Color(0xFFD8D2CC))
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(13),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      // TV 首焦落当前周期分段，进页即有落点；
+                      // 切周期后 autofocus 随选中走但节点不重挂，
+                      // 不抢焦。手机/PC 不自动聚焦、不挂链节点。
+                      autofocus: television && period == _period,
+                      focusNode: television ? _segmentNodes[period] : null,
+                      onTap: () => setState(() {
+                        _period = period;
+                        _selectedBar = null;
+                      }),
+                      child: Center(
+                        child: Text(
+                          tr(period.label),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: period == _period
+                                ? (dark ? Colors.white : Colors.black)
+                                : (dark ? V3.textTertiary : null),
+                          ),
                         ),
                       ),
                     ),
@@ -382,6 +450,30 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
             ),
         ],
       ),
+    );
+  }
+
+  /// TV 分段键位：下键显式进趋势柱区，落已选中的柱、
+  /// 没选过落今天那根，不按几何落到与分段同列的任意
+  /// 一根；左右切段、上键仍交页键几何。手机/PC 不包。
+  Widget _segmentKey(BuildContext context, _Period period, Widget child) {
+    if (!AppScope.televisionOf(context)) return child;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onFocusChange: (focused) {
+        if (focused) _focusedSegment = period;
+      },
+      onKeyEvent: (_, event) {
+        if (event is KeyUpEvent ||
+            event.logicalKey != LogicalKeyboardKey.arrowDown) {
+          return KeyEventResult.ignored;
+        }
+        final node = _barNode(_selectedBar ?? _currentBarIndex());
+        if (focusNodeAttached(node)) focusSync(node);
+        return KeyEventResult.handled;
+      },
+      child: child,
     );
   }
 
@@ -516,11 +608,141 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
 
   Widget _trend(BuildContext context, WatchLog log) {
     final dark = glassDarkOf(context);
+    final television = AppScope.televisionOf(context);
     final bars = _bars(log);
     final maxSeconds = bars.fold(0, (m, b) => b.seconds > m ? b.seconds : m);
     final selected = _selectedBar != null && _selectedBar! < bars.length
         ? bars[_selectedBar!]
         : null;
+
+    Widget barColumn(
+      int index,
+      ({String label, String detail, int seconds, bool current}) bar,
+    ) {
+      // TV 已选中的柱提亮（与今天柱同档），移开焦点后仍
+      // 看得出选的是哪天；手机/PC 视觉不变。
+      final bright =
+          bar.current || (television && _selectedBar == index);
+      return Column(
+        mainAxisAlignment: MainAxisAlignment.end,
+        spacing: 6,
+        children: [
+          Text(
+            bar.seconds > 0 && bar.seconds == maxSeconds
+                ? tr('{0}分', [(bar.seconds / 60).ceil()])
+                : '',
+            style: TextStyle(
+              fontSize: 11,
+              color: dark ? V3.textTertiary : null,
+            ),
+          ),
+          Container(
+            width: switch (_period) {
+              _Period.week => 34,
+              _Period.month => 7,
+              _Period.year => 18,
+            },
+            height: maxSeconds == 0
+                ? 4
+                : 4 + 118.0 * bar.seconds / maxSeconds,
+            decoration: BoxDecoration(
+              gradient: bright
+                  ? const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Colors.white, Color(0xFFB8B2AA)],
+                    )
+                  : const LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [Color(0xFF9A938C), Color(0xFF5C564F)],
+                    ),
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(6),
+              ),
+            ),
+          ),
+          SizedBox(
+            height: 16,
+            child: Text(
+              bar.label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: bar.current ? FontWeight.w700 : FontWeight.w400,
+                color: bar.current
+                    ? null
+                    : (dark ? V3.textTertiary : null),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    // TV 柱子逐根可聚焦：左右逐柱移动（两端停住不串
+    // 侧栏/分段）、上键还焦来时的周期分段、下键交页键
+    // 去下一段、OK（空格/回车/select 全局 ActivateIntent）
+    // 选中看当天，焦点白色细边。手机/PC 保持原触摸
+    // GestureDetector，不挂焦点节点。
+    Widget barCell(
+      int index,
+      ({String label, String detail, int seconds, bool current}) bar,
+    ) {
+      if (!television) {
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => setState(() => _selectedBar = index),
+          child: barColumn(index, bar),
+        );
+      }
+      return FocusRing(
+        radius: 8,
+        scale: 1,
+        child: Focus(
+          canRequestFocus: false,
+          skipTraversal: true,
+          onFocusChange: (focused) {
+            if (!mounted) return;
+            final next = focused
+                ? index
+                : (_focusedBar == index ? null : _focusedBar);
+            if (next != _focusedBar) setState(() => _focusedBar = next);
+          },
+          onKeyEvent: (_, event) {
+            if (event is KeyUpEvent) return KeyEventResult.ignored;
+            switch (event.logicalKey) {
+              case LogicalKeyboardKey.arrowLeft:
+                if (index > 0) focusSync(_barNode(index - 1));
+                return KeyEventResult.handled;
+              case LogicalKeyboardKey.arrowRight:
+                if (index < bars.length - 1) {
+                  focusSync(_barNode(index + 1));
+                }
+                return KeyEventResult.handled;
+              case LogicalKeyboardKey.arrowUp:
+                final node = _segmentNodes[_focusedSegment]!;
+                if (focusNodeAttached(node)) focusSync(node);
+                return KeyEventResult.handled;
+              default:
+                // 下键交页键去画像段；OK/空格/回车交全局
+                // ActivateIntent 触发 InkWell 选中。
+                return KeyEventResult.ignored;
+            }
+          },
+          child: Material(
+            color: Colors.transparent,
+            borderRadius: BorderRadius.circular(8),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              focusNode: _barNode(index),
+              onTap: () => setState(() => _selectedBar = index),
+              child: barColumn(index, bar),
+            ),
+          ),
+        ),
+      );
+    }
+
     return GroupCard(
       padding: const EdgeInsets.all(14),
       children: [
@@ -549,7 +771,10 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                     borderRadius: BorderRadius.circular(999),
                   ),
                   child: Text(
-                    selected?.detail ?? tr('点柱子看当天'),
+                    selected?.detail ??
+                        (television
+                            ? tr('左右选柱 · OK看当天')
+                            : tr('点柱子看当天')),
                     style: TextStyle(
                       fontSize: 12,
                       color: dark ? V3.textTertiary : null,
@@ -579,74 +804,7 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
                       for (final (index, bar) in bars.indexed)
-                        Expanded(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: () => setState(() => _selectedBar = index),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              spacing: 6,
-                              children: [
-                                Text(
-                                  bar.seconds > 0 && bar.seconds == maxSeconds
-                                      ? tr('{0}分', [(bar.seconds / 60).ceil()])
-                                      : '',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    color: dark ? V3.textTertiary : null,
-                                  ),
-                                ),
-                                Container(
-                                  width: switch (_period) {
-                                    _Period.week => 34,
-                                    _Period.month => 7,
-                                    _Period.year => 18,
-                                  },
-                                  height: maxSeconds == 0
-                                      ? 4
-                                      : 4 + 118.0 * bar.seconds / maxSeconds,
-                                  decoration: BoxDecoration(
-                                    gradient: bar.current
-                                        ? const LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [
-                                              Colors.white,
-                                              Color(0xFFB8B2AA),
-                                            ],
-                                          )
-                                        : const LinearGradient(
-                                            begin: Alignment.topCenter,
-                                            end: Alignment.bottomCenter,
-                                            colors: [
-                                              Color(0xFF9A938C),
-                                              Color(0xFF5C564F),
-                                            ],
-                                          ),
-                                    borderRadius: const BorderRadius.vertical(
-                                      top: Radius.circular(6),
-                                    ),
-                                  ),
-                                ),
-                                SizedBox(
-                                  height: 16,
-                                  child: Text(
-                                    bar.label,
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: bar.current
-                                          ? FontWeight.w700
-                                          : FontWeight.w400,
-                                      color: bar.current
-                                          ? null
-                                          : (dark ? V3.textTertiary : null),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+                        Expanded(child: barCell(index, bar)),
                     ],
                   ),
                 ],
