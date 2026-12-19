@@ -530,6 +530,10 @@ class _Cover extends StatelessWidget {
       child: CoverImage(
         drama: drama,
         repository: AppScope.of(context).repository,
+        // TV 小封面不渲染重试钮：候选行封面在行主体外，封面
+        // 失败时重试钮会抢下键落点，六键逐格被它劫走；手机/
+        // PC 触摸鼠标保留点按重试。
+        retryable: !AppScope.televisionOf(context),
         placeholder: ColoredBox(
           color: Theme.of(context).colorScheme.surfaceContainerHighest,
         ),

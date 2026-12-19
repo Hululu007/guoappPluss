@@ -800,9 +800,9 @@ void main() {
     expect(next.hasPrimaryFocus, isTrue, reason: '先滚再找落到远处下一项');
   }, timeout: const Timeout(Duration(seconds: 90)));
 
-  testWidgets('先滚再找仍无候选：当前焦点滚回视口，环不留屏外', (tester) async {
-    final first = FocusNode(debugLabel: 'scroll-back-first');
-    final far = FocusNode(debugLabel: 'scroll-back-far');
+  testWidgets('先滚再找多段：2400 间隔远项一段够不着也能到达', (tester) async {
+    final first = FocusNode(debugLabel: 'scroll-multi-first');
+    final far = FocusNode(debugLabel: 'scroll-multi-far');
     final scroll = ScrollController();
     addTearDown(() {
       first.dispose();
@@ -826,8 +826,10 @@ void main() {
                       focusNode: first,
                       child: const SizedBox(width: 200, height: 40),
                     ),
-                    // 下一项远在大半屏滚动+放宽候选之外：先滚
-                    // 再找必然失败，焦点必须被滚回视口。
+                    // 下一项在 2440：一段大半屏（450）+放宽
+                    // 候选（240）远远够不着，必须同代际连滚
+                    // 几段才进候选范围。此前一段失败就滚回，
+                    // 远项永远够不到。
                     const SizedBox(height: 2400),
                     Focus(
                       focusNode: far,
@@ -845,15 +847,118 @@ void main() {
     first.requestFocus();
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-    // 等先滚再找的下一帧重试与滚回都完成。
+    await pumpUntil(
+      tester,
+      () => far.hasPrimaryFocus,
+      maxFrames: 30,
+      reason: '多段先滚再找到达远项',
+    );
+    expect(first.hasPrimaryFocus, isFalse);
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('末项下键无候选：多段滚到底仍无候选，当前焦点滚回视口', (tester) async {
+    final first = FocusNode(debugLabel: 'scroll-back-first');
+    final scroll = ScrollController();
+    addTearDown(() {
+      first.dispose();
+      scroll.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => remotePageKey(context, event),
+              child: SingleChildScrollView(
+                controller: scroll,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Focus(
+                      focusNode: first,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    // 末项之后只有纯展示长段：多段滚到底也
+                    // 找不到候选，焦点必须被滚回视口，环不
+                    // 留屏外。
+                    const SizedBox(height: 2400),
+                    const SizedBox(height: 400),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
     await tester.pump();
-    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // 给多段滚动+到底滚回留足帧数（否定/终态断言）。
+    await pumpFrames(tester, 30);
     expect(first.hasPrimaryFocus, isTrue, reason: '无候选焦点不乱跳');
     expect(scroll.offset, lessThan(1), reason: '当前焦点已滚回视口顶');
     final box = first.context!.findRenderObject()! as RenderBox;
     final rect = box.localToGlobal(Offset.zero) & box.size;
     expect(rect.top, greaterThanOrEqualTo(0), reason: '焦点环在屏内');
     expect(rect.bottom, lessThanOrEqualTo(600));
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('先滚再找途中焦点移走：旧链不抢回也不继续滚', (tester) async {
+    final other = FocusNode(debugLabel: 'scroll-moved-other');
+    final first = FocusNode(debugLabel: 'scroll-moved-first');
+    final far = FocusNode(debugLabel: 'scroll-moved-far');
+    addTearDown(() {
+      other.dispose();
+      first.dispose();
+      far.dispose();
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) => remotePageKey(context, event),
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Focus(
+                      focusNode: other,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    Focus(
+                      focusNode: first,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    const SizedBox(height: 2400),
+                    Focus(
+                      focusNode: far,
+                      child: const SizedBox(width: 200, height: 40),
+                    ),
+                    const SizedBox(height: 400),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    first.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    // 多段链在途时用户/新链把焦点移走：旧链下一帧必须
+    // 放弃，不能把焦点抢到远项。
+    other.requestFocus();
+    await pumpFrames(tester, 30);
+    expect(other.hasPrimaryFocus, isTrue, reason: '焦点移走旧链不抢');
+    expect(far.hasPrimaryFocus, isFalse);
+    expect(first.hasPrimaryFocus, isFalse);
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('设置详情候选收窄详情区，右键不横跳分组列', (tester) async {

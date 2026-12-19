@@ -74,10 +74,18 @@ Future<bool> _confirm(
 /// 设置「备份」分组里的云同步与换机迁移卡片。
 /// 手机触摸 / PC 鼠标 / TV 遥控共用 SettingsTile 焦点体系。
 class SyncSettingsCard extends StatefulWidget {
-  const SyncSettingsCard({super.key, required this.store, required this.open});
+  const SyncSettingsCard({
+    super.key,
+    required this.store,
+    required this.open,
+    this.service,
+  });
 
   final LocalStore store;
   final SyncOpenSubpage open;
+
+  /// 测试注入；生产不传走单例。
+  final SyncService? service;
 
   @override
   State<SyncSettingsCard> createState() => _SyncSettingsCardState();
@@ -100,16 +108,20 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final open = widget.open;
-    final service = SyncService.instance;
+    final service = widget.service ?? SyncService.instance;
     final admin = store.profile.admin && !store.locked;
     return ListenableBuilder(
       // store 一并监听：待补装清单变化时补装入口即时显隐。
       listenable: Listenable.merge([service, store]),
       builder: (context, _) {
         final lastSync = service.lastSyncAt;
+        // 全卡稳定 ValueKey：remoteCorrupt/冲突/补装入口异步
+        // 插入时，其后 tile 的元素与焦点节点按 key 对位，
+        // 不按位置复用变身成新入口（TV 焦点停在原项上）。
         return SettingsCard(
           children: [
             SettingsTile(
+              key: const ValueKey('sync-webdav'),
               title: tr('WebDAV 云同步'),
               subtitle: !admin
                   ? tr('需要管理员')
@@ -130,6 +142,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
             ),
             if (service.configured) ...[
               SwitchTile(
+                key: const ValueKey('sync-auto'),
                 title: tr('自动同步'),
                 subtitle: tr('启动时拉取云端，退出或切后台时上传；失败不阻塞使用'),
                 icon: Icons.sync_rounded,
@@ -139,6 +152,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                     : null,
               ),
               SettingsTile(
+                key: const ValueKey('sync-now'),
                 title: tr('立即同步'),
                 subtitle: service.busy ? tr('同步中') : service.status,
                 icon: Icons.cloud_upload_rounded,
@@ -154,6 +168,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 },
               ),
               SettingsTile(
+                key: const ValueKey('sync-force-upload'),
                 title: tr('强制上传覆盖云端'),
                 subtitle: tr('以本机记录为准覆盖云端，云端较新的记录会被替换'),
                 icon: Icons.upload_rounded,
@@ -176,6 +191,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               // 说明的入口，消除重复控件。
               if (service.remoteCorrupt)
                 SettingsTile(
+                  key: const ValueKey('sync-remote-corrupt'),
                   title: tr('云端文件损坏时覆盖上传'),
                   subtitle: tr('云端同步文件已损坏：用本机记录覆盖它，不读取云端文件'),
                   icon: Icons.cloud_off_rounded,
@@ -196,6 +212,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                   },
                 ),
               SettingsTile(
+                key: const ValueKey('sync-force-download'),
                 title: tr('强制下载覆盖本机'),
                 subtitle: tr('以云端记录为准替换本机，失败自动回滚到本机原记录'),
                 icon: Icons.download_rounded,
@@ -222,6 +239,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               ),
               if (service.hasPendingConflict) ...[
                 SettingsTile(
+                  key: const ValueKey('sync-conflict'),
                   title: tr('处理同步冲突'),
                   subtitle: tr('本机与云端（{0}）都改过，已保留本机记录', [
                     service.pendingConflict?.deviceName ?? '',
@@ -281,6 +299,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
             ],
             if (store.hasRestoredModules)
               SettingsTile(
+                key: const ValueKey('sync-restored-modules'),
                 title: tr('补装备份里的模块'),
                 subtitle: tr('还有 {0} 个模块未安装（取消/失败/不在仓库的都在这里）', [
                   store.restoredModules.length,
@@ -290,6 +309,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
                 onTap: () => unawaited(offerRestoredModules(context, store)),
               ),
             SettingsTile(
+              key: const ValueKey('sync-migration'),
               title: tr('换机迁移'),
               subtitle: tr('同 Wi-Fi 下 6 位配对码把记录传到新设备'),
               icon: Icons.swap_horiz_rounded,
@@ -297,6 +317,7 @@ class _SyncSettingsCardState extends State<SyncSettingsCard> {
               onTap: () => open(tr('换机迁移'), (_) => MigrationView(store: store)),
             ),
             Padding(
+              key: const ValueKey('sync-scope-note'),
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
               child: Text(
                 _syncScopeNote(),

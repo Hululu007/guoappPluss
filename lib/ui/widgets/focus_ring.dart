@@ -866,9 +866,15 @@ int _remotePageScrollGeneration = 0;
 
 /// 方向键无候选时先滚再找：滚当前节点最近的竖向滚动祖先
 /// 大半屏，下一帧用同一当前节点重试最近邻（新候选已构建/
-/// 进视口）。返回 false 表示无可滚/已到边缘，调用方按真
-/// 边缘处理。重试带代际：连按时旧重试作废，不抢回旧落点；
-/// 当前节点滚动后被移出树则放弃，不落到无关节点。
+/// 进视口）；一段仍找不到就同代际继续滚下一段（最多 8
+/// 段，约 6 屏），直到找到候选或滚到边缘——下一项隔着
+/// 纯展示长段/大卡片时一段大半屏够不着，此前直接滚回，
+/// 远处项永远够不到。滚到底/顶或 8 段用完仍无候选才把
+/// 当前焦点滚回视口。返回 false 表示无可滚/已到边缘，
+/// 调用方按真边缘处理。整条链同一代际：连按新链递增代际
+/// 作废旧链，不抢回旧落点；每段都查焦点已被用户/新链移
+/// 走就不抢、也不滚回拽页面；当前节点滚动后被移出树则
+/// 放弃，不落到无关节点。
 bool _scrollPageAndRetry(
   FocusNode current,
   TraversalDirection direction,
@@ -882,39 +888,65 @@ bool _scrollPageAndRetry(
   if (!position.hasContentDimensions || !position.hasViewportDimension) {
     return false;
   }
-  final step = position.viewportDimension * 0.75;
-  final target = direction == TraversalDirection.down
-      ? math.min(position.pixels + step, position.maxScrollExtent)
-      : math.max(position.pixels - step, position.minScrollExtent);
-  if ((target - position.pixels).abs() < 1) return false;
+
+  // 下一段目标：已到边缘（目标与当前位置差不足 1）返回
+  // null。viewportDimension 每段重读，滚动中途视口尺寸
+  // 变化（旋转/形态切换）也按新尺寸走。
+  double? nextTarget() {
+    if (!position.hasContentDimensions || !position.hasViewportDimension) {
+      return null;
+    }
+    final step = position.viewportDimension * 0.75;
+    final target = direction == TraversalDirection.down
+        ? math.min(position.pixels + step, position.maxScrollExtent)
+        : math.max(position.pixels - step, position.minScrollExtent);
+    return (target - position.pixels).abs() < 1 ? null : target;
+  }
+
+  if (nextTarget() == null) return false;
   final generation = ++_remotePageScrollGeneration;
-  traceFocus('remote-scroll-retry $direction -> $target');
-  position.jumpTo(target);
-  _nextFrame((_) {
-    if (generation != _remotePageScrollGeneration) return;
-    if (!focusNodeAttached(current)) return;
-    // 焦点已被用户/新链移走就不抢。
-    final primary = FocusManager.instance.primaryFocus;
-    if (intendedFocusNode() != current &&
-        primary != current &&
-        primary != null &&
-        primary is! FocusScopeNode) {
+
+  void attempt(int segment) {
+    final target = nextTarget();
+    if (target == null) {
+      // 已滚到边缘仍无候选：把当前焦点滚回视口，不让焦点
+      // 环停在屏外——滚动已发生、焦点没动，用户看不见环、
+      // 四方向像全死。
+      _ensureNodeVisible(current, direction);
       return;
     }
-    final moved = focusNearestInDirection(
-      current,
-      direction,
-      focusSync,
-      accept: accept,
-      viewportMargin: 240,
-    );
-    if (!moved) {
-      // 先滚再找仍无候选（下一项比大半屏还远/纯展示长段）：
-      // 把当前焦点滚回视口，不让焦点环停在屏外——此前滚动
-      // 已发生、焦点没动，用户看不见环、四方向像全死。
-      _ensureNodeVisible(current, direction);
-    }
-  });
+    traceFocus('remote-scroll-retry $direction #$segment -> $target');
+    position.jumpTo(target);
+    _nextFrame((_) {
+      if (generation != _remotePageScrollGeneration) return;
+      if (!focusNodeAttached(current)) return;
+      // 焦点已被用户/新链移走就不抢，也不继续滚页面。
+      final primary = FocusManager.instance.primaryFocus;
+      if (intendedFocusNode() != current &&
+          primary != current &&
+          primary != null &&
+          primary is! FocusScopeNode) {
+        return;
+      }
+      final moved = focusNearestInDirection(
+        current,
+        direction,
+        focusSync,
+        accept: accept,
+        viewportMargin: 240,
+      );
+      if (moved) return;
+      if (segment < 8) {
+        attempt(segment + 1);
+      } else {
+        // 8 段用完仍无候选（纯展示超长段）：滚回当前焦点，
+        // 不把环留在屏外。
+        _ensureNodeVisible(current, direction);
+      }
+    });
+  }
+
+  attempt(1);
   return true;
 }
 

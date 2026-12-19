@@ -60,9 +60,17 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   /// 到底看完注脚，不再卡在分段钮下不去。段内无可聚焦
   /// 子控件，左右键停住不横跳到分段/常看行；上下交页键。
   /// 手机/PC 不包，版式与触摸原样。
-  Widget _displaySection(BuildContext context, Widget child) {
-    if (!AppScope.televisionOf(context)) return child;
+  Widget _displaySection(BuildContext context, String key, Widget child) {
+    // 四展示段各带 ValueKey：常看段（top）在画像与日历之间
+    // 显隐时，无 key 的同类型 FocusRing 按位置错位复用，
+    // 日历的焦点节点会被时段段接管、焦点漂移一整段；带
+    // key 后段身份稳定，显隐只增删常看段本身。手机/PC
+    // 不包焦点环，但 key 照带，形态切换也不错位。
+    if (!AppScope.televisionOf(context)) {
+      return KeyedSubtree(key: ValueKey(key), child: child);
+    }
     return FocusRing(
+      key: ValueKey(key),
       radius: V3.radiusCard,
       scale: 1,
       child: Focus(
@@ -97,11 +105,23 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                 spacing: 14,
                 children: [
                   _summary(context, log),
-                  _displaySection(context, _trend(context, log)),
-                  _displaySection(context, _portrait(context, stats, log)),
+                  _displaySection(context, 'stats-trend', _trend(context, log)),
+                  _displaySection(
+                    context,
+                    'stats-portrait',
+                    _portrait(context, stats, log),
+                  ),
                   if (stats.top.isNotEmpty) _top(context, stats),
-                  _displaySection(context, _calendar(context, log)),
-                  _displaySection(context, _hours(context, stats)),
+                  _displaySection(
+                    context,
+                    'stats-calendar',
+                    _calendar(context, log),
+                  ),
+                  _displaySection(
+                    context,
+                    'stats-hours',
+                    _hours(context, stats),
+                  ),
                   Text(
                     tr('总时长按观看进度估算；每日时长从本功能上线起真实记录，之前的日子不补算。统计只存本机。'),
                     style: TextStyle(
@@ -1020,6 +1040,10 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                               child: CoverImage(
                                 drama: item.entry.drama,
                                 repository: AppScope.of(context).repository,
+                                // TV 小封面不渲染重试钮，免得封面
+                                // 失败时重试钮抢方向键落点；手机/
+                                // PC 保留点按重试。
+                                retryable: !AppScope.televisionOf(context),
                                 placeholder: ColoredBox(
                                   color: colors.surfaceContainerHighest,
                                 ),

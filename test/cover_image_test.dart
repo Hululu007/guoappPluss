@@ -114,17 +114,18 @@ Widget _buildSubject({
   required Drama drama,
   required AppRepository repository,
   bool disableAnimations = false,
-}) => MediaQuery(
-  data: MediaQueryData(disableAnimations: disableAnimations),
-  child: Directionality(
-    textDirection: TextDirection.ltr,
-    child: SizedBox(
+}) => MaterialApp(
+  home: MediaQuery(
+    data: MediaQueryData(disableAnimations: disableAnimations),
+    child: Center(
+      child: SizedBox(
       width: 120,
       height: 180,
       child: CoverImage(
         drama: drama,
         repository: repository,
         placeholder: const SizedBox.expand(key: _placeholderKey),
+        ),
       ),
     ),
   ),

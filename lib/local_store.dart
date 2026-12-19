@@ -63,7 +63,6 @@ const _backupFlagDefaults = {
   'televisionKeyboard': true,
   'historyTab': true,
   'exploreBanner': true,
-  'pureBlack': false,
   'translateContent': false,
   'blurCoversButton': true,
   'blurAllCovers': true,
@@ -305,14 +304,22 @@ class LocalStore extends ChangeNotifier {
     final hadLegacyTokens = _settings.keys.any(
       (key) => key.startsWith('pythonEngine') || key == 'pythonBorrowToken',
     );
+    // 纯黑深色随原版界面删除、现行 v3 界面不生效：旧键
+    // 一并清掉落盘，不留搜不到也关不掉的幽灵设置。
+    // 已不在 _backupFlagDefaults 内：导出不再带、旧备份
+    // 导入时 _installBackup 按表安装也不会把它写回来。
+    final hadPureBlack = _settings.containsKey('pureBlack');
     _settings.removeWhere(
-      (key, _) => key.startsWith('pythonEngine') || key == 'pythonBorrowToken',
+      (key, _) =>
+          key.startsWith('pythonEngine') ||
+          key == 'pythonBorrowToken' ||
+          key == 'pureBlack',
     );
-    if (hadLegacyTokens) {
+    if (hadLegacyTokens || hadPureBlack) {
       await _write(_settingsFile, _settings).catchError((Object error) {
         DiaryService.addThrottled(
           'legacy-token-cleanup',
-          '[存储] 旧借力 token 清理落盘失败，下次启动再清：$error',
+          '[存储] 旧设置清理落盘失败，下次启动再清：$error',
         );
       });
     }
@@ -1079,7 +1086,11 @@ class LocalStore extends ChangeNotifier {
   /// 原版界面已删除，只留新版：存档/备份里的 v3Ui=false 忽略。
   bool get v3Ui => true;
 
-  bool get pureBlack => _backupFlag('pureBlack');
+  /// 纯黑深色已随原版界面删除：v3Ui 恒 true，现行界面
+  /// （app.dart buildV3）从不读纯黑值，旧存档/备份里的
+  /// pureBlack 是幽灵设置——启动迁移清键（见 _load），
+  /// 不再进备份导出，getter 恒 false 供 app.dart 旧引用。
+  bool get pureBlack => false;
   bool get translateContent => _backupFlag('translateContent');
   bool get blurCoversButton => _backupFlag('blurCoversButton');
   String get blurCoversLaunch => switch (_settings['blurCoversLaunch']) {
@@ -1446,7 +1457,9 @@ class LocalStore extends ChangeNotifier {
       _setting('televisionKeyboard', value);
   Future<void> setHistoryTab(bool value) => _setting('historyTab', value);
   Future<void> setExploreBanner(bool value) => _setting('exploreBanner', value);
-  Future<void> setPureBlack(bool value) => _setting('pureBlack', value);
+  /// 纯黑开关已删除（见 [pureBlack]）：保留签名兼容旧调用，
+  /// 不再落盘，避免把清掉的幽灵键写回来。
+  Future<void> setPureBlack(bool value) => Future<void>.value();
   Future<void> setTranslateContent(bool value) =>
       _setting('translateContent', value);
   Future<void> setBlurCoversButton(bool value) =>

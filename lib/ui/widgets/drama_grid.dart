@@ -292,6 +292,16 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
       oldWidget.focusHandle?._detach(this);
       widget.focusHandle?._attach(this);
     }
+    // items 同一表引用且长度未变：内容没换（父级因焦点/
+    // 形态等重建最常见），键表与节点表原样有效，跳过
+    // O(n) 键重算与消失扫描，旧焦点定位语义不变。
+    // 原地增删改了长度则不跳，下方照常重算清理；
+    // 同长原地换内容属调用方破坏不可变约定，不在此兜底
+    // （build 的长度检查同样只认长度）。
+    if (identical(oldWidget.items, widget.items) &&
+        _keys.length == widget.items.length) {
+      return;
+    }
     // 数据刷新后清掉消失条目的节点；焦点若落在被清节点上，
     // 按旧 index 恢复到同位置新卡，不静默丢焦点（借鉴
     // THL remote_grid didUpdateWidget 机制，自行实现）。
@@ -556,8 +566,10 @@ class _AutoLoadMoreState extends State<AutoLoadMore> {
 /// （[retryFocusNode] + DramaSliverGrid.onDownEdge 接线），
 /// 重试钮上键经 [onRetryUp] 回网格末行，其余方向原地停；
 /// error 异步消失（重试已启动/成功）时若焦点还在重试钮上，
-/// 下一帧自动回网格，不悬空到路由 scope。手机/PC 不接方向键，
-/// 点击行为不变。
+/// 下一帧自动回网格，不悬空到路由 scope；换 feed/重试节点/
+/// 形态导致重试钮消失且旧节点持焦时同样排一帧回程。
+/// 用户已移走焦点或本页被盖/切走后 error 再消失，不抢焦
+/// 回隐藏页。手机/PC 不接方向键，点击行为不变。
 class FeedFooter extends StatefulWidget {
   const FeedFooter({
     super.key,
@@ -580,50 +592,146 @@ class FeedFooter extends StatefulWidget {
 class _FeedFooterState extends State<FeedFooter> {
   /// 重试钮曾持焦：error 消失通知到达时先记下，
   /// 下一帧确认焦点没被用户移走才回程，不抢焦。
+  /// 重试钮失焦且 error 还在（用户主动移走/页面被盖/
+  /// 切 tab）即清除守候：之后 error 在隐藏页异步消失
+  /// 不再排自救抢焦；error 已消失导致的卸载失焦不清，
+  /// 那正是要自救的情形。
   bool _retryWasFocused = false;
   bool _rescueQueued = false;
+
+  /// 上一帧形态是否遥控（TV/平板）：切到手机/窗口形态时
+  /// 重试钮改用自带节点、外层节点被摘，持焦则排自救。
+  bool? _wasRemote;
+
+  bool get _retryShown =>
+      widget.feed.error.isNotEmpty && !widget.feed.loadingMore;
+
+  static bool _isRemote(FormFactor form) =>
+      form == FormFactor.pad || form == FormFactor.television;
 
   @override
   void initState() {
     super.initState();
     widget.feed.addListener(_feedChanged);
+    widget.retryFocusNode?.addListener(_retryFocusChanged);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final remote = _isRemote(AppScope.formFactorOf(context));
+    final wasRemote = _wasRemote;
+    _wasRemote = remote;
+    // 遥控 -> 非遥控：本帧 build 后重试钮不再挂外层节点，
+    // 焦点会掉 scope；旧节点正持焦（或守候中）排一帧回程。
+    if (wasRemote == true &&
+        !remote &&
+        ((widget.retryFocusNode?.hasFocus ?? false) || _retryWasFocused)) {
+      _retryWasFocused = true;
+      _queueRescue(force: true, from: widget.retryFocusNode);
+    }
   }
 
   @override
   void didUpdateWidget(covariant FeedFooter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.feed == widget.feed) return;
-    oldWidget.feed.removeListener(_feedChanged);
-    widget.feed.addListener(_feedChanged);
-    _retryWasFocused = false;
+    final oldNode = oldWidget.retryFocusNode;
+    final wasFocused = (oldNode?.hasFocus ?? false) || _retryWasFocused;
+    if (oldWidget.feed != widget.feed) {
+      oldWidget.feed.removeListener(_feedChanged);
+      widget.feed.addListener(_feedChanged);
+    }
+    if (!identical(oldNode, widget.retryFocusNode)) {
+      oldNode?.removeListener(_retryFocusChanged);
+      widget.retryFocusNode?.addListener(_retryFocusChanged);
+    }
+    // 换 feed 后重试钮不再显示、或换/摘重试节点：旧节点
+    // 持焦时焦点即将悬空，排一帧 onRetryUp 回网格，
+    // 不等新 feed 的 error 变化（可能永远不来）。
+    final nodeGone = !identical(oldNode, widget.retryFocusNode);
+    if (wasFocused && (!_retryShown || nodeGone)) {
+      _retryWasFocused = true;
+      _queueRescue(force: true, from: oldNode);
+    } else if (oldWidget.feed != widget.feed || nodeGone) {
+      // 重试钮仍在且节点未换：守候以当前节点实际持焦为准。
+      _retryWasFocused = widget.retryFocusNode?.hasFocus ?? false;
+    }
   }
 
   @override
   void dispose() {
     widget.feed.removeListener(_feedChanged);
+    widget.retryFocusNode?.removeListener(_retryFocusChanged);
     super.dispose();
+  }
+
+  void _retryFocusChanged() {
+    final node = widget.retryFocusNode;
+    if (node == null) return;
+    if (node.hasFocus) {
+      _retryWasFocused = true;
+    } else if (_retryShown) {
+      // error 还在却失焦：用户已移走或页面被盖/切走，
+      // 清除守候，防 error 后来在隐藏页消失时抢焦。
+      _retryWasFocused = false;
+    }
   }
 
   void _feedChanged() {
     final node = widget.retryFocusNode;
     if (node != null && node.hasFocus) _retryWasFocused = true;
-    final errorGone = widget.feed.error.isEmpty || widget.feed.loadingMore;
-    if (!errorGone || !_retryWasFocused || _rescueQueued) return;
-    if (widget.onRetryUp == null) return;
+    if (_retryShown || !_retryWasFocused) return;
+    _queueRescue(force: false, from: node);
+  }
+
+  /// 本页是否仍在前台可见：路由被盖（详情/弹窗）、
+  /// 切 tab 后 ExcludeFocus/TickerMode 关闭、Offstage/
+  /// Visibility 隐藏都算不可见，自救不得把焦点抢回隐藏页。
+  bool _pageVisible() {
+    if (ModalRoute.of(context)?.isCurrent == false) return false;
+    var visible = true;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if ((widget is ExcludeFocus && widget.excluding) ||
+          (widget is TickerMode && !widget.enabled) ||
+          (widget is Offstage && widget.offstage) ||
+          (widget is Visibility && !widget.visible)) {
+        visible = false;
+        return false;
+      }
+      return true;
+    });
+    return visible;
+  }
+
+  /// 排一帧回程自救。[force] 为重试钮/节点/形态已消失
+  /// （error 还在也回程）；否则仅 error 消失时回程，
+  /// error 又回来则继续守候。执行前复核页面可见与
+  /// 焦点未被用户/其他页面接管，任一不满足即放弃清守候。
+  void _queueRescue({required bool force, FocusNode? from}) {
+    if (_rescueQueued || widget.onRetryUp == null) return;
     _rescueQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _rescueQueued = false;
       if (!mounted) return;
-      // error 又回来了（重试再失败）：焦点若还在重试钮上继续守，
-      // 不回程；已被移走则放弃。
-      if (widget.feed.error.isNotEmpty && !widget.feed.loadingMore) {
+      if (!_pageVisible()) {
+        _retryWasFocused = false;
+        return;
+      }
+      if (!force && _retryShown) {
+        // error 又回来了（重试再失败）：焦点若还在重试钮上
+        // 继续守，不回程；已被移走则放弃。
         _retryWasFocused = widget.retryFocusNode?.hasFocus ?? false;
         return;
       }
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null &&
           primary is! FocusScopeNode &&
-          primary != widget.retryFocusNode) {
+          primary != from &&
+          // 非 force 时焦点还停在重试节点（按钮已随 error
+          // 消失卸载）正是自救对象；force 时新节点已被
+          // 聚焦说明有人接管，不抢。
+          (force || primary != widget.retryFocusNode)) {
         _retryWasFocused = false;
         return;
       }
@@ -658,7 +766,8 @@ class _FeedFooterState extends State<FeedFooter> {
   Widget build(BuildContext context) {
     final feed = widget.feed;
     final form = AppScope.formFactorOf(context);
-    final remote = form == FormFactor.pad || form == FormFactor.television;
+    final remote = _isRemote(form);
+    _wasRemote = remote;
     final theme = Theme.of(context);
     final caption = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,

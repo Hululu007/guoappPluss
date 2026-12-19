@@ -46,12 +46,36 @@ class _RemotePageState extends State<RemotePage> {
   final _pushUrl = TextEditingController();
   String? _syncResult;
 
+  /// 接收开关焦点节点：非管理员/锁定空态切回管理员/解锁
+  /// 后还焦用（见 _receiverCard）。autofocus 只在开关首挂
+  /// 时生效，空态说明文字被拆后焦点掉回 scope、开关早已
+  /// 挂在树上不会再自动落焦，必须显式还焦。
+  final _receiverSwitchFocus = FocusNode(debugLabel: 'remote-receiver-switch');
+
+  /// 上一帧接收卡的 canManage：null 为尚未构建。只认
+  /// false→true 跃迁还焦，进页即管理员靠 autofocus，
+  /// 不重复抢。
+  bool? _canManage;
+
   bool get _television =>
       AppScope.formFactorOf(context) == FormFactor.television;
+
+  bool get _canManageNow =>
+      !_television || (widget.store.profile.admin && !widget.store.locked);
+
+  /// 切回管理员/解锁都走 store 通知，但本页此前不听 store：
+  /// 祖先不重建时接收卡的 canManage 永远是旧值，空态不
+  /// 消失、开关一直禁用。只在 canManage 真变化时重建，
+  /// 不跟观看进度等高频通知重绘二维码。
+  void _onStoreChanged() {
+    if (!mounted) return;
+    if (_canManageNow != _canManage) setState(() {});
+  }
 
   @override
   void initState() {
     super.initState();
+    widget.store.addListener(_onStoreChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       if (widget.configPush &&
@@ -73,7 +97,18 @@ class _RemotePageState extends State<RemotePage> {
   }
 
   @override
+  void didUpdateWidget(covariant RemotePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStoreChanged);
+      widget.store.addListener(_onStoreChanged);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.store.removeListener(_onStoreChanged);
+    _receiverSwitchFocus.dispose();
     _poll?.cancel();
     _client?.close();
     _pushUrl.dispose();
@@ -516,8 +551,20 @@ class _RemotePageState extends State<RemotePage> {
     // 的凭证，不能展示给当前用户看；接收开关与解除配对也
     // 禁用并说明，切回管理员未锁定才能管理。手机本机接收
     // 不受此限（自有设备开关照常）。
-    final canManage =
-        !_television || (widget.store.profile.admin && !widget.store.locked);
+    final canManage = _canManageNow;
+    if (_television && canManage && _canManage == false) {
+      // 非管理员空态切回管理员/解锁：空态说明文字本帧被拆、
+      // 其焦点掉回 scope，下一帧还焦接收开关，六键不断。
+      // 焦点已在真实节点上（用户已移到侧栏等）就不抢。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final primary = FocusManager.instance.primaryFocus;
+        if (primary != null && primary is! FocusScopeNode) return;
+        _receiverSwitchFocus.requestFocus();
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+    _canManage = canManage;
     return ListenableBuilder(
       listenable: receiver,
       builder: (context, _) {
@@ -544,6 +591,7 @@ class _RemotePageState extends State<RemotePage> {
                 FocusRing(
                   radius: 999,
                   child: Switch(
+                    focusNode: _receiverSwitchFocus,
                     // TV 进页焦点先落接收开关，遥控上下可达解除配对。
                     autofocus: _television && canManage,
                     value: receiver.running,

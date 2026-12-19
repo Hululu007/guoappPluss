@@ -10,6 +10,7 @@ import '../../app_device.dart';
 import '../../app_language.dart';
 import '../../app_update.dart';
 import '../../app_updater.dart';
+import '../../content_translation.dart';
 import '../../core_bridge.dart';
 import '../../crash_reporter.dart';
 import '../../download_preferences.dart';
@@ -256,7 +257,8 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
   (title: tr('全屏显示网速'), keywords: '全屏 网速 速度', group: SettingsGroup.playback),
   (title: tr('窗口置顶'), keywords: '置顶 窗口 小窗', group: SettingsGroup.playback),
   // 纯黑深色/跟随系统取色现行界面无开关、不生效，不进索引
-  // 免得搜得到却找不到（幽灵设置）；也不要为凑索引接通纯黑。
+  // 免得搜得到却找不到（幽灵设置）；纯黑旧键已在 local_store
+  // 启动迁移清掉，也不要为凑索引接通纯黑。
   (
     title: tr('发现页显示横幅卡片'),
     keywords: '发现页 横幅 hero',
@@ -360,9 +362,26 @@ List<SettingsSearchEntry> get settingsSearchIndex => [
 bool settingsSearchEntryVisible(
   SettingsSearchEntry entry, {
   required bool television,
+  // 测试注入：englishActive 是全局语言态、翻译可用性走
+  // dart:io 平台判据，测试宿主上凑不齐真值组合。生产不传。
+  bool? englishActiveOverride,
+  bool? translationSupportedOverride,
 }) {
   final title = entry.title;
   bool matches(String source) => title == tr(source);
+  // 翻译站源内容：外观组仅英文界面且本机支持端侧翻译
+  // （Android/iOS）时渲染，条件与 appearance_settings 一致。
+  if (matches('翻译站源内容')) {
+    return (englishActiveOverride ?? englishActive) &&
+        (translationSupportedOverride ?? ContentTranslation.supported);
+  }
+  // 听书模式：播放组卡片条件 backgroundToggleSupported || !television
+  // （见 _playback 听剧与后台卡）；Windows/Linux 切 TV 形态时
+  // 卡片不渲染，搜索也不能露。Android/iOS/macOS 后台切换
+  // 可用，TV 形态照样有开关。
+  if (matches('听书模式')) {
+    return MediaControls.backgroundToggleSupported || !television;
+  }
   // 桌面专属（窗口置顶卡 Win/Mac/Linux 都渲染，TV 形态的
   // 桌面窗口同样有，不按 television 挡；小窗置顶仅 Windows）。
   if (matches('窗口置顶')) return desktopPlatform;

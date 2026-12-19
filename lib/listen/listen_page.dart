@@ -284,7 +284,12 @@ class _ListenRow extends StatelessWidget {
       child: InkWell(
         autofocus: autofocus,
         borderRadius: BorderRadius.circular(12),
-        onTap: loading ? null : onTap,
+        // loading 保焦（busy 口径）：onTap 置 null 会禁用正
+        // 聚焦行、焦点掉回 scope，加载完也不自动还焦，TV
+        // 六键像失联；改 noop 保焦，重复确认/点按无动作，
+        // _listen 本就有 _loadingId 防重入。手机点按只有
+        // 水波纹无动作，行尾转圈已明示加载中。
+        onTap: loading ? () {} : onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Row(
@@ -298,6 +303,9 @@ class _ListenRow extends StatelessWidget {
                   child: CoverImage(
                     drama: drama,
                     repository: AppScope.of(context).repository,
+                    // TV 小封面不渲染重试钮，免得封面失败时重试
+                    // 钮抢方向键落点；手机/PC 保留点按重试。
+                    retryable: !AppScope.televisionOf(context),
                     placeholder: ColoredBox(
                       color: colors.surfaceContainerHighest,
                     ),
