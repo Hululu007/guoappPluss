@@ -67,8 +67,10 @@ class _CoverJob {
   final String key;
   final AppRepository repository;
 
-  /// 开跑时用的剧目信息；force 加入未开跑 job 时换成
-  /// force 调用方的最新一份（重试常带刷新后的元数据）。
+  /// 开跑时用的剧目信息；force 等待者加入时换成 force
+  /// 调用方的最新一份（重试常带刷新后的元数据）：未开跑
+  /// 本轮就用它，普通轮已开跑则补跑轮用它，不能拿普通
+  /// 轮的陈旧元数据补跑。
   Drama drama;
 
   /// 下一轮（或当前轮）是否 force。未开跑时可被升级。
@@ -194,11 +196,17 @@ abstract final class CoverLoader {
         '${identityHashCode(repository)}\u0000${drama.id}\u0000${drama.cover}';
     final existing = _inflight[key];
     if (existing != null && !existing._done) {
-      if (force && !existing.force && !existing._running) {
-        // 未开跑：原地升级 force 并换最新剧目信息，
-        // 不另发一路请求。
-        existing.force = true;
+      if (force) {
+        // force 等待者带最新剧目信息：无论未开跑升级、
+        // 还是普通轮已开跑等补跑，下一轮 force 都用这
+        // 一份，不拿陈旧元数据补跑（补跑语义本身保留：
+        // 已发出的普通请求改不了 force，只能等它结束
+        // 再补跑一轮，不能省、不能并发第二路）。
         existing.drama = drama;
+        if (!existing.force && !existing._running) {
+          // 未开跑：原地升级 force，一轮请求交付全部。
+          existing.force = true;
+        }
       }
       final request = CoverRequest._(
         existing,

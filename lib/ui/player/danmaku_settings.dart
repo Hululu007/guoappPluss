@@ -71,8 +71,7 @@ class DanmakuSettingsList extends StatelessWidget {
                 // TV 弹窗上方无可达项则停住，关闭靠返回键/
                 // 宿主「关闭」钮（进面板前落点就在那）。
                 onUpEdge: () =>
-                    (intendedFocusNode() ??
-                            FocusManager.instance.primaryFocus)
+                    (intendedFocusNode() ?? FocusManager.instance.primaryFocus)
                         ?.focusInDirection(TraversalDirection.up),
               )
             : KeyEventResult.ignored,
@@ -302,27 +301,34 @@ class DanmakuSettings extends StatelessWidget {
         _scaleTile(),
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
-          child: Wrap(
-            spacing: 9,
-            runSpacing: 9,
-            children: [
-              for (final (index, color) in danmakuColors.indexed)
-                _focusRing(
-                  ChoiceChip(
-                    avatar: CircleAvatar(backgroundColor: Color(color)),
-                    label: Text(_colorLabels[index]),
+          // 上/下进组落当前颜色 chip，不落几何最近的首个
+          // chip（FocusEntryGroup）；播放页 dense 形态同规则。
+          child: FocusEntryGroup(
+            child: Wrap(
+              spacing: 9,
+              runSpacing: 9,
+              children: [
+                for (final (index, color) in danmakuColors.indexed)
+                  Semantics(
                     selected: preferences.danmakuColor == color,
-                    showCheckmark: false,
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => _apply(
-                      () =>
-                          session?.setDanmakuColor(color) ??
-                          _asyncSave(color: color),
+                    child: _focusRing(
+                      ChoiceChip(
+                        avatar: CircleAvatar(backgroundColor: Color(color)),
+                        label: Text(_colorLabels[index]),
+                        selected: preferences.danmakuColor == color,
+                        showCheckmark: false,
+                        shape: const StadiumBorder(),
+                        onSelected: (_) => _apply(
+                          () =>
+                              session?.setDanmakuColor(color) ??
+                              _asyncSave(color: color),
+                        ),
+                      ),
+                      radius: 999,
                     ),
                   ),
-                  radius: 999,
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         _opacityTile(),
@@ -349,51 +355,63 @@ class DanmakuSettings extends StatelessWidget {
         ),
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 8, 0, 8),
-          child: Wrap(
-            spacing: 9,
-            runSpacing: 9,
-            children: [
-              for (final merge in DanmakuMerge.values)
-                _focusRing(
-                  ChoiceChip(
-                    label: Text(merge.label),
+          // 上/下进组落当前合并 chip，见颜色组。
+          child: FocusEntryGroup(
+            child: Wrap(
+              spacing: 9,
+              runSpacing: 9,
+              children: [
+                for (final merge in DanmakuMerge.values)
+                  Semantics(
                     selected: preferences.danmakuMerge == merge,
-                    showCheckmark: false,
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => _apply(
-                      () =>
-                          session?.setDanmakuMerge(merge) ??
-                          _asyncSave(merge: merge),
+                    child: _focusRing(
+                      ChoiceChip(
+                        label: Text(merge.label),
+                        selected: preferences.danmakuMerge == merge,
+                        showCheckmark: false,
+                        shape: const StadiumBorder(),
+                        onSelected: (_) => _apply(
+                          () =>
+                              session?.setDanmakuMerge(merge) ??
+                              _asyncSave(merge: merge),
+                        ),
+                      ),
+                      radius: 999,
                     ),
                   ),
-                  radius: 999,
-                ),
-            ],
+              ],
+            ),
           ),
         ),
         _section(context, tr('显示区域')),
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 4, 0, 8),
-          child: Wrap(
-            spacing: 9,
-            runSpacing: 9,
-            children: [
-              for (final coverage in DanmakuCoverage.values)
-                _focusRing(
-                  ChoiceChip(
-                    label: Text(coverage.label),
+          // 上/下进组落当前显示区域 chip，见颜色组。
+          child: FocusEntryGroup(
+            child: Wrap(
+              spacing: 9,
+              runSpacing: 9,
+              children: [
+                for (final coverage in DanmakuCoverage.values)
+                  Semantics(
                     selected: preferences.danmakuCoverage == coverage,
-                    showCheckmark: false,
-                    shape: const StadiumBorder(),
-                    onSelected: (_) => _apply(
-                      () =>
-                          session?.setDanmakuCoverage(coverage) ??
-                          _asyncSave(coverage: coverage),
+                    child: _focusRing(
+                      ChoiceChip(
+                        label: Text(coverage.label),
+                        selected: preferences.danmakuCoverage == coverage,
+                        showCheckmark: false,
+                        shape: const StadiumBorder(),
+                        onSelected: (_) => _apply(
+                          () =>
+                              session?.setDanmakuCoverage(coverage) ??
+                              _asyncSave(coverage: coverage),
+                        ),
+                      ),
+                      radius: 999,
                     ),
                   ),
-                  radius: 999,
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ],

@@ -336,6 +336,43 @@ void main() {
     timeout: const Timeout(Duration(seconds: 90)),
   );
 
+  testWidgets('TV 非预约行行尾追剧钮可切换，预约榜不重复加钮', (tester) async {
+    tester.view.physicalSize = const Size(1280, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final repository = _RankingRepository()
+      ..boardList = [
+        _board('all', '全部', '热播'),
+        const RankingBoard(
+          id: 'hongguo-rank:all_subscribe',
+          source: 'hongguo',
+          name: '预约',
+          group: 'all',
+          groupName: '全部',
+        ),
+      ];
+    final store = await openStore();
+    await tester.pumpWidget(
+      _app(repository, store, formFactor: FormFactor.television),
+    );
+    await _settle(tester);
+    expect(find.text('加入追剧'), findsWidgets);
+    await tester.tap(find.text('加入追剧').first);
+    await _settle(tester);
+    expect(find.text('已追剧'), findsOneWidget);
+    expect(store.favorites, isNotEmpty);
+
+    await tester.tap(find.text('预约'));
+    await _settle(tester);
+    expect(find.text('全部预约第1名'), findsOneWidget);
+    expect(find.text('预约'), findsWidgets);
+    expect(find.text('加入追剧'), findsNothing);
+    expect(find.text('已追剧'), findsNothing);
+    await tester.pump(const Duration(seconds: 5));
+  },
+    timeout: const Timeout(Duration(seconds: 90)),
+  );
+
   testWidgets('切组停同名远榜时选中胶囊自动滚入可见', (tester) async {
     tester.view.physicalSize = const Size(360, 720);
     tester.view.devicePixelRatio = 1;

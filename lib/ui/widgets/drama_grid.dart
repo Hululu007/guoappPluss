@@ -210,6 +210,7 @@ class DramaSliverGrid extends StatefulWidget {
     this.onMore,
     this.rankOf,
     this.watchedOf,
+    this.followedOf,
     this.autofocus = false,
     this.entered,
     this.showScore = false,
@@ -227,6 +228,11 @@ class DramaSliverGrid extends StatefulWidget {
   final ValueChanged<Drama>? onMore;
   final int? Function(Drama drama)? rankOf;
   final bool Function(Drama drama)? watchedOf;
+
+  /// 快速追剧 opt-in：传了才在 pad/television 卡上渲染
+  /// 追剧胶囊（卡下键进钮、OK 切换，切换走 [onMore]，
+  /// 与长按/菜单键同一快速追剧路径）；不传行为不变。
+  final bool Function(Drama drama)? followedOf;
   final bool autofocus;
   final Set<Object>? entered;
   final bool showScore;
@@ -320,6 +326,22 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
           lostIndex = i;
         }
       }
+      // 焦点停在卡内追剧钮上时 primary 不是卡节点：认祖先
+      // 网格 Focus 的稳定键定位旧格，条目消失同样恢复。
+      if (lostIndex == null) {
+        primary.context?.visitAncestorElements((element) {
+          final ancestor = element.widget;
+          if (ancestor is Focus && ancestor.key is ValueKey<String>) {
+            final key = (ancestor.key! as ValueKey<String>).value;
+            final index = oldKeys.indexOf(key);
+            if (index >= 0) {
+              if (!aliveKeys.contains(key)) lostIndex = index;
+              return false;
+            }
+          }
+          return true;
+        });
+      }
     }
     final stale = [
       for (final key in _tileFocus.keys)
@@ -337,8 +359,8 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
         node.dispose();
       }
     }
-    if (lostIndex != null && widget.items.isNotEmpty) {
-      final target = lostIndex.clamp(0, widget.items.length - 1);
+    if (lostIndex case final lost? when widget.items.isNotEmpty) {
+      final target = lost.clamp(0, widget.items.length - 1);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _focusAt(target);
       });
@@ -471,6 +493,10 @@ class _DramaSliverGridState extends State<DramaSliverGrid> {
             exploreBlur: widget.exploreBlur,
             onTap: () => widget.onOpen(drama),
             onMore: widget.onMore == null ? null : () => widget.onMore!(drama),
+            followed: widget.followedOf?.call(drama),
+            onFollow: widget.onMore == null
+                ? null
+                : () => widget.onMore!(drama),
           ),
         );
         final played = widget.entered;

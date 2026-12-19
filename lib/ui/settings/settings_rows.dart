@@ -27,8 +27,8 @@ Future<void> saveSetting(
 /// 设置详情注册表：设置页持有，详情/子页往里登记两件事——
 /// ①设置项锚点（搜索定位与首落点找具体控件，如倍速 chips
 /// 落当前值而不是首 chip）；②子页未保存文本判据（切组/关
-/// 子页前拦截，不静默丢输入）。手机整页不挂注册表，锚点与
-/// 守卫都是空操作，手机形态不变。
+/// 子页前拦截，不静默丢输入）。分栏详情与手机子页守卫页
+/// 各挂一份注册表；无注册表的页面锚点与守卫都是空操作。
 class SettingsDetailRegistry {
   final _anchors = <String, BuildContext>{};
   bool Function()? _dirtyChecker;
@@ -45,8 +45,7 @@ class SettingsDetailRegistry {
     return context != null && context.mounted ? context : null;
   }
 
-  void registerDirtyChecker(bool Function() checker) =>
-      _dirtyChecker = checker;
+  void registerDirtyChecker(bool Function() checker) => _dirtyChecker = checker;
 
   void unregisterDirtyChecker(bool Function() checker) {
     if (_dirtyChecker == checker) _dirtyChecker = null;
@@ -120,7 +119,7 @@ class _SettingsItemAnchorState extends State<SettingsItemAnchor> {
 /// 登记「有没有没保存的输入」判据；设置页切组/关子页前查它，
 /// 有未保存先弹确认（六键可操作），不再静默丢文本。判据要按
 /// 已保存值比对（保存成功后自动变干净），不要只看字段非空。
-/// 手机整页无注册表时登记为空操作。
+/// 分栏子页与手机子页守卫页都挂注册表；无注册表时登记为空操作。
 mixin SettingsUnsavedGuardMixin<T extends StatefulWidget> on State<T> {
   SettingsDetailRegistry? _guardRegistry;
   late final bool Function() _guardChecker = () => hasUnsavedText;
@@ -478,56 +477,58 @@ class SiteCapsule extends StatelessWidget {
     return Semantics(
       selected: selected,
       child: FocusRing(
-      radius: 999,
-      child: Material(
-        color: selected
-            ? V3.pillWhite
-            : dark
-            ? V3.glassCard
-            : skin.chipFill,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(999),
-          side: BorderSide(
-            color: selected
-                ? Colors.transparent
-                : dark
-                ? V3.glassCardBorder
-                : skin.border,
+        radius: 999,
+        child: Material(
+          color: selected
+              ? V3.pillWhite
+              : dark
+              ? V3.glassCard
+              : skin.chipFill,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+            side: BorderSide(
+              color: selected
+                  ? Colors.transparent
+                  : dark
+                  ? V3.glassCardBorder
+                  : skin.border,
+            ),
           ),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: busy && onTap != null ? () {} : onTap,
-          child: Container(
-            height: V3.chipHeight,
-            padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
-            alignment: Alignment.center,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 4,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: V3.fontChip,
-                    fontWeight: FontWeight.w600,
-                    color: foreground.withValues(alpha: enabled ? 1 : 0.38),
-                  ),
-                ),
-                if (detail case final detail?)
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: busy && onTap != null ? () {} : onTap,
+            child: Container(
+              height: V3.chipHeight,
+              padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),
+              alignment: Alignment.center,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 4,
+                children: [
                   Text(
-                    detail,
+                    label,
                     style: TextStyle(
-                      fontSize: 11,
+                      fontSize: V3.fontChip,
                       fontWeight: FontWeight.w600,
-                      color: foreground.withValues(alpha: enabled ? 0.65 : 0.3),
+                      color: foreground.withValues(alpha: enabled ? 1 : 0.38),
                     ),
                   ),
-              ],
+                  if (detail case final detail?)
+                    Text(
+                      detail,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: foreground.withValues(
+                          alpha: enabled ? 0.65 : 0.3,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../local_store.dart';
@@ -14,8 +15,9 @@ import 'motion/motion_widgets.dart';
 Future<void> _toggle(BuildContext context, LocalStore store, Drama drama) =>
     store.toggleFavorite(drama).catchError((Object failure) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
     });
 
@@ -53,6 +55,70 @@ Future<void> quickFollow(
         ),
       ),
     );
+}
+
+/// 列表快速追剧小胶囊（海报卡浮层 / 行尾共用）：六键闭环的
+/// 确认键在此切换追剧，不进详情。空格/回车走按钮自带激活，
+/// select/gameButtonA（遥控 OK）在此补齐且不连发——全局
+/// ActivateIntent 映射在外层，内层先接住不会双触发。
+/// 聚焦白细边走 [FocusRing]，与全站焦点口径一致。
+class FollowCapsuleButton extends StatelessWidget {
+  const FollowCapsuleButton({
+    super.key,
+    required this.followed,
+    required this.onPressed,
+    this.focusNode,
+  });
+  final bool followed;
+  final VoidCallback onPressed;
+  final FocusNode? focusNode;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: {
+      const SingleActivator(LogicalKeyboardKey.select, includeRepeats: false):
+          onPressed,
+      const SingleActivator(
+        LogicalKeyboardKey.gameButtonA,
+        includeRepeats: false,
+      ): onPressed,
+    },
+    child: FocusRing(
+      radius: 999,
+      child: FilledButton.icon(
+        key: const ValueKey('quick-follow-button'),
+        focusNode: focusNode,
+        onPressed: onPressed,
+        style: FilledButton.styleFrom(
+          // 已追剧 = 白胶囊黑字；未追 = 深色半透明底白字，
+          // 压在海报上与行尾暗底上都可读。
+          backgroundColor: followed ? V3.pillWhite : const Color(0xB3000000),
+          foregroundColor: followed ? V3.onPillWhite : Colors.white,
+          side: BorderSide(
+            color: followed
+                ? Colors.transparent
+                : Colors.white.withValues(alpha: 0.38),
+          ),
+          minimumSize: const Size(0, 36),
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(999),
+          ),
+          iconSize: 16,
+          textStyle: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            height: 1.2,
+          ),
+        ),
+        icon: Icon(
+          followed ? Icons.bookmark_rounded : Icons.bookmark_border_rounded,
+        ),
+        label: Text(followed ? tr('已追剧') : tr('加入追剧')),
+      ),
+    ),
+  );
 }
 
 class FollowPill extends StatelessWidget {

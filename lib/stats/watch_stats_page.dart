@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -49,8 +51,34 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   final _barNodes = <FocusNode>[];
 
   /// TV 当前落焦的柱下标（null = 焦点不在柱上）：返回键
-  /// 据此先还焦分段、再按才退页（钻入/钻出口径）。
+  /// 据此先还焦分段、再按才退页（钻入/钻出口径）。柱间
+  /// 移动（含长按快选）只改值不 setState，只有 null 与
+  /// 非 null 之间变化才重建 PopScope（见 _syncBarFocusSoon）。
   int? _focusedBar;
+
+  /// 上次落焦的柱：画像段上键、分段下键都显式回这根，
+  /// 不按几何落到同列的任意一根；没落过柱则回已选中的、
+  /// 再没有回今天。切周期重置（柱数与含义都变了）。
+  int? _lastBar;
+
+  /// _focusedBar 上次已通知重建的 null 性与合并调度标记：
+  /// 失焦/得焦通知一前一后，微任务合并后 null 性没变
+  /// 就不 setState，长按逐柱移动不整页重建。
+  bool _barFocusNotifiedNull = true;
+  bool _barFocusSyncScheduled = false;
+
+  /// 画像段显式焦点节点：柱下键直达这里，段上键直达
+  /// _lastBar 目标柱，上下都不走几何最近邻。
+  final _portraitNode = FocusNode();
+
+  /// 本月 31 柱长按左右快选（仿 television_detail 定时器）：
+  /// 点按 ±1，按住 400ms 后每约 90ms 一 tick，步长
+  /// 1→3→5 递增；仅柱数 >14 启用（本周 7/今年 12 柱
+  /// 逐格走系统连发，不加速）。_barHeld 在撞边缘停表后
+  /// 仍保留到 KeyUp，吞掉连发不让它冒泡去几何横跳。
+  Timer? _barRepeat;
+  LogicalKeyboardKey? _barHeld;
+  int _barRepeatCount = 0;
 
   /// TV 上次落焦的周期分段：柱上键还焦到这里，而不是
   /// 几何最近邻乱落（分段与柱列宽不对齐）。
@@ -60,6 +88,8 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
 
   @override
   void dispose() {
+    _stopBarRepeat();
+    _portraitNode.dispose();
     for (final node in _segmentNodes.values) {
       node.dispose();
     }
@@ -88,6 +118,87 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
     };
   }
 
+  /// 当前周期柱总数（与 _bars 同口径，不建列表）。
+  int _barTotal() {
+    final now = DateTime.now();
+    return switch (_period) {
+      _Period.week => 7,
+      _Period.month => DateTime(now.year, now.month + 1, 0).day,
+      _Period.year => 12,
+    };
+  }
+
+  /// 进柱区的显式目标：上次落焦的柱优先，其次已选中
+  /// 的，最后今天；分段下键与画像段上键共用同一目标。
+  int get _barTarget => (_lastBar ?? _selectedBar ?? _currentBarIndex())
+      .clamp(0, _barTotal() - 1);
+
+  /// 落焦到某柱并记为上次落焦：乐观更新 _focusedBar，
+  /// 失焦通知随后到达时下标已变、不会误清成 null。
+  void _focusBar(int index) {
+    _focusedBar = index;
+    _lastBar = index;
+    focusSync(_barNode(index));
+    _syncBarFocusSoon();
+  }
+
+  /// _focusedBar 的 null 性变化才 setState（PopScope 的
+  /// canPop 只依赖它）：微任务合并失焦+得焦一对通知，
+  /// 柱间移动 null 性不变、不重建整页。
+  void _syncBarFocusSoon() {
+    if (_barFocusSyncScheduled) return;
+    _barFocusSyncScheduled = true;
+    scheduleMicrotask(() {
+      _barFocusSyncScheduled = false;
+      if (!mounted) return;
+      final isNull = _focusedBar == null;
+      if (isNull == _barFocusNotifiedNull) return;
+      _barFocusNotifiedNull = isNull;
+      setState(() {});
+    });
+  }
+
+  void _stopBarRepeat() {
+    _barRepeat?.cancel();
+    _barRepeat = null;
+    _barHeld = null;
+    _barRepeatCount = 0;
+  }
+
+  /// 长按 tick：每约 90ms 一步，步长随 tick 数递增
+  /// 1→3→5（各两 tick 后升档，31 柱约 1 秒横穿）。
+  /// 每 tick 校验 mounted/未被遮盖/焦点仍在柱上/仍按住
+  /// 同一键，任一不成立立即停表；撞边缘 clamp 后停表
+  /// 但保留 _barHeld 到 KeyUp 吞连发。
+  void _barAccelerate(LogicalKeyboardKey key, int direction, int total) {
+    final current = _focusedBar;
+    if (!mounted ||
+        _barHeld != key ||
+        pageRouteCovered(context) ||
+        total <= 14 ||
+        current == null ||
+        !_barNode(current).hasPrimaryFocus) {
+      _stopBarRepeat();
+      return;
+    }
+    final step = _barRepeatCount < 2 ? 1 : _barRepeatCount < 4 ? 3 : 5;
+    _barRepeatCount++;
+    final target = (current + direction * step).clamp(0, total - 1);
+    if (target == current) {
+      _barRepeat = null;
+      return;
+    }
+    _focusBar(target);
+    if (target == 0 || target == total - 1) {
+      _barRepeat = null;
+      return;
+    }
+    _barRepeat = Timer(
+      const Duration(milliseconds: 90),
+      () => _barAccelerate(key, direction, total),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     // TV 形态接页键逐格走（只在本页子树内）；手机/PC 不接。
@@ -106,7 +217,13 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
   /// 到底看完注脚，不再卡在分段钮下不去。段内无可聚焦
   /// 子控件，左右键停住不横跳到分段/常看行；上下交页键。
   /// 手机/PC 不包，版式与触摸原样。
-  Widget _displaySection(BuildContext context, String key, Widget child) {
+  Widget _displaySection(
+    BuildContext context,
+    String key,
+    Widget child, {
+    FocusNode? node,
+    KeyEventResult Function(KeyEvent event)? onKeyEvent,
+  }) {
     // 趋势段 TV 例外：段内柱子逐根可聚焦，段本身再停靠
     // 一格只会挡住下键进柱（段矩形罩住全部柱子，几何
     // 下键直接跳到下一段）。其余纯展示段照旧整段停靠。
@@ -126,12 +243,20 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
       radius: V3.radiusCard,
       scale: 1,
       child: Focus(
-        onKeyEvent: (_, event) =>
-            event is! KeyUpEvent &&
-                (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
-                    event.logicalKey == LogicalKeyboardKey.arrowRight)
-            ? KeyEventResult.handled
-            : KeyEventResult.ignored,
+        focusNode: node,
+        onKeyEvent: (_, event) {
+          // 段专属显式键（如画像上键回柱）先处理，没处理
+          // 再走通用口径：左右停住、上下交页键。
+          final result = onKeyEvent?.call(event);
+          if (result != null && result != KeyEventResult.ignored) {
+            return result;
+          }
+          return event is! KeyUpEvent &&
+                  (event.logicalKey == LogicalKeyboardKey.arrowLeft ||
+                      event.logicalKey == LogicalKeyboardKey.arrowRight)
+              ? KeyEventResult.handled
+              : KeyEventResult.ignored;
+        },
         child: child,
       ),
     );
@@ -172,6 +297,8 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                       context,
                       'stats-portrait',
                       _portrait(context, stats, log),
+                      node: _portraitNode,
+                      onKeyEvent: _portraitKey,
                     ),
                     if (stats.top.isNotEmpty) _top(context, stats),
                     _displaySection(
@@ -427,10 +554,14 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                       // 不抢焦。手机/PC 不自动聚焦、不挂链节点。
                       autofocus: television && period == _period,
                       focusNode: television ? _segmentNodes[period] : null,
-                      onTap: () => setState(() {
-                        _period = period;
-                        _selectedBar = null;
-                      }),
+                      onTap: () {
+                        _stopBarRepeat();
+                        setState(() {
+                          _period = period;
+                          _selectedBar = null;
+                          _lastBar = null;
+                        });
+                      },
                       child: Center(
                         child: Text(
                           tr(period.label),
@@ -453,9 +584,10 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
     );
   }
 
-  /// TV 分段键位：下键显式进趋势柱区，落已选中的柱、
-  /// 没选过落今天那根，不按几何落到与分段同列的任意
-  /// 一根；左右切段、上键仍交页键几何。手机/PC 不包。
+  /// TV 分段键位：下键显式进趋势柱区，落 _barTarget
+  /// （上次落焦的柱 ?? 已选中的 ?? 今天），不按几何落
+  /// 到与分段同列的任意一根；左右切段、上键仍交页键
+  /// 几何。手机/PC 不包。
   Widget _segmentKey(BuildContext context, _Period period, Widget child) {
     if (!AppScope.televisionOf(context)) return child;
     return Focus(
@@ -469,12 +601,28 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
             event.logicalKey != LogicalKeyboardKey.arrowDown) {
           return KeyEventResult.ignored;
         }
-        final node = _barNode(_selectedBar ?? _currentBarIndex());
-        if (focusNodeAttached(node)) focusSync(node);
+        final target = _barTarget;
+        if (focusNodeAttached(_barNode(target))) _focusBar(target);
         return KeyEventResult.handled;
       },
       child: child,
     );
+  }
+
+  /// TV 画像段键位：上键显式回 _barTarget 柱（与分段
+  /// 下键同一目标），不按几何落到同列任意一根；下键
+  /// 交页键去常看/日历段，左右由展示段通用口径停住。
+  KeyEventResult _portraitKey(KeyEvent event) {
+    if (event is KeyUpEvent ||
+        event.logicalKey != LogicalKeyboardKey.arrowUp) {
+      return KeyEventResult.ignored;
+    }
+    final target = _barTarget;
+    if (!focusNodeAttached(_barNode(target))) {
+      return KeyEventResult.ignored;
+    }
+    _focusBar(target);
+    return KeyEventResult.handled;
   }
 
   Widget _miniCard(
@@ -680,10 +828,11 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
     }
 
     // TV 柱子逐根可聚焦：左右逐柱移动（两端停住不串
-    // 侧栏/分段）、上键还焦来时的周期分段、下键交页键
-    // 去下一段、OK（空格/回车/select 全局 ActivateIntent）
-    // 选中看当天，焦点白色细边。手机/PC 保持原触摸
-    // GestureDetector，不挂焦点节点。
+    // 侧栏/分段；柱数 >14 时长按左右快选加速）、上键
+    // 还焦来时的周期分段、下键显式落画像段、OK（空格/
+    // 回车/select 全局 ActivateIntent）选中看当天，焦点
+    // 白色细边。手机/PC 保持原触摸 GestureDetector，
+    // 不挂焦点节点。
     Widget barCell(
       int index,
       ({String label, String detail, int seconds, bool current}) bar,
@@ -703,29 +852,79 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
           skipTraversal: true,
           onFocusChange: (focused) {
             if (!mounted) return;
-            final next = focused
-                ? index
-                : (_focusedBar == index ? null : _focusedBar);
-            if (next != _focusedBar) setState(() => _focusedBar = next);
+            if (focused) {
+              _lastBar = index;
+              _focusedBar = index;
+            } else if (_focusedBar == index) {
+              _focusedBar = null;
+            } else {
+              // 柱间移动时 _focusedBar 已乐观更新到目标柱，
+              // 旧柱失焦不误清、不触发重建调度。
+              return;
+            }
+            _syncBarFocusSoon();
           },
           onKeyEvent: (_, event) {
-            if (event is KeyUpEvent) return KeyEventResult.ignored;
-            switch (event.logicalKey) {
-              case LogicalKeyboardKey.arrowLeft:
-                if (index > 0) focusSync(_barNode(index - 1));
-                return KeyEventResult.handled;
-              case LogicalKeyboardKey.arrowRight:
-                if (index < bars.length - 1) {
-                  focusSync(_barNode(index + 1));
+            final key = event.logicalKey;
+            // KeyUp 先处理：松手停长按（被遮盖/焦点已移
+            // 走时也清，仿 television_detail）。
+            if (event is KeyUpEvent) {
+              if (key == _barHeld) _stopBarRepeat();
+              return KeyEventResult.ignored;
+            }
+            if (key == LogicalKeyboardKey.arrowLeft ||
+                key == LogicalKeyboardKey.arrowRight) {
+              final direction = key == LogicalKeyboardKey.arrowLeft ? -1 : 1;
+              if (bars.length <= 14) {
+                // 本周/今年逐格走系统连发，不加速。
+                final target = index + direction;
+                if (target >= 0 && target < bars.length) {
+                  _focusBar(target);
                 }
                 return KeyEventResult.handled;
+              }
+              // 本月长按快选：连发事件吞掉，步进只走定时器，
+              // 免得系统连发与 tick 双重步进。
+              if (event is KeyRepeatEvent) {
+                return key == _barHeld
+                    ? KeyEventResult.handled
+                    : KeyEventResult.ignored;
+              }
+              _stopBarRepeat();
+              if (pageRouteCovered(context)) {
+                return KeyEventResult.ignored;
+              }
+              final target = (index + direction).clamp(0, bars.length - 1);
+              _barHeld = key;
+              if (target == index) {
+                // 已在边缘：停住不启表，连发靠 _barHeld 吞掉。
+                return KeyEventResult.handled;
+              }
+              _focusBar(target);
+              _barRepeat = Timer(
+                const Duration(milliseconds: 400),
+                () => _barAccelerate(key, direction, bars.length),
+              );
+              return KeyEventResult.handled;
+            }
+            // 其他键先停长按，再按各自口径走。
+            _stopBarRepeat();
+            switch (key) {
               case LogicalKeyboardKey.arrowUp:
                 final node = _segmentNodes[_focusedSegment]!;
                 if (focusNodeAttached(node)) focusSync(node);
                 return KeyEventResult.handled;
+              case LogicalKeyboardKey.arrowDown:
+                // 显式落画像段，不按几何跳到常看行/日历；
+                // 画像段未挂载（极端滚动位置）才交页键兜底。
+                if (!focusNodeAttached(_portraitNode)) {
+                  return KeyEventResult.ignored;
+                }
+                focusSync(_portraitNode);
+                return KeyEventResult.handled;
               default:
-                // 下键交页键去画像段；OK/空格/回车交全局
-                // ActivateIntent 触发 InkWell 选中。
+                // OK/空格/回车交全局 ActivateIntent 触发
+                // InkWell 选中。
                 return KeyEventResult.ignored;
             }
           },
@@ -773,7 +972,9 @@ class _WatchStatsPageState extends State<WatchStatsPage> {
                   child: Text(
                     selected?.detail ??
                         (television
-                            ? tr('左右选柱 · OK看当天')
+                            ? bars.length > 14
+                                  ? tr('左右选柱 · 长按左右快选 · OK看当天')
+                                  : tr('左右选柱 · OK看当天')
                             : tr('点柱子看当天')),
                     style: TextStyle(
                       fontSize: 12,

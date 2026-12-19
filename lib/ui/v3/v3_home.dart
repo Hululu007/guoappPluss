@@ -28,6 +28,7 @@ import '../widgets/cover_backdrop.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/drama_grid.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
 import 'focus_memory.dart';
@@ -1310,6 +1311,13 @@ class V3HomeState extends State<V3Home> {
                                 ),
                                 firstFocusNode: _gridFirstFocus,
                                 onOpen: _open,
+                                // 快速追剧六键可达：卡下键进胶囊
+                                // OK 切换，长按/菜单键同路径；
+                                // 首页已随 store 重建，标签即时更新。
+                                onMore: (drama) =>
+                                    quickFollow(context, widget.store, drama),
+                                followedOf: (drama) =>
+                                    widget.store.isFavorite(drama.id),
                                 onUpEdge: () {
                                   final entry = _categoryEntry;
                                   if (entry != null) revealFocus(entry);

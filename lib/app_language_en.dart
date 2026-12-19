@@ -5,6 +5,8 @@ const englishTexts = <String, String>{
       '"{0}" has unsaved input that will be discarded if you leave.',
   '丢弃并离开': 'Discard and leave',
   '左右选柱 · OK看当天': 'Left/Right to pick a bar · OK to view the day',
+  '左右选柱 · 长按左右快选 · OK看当天':
+      'Left/Right to pick a bar · Hold Left/Right to move fast · OK to view the day',
   'mihomo 内核': 'mihomo kernel',
   '代理内核 mihomo': 'Proxy kernel (mihomo)',
   '下载内核': 'Download kernel',

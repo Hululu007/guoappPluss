@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../core_bridge.dart';
@@ -17,6 +18,7 @@ import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
 
@@ -548,9 +550,7 @@ class _RankingsPageState extends State<RankingsPage> {
   /// 正文上边缘出口：回顶栏（左胶囊回返回钮、右胶囊回
   /// 刷新钮，几何最近），顶栏再下键回正文走全局遍历。
   void _exitUp() {
-    FocusManager.instance.primaryFocus?.focusInDirection(
-      TraversalDirection.up,
-    );
+    FocusManager.instance.primaryFocus?.focusInDirection(TraversalDirection.up);
   }
 
   /// TV/pad 遥控方向键只在正文子树内逐格走（胶囊行/榜单
@@ -809,25 +809,42 @@ class _RankingsPageState extends State<RankingsPage> {
       color: Colors.white,
       backgroundColor: V3.bgCard,
       onRefresh: () => _loadBoard(board, force: true),
-      child: ListView.builder(
-        controller: _boardScroll(board),
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(inset, 6, inset, 32),
-        itemCount: items.length,
-        itemBuilder: (context, i) {
-          final item = items[i];
-          final upcoming = item.isUpcoming || board.isSubscribe;
-          return _RankRow(
-            item: item,
-            repository: _repository,
-            television: AppScope.of(context).television,
-            upcoming: upcoming,
-            reserved: upcoming && _book.isReserved(item.drama.id),
-            onTap: () =>
-                upcoming ? unawaited(_reserve(item.drama)) : _open(item.drama),
-            onReserve: upcoming ? () => unawaited(_reserve(item.drama)) : null,
-          );
-        },
+      // 随 store 重建：行尾追剧胶囊切换后标签即时更新，
+      // 行 element 复用、焦点不丢。
+      child: ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) => ListView.builder(
+          controller: _boardScroll(board),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(inset, 6, inset, 32),
+          itemCount: items.length,
+          itemBuilder: (context, i) {
+            final item = items[i];
+            final upcoming = item.isUpcoming || board.isSubscribe;
+            final form = AppScope.formFactorOf(context);
+            final remote =
+                form == FormFactor.pad || form == FormFactor.television;
+            return _RankRow(
+              item: item,
+              repository: _repository,
+              television: AppScope.of(context).television,
+              upcoming: upcoming,
+              reserved: upcoming && _book.isReserved(item.drama.id),
+              onTap: () => upcoming
+                  ? unawaited(_reserve(item.drama))
+                  : _open(item.drama),
+              onReserve: upcoming
+                  ? () => unawaited(_reserve(item.drama))
+                  : null,
+              // 非预约行 pad/TV 行尾快速追剧；预约行已有预约钮
+              // 不重复，手机/PC 不加钮。
+              followed: widget.store.isFavorite(item.drama.id),
+              onFollow: upcoming || !remote
+                  ? null
+                  : () => quickFollow(context, widget.store, item.drama),
+            );
+          },
+        ),
       ),
     );
   }
@@ -965,7 +982,7 @@ class _BoardChip extends StatelessWidget {
   );
 }
 
-class _RankRow extends StatelessWidget {
+class _RankRow extends StatefulWidget {
   const _RankRow({
     required this.item,
     required this.repository,
@@ -974,6 +991,8 @@ class _RankRow extends StatelessWidget {
     this.upcoming = false,
     this.reserved = false,
     this.onReserve,
+    this.followed,
+    this.onFollow,
   });
   final RankingItem item;
   final AppRepository repository;
@@ -983,8 +1002,50 @@ class _RankRow extends StatelessWidget {
   final bool reserved;
   final VoidCallback? onReserve;
 
+  /// 行尾快速追剧（非预约行 pad/TV）：右键进钮、OK 切换。
+  final bool? followed;
+  final VoidCallback? onFollow;
+
+  @override
+  State<_RankRow> createState() => _RankRowState();
+}
+
+class _RankRowState extends State<_RankRow> {
+  final _rowFocus = FocusNode(debugLabel: 'rank-row');
+  final _trailingFocus = FocusNode(debugLabel: 'rank-trailing');
+
+  @override
+  void dispose() {
+    _rowFocus.dispose();
+    _trailingFocus.dispose();
+    super.dispose();
+  }
+
+  /// 行尾钮（追剧/预约）在整行矩形内，几何遍历会排除
+  /// 内嵌候选、右键落不到——显式段表：行右键进钮、钮
+  /// 左键回行；钮上下冒泡页面 remotePageKey 走行列。
+  /// 已预约钮禁用不拦截，右键交页面原地停。
+  KeyEventResult _onKey(KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final trailingEnabled =
+        widget.onFollow != null || (widget.upcoming && !widget.reserved);
+    if (!trailingEnabled) return KeyEventResult.ignored;
+    final intended = intendedFocusNode();
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        (_rowFocus.hasPrimaryFocus || intended == _rowFocus)) {
+      focusSync(_trailingFocus);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        (_trailingFocus.hasPrimaryFocus || intended == _trailingFocus)) {
+      focusSync(_rowFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   /// 指标按口径着色，文案始终接口原文。
-  Color get _metricColor => switch (item.metricType) {
+  Color get _metricColor => switch (widget.item.metricType) {
     'score' => V3.rating,
     'expect' => V3.metricExpect,
     'share' || 'collect' || 'like' => V3.metricSocial,
@@ -993,6 +1054,7 @@ class _RankRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final item = widget.item;
     final drama = item.drama;
     final metric = item.metric.isNotEmpty
         ? item.metric
@@ -1008,126 +1070,140 @@ class _RankRow extends StatelessWidget {
     // 集数角标只显可信集数（displayEpisodes 滤掉 1000 这类
     // 占位值），预约榜未上线无集数不显，宁缺勿假。
     final episodes = drama.episodeLabel;
-    return FocusRing(
-      radius: V3.radiusCard,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(V3.radiusCard),
-        focusColor: Colors.transparent,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            children: [
-              SizedBox(
-                width: television ? 64 : 52,
-                child: Text(
-                  '${item.rank}',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: rankColor,
-                    fontSize: item.rank <= 3
-                        ? (television ? 40 : 34)
-                        : (television ? 30 : 26),
-                    fontWeight: FontWeight.w900,
-                    fontStyle: FontStyle.italic,
-                  ),
-                ),
-              ),
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(V3.radiusPoster),
-                    child: SizedBox(
-                      width: television ? 96 : 76,
-                      height: television ? 128 : 104,
-                      child: CoverImage(
-                        drama: drama,
-                        repository: repository,
-                        placeholder: const ColoredBox(color: V3.bgCard),
-                      ),
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _onKey(event),
+      child: FocusRing(
+        radius: V3.radiusCard,
+        child: InkWell(
+          focusNode: _rowFocus,
+          onTap: widget.onTap,
+          borderRadius: BorderRadius.circular(V3.radiusCard),
+          focusColor: Colors.transparent,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                SizedBox(
+                  width: widget.television ? 64 : 52,
+                  child: Text(
+                    '${item.rank}',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: rankColor,
+                      fontSize: item.rank <= 3
+                          ? (widget.television ? 40 : 34)
+                          : (widget.television ? 30 : 26),
+                      fontWeight: FontWeight.w900,
+                      fontStyle: FontStyle.italic,
                     ),
                   ),
-                  if (episodes.isNotEmpty)
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
+                ),
+                Stack(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(V3.radiusPoster),
+                      child: SizedBox(
+                        width: widget.television ? 96 : 76,
+                        height: widget.television ? 128 : 104,
+                        child: CoverImage(
+                          drama: drama,
+                          repository: widget.repository,
+                          placeholder: const ColoredBox(color: V3.bgCard),
                         ),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(V3.radiusBadge),
-                        ),
-                        child: Text(
-                          episodes,
-                          style: const TextStyle(
-                            fontSize: V3.fontBadge,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
+                      ),
+                    ),
+                    if (episodes.isNotEmpty)
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(V3.radiusBadge),
+                          ),
+                          child: Text(
+                            episodes,
+                            style: const TextStyle(
+                              fontSize: V3.fontBadge,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      drama.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: V3.textPrimary,
-                        fontSize: television ? 18 : V3.fontCardTitle,
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
-                      ),
-                    ),
-                    if (drama.category.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                  ],
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
                       Text(
-                        drama.category,
-                        style: const TextStyle(
-                          color: V3.textTertiary,
-                          fontSize: V3.fontCardSub,
-                        ),
-                      ),
-                    ],
-                    if (metric.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        metric,
+                        drama.title,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          color: _metricColor,
-                          fontSize: V3.fontCardSub,
+                          color: V3.textPrimary,
+                          fontSize: widget.television ? 18 : V3.fontCardTitle,
                           fontWeight: FontWeight.w600,
+                          height: 1.3,
                         ),
                       ),
+                      if (drama.category.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          drama.category,
+                          style: const TextStyle(
+                            color: V3.textTertiary,
+                            fontSize: V3.fontCardSub,
+                          ),
+                        ),
+                      ],
+                      if (metric.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          metric,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: _metricColor,
+                            fontSize: V3.fontCardSub,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ),
-              if (upcoming) ...[
-                const SizedBox(width: 12),
-                FilledButton.icon(
-                  icon: Icon(
-                    reserved
-                        ? Icons.event_available_rounded
-                        : Icons.event_outlined,
-                    size: 18,
                   ),
-                  label: Text(reserved ? tr('已预约') : tr('预约')),
-                  onPressed: reserved ? null : onReserve,
                 ),
+                if (widget.upcoming) ...[
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    focusNode: _trailingFocus,
+                    icon: Icon(
+                      widget.reserved
+                          ? Icons.event_available_rounded
+                          : Icons.event_outlined,
+                      size: 18,
+                    ),
+                    label: Text(widget.reserved ? tr('已预约') : tr('预约')),
+                    onPressed: widget.reserved ? null : widget.onReserve,
+                  ),
+                ] else if (widget.onFollow != null) ...[
+                  const SizedBox(width: 12),
+                  FollowCapsuleButton(
+                    followed: widget.followed ?? false,
+                    onPressed: widget.onFollow!,
+                    focusNode: _trailingFocus,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

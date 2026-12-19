@@ -46,7 +46,6 @@ RankingBoard? pickHotSearchBoard(List<RankingBoard> boards, String source) {
   return candidates.first;
 }
 
-
 /// 热搜词：榜单条目标题去重限量，空标题不进空态。
 List<String> hotSearchWords(RankingPage page, {int limit = 10}) {
   final words = <String>[];
@@ -427,53 +426,66 @@ class _SearchPageState extends State<SearchPage> {
       );
     }
     if (television) {
-      return ListView.builder(
-        key: ValueKey(('agg', _submitted)),
-        padding: const EdgeInsets.fromLTRB(
-          televisionInset,
-          8,
-          televisionInset,
-          24,
-        ),
-        itemCount: progress.groups.length,
-        itemBuilder: (context, index) {
-          final group = progress.groups[index];
-          if (group.variants.length == 1) {
-            return AggregateDramaTile(
-              drama: group.first,
-              autofocus: index == 0,
-              onTap: () => _open(group.first),
-            );
-          }
-          return ExpansionTile(
-            initiallyExpanded: index == 0,
-            leading: SizedBox(
-              width: 44,
-              height: 60,
-              child: DramaCover(drama: group.first, radius: 8, details: false),
-            ),
-            title: Text(
-              group.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
-            children: [
-              for (final (variantIndex, drama) in group.variants.indexed)
-                AggregateDramaTile(
-                  drama: drama,
-                  // 首组多版本时首个子行给落点：此前只有单
-                  // 版本首行 autofocus，多版本首组结果到达
-                  // 后焦点悬空在 scope、方向键无落点（P1）。
-                  // 首组默认展开，子行可见；已有键盘/输入框
-                  // 焦点时 autofocus 不抢，与本站网格口径
-                  // 一致；上键经组标题回模式胶囊。
-                  autofocus: index == 0 && variantIndex == 0,
-                  onTap: () => _open(drama),
+      // 随 store 重建：行尾追剧胶囊切换后标签即时更新，
+      // 行 element 复用、焦点不丢。
+      return ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) => ListView.builder(
+          key: ValueKey(('agg', _submitted)),
+          padding: const EdgeInsets.fromLTRB(
+            televisionInset,
+            8,
+            televisionInset,
+            24,
+          ),
+          itemCount: progress.groups.length,
+          itemBuilder: (context, index) {
+            final group = progress.groups[index];
+            if (group.variants.length == 1) {
+              return AggregateDramaTile(
+                drama: group.first,
+                autofocus: index == 0,
+                followed: widget.store.isFavorite(group.first.id),
+                onFollow: () => quickFollow(context, widget.store, group.first),
+                onTap: () => _open(group.first),
+              );
+            }
+            return ExpansionTile(
+              initiallyExpanded: index == 0,
+              leading: SizedBox(
+                width: 44,
+                height: 60,
+                child: DramaCover(
+                  drama: group.first,
+                  radius: 8,
+                  details: false,
                 ),
-            ],
-          );
-        },
+              ),
+              title: Text(
+                group.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(tr('{0} 个站源可看', [group.variants.length])),
+              children: [
+                for (final (variantIndex, drama) in group.variants.indexed)
+                  AggregateDramaTile(
+                    drama: drama,
+                    // 首组多版本时首个子行给落点：此前只有单
+                    // 版本首行 autofocus，多版本首组结果到达
+                    // 后焦点悬空在 scope、方向键无落点（P1）。
+                    // 首组默认展开，子行可见；已有键盘/输入框
+                    // 焦点时 autofocus 不抢，与本站网格口径
+                    // 一致；上键经组标题回模式胶囊。
+                    autofocus: index == 0 && variantIndex == 0,
+                    followed: widget.store.isFavorite(drama.id),
+                    onFollow: () => quickFollow(context, widget.store, drama),
+                    onTap: () => _open(drama),
+                  ),
+              ],
+            );
+          },
+        ),
       );
     }
     // 手机/平板/窗口：左站源栏筛选 + 右海报墙。全部时每组只露
@@ -598,34 +610,39 @@ class _SearchPageState extends State<SearchPage> {
                   : (constraints.maxWidth / 170).floor().clamp(3, 12);
               final tileWidth =
                   (constraints.maxWidth - 20 - (columns - 1) * 10) / columns;
-              return GridView.builder(
-                key: ValueKey(('agg-grid', selected)),
-                // body 底部不避虚拟键：末行留出安全区不被遮。
-                padding: EdgeInsets.fromLTRB(
-                  8,
-                  8,
-                  12,
-                  24 + MediaQuery.paddingOf(context).bottom,
+              return ListenableBuilder(
+                listenable: widget.store,
+                builder: (context, _) => GridView.builder(
+                  key: ValueKey(('agg-grid', selected)),
+                  // body 底部不避虚拟键：末行留出安全区不被遮。
+                  padding: EdgeInsets.fromLTRB(
+                    8,
+                    8,
+                    12,
+                    24 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    crossAxisSpacing: 10,
+                    mainAxisSpacing: 18,
+                    mainAxisExtent: DramaTile.extentFor(context, tileWidth),
+                  ),
+                  itemCount: items.length,
+                  itemBuilder: (context, index) {
+                    final (drama, subtitle) = items[index];
+                    return DramaTile(
+                      key: ValueKey('${drama.source}-${drama.id}'),
+                      drama: drama,
+                      subtitle: subtitle,
+                      showScore: drama.score.isNotEmpty,
+                      watched: widget.store.watched(drama.id) != null,
+                      followed: widget.store.isFavorite(drama.id),
+                      onFollow: () => quickFollow(context, widget.store, drama),
+                      onTap: () => _open(drama),
+                      onMore: () => quickFollow(context, widget.store, drama),
+                    );
+                  },
                 ),
-                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  crossAxisSpacing: 10,
-                  mainAxisSpacing: 18,
-                  mainAxisExtent: DramaTile.extentFor(context, tileWidth),
-                ),
-                itemCount: items.length,
-                itemBuilder: (context, index) {
-                  final (drama, subtitle) = items[index];
-                  return DramaTile(
-                    key: ValueKey('${drama.source}-${drama.id}'),
-                    drama: drama,
-                    subtitle: subtitle,
-                    showScore: drama.score.isNotEmpty,
-                    watched: widget.store.watched(drama.id) != null,
-                    onTap: () => _open(drama),
-                    onMore: () => quickFollow(context, widget.store, drama),
-                  );
-                },
               );
             },
           ),
@@ -644,7 +661,8 @@ class _SearchPageState extends State<SearchPage> {
     final spans = <TextSpan>[];
     var cursor = 0;
     for (final (start, end) in ranges) {
-      if (start > cursor) spans.add(TextSpan(text: item.substring(cursor, start)));
+      if (start > cursor)
+        spans.add(TextSpan(text: item.substring(cursor, start)));
       spans.add(TextSpan(text: item.substring(start, end), style: highlight));
       cursor = end;
     }
@@ -765,6 +783,7 @@ class _SearchPageState extends State<SearchPage> {
                 sliver: DramaSliverGrid(
                   items: results.items,
                   watchedOf: (drama) => widget.store.watched(drama.id) != null,
+                  followedOf: (drama) => widget.store.isFavorite(drama.id),
                   autofocus: television,
                   // 首行上键回搜索框，首列左键停住，
                   // 不落几何遍历乱跳。

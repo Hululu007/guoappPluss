@@ -25,6 +25,11 @@ import 'settings_sections.dart';
 
 typedef _Subpage = ({String title, WidgetBuilder body});
 
+/// 每组上次详情具体项描述符：详情可聚焦项序号 + 项标题。
+/// 切组后旧详情节点被拆、focusedChild 失效，靠它在新详情
+/// 里解析回同一项（标题对账、序号消歧/兜底无标题项）。
+typedef _DetailResume = ({int index, String? label});
+
 void openUsers(BuildContext context, LocalStore store) => openPage<void>(
   context,
   (context) => settingsSplit(context)
@@ -106,16 +111,161 @@ class _ProxySettingsPageState extends State<_ProxySettingsPage> {
 void _openFullPage(BuildContext context, String title, WidgetBuilder body) =>
     openPage<void>(
       context,
-      (context) => Theme(
-        data: glassOverlayTheme(context),
-        child: Scaffold(
-          appBar: GlassAppBar(title: title),
-          body: body(context),
-        ),
-      ),
+      (context) => _GuardedFullPage(title: title, body: body),
       // 同为 Theme 包裹页，按标题区分目标，快速点不同子页不吞。
       target: ('settings-full', title),
     );
+
+/// 未保存确认弹窗（分栏切组/关子页与手机子页返回共用同款）：
+/// 初始落「取消」防误丢，方向键选钮、确认键（空格/回车/OK）
+/// 激活、返回/ESC 取消，六键可操作。返回 true 才丢弃离开。
+Future<bool> _showDiscardConfirm(BuildContext context, String title) async {
+  final discard = await showDialog<bool>(
+    context: context,
+    builder: (dialog) => AlertDialog(
+      title: Text(tr('有未保存的内容')),
+      content: Text(tr('「{0}」里有还没保存的输入，离开会丢弃。', [title])),
+      actions: [
+        FocusRing(
+          radius: 20,
+          child: TextButton(
+            autofocus: true,
+            onPressed: () => Navigator.pop(dialog, false),
+            child: Text(tr('取消')),
+          ),
+        ),
+        FocusRing(
+          radius: 20,
+          child: FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: Text(tr('丢弃并离开')),
+          ),
+        ),
+      ],
+    ),
+  );
+  return discard == true;
+}
+
+/// 遍历元素树，剪掉隐藏子树（子页开着时的底层 section、
+/// PaneSwitcher 旧内容），定位/快照不抓隐藏项。
+void _walkVisibleElements(Element root, bool Function(Element) visit) {
+  void walk(Element element) {
+    final widget = element.widget;
+    if ((widget is Offstage && widget.offstage) ||
+        (widget is ExcludeFocus && widget.excluding)) {
+      return;
+    }
+    if (!visit(element)) return;
+    element.visitChildElements(walk);
+  }
+
+  walk(root);
+}
+
+List<EditableTextState> _editableStatesUnder(Element root) {
+  final states = <EditableTextState>[];
+  _walkVisibleElements(root, (element) {
+    if (element.widget is EditableText && element is StatefulElement) {
+      final state = element.state;
+      if (state is EditableTextState) states.add(state);
+    }
+    return true;
+  });
+  return states;
+}
+
+/// 手机子页守卫页：界面与原整页零改动（同 Theme/Scaffold/
+/// GlassAppBar/body），只多挂自有注册表 scope + PopScope +
+/// 打开时文本快照。返回（返回键/手势/顶栏返回钮）时有未
+/// 保存先弹同款确认（初始落取消），干净直接退；子页保存后
+/// 程序化 maybePop 时判据已干净（显式判据按已保存值比对，
+/// 如 WebDAV/用户编辑），不误拦。无显式判据的子页比对
+/// 快照，晚出现的非空字段也算未保存（宁可多问，不静默丢）。
+class _GuardedFullPage extends StatefulWidget {
+  const _GuardedFullPage({required this.title, required this.body});
+  final String title;
+  final WidgetBuilder body;
+
+  @override
+  State<_GuardedFullPage> createState() => _GuardedFullPageState();
+}
+
+class _GuardedFullPageState extends State<_GuardedFullPage> {
+  final _registry = SettingsDetailRegistry();
+  Map<EditableTextState, String>? _snapshot;
+  var _allowPop = false;
+  var _confirmShowing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // 首帧后拍文本快照作未保存兜底判据（显式判据子页不走
+    // 快照，见 _dirty）。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _snapshot = {
+        for (final state in _editableStatesUnder(context as Element))
+          state: state.textEditingValue.text,
+      };
+    });
+  }
+
+  bool get _dirty {
+    if (_registry.hasDirtyChecker) return _registry.hasUnsavedText;
+    final snapshot = _snapshot;
+    if (snapshot == null) return false;
+    for (final state in _editableStatesUnder(context as Element)) {
+      final before = snapshot[state];
+      final now = state.textEditingValue.text;
+      if (before == null ? now.isNotEmpty : before != now) return true;
+    }
+    return false;
+  }
+
+  void _pop() {
+    // 先放行再 pop：丢弃确认/干净直退/保存后程序化 pop 都
+    // 不被自己的 PopScope 二次拦截。
+    if (mounted) setState(() => _allowPop = true);
+    Navigator.of(context).pop();
+  }
+
+  Future<void> _requestPop() async {
+    if (_allowPop || !_dirty) {
+      _pop();
+      return;
+    }
+    if (_confirmShowing) return;
+    _confirmShowing = true;
+    try {
+      if (await _showDiscardConfirm(context, widget.title) && mounted) {
+        _pop();
+      }
+    } finally {
+      _confirmShowing = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Theme(
+    data: glassOverlayTheme(context),
+    child: PopScope(
+      canPop: _allowPop,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) unawaited(_requestPop());
+      },
+      child: SettingsDetailScope(
+        registry: _registry,
+        child: Scaffold(
+          appBar: GlassAppBar(title: widget.title),
+          // Builder 让 body 的 context 落在 Theme+注册表 scope
+          // 之内，与原整页 body(context) 的继承环境一致。
+          body: Builder(builder: widget.body),
+        ),
+      ),
+    ),
+  );
+}
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, required this.store, this.initialGroup});
@@ -156,6 +306,11 @@ class _SettingsPageState extends State<SettingsPage> {
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
+
+  /// 每组上次离开详情时的具体项：跨组切走再切回、右键进
+  /// 详情落回该项，不再只落语义首项。切组前在 _commitGroup
+  /// 保存（子页开着存入口 opener），解析见 _resolveDetailResume。
+  final _detailResume = <SettingsGroup, _DetailResume>{};
 
   /// 详情注册表：锚点（搜索定位/首落点）与子页未保存判据。
   final _registry = SettingsDetailRegistry();
@@ -556,6 +711,9 @@ class _SettingsPageState extends State<SettingsPage> {
 
   /// 真切组：重建详情、关子页（调用方已过未保存拦截）。
   void _commitGroup(SettingsGroup group) {
+    // 切组前先存当前组上次具体项：详情即将重建、旧节点被
+    // 拆，切回本组靠描述符解析，不靠已失效的 focusedChild。
+    _saveDetailResume();
     _cancelPendingGroup();
     _suppressGuardGroup = null;
     _highlight.value = group;
@@ -598,9 +756,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _guardedSwitch(SettingsGroup group) async {
     _suppressGuardGroup = group;
-    if (await _confirmDiscardSubpage(
-      restoreFocus: _groupFocus[_group.index],
-    )) {
+    if (await _confirmDiscardSubpage(restoreFocus: _groupFocus[_group.index])) {
       if (mounted) _commitGroup(group);
     } else if (mounted) {
       _highlight.value = _group;
@@ -617,9 +773,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _onGroupFocus(group);
       return;
     }
-    unawaited(
-      _selectImmediate(group, restoreFocus: _groupFocus[_group.index]),
-    );
+    unawaited(_selectImmediate(group, restoreFocus: _groupFocus[_group.index]));
   }
 
   /// 立即切组（点按/搜索选结果）：过未保存拦截才切；
@@ -674,31 +828,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _guardShowing = true;
     final previous = FocusManager.instance.primaryFocus;
     try {
-      final discard = await showDialog<bool>(
-        context: context,
-        builder: (dialog) => AlertDialog(
-          title: Text(tr('有未保存的内容')),
-          content: Text(tr('「{0}」里有还没保存的输入，离开会丢弃。', [subpage.title])),
-          actions: [
-            FocusRing(
-              radius: 20,
-              child: TextButton(
-                autofocus: true,
-                onPressed: () => Navigator.pop(dialog, false),
-                child: Text(tr('取消')),
-              ),
-            ),
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                onPressed: () => Navigator.pop(dialog, true),
-                child: Text(tr('丢弃并离开')),
-              ),
-            ),
-          ],
-        ),
-      );
-      if (discard == true) return true;
+      if (await _showDiscardConfirm(context, subpage.title)) return true;
       if (mounted && _remote) {
         // 下一帧再还焦：路由关闭的自动还焦（回触发分组）
         // 先发生并被 _guardShowing/_suppressGuardGroup 吞掉，
@@ -723,9 +853,98 @@ class _SettingsPageState extends State<SettingsPage> {
 
   // ---- 详情首落点与具体项定位 ----
 
-  /// 进详情落点语义统一：恢复位（详情内上次落点仍在树上）
-  /// 优先，其次当前值/语义首项（见 _preferredDetailFocus），
-  /// 最后才是遍历首项。不再无意义落首 chip/首图标钮。
+  /// 详情可聚焦项（结构序）：不按 canRequestFocus 过滤——
+  /// 子页开着时底层 opener 被 ExcludeFocus 连带 canRequest
+  /// 为假，保存描述符仍要数得到它；解析时再单独验可聚焦。
+  /// [hidden] 为真取隐藏层（子页开着时的底层 section）。
+  List<FocusNode> _detailFocusables({bool hidden = false}) => [
+    for (final node in _detailScope.descendants)
+      if (node is! FocusScopeNode &&
+          !node.skipTraversal &&
+          focusNodeAttached(node) &&
+          _isHiddenFocus(node) == hidden)
+        node,
+  ];
+
+  /// 焦点项标题：子树首个非空 Text（行标题/chip 标签），
+  /// 无 Text 时退 Tooltip/Semantics 标签（编辑图标钮等）；
+  /// 滑杆等无标题项返回 null，靠序号解析。
+  String? _focusItemLabel(FocusNode node) {
+    final context = node.context;
+    if (context == null) return null;
+    String? label;
+    String? fallback;
+    void walk(Element element) {
+      if (label != null) return;
+      final widget = element.widget;
+      if (widget is Text) {
+        final text = (widget.data ?? widget.textSpan?.toPlainText() ?? '')
+            .trim();
+        if (text.isNotEmpty) {
+          label = text;
+          return;
+        }
+      } else if (widget is Tooltip && (widget.message?.isNotEmpty ?? false)) {
+        fallback ??= widget.message;
+      } else if (widget is Semantics &&
+          (widget.properties.label?.isNotEmpty ?? false)) {
+        fallback ??= widget.properties.label;
+      }
+      element.visitChildElements(walk);
+    }
+
+    walk(context as Element);
+    return label ?? fallback;
+  }
+
+  /// 切组前保存当前组上次具体项：子页开着存入口 opener
+  /// （切回本组子页已关，落回入口而不是子页里的项），否则
+  /// 存详情恢复位 focusedChild。节点不在详情结构序里（如
+  /// opener 是分组列/搜索结果、恢复位已拆）就不覆盖旧
+  /// 描述符——路过一组没进详情，切回仍保留更早的具体项。
+  void _saveDetailResume() {
+    final node = _subpage != null ? _opener : _detailScope.focusedChild;
+    if (node == null || !focusNodeAttached(node)) return;
+    final candidates = _detailFocusables(hidden: _subpage != null);
+    final index = candidates.indexOf(node);
+    if (index < 0) return;
+    _detailResume[_group] = (index: index, label: _focusItemLabel(node));
+  }
+
+  /// 按描述符解析当前组上次具体项：有标题先按标题对账
+  /// （同名多项取序号最近者消歧），标题找不到说明该项已
+  /// 消失/未构建，交语义首项不乱落序号位；无标题项
+  /// （滑杆等）按序号落，序号位已不可聚焦同样交语义首项。
+  /// 子页开着不解析（落点应在子页，不回底层入口）。
+  FocusNode? _resolveDetailResume() {
+    if (_subpage != null) return null;
+    final resume = _detailResume[_group];
+    if (resume == null) return null;
+    final candidates = _detailFocusables();
+    if (resume.label case final label?) {
+      FocusNode? best;
+      var bestDistance = 1 << 30;
+      for (final (index, node) in candidates.indexed) {
+        if (!node.canRequestFocus || _focusItemLabel(node) != label) {
+          continue;
+        }
+        final distance = (index - resume.index).abs();
+        if (distance < bestDistance) {
+          bestDistance = distance;
+          best = node;
+        }
+      }
+      return best;
+    }
+    if (resume.index < 0 || resume.index >= candidates.length) return null;
+    final node = candidates[resume.index];
+    return node.canRequestFocus ? node : null;
+  }
+
+  /// 进详情落点语义统一：活恢复位（详情内上次落点仍在树
+  /// 上）优先，其次跨组描述符解析回上次具体项，再当前值/
+  /// 语义首项（见 _preferredDetailFocus），最后遍历首项。
+  /// 不再无意义落首 chip/首图标钮。
   FocusNode? _enterDetailTarget() {
     final last = _detailScope.focusedChild;
     // 切分组后 focusedChild 还指着上一组已拆掉的节点：
@@ -738,7 +957,9 @@ class _SettingsPageState extends State<SettingsPage> {
         !_isHiddenFocus(last)) {
       return last;
     }
-    return _preferredDetailFocus() ?? _firstDetailFocus();
+    return _resolveDetailResume() ??
+        _preferredDetailFocus() ??
+        _firstDetailFocus();
   }
 
   FocusNode? _firstDetailFocus() {
@@ -807,10 +1028,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       if (target() case final node?) {
         timer.cancel();
-        revealFocus(
-          node,
-          fallback: () => focusSync(_groupFocus[_group.index]),
-        );
+        revealFocus(node, fallback: () => focusSync(_groupFocus[_group.index]));
       }
     });
   }
@@ -855,12 +1073,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   FocusNode? _entryFocus(SettingsSearchEntry entry) {
     // 倍速/画质是 chips 卡：落当前值 chip，不落卡头/首 chip。
-    if (entry.group == SettingsGroup.playback &&
-        entry.title == tr('默认倍速')) {
+    if (entry.group == SettingsGroup.playback && entry.title == tr('默认倍速')) {
       return _anchorFocus('playback-speed');
     }
-    if (entry.group == SettingsGroup.playback &&
-        entry.title == tr('默认画质')) {
+    if (entry.group == SettingsGroup.playback && entry.title == tr('默认画质')) {
       return _anchorFocus('playback-quality');
     }
     for (final title in _entryTargets(entry)) {
@@ -1003,34 +1219,13 @@ class _SettingsPageState extends State<SettingsPage> {
     return hidden;
   }
 
-  /// 遍历详情元素树，剪掉隐藏子树（子页开着时的底层
-  /// section、PaneSwitcher 旧内容），定位/快照不抓隐藏项。
-  void _walkDetail(Element root, bool Function(Element) visit) {
-    void walk(Element element) {
-      final widget = element.widget;
-      if ((widget is Offstage && widget.offstage) ||
-          (widget is ExcludeFocus && widget.excluding)) {
-        return;
-      }
-      if (!visit(element)) return;
-      element.visitChildElements(walk);
-    }
-
-    walk(root);
-  }
+  void _walkDetail(Element root, bool Function(Element) visit) =>
+      _walkVisibleElements(root, visit);
 
   List<EditableTextState> _editableStates() {
     final root = _detailScope.context;
     if (root == null) return const [];
-    final states = <EditableTextState>[];
-    _walkDetail(root as Element, (element) {
-      if (element.widget is EditableText && element is StatefulElement) {
-        final state = element.state;
-        if (state is EditableTextState) states.add(state);
-      }
-      return true;
-    });
-    return states;
+    return _editableStatesUnder(root as Element);
   }
 
   /// 左栏链落焦：目标已构建同步落焦（连按逐格，不走延迟链）；
@@ -1153,8 +1348,7 @@ class _SettingsPageState extends State<SettingsPage> {
       // 只能先下到分组再右进详情，多绕一圈还像没反应。
       // OK 是开输入，不误跳详情。
       if (primary == _searchFocus) {
-        if (key != LogicalKeyboardKey.arrowRight ||
-            textFieldKeepsKey(key)) {
+        if (key != LogicalKeyboardKey.arrowRight || textFieldKeepsKey(key)) {
           return KeyEventResult.ignored;
         }
         if (_query.isNotEmpty) {
@@ -1199,8 +1393,7 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       // 连按未落定时右键/OK 立即落定当前聚焦分组再进详情，
       // 不等防抖、不进旧分组（不吞键）。
-      final focusedGroup =
-          SettingsGroup.values[_groupFocus.indexOf(primary!)];
+      final focusedGroup = SettingsGroup.values[_groupFocus.indexOf(primary!)];
       if (focusedGroup != _group) {
         if (_subpage != null && _subpageDirty()) {
           unawaited(_guardedSwitch(focusedGroup));
@@ -1266,9 +1459,7 @@ class _SettingsPageState extends State<SettingsPage> {
             children: [
               _searchField(),
               // 手机搜索原样只进分组页（手机不动）。
-              _searchResultsCard(
-                onPick: (entry) => _openGroup(entry.group),
-              ),
+              _searchResultsCard(onPick: (entry) => _openGroup(entry.group)),
               SettingsCard(
                 children: [
                   for (final group in SettingsGroup.values)
@@ -1505,50 +1696,50 @@ class _SettingsPageState extends State<SettingsPage> {
         fit: StackFit.expand,
         children: [
           Offstage(
-          offstage: subpage != null,
-          child: ExcludeFocus(
-            excluding: subpage != null,
-            child: _PaneSwitcher(
-              duration: television ? Duration.zero : Motion.medium,
-              offset: const Offset(0, 0.02),
-              child: Column(
-                key: ValueKey(_group),
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  _DetailHeader(title: _group.label, top: top, right: right),
-                  Expanded(child: content),
-                ],
+            offstage: subpage != null,
+            child: ExcludeFocus(
+              excluding: subpage != null,
+              child: _PaneSwitcher(
+                duration: television ? Duration.zero : Motion.medium,
+                offset: const Offset(0, 0.02),
+                child: Column(
+                  key: ValueKey(_group),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _DetailHeader(title: _group.label, top: top, right: right),
+                    Expanded(child: content),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        if (subpage != null)
-          Column(
-            key: ValueKey(subpage.title),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _DetailHeader(
-                title: subpage.title,
-                top: top,
-                right: right,
-                onBack: television
-                    ? null
-                    : () => unawaited(_requestCloseSubpage()),
-              ),
-              Expanded(
-                child: Padding(
-                  padding: EdgeInsets.only(left: 8, right: right - 16),
-                  child: Align(
-                    alignment: Alignment.topLeft,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 776),
-                      child: subpage.body(context),
+          if (subpage != null)
+            Column(
+              key: ValueKey(subpage.title),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _DetailHeader(
+                  title: subpage.title,
+                  top: top,
+                  right: right,
+                  onBack: television
+                      ? null
+                      : () => unawaited(_requestCloseSubpage()),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(left: 8, right: right - 16),
+                    child: Align(
+                      alignment: Alignment.topLeft,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 776),
+                        child: subpage.body(context),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
-          ),
+              ],
+            ),
         ],
       ),
     );

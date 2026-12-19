@@ -18,7 +18,8 @@ class UserEditor extends StatefulWidget {
   State<UserEditor> createState() => _UserEditorState();
 }
 
-class _UserEditorState extends State<UserEditor> {
+class _UserEditorState extends State<UserEditor>
+    with SettingsUnsavedGuardMixin<UserEditor> {
   late final _name = TextEditingController(text: widget.profile?.name ?? '');
   final _pin = TextEditingController();
   final _confirm = TextEditingController();
@@ -32,6 +33,29 @@ class _UserEditorState extends State<UserEditor> {
   var _clearPin = false;
   var _busy = false;
   String? _error;
+
+  /// 打开时的初始值快照：未保存判据逐项比对（改回去即干净，
+  /// 不只看字段非空）。
+  late final _initialName = _name.text;
+  late final _initialSources = {..._sources};
+  late final _initialDownload = _download;
+  late final _initialBrowse = _browse;
+
+  /// 保存/删除已成功：判据变干净，程序化 maybePop（分栏关
+  /// 子页/手机整页返回）不被未保存守卫误拦。
+  var _committed = false;
+
+  @override
+  bool get hasUnsavedText =>
+      !_committed &&
+      (_name.text.trim() != _initialName.trim() ||
+          _pin.text.isNotEmpty ||
+          _confirm.text.isNotEmpty ||
+          _clearPin ||
+          _browse != _initialBrowse ||
+          _download != _initialDownload ||
+          _sources.length != _initialSources.length ||
+          !_sources.containsAll(_initialSources));
 
   LocalProfile? get _profile => widget.profile;
   bool get _admin => _profile?.admin ?? false;
@@ -51,6 +75,9 @@ class _UserEditorState extends State<UserEditor> {
     });
     try {
       await task();
+      // 保存/删除成功先置干净再程序化 pop：分栏子页与手机
+      // 整页的未保存守卫都查 hasUnsavedText，不误拦已保存。
+      _committed = true;
       if (mounted) await Navigator.maybePop(context);
     } catch (failure) {
       if (mounted) {

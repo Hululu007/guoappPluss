@@ -1295,33 +1295,39 @@ class ExplorePageState extends State<ExplorePage> {
         ),
         SliverPadding(
           padding: EdgeInsets.fromLTRB(inset, desktop ? 20 : 16, inset, 0),
-          sliver: DramaSliverGrid(
-            items: items,
-            rankOf: (drama) => explore.rankIn(tab, drama),
-            watchedOf: (drama) => widget.store.watched(drama.id) != null,
-            // 分类 OK 进来（initialTabId）焦点落第一张图；
-            // TV 无 Hero 时同样落第一张。返回由首页还焦分类列。
-            autofocus:
-                ShellForeground.of(context) &&
-                tab.id == explore.tab.id &&
-                ((television && hero == null) ||
-                    (widget.initialTabId != null &&
-                        AppScope.formFactorOf(context) == FormFactor.pad)),
-            showScore: tab.id != recommendTab.id,
-            exploreBlur: true,
-            firstFocusNode: tab.id == explore.tab.id ? _firstTileFocus : null,
-            onUpEdge: () {
-              if (focusNodeAttached(_heroPlay)) {
-                revealFocus(_heroPlay);
-              } else {
-                _focus(_selectedTabFocus);
-              }
-            },
-            onLeftEdge: _exitLeft,
-            onDownEdge: (index) => _footerDown(tab.id, feed, index),
-            focusHandle: _gridHandle(tab.id),
-            onOpen: _open,
-            onMore: (drama) => quickFollow(context, widget.store, drama),
+          // 栅格随 store 重建：追剧切换后胶囊标签即时更新，
+          // 格键稳定、焦点节点复用，重建不丢焦。
+          sliver: ListenableBuilder(
+            listenable: widget.store,
+            builder: (context, _) => DramaSliverGrid(
+              items: items,
+              rankOf: (drama) => explore.rankIn(tab, drama),
+              watchedOf: (drama) => widget.store.watched(drama.id) != null,
+              followedOf: (drama) => widget.store.isFavorite(drama.id),
+              // 分类 OK 进来（initialTabId）焦点落第一张图；
+              // TV 无 Hero 时同样落第一张。返回由首页还焦分类列。
+              autofocus:
+                  ShellForeground.of(context) &&
+                  tab.id == explore.tab.id &&
+                  ((television && hero == null) ||
+                      (widget.initialTabId != null &&
+                          AppScope.formFactorOf(context) == FormFactor.pad)),
+              showScore: tab.id != recommendTab.id,
+              exploreBlur: true,
+              firstFocusNode: tab.id == explore.tab.id ? _firstTileFocus : null,
+              onUpEdge: () {
+                if (focusNodeAttached(_heroPlay)) {
+                  revealFocus(_heroPlay);
+                } else {
+                  _focus(_selectedTabFocus);
+                }
+              },
+              onLeftEdge: _exitLeft,
+              onDownEdge: (index) => _footerDown(tab.id, feed, index),
+              focusHandle: _gridHandle(tab.id),
+              onOpen: _open,
+              onMore: (drama) => quickFollow(context, widget.store, drama),
+            ),
           ),
         ),
         SliverPadding(

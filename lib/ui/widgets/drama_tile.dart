@@ -8,6 +8,7 @@ import '../theme/motion.dart';
 import 'cover_image.dart';
 import '../v3/v3_tokens.dart';
 import 'focus_ring.dart';
+import 'follow_button.dart';
 import 'group_card.dart';
 import 'label_fit.dart';
 import 'motion/motion_widgets.dart';
@@ -25,6 +26,8 @@ class _PosterButton extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.checked,
+    this.followed,
+    this.onFollow,
   });
   final Widget cover;
   final List<Widget> caption;
@@ -35,12 +38,34 @@ class _PosterButton extends StatefulWidget {
   final bool autofocus;
   final bool? checked;
 
+  /// 快速追剧 opt-in：null 不显示胶囊；非 null 且 [onFollow]
+  /// 非空时仅 pad/television 渲染，手机/PC 不动。
+  final bool? followed;
+  final VoidCallback? onFollow;
+
   @override
   State<_PosterButton> createState() => _PosterButtonState();
 }
 
 class _PosterButtonState extends State<_PosterButton> {
   bool _focused = false;
+  bool _followFocused = false;
+
+  /// 卡焦点节点：外部传入（栅格）优先，否则自带——追剧钮
+  /// 上/左回卡必须有确定落点，不能靠几何遍历猜。
+  final _ownCardFocus = FocusNode(debugLabel: 'poster-card');
+
+  /// 追剧钮节点常驻：胶囊只切透明度不卸载，切换追剧/重建
+  /// 都不丢焦。skipTraversal 防几何遍历落到未显形的钮上，
+  /// 六键路径靠卡下键显式落焦，不受影响。
+  final _followFocus = FocusNode(
+    debugLabel: 'poster-follow',
+    skipTraversal: true,
+  );
+
+  FocusNode get _cardNode => widget.focusNode ?? _ownCardFocus;
+
+  bool get _followEnabled => widget.followed != null && widget.onFollow != null;
 
   @override
   void initState() {
@@ -49,9 +74,57 @@ class _PosterButtonState extends State<_PosterButton> {
   }
 
   @override
+  void didUpdateWidget(covariant _PosterButton oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // opt-in 被撤掉（followed/onFollow 变空）时胶囊卸载：
+    // 焦点正停在钮上就下一帧还回卡，不悬空到 scope。
+    final wasEnabled = oldWidget.followed != null && oldWidget.onFollow != null;
+    if (wasEnabled && !_followEnabled && _followFocus.hasFocus) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && focusNodeAttached(_cardNode)) {
+          _cardNode.requestFocus();
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }
+  }
+
+  @override
   void dispose() {
     FocusManager.instance.removeListener(_highlightChanged);
+    _ownCardFocus.dispose();
+    _followFocus.dispose();
     super.dispose();
+  }
+
+  /// 六键段表（仅 pad/television 且 opt-in 时生效）：
+  /// 卡下键进追剧钮；钮上/左回卡；钮下/右不接、冒泡给
+  /// 栅格显式链（同列下一行 / 下一格）或页面几何遍历。
+  /// 卡 OK 进详情、长按/菜单键快速追剧的原路径不动。
+  KeyEventResult _onKey(KeyEvent event, bool showFollow) {
+    if (event is KeyUpEvent || !showFollow) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+    // 连按时 primaryFocus 可能还没落稳，意图目标优先认
+    // （同 focus_ring intendedFocusNode 口径）。
+    final intended = intendedFocusNode();
+    final followActive =
+        _followFocus.hasPrimaryFocus || intended == _followFocus;
+    if (followActive) {
+      if (key == LogicalKeyboardKey.arrowUp ||
+          key == LogicalKeyboardKey.arrowLeft) {
+        focusSync(_cardNode);
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    final cardActive =
+        _cardNode.hasPrimaryFocus ||
+        (intended == _cardNode && intended != _followFocus);
+    if (cardActive && key == LogicalKeyboardKey.arrowDown) {
+      focusSync(_followFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
   }
 
   void _highlightChanged() {
@@ -64,7 +137,15 @@ class _PosterButtonState extends State<_PosterButton> {
   @override
   Widget build(BuildContext context) {
     final television = AppScope.of(context).television;
-    final visible = focusVisible(_focused);
+    final form = AppScope.formFactorOf(context);
+    final remote = form == FormFactor.pad || form == FormFactor.television;
+    final showFollow = remote && _followEnabled;
+    // 钮聚焦时卡高亮保持：InkWell 的 onFocusChange 认后代
+    // 焦点（_focused 不掉），再并上钮自身状态双保险。
+    final visible = focusVisible(_focused || _followFocused);
+    // 胶囊常驻挂载、只切透明度：卡/钮任一聚焦才显形，
+    // 卸载重挂会销毁钮节点丢焦（同 FocusRing 常驻口径）。
+    final capsuleVisible = showFollow && visible;
     final layer = _pressed ? 0.12 : (_hovered ? 0.08 : 0.0);
     // Stack 常驻：hover/pressed 条件插入会让封面换父重挂闪烁。
     Widget poster = Stack(
@@ -81,6 +162,38 @@ class _PosterButtonState extends State<_PosterButton> {
             ),
           ),
         ),
+        if (showFollow)
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 8,
+            child: Center(
+              child: AnimatedOpacity(
+                opacity: capsuleVisible ? 1 : 0,
+                duration: const Duration(milliseconds: 120),
+                child: IgnorePointer(
+                  ignoring: !capsuleVisible,
+                  child: ExcludeSemantics(
+                    excluding: !capsuleVisible,
+                    child: Focus(
+                      canRequestFocus: false,
+                      skipTraversal: true,
+                      onFocusChange: (focused) {
+                        if (_followFocused != focused) {
+                          setState(() => _followFocused = focused);
+                        }
+                      },
+                      child: FollowCapsuleButton(
+                        followed: widget.followed!,
+                        onPressed: widget.onFollow!,
+                        focusNode: _followFocus,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
       ],
     );
     // 包装层常驻（同 FocusRing）：条件插入会让子树换父重挂，
@@ -91,7 +204,7 @@ class _PosterButtonState extends State<_PosterButton> {
       child: poster,
     );
     final button = InkWell(
-      focusNode: widget.focusNode,
+      focusNode: _cardNode,
       autofocus: widget.autofocus,
       onTap: widget.onTap,
       onLongPress: widget.onMore,
@@ -115,12 +228,19 @@ class _PosterButtonState extends State<_PosterButton> {
         ],
       ),
     );
-    Widget content = AnimatedScale(
-      scale: visible ? 1.08 : 1,
-      duration: const Duration(milliseconds: 120),
-      child: button,
+    // 六键拦截层常驻：条件插入包装层会让子树换父重挂丢焦；
+    // 非遥控/opt-in 关闭时 handler 直接 ignored，行为不变。
+    Widget content = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _onKey(event, showFollow),
+      child: AnimatedScale(
+        scale: visible ? 1.08 : 1,
+        duration: const Duration(milliseconds: 120),
+        child: button,
+      ),
     );
-    if (television || desktopPlatform) {
+    if (television || desktopPlatform || remote) {
       content = CallbackShortcuts(
         bindings: {
           if (widget.onMore != null)
@@ -168,6 +288,8 @@ class DramaTile extends StatelessWidget {
     this.showScore = false,
     this.exploreBlur = false,
     this.watched = false,
+    this.followed,
+    this.onFollow,
   });
   final Drama drama;
   final VoidCallback onTap;
@@ -179,6 +301,11 @@ class DramaTile extends StatelessWidget {
   final VoidCallback? onMore;
   final FocusNode? focusNode;
   final bool autofocus;
+
+  /// 快速追剧 opt-in：null 不显示；非 null 且 [onFollow]
+  /// 非空时 pad/television 卡下键进追剧胶囊，OK 切换。
+  final bool? followed;
+  final VoidCallback? onFollow;
 
   static TextStyle titleStyle(BuildContext context, {bool watched = false}) =>
       TextStyle(
@@ -241,6 +368,7 @@ class DramaTile extends StatelessWidget {
       if (rank != null) tr('第{0}名', [rank]),
       drama.title,
       if (watched) tr('已看过'),
+      if (followed == true) tr('已追剧'),
       if (drama.episodeLabel.isNotEmpty) drama.episodeLabel,
       if (drama.vip) 'VIP',
       if (showScore && drama.score.isNotEmpty) tr('评分{0}', [drama.score]),
@@ -249,6 +377,8 @@ class DramaTile extends StatelessWidget {
     onMore: onMore,
     focusNode: focusNode,
     autofocus: autofocus,
+    followed: followed,
+    onFollow: onFollow,
     caption: [
       const SizedBox(height: V3.coverCaptionGap),
       if (subtitle case final subtitle?) ...[

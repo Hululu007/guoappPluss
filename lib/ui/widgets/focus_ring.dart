@@ -642,6 +642,93 @@ class _ExplicitFocusMarker extends InheritedWidget {
   bool updateShouldNotify(_ExplicitFocusMarker oldWidget) => false;
 }
 
+/// 选项组进组落点标记（opt-in）：包住一排/一团单选 chip
+/// （如弹幕颜色/合并/显示区域）。上/下键从组外进入时不落
+/// 几何最近的那个 chip（常是首个/左上角，与当前值无关），
+/// 改落组内 `Semantics(selected: true)` 的当前值 chip；
+/// 组内上下移动、左右键进出组都不重定向，逐格走原样。
+/// 没挂标记的区域完全不受影响。
+class FocusEntryGroup extends InheritedWidget {
+  const FocusEntryGroup({super.key, required super.child});
+
+  @override
+  bool updateShouldNotify(FocusEntryGroup oldWidget) => false;
+}
+
+/// 节点所属的最近 [FocusEntryGroup] 元素；不在组内返回 null。
+Element? _entryGroupOf(FocusNode node) {
+  final context = node.context;
+  if (context == null) return null;
+  Element? group;
+  context.visitAncestorElements((element) {
+    if (element.widget is FocusEntryGroup) {
+      group = element;
+      return false;
+    }
+    return true;
+  });
+  return group;
+}
+
+/// 节点在 [group] 内是否带 selected 语义（当前值 chip）：
+/// 只认组内那层 Semantics，组外的 selected 祖先不算。
+bool _selectedInEntryGroup(FocusNode node, Element group) {
+  final context = node.context;
+  if (context == null) return false;
+  var selected = false;
+  context.visitAncestorElements((element) {
+    if (identical(element, group)) return false;
+    final widget = element.widget;
+    if (widget is Semantics && widget.properties.selected == true) {
+      selected = true;
+      return false;
+    }
+    return true;
+  });
+  return selected;
+}
+
+/// 上/下进组重定向：几何落点 [best] 在某个 [FocusEntryGroup]
+/// 内、且当前焦点不在同一组时，改落组内当前值（selected
+/// 语义）后代；组内无当前值/当前值不可达时保持几何落点，
+/// 不把人晾在组外。左右键不走这里（调用方已过滤）。
+FocusNode _redirectEntryGroup(
+  FocusNode current,
+  FocusNode best,
+  FocusScopeNode scope,
+  bool Function(FocusNode node)? accept,
+) {
+  final group = _entryGroupOf(best);
+  if (group == null || identical(_entryGroupOf(current), group)) return best;
+  for (final node in scope.traversalDescendants) {
+    if (node is FocusScopeNode ||
+        !node.canRequestFocus ||
+        node.skipTraversal ||
+        (accept != null && !accept(node))) {
+      continue;
+    }
+    final context = node.context;
+    if (context == null || !context.mounted) continue;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) continue;
+    var hidden = false;
+    context.visitAncestorElements((element) {
+      final widget = element.widget;
+      if ((widget is ExcludeFocus && widget.excluding) ||
+          (widget is Offstage && widget.offstage) ||
+          (widget is Visibility && !widget.visible)) {
+        hidden = true;
+        return false;
+      }
+      return true;
+    });
+    if (hidden) continue;
+    if (!identical(_entryGroupOf(node), group)) continue;
+    if (_selectedInEntryGroup(node, group)) return node;
+  }
+  return best;
+}
+
 /// 内容区首个可焦点项落焦：壳层进内容恢复链超时（entry
 /// 18 帧没构建出来）时用，不停在顶栏让用户以为按下没反应。
 /// 只在 [context] 子树（当前 tab 的 Navigator）里找视口内
@@ -848,6 +935,12 @@ bool focusNearestInDirection(
     }
   }
   if (best == null) return false;
+  // 上/下进选项组落当前值 chip（FocusEntryGroup opt-in）；
+  // 左右逐格走不重定向，组内上下也不重定向。
+  if (direction == TraversalDirection.up ||
+      direction == TraversalDirection.down) {
+    best = _redirectEntryGroup(current, best, scope, accept);
+  }
   if (requestFocusCallback != null) {
     requestFocusCallback(best);
   } else {
@@ -967,8 +1060,7 @@ void _ensureNodeVisible(FocusNode node, TraversalDirection direction) {
   final viewportBox = scrollable.context.findRenderObject();
   if (viewportBox is RenderBox && viewportBox.hasSize) {
     final rect = box.localToGlobal(Offset.zero) & box.size;
-    final viewport =
-        viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
+    final viewport = viewportBox.localToGlobal(Offset.zero) & viewportBox.size;
     if (rect.top >= viewport.top && rect.bottom <= viewport.bottom) {
       return;
     }

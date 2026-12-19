@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app_language.dart';
 import '../../follow_notifications.dart';
@@ -18,6 +19,7 @@ import '../theme/motion.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/cover_image.dart';
 import '../widgets/focus_ring.dart';
+import '../widgets/follow_button.dart';
 import '../widgets/status_view.dart';
 import '../widgets/tab_swipe.dart';
 
@@ -87,8 +89,7 @@ class _Entry {
     }
     final expected = reservation?.expectedDate;
     final online = DateTime.tryParse(drama.onlineDate);
-    final value =
-        expected != null && (online == null || expected.isAfter(now))
+    final value = expected != null && (online == null || expected.isAfter(now))
         ? expected
         : online;
     _dateDay = day;
@@ -137,10 +138,7 @@ class _Semaphore {
   int _active = 0;
   final _queue = <_SemaphoreWaiter>[];
 
-  Future<bool> acquire({
-    required int generation,
-    required Duration timeout,
-  }) {
+  Future<bool> acquire({required int generation, required Duration timeout}) {
     if (timeout <= Duration.zero) return Future.value(false);
     if (_active < max && _queue.isEmpty) {
       _active++;
@@ -469,9 +467,8 @@ class _CalendarPageState extends State<CalendarPage> {
         // 其余页/推荐/分类页随后，慢站先有可用数据。
         final futures = <Future<void>>[
           limited(
-            () => guard(
-              () => repository.catalog(source, page: 1, force: force),
-            ),
+            () =>
+                guard(() => repository.catalog(source, page: 1, force: force)),
           ),
         ];
         // 预约榜真数据（预计上线/预约人数）：与目录并行拉，
@@ -765,8 +762,7 @@ class _CalendarPageState extends State<CalendarPage> {
     // 即将上线叠加过的预约标记，取消预约后要清掉，
     // 不能让站源条目一直挂着「已预约」。
     for (final entry in _sourceEntries) {
-      if (entry.reservation != null &&
-          !reservedIds.contains(entry.drama.id)) {
+      if (entry.reservation != null && !reservedIds.contains(entry.drama.id)) {
         entry.reservation = null;
       }
     }
@@ -882,9 +878,7 @@ class _CalendarPageState extends State<CalendarPage> {
         // 指标里的预计文案只在无确切日期时保留，避免重复。
         final metricParts = entry.metric
             .split(' · ')
-            .where(
-              (part) => entry.date == null || !part.startsWith('预计'),
-            )
+            .where((part) => entry.date == null || !part.startsWith('预计'))
             .toList();
         if (metricParts.isNotEmpty) parts.add(metricParts.join(' · '));
       }
@@ -1015,9 +1009,7 @@ class _CalendarPageState extends State<CalendarPage> {
   /// 正文上边缘出口：回顶栏（左胶囊回返回钮、右胶囊回
   /// 刷新钮，几何最近），顶栏再下键回正文走全局遍历。
   void _exitUp() {
-    FocusManager.instance.primaryFocus?.focusInDirection(
-      TraversalDirection.up,
-    );
+    FocusManager.instance.primaryFocus?.focusInDirection(TraversalDirection.up);
   }
 
   /// TV/pad 遥控方向键只在正文子树内逐格走（段/类型
@@ -1159,34 +1151,36 @@ class _CalendarPageState extends State<CalendarPage> {
                   : paged
                   ? NotificationListener<ScrollNotification>(
                       onNotification: _pageScrolled,
-                      child: PageViewEdgeGuard(child: PageView.builder(
-                        controller: _pagerFor(segmentIndex),
-                        allowImplicitScrolling: true,
-                        itemCount: segments.length,
-                        onPageChanged: _pageChanged,
-                        itemBuilder: (context, index) {
-                          final item = segments[index];
-                          // pad 遥控候选放宽一截先滚再找时，
-                          // 相邻离屏段的行会进候选集、右键
-                          // 串到邻段；非当前段整页排除焦点
-                          // （手机不排除，触摸滑切与原遍历
-                          // 行为不变）。
-                          return ExcludeFocus(
-                            excluding:
-                                form == FormFactor.pad && item != segment,
-                            child: _segmentPage(
-                              context,
-                              snapshot: snapshot,
-                              segment: item,
-                              // 类型筛选只作用于当前段：邻页是滑切预览，
-                              // 落定即重置筛选，不让邻页先闪空。
-                              kind: item == segment ? kind : null,
-                              inset: inset,
-                              television: television,
-                            ),
-                          );
-                        },
-                      )),
+                      child: PageViewEdgeGuard(
+                        child: PageView.builder(
+                          controller: _pagerFor(segmentIndex),
+                          allowImplicitScrolling: true,
+                          itemCount: segments.length,
+                          onPageChanged: _pageChanged,
+                          itemBuilder: (context, index) {
+                            final item = segments[index];
+                            // pad 遥控候选放宽一截先滚再找时，
+                            // 相邻离屏段的行会进候选集、右键
+                            // 串到邻段；非当前段整页排除焦点
+                            // （手机不排除，触摸滑切与原遍历
+                            // 行为不变）。
+                            return ExcludeFocus(
+                              excluding:
+                                  form == FormFactor.pad && item != segment,
+                              child: _segmentPage(
+                                context,
+                                snapshot: snapshot,
+                                segment: item,
+                                // 类型筛选只作用于当前段：邻页是滑切预览，
+                                // 落定即重置筛选，不让邻页先闪空。
+                                kind: item == segment ? kind : null,
+                                inset: inset,
+                                television: television,
+                              ),
+                            );
+                          },
+                        ),
+                      ),
                     )
                   : _segmentPage(
                       context,
@@ -1231,55 +1225,71 @@ class _CalendarPageState extends State<CalendarPage> {
     };
     return RefreshIndicator(
       onRefresh: () => _load(force: true),
-      child: ListView.builder(
-        controller: _segmentScrolls.putIfAbsent(segment, ScrollController.new),
-        physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
-        itemCount: entries.length + 1,
-        itemBuilder: (context, index) {
-          if (index == 0) {
-            return Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    summary,
-                    style: TextStyle(
-                      fontSize: television ? V3.fontRailTitle : 16,
-                      fontWeight: FontWeight.w800,
+      // 随 store 重建：行尾追剧胶囊切换后标签即时更新，
+      // 行 element 复用、焦点不丢。
+      child: ListenableBuilder(
+        listenable: widget.store,
+        builder: (context, _) => ListView.builder(
+          controller: _segmentScrolls.putIfAbsent(
+            segment,
+            ScrollController.new,
+          ),
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(inset, 4, inset, 24),
+          itemCount: entries.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      summary,
+                      style: TextStyle(
+                        fontSize: television ? V3.fontRailTitle : 16,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
-                ),
-                if (segment == _Segment.mine ||
-                    segment == _Segment.upcoming)
-                  TextButton.icon(
-                    icon: const Icon(Icons.event_available_rounded, size: 18),
-                    label: Text(tr('我的预约')),
-                    onPressed: () =>
-                        openPage(
-                          context,
-                          (_) => ReservePage(store: widget.store),
-                        ).then((_) {
-                          if (!mounted) return;
-                          _snapshotDirty = true;
-                          setState(() {});
-                        }),
-                  ),
-              ],
+                  if (segment == _Segment.mine || segment == _Segment.upcoming)
+                    TextButton.icon(
+                      icon: const Icon(Icons.event_available_rounded, size: 18),
+                      label: Text(tr('我的预约')),
+                      onPressed: () =>
+                          openPage(
+                            context,
+                            (_) => ReservePage(store: widget.store),
+                          ).then((_) {
+                            if (!mounted) return;
+                            _snapshotDirty = true;
+                            setState(() {});
+                          }),
+                    ),
+                ],
+              );
+            }
+            final entry = entries[index - 1];
+            final form = AppScope.formFactorOf(context);
+            final remote =
+                form == FormFactor.pad || form == FormFactor.television;
+            return _CalendarRow(
+              entry: entry,
+              segment: segment,
+              status: _statusLine(entry, segment),
+              reserved:
+                  entry.reservation != null ||
+                  snapshot.reservedIds.contains(entry.drama.id),
+              television: television,
+              store: widget.store,
+              onReserve: () => unawaited(_reserve(entry)),
+              // 非预约段 pad/TV 行尾快速追剧；即将上线段已有
+              // 预约钮不重复，手机/PC 不加钮。
+              followed: widget.store.isFavorite(entry.drama.id),
+              onFollow: segment == _Segment.upcoming || !remote
+                  ? null
+                  : () => quickFollow(context, widget.store, entry.drama),
             );
-          }
-          final entry = entries[index - 1];
-          return _CalendarRow(
-            entry: entry,
-            segment: segment,
-            status: _statusLine(entry, segment),
-            reserved:
-                entry.reservation != null ||
-                snapshot.reservedIds.contains(entry.drama.id),
-            television: television,
-            store: widget.store,
-            onReserve: () => unawaited(_reserve(entry)),
-          );
-        },
+          },
+        ),
       ),
     );
   }
@@ -1386,7 +1396,7 @@ class _ChipRowState extends State<_ChipRow> {
 /// 列表行（同排行榜 _RankRow 形态）：封面（集数角标 displayEpisodes>0
 /// 才显、今日上新 NEW 角标）+ 标题 + 类型/上线日期状态行；
 /// 即将上线段行尾带预约按钮。TV 遥控靠 FocusRing+InkWell 可达。
-class _CalendarRow extends StatelessWidget {
+class _CalendarRow extends StatefulWidget {
   const _CalendarRow({
     required this.entry,
     required this.segment,
@@ -1395,6 +1405,8 @@ class _CalendarRow extends StatelessWidget {
     required this.television,
     required this.store,
     required this.onReserve,
+    this.followed,
+    this.onFollow,
   });
   final _Entry entry;
   final _Segment segment;
@@ -1404,148 +1416,206 @@ class _CalendarRow extends StatelessWidget {
   final LocalStore store;
   final VoidCallback onReserve;
 
+  /// 行尾快速追剧（非预约段 pad/TV）：右键进钮、OK 切换。
+  final bool? followed;
+  final VoidCallback? onFollow;
+
+  @override
+  State<_CalendarRow> createState() => _CalendarRowState();
+}
+
+class _CalendarRowState extends State<_CalendarRow> {
+  final _rowFocus = FocusNode(debugLabel: 'calendar-row');
+  final _trailingFocus = FocusNode(debugLabel: 'calendar-trailing');
+
+  @override
+  void dispose() {
+    _rowFocus.dispose();
+    _trailingFocus.dispose();
+    super.dispose();
+  }
+
+  /// 行尾钮（追剧/预约）在整行矩形内，几何遍历会排除
+  /// 内嵌候选、右键落不到——显式段表：行右键进钮、钮
+  /// 左键回行；钮上下冒泡页面 remotePageKey 走行列。
+  /// 已预约钮禁用不拦截，右键交页面原地停。
+  KeyEventResult _onKey(KeyEvent event) {
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
+    final upcoming = widget.segment == _Segment.upcoming;
+    final trailingEnabled =
+        widget.onFollow != null || (upcoming && !widget.reserved);
+    if (!trailingEnabled) return KeyEventResult.ignored;
+    final intended = intendedFocusNode();
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight &&
+        (_rowFocus.hasPrimaryFocus || intended == _rowFocus)) {
+      focusSync(_trailingFocus);
+      return KeyEventResult.handled;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.arrowLeft &&
+        (_trailingFocus.hasPrimaryFocus || intended == _trailingFocus)) {
+      focusSync(_rowFocus);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
+    final entry = widget.entry;
     final drama = entry.drama;
-    final upcoming = segment == _Segment.upcoming;
-    return FocusRing(
-      radius: V3.radiusCard,
-      child: InkWell(
-        borderRadius: BorderRadius.circular(V3.radiusCard),
-        focusColor: Colors.transparent,
-        // 预约榜条目未上线，点击走预约不进详情报错；
-        // 其余条目照常进详情。
-        onTap: () => upcoming && entry.metric.isNotEmpty && !reserved
-            ? onReserve()
-            : openPage(
-                context,
-                (_) => DetailPage(store: store, drama: drama),
-              ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Stack(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(V3.radiusPoster),
-                    child: SizedBox(
-                      width: television ? 96 : 76,
-                      height: television ? 128 : 104,
-                      child: CoverImage(
-                        drama: drama,
-                        repository: AppScope.of(context).repository,
-                        placeholder: const ColoredBox(color: V3.glassCard),
-                      ),
-                    ),
-                  ),
-                  if (entry.diffDays == 0)
-                    Positioned(
-                      top: 6,
-                      left: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          borderRadius: BorderRadius.circular(V3.radiusBadge),
-                        ),
-                        child: Text(
-                          tr('NEW'),
-                          style: TextStyle(
-                            fontSize: V3.fontBadge,
-                            fontWeight: FontWeight.w800,
-                            color: Theme.of(context).colorScheme.onPrimary,
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (drama.episodeLabel.isNotEmpty)
-                    Positioned(
-                      right: 6,
-                      bottom: 6,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 6,
-                          vertical: 2,
-                        ),
-                        decoration: BoxDecoration(
-                          color: Colors.black54,
-                          borderRadius: BorderRadius.circular(V3.radiusBadge),
-                        ),
-                        child: Text(
-                          drama.episodeLabel,
-                          style: const TextStyle(
-                            fontSize: V3.fontBadge,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.white,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(width: 16),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+    final upcoming = widget.segment == _Segment.upcoming;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) => _onKey(event),
+      child: FocusRing(
+        radius: V3.radiusCard,
+        child: InkWell(
+          focusNode: _rowFocus,
+          borderRadius: BorderRadius.circular(V3.radiusCard),
+          focusColor: Colors.transparent,
+          // 预约榜条目未上线，点击走预约不进详情报错；
+          // 其余条目照常进详情。
+          onTap: () => upcoming && entry.metric.isNotEmpty && !widget.reserved
+              ? widget.onReserve()
+              : openPage(
+                  context,
+                  (_) => DetailPage(store: widget.store, drama: drama),
+                ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Stack(
                   children: [
-                    Text(
-                      drama.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: television ? 18 : V3.fontCardTitle,
-                        fontWeight: FontWeight.w600,
-                        height: 1.3,
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(V3.radiusPoster),
+                      child: SizedBox(
+                        width: widget.television ? 96 : 76,
+                        height: widget.television ? 128 : 104,
+                        child: CoverImage(
+                          drama: drama,
+                          repository: AppScope.of(context).repository,
+                          placeholder: const ColoredBox(color: V3.glassCard),
+                        ),
                       ),
                     ),
-                    if (status.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        status,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: V3.fontCardSub,
-                          height: V3.cardSubLineHeight,
-                          color: V3.textSecondary,
+                    if (entry.diffDays == 0)
+                      Positioned(
+                        top: 6,
+                        left: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.primary,
+                            borderRadius: BorderRadius.circular(V3.radiusBadge),
+                          ),
+                          child: Text(
+                            tr('NEW'),
+                            style: TextStyle(
+                              fontSize: V3.fontBadge,
+                              fontWeight: FontWeight.w800,
+                              color: Theme.of(context).colorScheme.onPrimary,
+                            ),
+                          ),
                         ),
                       ),
-                    ],
-                    if (drama.description.isNotEmpty) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        drama.description,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: V3.fontCardSub,
-                          height: V3.cardSubLineHeight,
-                          color: V3.textSecondary,
+                    if (drama.episodeLabel.isNotEmpty)
+                      Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black54,
+                            borderRadius: BorderRadius.circular(V3.radiusBadge),
+                          ),
+                          child: Text(
+                            drama.episodeLabel,
+                            style: const TextStyle(
+                              fontSize: V3.fontBadge,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
                         ),
                       ),
-                    ],
                   ],
                 ),
-              ),
-              if (upcoming) ...[
-                const SizedBox(width: 12),
-                FilledButton.icon(
-                  icon: Icon(
-                    reserved
-                        ? Icons.event_available_rounded
-                        : Icons.event_outlined,
-                    size: 18,
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        drama.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: widget.television ? 18 : V3.fontCardTitle,
+                          fontWeight: FontWeight.w600,
+                          height: 1.3,
+                        ),
+                      ),
+                      if (widget.status.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          widget.status,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: V3.fontCardSub,
+                            height: V3.cardSubLineHeight,
+                            color: V3.textSecondary,
+                          ),
+                        ),
+                      ],
+                      if (drama.description.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          drama.description,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: V3.fontCardSub,
+                            height: V3.cardSubLineHeight,
+                            color: V3.textSecondary,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  label: Text(reserved ? tr('已预约') : tr('预约')),
-                  onPressed: reserved ? null : onReserve,
                 ),
+                if (upcoming) ...[
+                  const SizedBox(width: 12),
+                  FilledButton.icon(
+                    focusNode: _trailingFocus,
+                    icon: Icon(
+                      widget.reserved
+                          ? Icons.event_available_rounded
+                          : Icons.event_outlined,
+                      size: 18,
+                    ),
+                    label: Text(widget.reserved ? tr('已预约') : tr('预约')),
+                    onPressed: widget.reserved ? null : widget.onReserve,
+                  ),
+                ] else if (widget.onFollow != null) ...[
+                  const SizedBox(width: 12),
+                  FollowCapsuleButton(
+                    followed: widget.followed ?? false,
+                    onPressed: widget.onFollow!,
+                    focusNode: _trailingFocus,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
