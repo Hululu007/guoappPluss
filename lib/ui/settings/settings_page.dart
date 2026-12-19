@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -155,6 +156,11 @@ class _SettingsPageState extends State<SettingsPage> {
   _Subpage? _subpage;
   FocusNode? _opener;
   var _detailFocused = false;
+
+  /// 详情焦点曾丢失到 scope（控件被拆/禁用等）：返回键先回
+  /// 分组不直接退出设置，与详情持焦时同口径。
+  var _detailLost = false;
+  Timer? _detailRetry;
   var _resultsFocused = false;
   var _clearFocused = false;
   final _search = TextEditingController();
@@ -171,6 +177,7 @@ class _SettingsPageState extends State<SettingsPage> {
 
   @override
   void dispose() {
+    _detailRetry?.cancel();
     _editor?.dispose();
     _search.dispose();
     _groupsScope.dispose();
@@ -192,6 +199,14 @@ class _SettingsPageState extends State<SettingsPage> {
   bool get _remote =>
       AppScope.of(context).television ||
       AppScope.formFactorOf(context) == FormFactor.pad;
+
+  /// postFrame 落焦必须强制调度一帧：同分组选搜索结果等
+  /// 无 setState 的路径画面静止，回调会一直等不到帧，
+  /// 焦点停在结果行右键像没反应（287 设置审计实证）。
+  void _postFrame(VoidCallback callback) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => callback());
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   String _summary(SettingsGroup group) {
     final store = widget.store;
@@ -313,16 +328,14 @@ class _SettingsPageState extends State<SettingsPage> {
     // 焦点原在清除钮上（遥控 OK）时拆掉后回搜索框不停在
     // scope；触摸清除不抢焦点（平板不弹键盘，手机/PC 同）。
     if (wasClearFocused) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => focusSync(_searchFocus),
-      );
+      _postFrame(() => focusSync(_searchFocus));
     }
   }
 
   void _pickSearchResult(SettingsGroup group) {
     _select(group);
     if (_remote) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
+      _postFrame(() => _focusDetail());
     }
   }
 
@@ -453,7 +466,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     _opener = FocusManager.instance.primaryFocus;
     setState(() => _subpage = (title: title, body: body));
-    WidgetsBinding.instance.addPostFrameCallback((_) => _focusDetail());
+    _postFrame(() => _focusDetail());
   }
 
   void _closeSubpage() {
@@ -461,7 +474,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _opener = null;
     setState(() => _subpage = null);
     if (!_remote) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    _postFrame(() {
       // detach 不清 context，只看 context 会落空（282 审计 P2）；
       // 入口已不在树上就回当前分组，不停在 scope。
       if (focusNodeAttached(opener)) {
@@ -500,9 +513,33 @@ class _SettingsPageState extends State<SettingsPage> {
 
   void _focusDetail() {
     if (!mounted || !_remote) return;
+    _detailRetry?.cancel();
     if (_detailTarget(resume: false) case final target?) {
       revealFocus(target, fallback: () => focusSync(_groupFocus[_group.index]));
+      return;
     }
+    // 子页异步加载期无可聚焦项（mihomo 状态等）：焦点已随
+    // 底层 ExcludeFocus 掉到 scope，限时重试等首项构建，
+    // 用户已自行落到真实节点则停，不抢焦。
+    var attempts = 0;
+    _detailRetry = Timer.periodic(const Duration(milliseconds: 120), (timer) {
+      if (!mounted || ++attempts > 25) {
+        timer.cancel();
+        return;
+      }
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) {
+        timer.cancel();
+        return;
+      }
+      if (_detailTarget(resume: false) case final target?) {
+        timer.cancel();
+        revealFocus(
+          target,
+          fallback: () => focusSync(_groupFocus[_group.index]),
+        );
+      }
+    });
   }
 
   /// 左栏链落焦：目标已构建同步落焦（连按逐格，不走延迟链）；
@@ -740,12 +777,17 @@ class _SettingsPageState extends State<SettingsPage> {
       // 退出设置；分组上按返回才离开（与左键回分组同义）。
       canPop:
           _subpage == null &&
-          !(remote && (_detailFocused || _resultsFocused || _clearFocused)),
+          !(remote &&
+              (_detailFocused ||
+                  _detailLost ||
+                  _resultsFocused ||
+                  _clearFocused)),
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
         if (_subpage != null) {
           _closeSubpage();
         } else {
+          setState(() => _detailLost = false);
           focusSync(_groupFocus[_group.index]);
         }
       },
@@ -761,6 +803,11 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Focus(
                     canRequestFocus: false,
                     skipTraversal: true,
+                    onFocusChange: (focused) {
+                      if (focused && _detailLost) {
+                        setState(() => _detailLost = false);
+                      }
+                    },
                     onKeyEvent: (_, event) => _onGroupsKey(event),
                     child: FocusScope(
                       node: _groupsScope,
@@ -772,8 +819,19 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: Focus(
                     canRequestFocus: false,
                     skipTraversal: true,
-                    onFocusChange: (focused) =>
-                        setState(() => _detailFocused = focused),
+                    onFocusChange: (focused) {
+                      setState(() => _detailFocused = focused);
+                      if (!focused && _remote) {
+                        _postFrame(() {
+                          if (!mounted || _detailFocused) return;
+                          final primary = FocusManager.instance.primaryFocus;
+                          if ((primary == null || primary is FocusScopeNode) &&
+                              !_detailLost) {
+                            setState(() => _detailLost = true);
+                          }
+                        });
+                      }
+                    },
                     onKeyEvent: (_, event) => _onDetailKey(event),
                     child: FocusScope(
                       node: _detailScope,

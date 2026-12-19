@@ -5,7 +5,6 @@ import '../../local_store.dart';
 import '../app_scope.dart';
 import '../settings/backup_actions.dart';
 import '../settings/settings_rows.dart';
-import '../widgets/focus_ring.dart';
 import '../widgets/motion/motion_widgets.dart';
 import 'users_view.dart';
 
@@ -97,42 +96,34 @@ class _UnlockPageState extends State<UnlockPage> {
                       ),
                     )
                   else ...[
-                    FocusRing(
+                    BusyButton(
                       radius: 24,
-                      child: FilledButton(
-                        autofocus: true,
-                        style: _buttonStyle,
-                        onPressed: _busy
-                            ? null
-                            : () =>
-                                  _run(() => recoverBackupFile(context, store)),
-                        child: Text(tr('从备份恢复')),
-                      ),
+                      autofocus: true,
+                      busy: _busy,
+                      style: _buttonStyle,
+                      onPressed: () =>
+                          _run(() => recoverBackupFile(context, store)),
+                      child: Text(tr('从备份恢复')),
                     ),
-                    FocusRing(
+                    BusyButton(
                       radius: 24,
-                      child: OutlinedButton(
-                        style: _buttonStyle,
-                        onPressed: _busy
-                            ? null
-                            : () => _run(
-                                () => exportRecoveryFile(context, store),
-                              ),
-                        child: Text(tr('导出原始配置')),
-                      ),
+                      outlined: true,
+                      busy: _busy,
+                      style: _buttonStyle,
+                      onPressed: () =>
+                          _run(() => exportRecoveryFile(context, store)),
+                      child: Text(tr('导出原始配置')),
                     ),
-                    FocusRing(
+                    BusyButton(
                       radius: 24,
-                      child: TextButton(
-                        style: _buttonStyle,
-                        onPressed: _busy
-                            ? null
-                            : () => _run(() async {
-                                await store.reload();
-                                return null;
-                              }),
-                        child: Text(tr('重新读取')),
-                      ),
+                      filled: false,
+                      busy: _busy,
+                      style: _buttonStyle,
+                      onPressed: () => _run(() async {
+                        await store.reload();
+                        return null;
+                      }),
+                      child: Text(tr('重新读取')),
                     ),
                   ],
                 ],

@@ -82,8 +82,10 @@ class UsersView extends StatelessWidget {
                   profile: profile,
                   subtitle: profileSummary(profile, store),
                   current: profile.id == store.profile.id,
+                  // 当前用户 tile 保持可聚焦（点按无动作）：
+                  // 切换后变当前时 onTap 变 null 会掉焦。
                   onTap: profile.id == store.profile.id
-                      ? null
+                      ? () {}
                       : () => switchToProfile(context, store, profile),
                   trailing: admin
                       ? FocusRing(
@@ -101,7 +103,7 @@ class UsersView extends StatelessWidget {
                   title: tr('添加用户'),
                   subtitle: full ? tr('最多 {0} 个用户', [maxProfiles]) : null,
                   icon: Icons.person_add_alt_rounded,
-                  enabled: !full,
+                  busy: full,
                   onTap: _edit,
                 ),
             ],

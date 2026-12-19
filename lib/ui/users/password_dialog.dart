@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../app_language.dart';
 import '../theme/motion.dart';
 import '../widgets/focus_ring.dart';
+import '../settings/settings_rows.dart';
 import '../widgets/form_text_field.dart';
 import '../widgets/motion/motion_widgets.dart';
 
@@ -90,7 +91,7 @@ class _PasswordDialogState extends State<_PasswordDialog>
           controller: _pin,
           autofocus: true,
           obscure: true,
-          enabled: !_busy,
+          readOnly: _busy,
           onSubmitted: (_) => _submit(),
           decoration: InputDecoration(
             labelText: tr('密码'),
@@ -108,14 +109,12 @@ class _PasswordDialogState extends State<_PasswordDialog>
           child: Text(tr('取消')),
         ),
       ),
-      FocusRing(
-        radius: 20,
-        child: FilledButton(
-          onPressed: _busy ? null : _submit,
-          child: FadeSwitcher(
-            duration: Motion.short,
-            child: Text(_busy ? tr('正在验证…') : tr('登录'), key: ValueKey(_busy)),
-          ),
+      BusyButton(
+        busy: _busy,
+        onPressed: _submit,
+        child: FadeSwitcher(
+          duration: Motion.short,
+          child: Text(_busy ? tr('正在验证…') : tr('登录'), key: ValueKey(_busy)),
         ),
       ),
     ],

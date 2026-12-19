@@ -138,33 +138,33 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 12,
           children: [
-          if (_error != null)
-            SettingsCard(
-              children: [
-                SettingsTile(
-                  title: tr('无法读取代理内核状态'),
-                  subtitle: _error,
-                  trailing: const Icon(Icons.refresh_rounded),
-                  onTap: _refresh,
-                ),
+            if (_error != null)
+              SettingsCard(
+                children: [
+                  SettingsTile(
+                    title: tr('无法读取代理内核状态'),
+                    subtitle: _error,
+                    trailing: const Icon(Icons.refresh_rounded),
+                    onTap: _refresh,
+                  ),
+                ],
+              )
+            else if (status == null)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else ...[
+              _statusCard(status),
+              if (status.supported) _oneClickCard(status),
+              if (status.supported) ...[
+                _kernelCard(status),
+                _configCard(status),
+                if (status.running) _nodesCard(status),
+                _sourcesCard(status),
+                _logsCard(status),
               ],
-            )
-          else if (status == null)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: CircularProgressIndicator()),
-            )
-          else ...[
-            _statusCard(status),
-            if (status.supported) _oneClickCard(status),
-            if (status.supported) ...[
-              _kernelCard(status),
-              _configCard(status),
-              if (status.running) _nodesCard(status),
-              _sourcesCard(status),
-              _logsCard(status),
             ],
-          ],
           ],
         ),
       ),
@@ -200,7 +200,9 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
           icon: Icons.hub_rounded,
           trailing: IconButton(
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _busy == null ? _refresh : null,
+            // busy 拦动作保焦，不禁用正聚焦的刷新钮。
+            color: _busy == null ? null : Theme.of(context).disabledColor,
+            onPressed: _busy == null ? _refresh : () {},
           ),
         ),
         if (status.supported)
@@ -208,7 +210,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             title: status.running ? tr('停止代理') : tr('开启代理'),
             subtitle: tr('开启后，连接方式或站源代理选了「mihomo 内核」的请求走内核'),
             value: status.running,
-            onChanged: _admin && _busy == null
+            busy: _busy != null,
+            onChanged: _admin
                 ? (value) => _run(
                     'power',
                     () => _repository.mihomoAction(
@@ -222,7 +225,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
             title: tr('自启'),
             subtitle: tr('打开软件时自动开启内核（需已下载内核并有配置）'),
             value: status.autoStart,
-            onChanged: _admin && _busy == null
+            busy: _busy != null,
+            onChanged: _admin
                 ? (value) => _run(
                     'autostart',
                     () => _repository.mihomoAction(
@@ -358,7 +362,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
           value: group.options.any((node) => node.name == group.now)
               ? group.now
               : null,
-          onChanged: _admin && _busy == null
+          busy: _busy != null,
+          onChanged: _admin
               ? (node) => _run(
                   'select',
                   () => _repository.mihomoAction(
@@ -428,7 +433,8 @@ class _MihomoSettingsViewState extends State<MihomoSettingsView> {
               SiteCapsule(
                 label: name,
                 selected: settings.sourceProxies[group]?.mode == 'mihomo',
-                onTap: _admin && !widget.editor.saving
+                busy: widget.editor.saving,
+                onTap: _admin
                     ? () => saveSetting(
                         context,
                         () => widget.editor.save(

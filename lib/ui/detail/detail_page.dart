@@ -487,7 +487,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
       setState(() => _curtain = false);
     } else if (AppScope.of(context).television &&
         details.currentIndex == null) {
-      _televisionDetail.currentState?.focusPlay();
+      _televisionDetail.currentState?.focusPlayIfIdle();
     }
   }
 
@@ -735,7 +735,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     );
   }
 
-  void _manageOtherFollows(Drama drama) => showDialog<void>(
+  Future<void> _manageOtherFollows(Drama drama) => showDialog<void>(
     context: context,
     builder: (_) => _OtherFollowsDialog(store: widget.store, drama: drama),
   );
@@ -1409,7 +1409,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     if (_ready && !_entered) {
       _entered = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _televisionDetail.currentState?.focusPlay();
+        if (mounted) _televisionDetail.currentState?.focusPlayIfIdle();
       });
     }
     return Scaffold(
@@ -1417,22 +1417,34 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
         key: _televisionDetail,
         details: details,
         store: widget.store,
-        status: _episodeStatus(details, autofocus: true),
+        // TV 主体无条件持焦，重试钮不 autofocus 抢焦（用户
+        // 加载期已导航时更不能被失败态重置）；右键可达重试。
+        status: _episodeStatus(details),
         onResume: _ready
             ? () => _play(details.resumeIndex, resume: true)
             : null,
         onEpisode: _play,
         onSeason: (season) => unawaited(_selectSeason(season)),
         onLine: _selectLine,
-        onDescription: () => showDialog<void>(
-          context: context,
-          builder: (_) => _DescriptionDialog(drama: details.drama),
+        onDescription: () => unawaited(
+          showDialog<void>(
+            context: context,
+            builder: (_) => _DescriptionDialog(drama: details.drama),
+          ).whenComplete(() => _televisionDetail.currentState?.refocus()),
         ),
         onReviews: dramaHasReviews(details.drama) && _hasReviews
-            ? () => unawaited(_openReviewsSheet(details))
+            ? () => unawaited(
+                _openReviewsSheet(
+                  details,
+                ).whenComplete(() => _televisionDetail.currentState?.refocus()),
+              )
             : null,
         onOtherFollows: widget.store.canManageOtherFollows
-            ? () => _manageOtherFollows(details.drama)
+            ? () => unawaited(
+                _manageOtherFollows(
+                  details.drama,
+                ).whenComplete(() => _televisionDetail.currentState?.refocus()),
+              )
             : null,
       ),
     );
@@ -3927,9 +3939,9 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
                               final allowed = profile.allows(
                                 widget.drama.source,
                               );
-                              final enabled =
-                                  (checked || allowed) &&
-                                  !_busy.contains(profile.id);
+                              // busy 只拦动作不禁用：禁用会把正停
+                              // 在该行的遥控焦点收走掉回 scope。
+                              final enabled = checked || allowed;
                               final subtitle = !allowed
                                   ? tr('未开放此站源')
                                   : !profile.browse
@@ -3961,7 +3973,11 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
                                     ),
                                   ),
                                   onTap: enabled
-                                      ? () => _toggle(profile, !checked)
+                                      ? () {
+                                          if (!_busy.contains(profile.id)) {
+                                            _toggle(profile, !checked);
+                                          }
+                                        }
                                       : null,
                                 ),
                               );
@@ -3985,7 +4001,9 @@ class _OtherFollowsDialogState extends State<_OtherFollowsDialog> {
         FocusRing(
           radius: 20,
           child: FilledButton(
-            autofocus: followed != null && firstEnabled < 0,
+            // 加载期/无可选项时完成钮是初始落点，不出现
+            // 弹窗无焦点；加载完首行 autofocus 不抢已落焦。
+            autofocus: followed == null || firstEnabled < 0,
             onPressed: () => Navigator.of(context).pop(),
             child: Text(tr('完成')),
           ),

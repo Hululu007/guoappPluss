@@ -14,6 +14,7 @@ import '../widgets/focus_ring.dart';
 import '../widgets/form_text_field.dart';
 import '../v3/v3_tokens.dart';
 import '../widgets/group_card.dart';
+import 'settings_rows.dart';
 
 String _resolveSourceName(String source, String? sourceName) {
   final given = sourceName?.trim() ?? '';
@@ -109,8 +110,9 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
       }
     } catch (failure) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text('$failure')));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('$failure')));
       }
     } finally {
       if (mounted && widget.source == source) setState(() => _busy = false);
@@ -128,11 +130,17 @@ class _SourceAccountButtonState extends State<SourceAccountButton> {
     final loggedIn = _account?.loggedIn ?? false;
     return FocusRing(
       radius: 20,
-      child: FilledButton.tonalIcon(
-        style: widget.style,
-        onPressed: widget.admin && _account != null && !_busy ? _toggle : null,
-        icon: Icon(loggedIn ? Icons.logout_rounded : Icons.login_rounded),
-        label: Text(loggedIn ? tr('退出登录') : tr('登录')),
+      child: Opacity(
+        opacity: _busy ? 0.55 : 1,
+        child: FilledButton.tonalIcon(
+          style: widget.style,
+          // busy 拦动作保焦；非管理员/未加载才是真禁用。
+          onPressed: widget.admin && _account != null
+              ? (_busy ? () {} : _toggle)
+              : null,
+          icon: Icon(loggedIn ? Icons.logout_rounded : Icons.login_rounded),
+          label: Text(loggedIn ? tr('退出登录') : tr('登录')),
+        ),
       ),
     );
   }
@@ -364,8 +372,9 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
     if (opened) return;
     await Clipboard.setData(ClipboardData(text: url));
     if (mounted) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(tr('无法打开浏览器，链接已复制'))));
     }
   }
 
@@ -395,15 +404,16 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
         if (config.hint.isNotEmpty)
           Text(
             config.hint,
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: colors.onSurfaceVariant),
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
           ),
         for (var i = 0; i < _fields.length; i++)
           FormTextField(
             controller: _controllers[i],
             focusNode: _focusNodes[i],
             autofocus: i == 0,
-            enabled: !_busy,
+            readOnly: _busy,
             obscure: _fields[i].obscure,
             url: _fields[i].url,
             multiline: _fields[i].multiline,
@@ -427,12 +437,11 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
         if (registerUrl.isNotEmpty)
           Align(
             alignment: Alignment.centerLeft,
-            child: FocusRing(
-              radius: 20,
-              child: TextButton(
-                onPressed: _busy ? null : () => _register(registerUrl),
-                child: Text(tr('没有账号？在浏览器中注册')),
-              ),
+            child: BusyButton(
+              filled: false,
+              busy: _busy,
+              onPressed: () => _register(registerUrl),
+              child: Text(tr('没有账号？在浏览器中注册')),
             ),
           ),
       ],
@@ -498,23 +507,20 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
         ),
       ),
       actions: [
-        FocusRing(
-          radius: 20,
-          child: TextButton(
-            onPressed: _busy
-                ? null
-                : _verifying
-                ? () {
-                    ++_captchaGeneration;
-                    setState(() {
-                      _verifying = false;
-                      _reloading = false;
-                      _error = null;
-                    });
-                  }
-                : () => Navigator.pop(context),
-            child: Text(_verifying ? tr('返回') : tr('取消')),
-          ),
+        BusyButton(
+          filled: false,
+          busy: _busy,
+          onPressed: _verifying
+              ? () {
+                  ++_captchaGeneration;
+                  setState(() {
+                    _verifying = false;
+                    _reloading = false;
+                    _error = null;
+                  });
+                }
+              : () => Navigator.pop(context),
+          child: Text(_verifying ? tr('返回') : tr('取消')),
         ),
         if (config == null && _loadError != null)
           FocusRing(
@@ -522,22 +528,17 @@ class _SourceLoginDialogState extends State<_SourceLoginDialog> {
             child: FilledButton(onPressed: _loadConfig, child: Text(tr('重试'))),
           )
         else if (_verifying)
-          FocusRing(
-            radius: 20,
-            child: TextButton(
-              onPressed: _busy || _reloading
-                  ? null
-                  : () => _reloadCaptcha(clearError: true),
-              child: Text(tr('换一张')),
-            ),
+          BusyButton(
+            filled: false,
+            busy: _busy || _reloading,
+            onPressed: () => _reloadCaptcha(clearError: true),
+            child: Text(tr('换一张')),
           )
         else if (config != null)
-          FocusRing(
-            radius: 20,
-            child: FilledButton(
-              onPressed: _busy ? null : _next,
-              child: Text(config.usesSliderCaptcha ? tr('下一步') : tr('登录')),
-            ),
+          BusyButton(
+            busy: _busy,
+            onPressed: _next,
+            child: Text(config.usesSliderCaptcha ? tr('下一步') : tr('登录')),
           ),
       ],
     );

@@ -262,7 +262,10 @@ class _StorageViewState extends State<StorageView> {
                   : isDefault
                   ? tr('正在使用默认目录')
                   : tr('迁移回应用默认目录'),
-              enabled: admin && !isDefault,
+              enabled: admin,
+              // 已是默认时拦动作保焦：恢复后正聚焦 tile
+              // 变禁用会掉焦被自救送搜索框。
+              busy: isDefault,
               onTap: _restore,
             ),
           ],

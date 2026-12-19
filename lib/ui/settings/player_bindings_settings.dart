@@ -133,21 +133,24 @@ class PlayerBindingsSettings extends StatelessWidget {
           ),
           Align(
             alignment: Alignment.centerLeft,
-            child: FocusRing(
-              radius: 20,
-              child: OutlinedButton.icon(
-                onPressed: bindings.isDefault
-                    ? null
-                    : () => saveSetting(
-                        context,
-                        () => store.updatePlaybackPreferences(
-                          (p) => p.copyWith(
-                            desktopBindings: const DesktopPlayerBindings(),
-                          ),
-                        ),
-                      ),
-                icon: const Icon(Icons.restore_rounded),
-                label: Text(tr('恢复播放器默认操作')),
+            child: BusyButton(
+              outlined: true,
+              busy: bindings.isDefault,
+              onPressed: () => saveSetting(
+                context,
+                () => store.updatePlaybackPreferences(
+                  (p) => p.copyWith(
+                    desktopBindings: const DesktopPlayerBindings(),
+                  ),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                spacing: 8,
+                children: [
+                  const Icon(Icons.restore_rounded),
+                  Text(tr('恢复播放器默认操作')),
+                ],
               ),
             ),
           ),
@@ -375,10 +378,9 @@ class _InputDialogState extends State<_InputDialog> {
           onPressed: () => Navigator.pop(context),
           child: Text(tr('取消')),
         ),
-        FilledButton(
-          onPressed: !_changed || _error != null
-              ? null
-              : () => Navigator.pop(context, _draft.slots(widget.action)),
+        BusyButton(
+          busy: !_changed || _error != null,
+          onPressed: () => Navigator.pop(context, _draft.slots(widget.action)),
           child: Text(tr('保存')),
         ),
       ],

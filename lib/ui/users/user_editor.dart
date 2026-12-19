@@ -135,13 +135,13 @@ class _UserEditorState extends State<UserEditor> {
         controller: _pin,
         hint: tr('至少 6 位'),
         obscure: true,
-        enabled: !_clearPin,
+        readOnly: _clearPin,
       ),
       _Field(
         label: tr('再次输入密码'),
         controller: _confirm,
         obscure: true,
-        enabled: !_clearPin,
+        readOnly: _clearPin,
       ),
     ];
     return ListView(
@@ -320,24 +320,21 @@ class _UserEditorState extends State<UserEditor> {
           spacing: 12,
           children: [
             if (_profile != null && !_admin)
-              FocusRing(
-                radius: 20,
-                child: TextButton(
-                  style: TextButton.styleFrom(foregroundColor: colors.error),
-                  onPressed: _busy ? null : _delete,
-                  child: Text(tr('删除用户')),
-                ),
+              BusyButton(
+                filled: false,
+                busy: _busy,
+                style: TextButton.styleFrom(foregroundColor: colors.error),
+                onPressed: _delete,
+                child: Text(tr('删除用户')),
               ),
             const Spacer(),
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 28),
-                ),
-                onPressed: _busy ? null : _save,
-                child: Text(_busy ? tr('正在保存…') : tr('保存')),
+            BusyButton(
+              busy: _busy,
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 28),
               ),
+              onPressed: _save,
+              child: Text(_busy ? tr('正在保存…') : tr('保存')),
             ),
           ],
         ),
@@ -352,14 +349,14 @@ class _Field extends StatelessWidget {
     required this.controller,
     this.hint,
     this.obscure = false,
-    this.enabled = true,
+    this.readOnly = false,
     this.maxLength,
   });
   final String label;
   final TextEditingController controller;
   final String? hint;
   final bool obscure;
-  final bool enabled;
+  final bool readOnly;
   final int? maxLength;
 
   @override
@@ -378,7 +375,7 @@ class _Field extends StatelessWidget {
         ),
         FormTextField(
           controller: controller,
-          enabled: enabled,
+          readOnly: readOnly,
           obscure: obscure,
           maxLength: maxLength,
           decoration: InputDecoration(

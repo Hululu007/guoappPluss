@@ -20,6 +20,7 @@ class FormTextField extends StatelessWidget {
     this.url = false,
     this.multiline = false,
     this.enabled = true,
+    this.readOnly = false,
     this.autofocus = false,
     this.maxLength,
     this.onSubmitted,
@@ -32,6 +33,10 @@ class FormTextField extends StatelessWidget {
   final bool url;
   final bool multiline;
   final bool enabled;
+
+  /// 只读（忙碌提交中）：保持可聚焦不掉焦，只拦编辑；
+  /// enabled:false 会把正聚焦的输入框焦点收走掉回 scope。
+  final bool readOnly;
   final bool autofocus;
   final int? maxLength;
   final ValueChanged<String>? onSubmitted;
@@ -69,6 +74,7 @@ class FormTextField extends StatelessWidget {
           controller: controller,
           focusNode: focusNode,
           enabled: enabled,
+          readOnly: readOnly,
           autofocus: autofocus,
           obscureText: obscure,
           minLines: !obscure && multiline ? 2 : 1,
@@ -114,7 +120,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
   @override
   void didUpdateWidget(_TelevisionTextField oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_editing && !_field.enabled) {
+    if (_editing && (!_field.enabled || _field.readOnly)) {
       // stop 会清掉回调、onDone 不再回来，编辑态必须自己复位，
       // 否则光标假装还在编辑、再点也进不去。
       _editing = false;
@@ -157,7 +163,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
   }
 
   Future<void> _edit() async {
-    if (_editing || _opening || !_field.enabled) return;
+    if (_editing || _opening || !_field.enabled || _field.readOnly) return;
     _opening = true;
     var available = false;
     try {
@@ -256,6 +262,7 @@ class _TelevisionTextFieldState extends State<_TelevisionTextField> {
         focusColor: Colors.transparent,
         borderRadius: BorderRadius.circular(16),
         onTap: _field.enabled ? () => unawaited(_edit()) : null,
+        // readOnly 时 onTap 仍非空保焦，_edit 内拦编辑。
         child: InputDecorator(
           decoration: _field._styled(context).copyWith(enabled: _field.enabled),
           isFocused: _focusNode.hasFocus,

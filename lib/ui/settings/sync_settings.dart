@@ -434,35 +434,30 @@ class _WebDavConfigViewState extends State<WebDavConfigView> {
           spacing: 12,
           runSpacing: 12,
           children: [
-            FocusRing(
-              radius: 20,
-              child: FilledButton(
-                onPressed: _busy || service.busy ? null : _save,
-                child: Text(_busy ? tr('测试连接中') : tr('保存并测试连接')),
-              ),
+            BusyButton(
+              busy: _busy || service.busy,
+              onPressed: _save,
+              child: Text(_busy ? tr('测试连接中') : tr('保存并测试连接')),
             ),
             if (service.configured)
-              FocusRing(
-                radius: 20,
-                child: TextButton(
-                  onPressed: _busy || service.busy
-                      ? null
-                      : () async {
-                          final accepted = await _confirm(
-                            context,
-                            title: tr('清除 WebDAV 配置？'),
-                            message: tr('只清本机保存的地址、账号和密码，云端同步文件保留。'),
-                            action: tr('清除'),
-                          );
-                          if (!accepted || !mounted) return;
-                          await service.clearConfig();
-                          _url.clear();
-                          _username.clear();
-                          _password.clear();
-                          if (mounted) setState(() {});
-                        },
-                  child: Text(tr('清除配置')),
-                ),
+              BusyButton(
+                filled: false,
+                busy: _busy || service.busy,
+                onPressed: () async {
+                  final accepted = await _confirm(
+                    context,
+                    title: tr('清除 WebDAV 配置？'),
+                    message: tr('只清本机保存的地址、账号和密码，云端同步文件保留。'),
+                    action: tr('清除'),
+                  );
+                  if (!accepted || !mounted) return;
+                  await service.clearConfig();
+                  _url.clear();
+                  _username.clear();
+                  _password.clear();
+                  if (mounted) setState(() {});
+                },
+                child: Text(tr('清除配置')),
               ),
           ],
         ),
@@ -646,9 +641,13 @@ class _MigrationViewState extends State<MigrationView> {
                   : tr('等待新设备输入配对码，10 分钟内有效'),
               icon: Icons.upload_rounded,
               busy: _busy,
-              onTap: sender != null && sender.running
-                  ? null
-                  : () => unawaited(_startSending()),
+              // 发送中 onTap 不变 null：正聚焦 tile 被禁用会
+              // 掉焦；运行中点按无动作，停止走下方按钮。
+              onTap: () {
+                if (!(sender != null && sender.running)) {
+                  unawaited(_startSending());
+                }
+              },
             ),
             if (sender != null)
               ListenableBuilder(
@@ -730,12 +729,10 @@ class _MigrationViewState extends State<MigrationView> {
           decoration: InputDecoration(labelText: tr('6 位配对码')),
         ),
         const SizedBox(height: 20),
-        FocusRing(
-          radius: 20,
-          child: FilledButton(
-            onPressed: _busy ? null : () => unawaited(_receive()),
-            child: Text(_busy ? tr('处理中') : tr('接收并恢复')),
-          ),
+        BusyButton(
+          busy: _busy,
+          onPressed: () => unawaited(_receive()),
+          child: Text(_busy ? tr('处理中') : tr('接收并恢复')),
         ),
         if (_message != null) ...[const SizedBox(height: 16), Text(_message!)],
         const SizedBox(height: 20),

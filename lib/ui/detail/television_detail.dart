@@ -90,6 +90,10 @@ TextStyle _text(
 
 enum _Column { left, right }
 
+/// 左栏按钮稳定 id：剧评/更新已读等条件钮异步插入或消失时，
+/// 焦点认 id 不认下标，同一焦点环不换标签（287 审计 P1）。
+enum _ActionId { play, follow, update, other, reviews, description }
+
 /// 右栏行序：选集标题行的排序开关在最上，其下季/线路/分组/网格。
 enum _Row { order, seasons, lines, ranges, grid }
 
@@ -131,7 +135,13 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   final _rangeKeys = <GlobalKey>[];
   final _lineKeys = <GlobalKey>[];
   _Column _column = _Column.left;
-  int _action = 0; // 左栏记忆钮
+  _ActionId _actionId = _ActionId.play; // 左栏记忆钮（稳定 id）
+  List<_ActionId> _lastActionIds = const [_ActionId.play];
+
+  /// 用户已用方向键/点按导航过：集数到达、_entered、重试
+  /// autofocus 等异步落焦只在未导航或焦点丢失时抢焦，
+  /// 已移动的游标不被重置回播放钮（287 审计 P0）。
+  bool _navigated = false;
   _Row _rightRow = _Row.grid; // 右栏记忆行，首次跨栏落网格当前集
   int? _season;
   int? _line;
@@ -144,11 +154,21 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   bool _orderSeen = EpisodeOrder.reversed.value;
   Timer? _repeat;
   LogicalKeyboardKey? _held;
+  int _repeatCount = 0;
+
+  /// 长按重复步进时网格/横排动画缩短到步进间隔以内，
+  /// 焦点格不跑出可见窗等动画追（287 审计 P1）。
+  Duration get _motionDuration =>
+      _repeatCount > 0 ? const Duration(milliseconds: 45) : _focusDuration;
 
   @visibleForTesting
   bool get debugOnLeftColumn => _column == _Column.left;
   @visibleForTesting
-  int get debugActionIndex => _action;
+  int get debugActionIndex => _actionIndex;
+  @visibleForTesting
+  String get debugActionId => _actionId.name;
+  @visibleForTesting
+  bool get debugNavigated => _navigated;
   @visibleForTesting
   String get debugRightRow => _rightRow.name;
   @visibleForTesting
@@ -188,6 +208,29 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   int get _actionCount => _actionItems.length;
 
+  int get _actionIndex {
+    final index = _actionItems.indexWhere((item) => item.$1 == _actionId);
+    return index < 0 ? 0 : index;
+  }
+
+  /// 条件钮插入/消失后对账：焦点 id 还在就原样保留；消失时
+  /// 按旧顺序落最近存活项（先向后、再向前），不按下标变身。
+  void _reconcileAction() {
+    final ids = [for (final item in _actionItems) item.$1];
+    if (!ids.contains(_actionId)) {
+      final at = _lastActionIds.indexOf(_actionId);
+      _ActionId? fallback;
+      for (var i = at + 1; i < _lastActionIds.length && fallback == null; i++) {
+        if (ids.contains(_lastActionIds[i])) fallback = _lastActionIds[i];
+      }
+      for (var i = at - 1; i >= 0 && fallback == null; i--) {
+        if (ids.contains(_lastActionIds[i])) fallback = _lastActionIds[i];
+      }
+      _actionId = fallback ?? ids.first;
+    }
+    _lastActionIds = ids;
+  }
+
   int get _seasonIndex =>
       (_season ??
               math.max(
@@ -219,11 +262,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   @override
   void initState() {
     super.initState();
-    // 初始焦点落在左栏「立即播放」；调用方 focusPlay/focusEpisode 的
-    // post-frame 回调注册更晚，会覆盖这里的默认落点。集数为空时
-    // 让 status 的重试钮 autofocus 先行，左键可回左栏。
+    // 初始焦点无条件落左栏主体（播放钮）：加载期/下架无重试时
+    // 也必须有可见焦点环，早按方向键不被吞（287 审计 P0）。
+    // 调用方 focusPlay/focusEpisode 的 post-frame 回调注册更晚，
+    // 会覆盖这里的默认落点；status 重试钮不再 autofocus 抢焦，
+    // 左栏右键可达。
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _episodes.isNotEmpty && !_focus.hasPrimaryFocus) {
+      if (mounted &&
+          (ModalRoute.of(context)?.isCurrent ?? true) &&
+          !_focus.hasPrimaryFocus &&
+          !_statusFocus.hasFocus) {
         _focus.requestFocus();
       }
     });
@@ -236,14 +284,18 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   @override
   void didUpdateWidget(TelevisionDetail oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 加载中焦点在 status 区（重试等），集数到达后把焦点收回详情主体，
-    // 否则 status 卸载后方向键无人接收。栏位/行记忆不重置：换季瞬态
-    // 集数为空时保留右栏记忆行，集数回来恢复原行，不瞬移左栏。
+    // 集数到达后焦点仲裁：用户未导航时收回主体默认落点；
+    // 已导航且主体仍持焦时保留游标不抢；焦点丢失（status
+    // 重试钮随集数到达卸载、掉回 scope）时收回主体且保留
+    // 栏位/行记忆，换季瞬态恢复原行不瞬移左栏。
     if (oldWidget.details.episodes.isEmpty && _episodes.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted &&
-            (ModalRoute.of(context)?.isCurrent ?? true) &&
-            !_focus.hasPrimaryFocus) {
+        if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) {
+          return;
+        }
+        final primary = FocusManager.instance.primaryFocus;
+        final lost = primary == null || primary is FocusScopeNode;
+        if (!_focus.hasPrimaryFocus && (!_navigated || lost)) {
           _focus.requestFocus();
         }
       });
@@ -266,8 +318,28 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   void focusPlay() => _move(() {
     _column = _Column.left;
-    _action = 0;
+    _actionId = _ActionId.play;
   });
+
+  /// 异步就绪落焦（_entered/自动播放未播）：用户已导航且焦点
+  /// 还在详情内（主体或 status 重试钮）时不抢，保留游标；
+  /// 未导航或焦点丢失才落播放钮。
+  void focusPlayIfIdle() {
+    final primary = FocusManager.instance.primaryFocus;
+    final lost = primary == null || primary is FocusScopeNode;
+    if (_navigated && !lost) return;
+    focusPlay();
+  }
+
+  /// 弹窗/弹层关闭后显式恢复详情游标焦点（不重置栏位/格）。
+  void refocus() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && (ModalRoute.of(context)?.isCurrent ?? true)) {
+        _focus.requestFocus();
+      }
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
 
   void focusEpisode(int index) {
     _locate();
@@ -281,13 +353,22 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _locate() {
-    final key = (_details.drama.id, _episodes.length);
+    // 键含线路与首末集号：同集数换线（详情内切线/播放页换线
+    // 返回）也要清游标跟随已选线路与续播集，不能只看集数
+    // 长度留陈旧线路游标（287 审计 P1）。
+    final key = (
+      _details.drama.id,
+      _details.lineId,
+      _episodes.length,
+      _episodes.firstOrNull?.number,
+      _episodes.lastOrNull?.number,
+    );
     if (key == _located) return;
     _located = key;
     _cell = null;
     _season = null;
     _line = null;
-    _show(_details.currentIndex ?? 0);
+    if (_episodes.isNotEmpty) _show(_details.resumeIndex);
   }
 
   void _show(int index) {
@@ -318,9 +399,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (_episodes.isEmpty) return;
     final cell = _cell;
     if (cell != null && cell >= 0 && cell < _episodes.length) return;
-    _cell =
-        _details.currentIndex ??
-        _indexAt(math.min(_top * _columns, _end - _start - 1));
+    _cell = _visible(_details.resumeIndex)
+        ? _details.resumeIndex
+        : _indexAt(math.min(_top * _columns, _end - _start - 1));
   }
 
   void _move(VoidCallback change) {
@@ -333,23 +414,33 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _repeat?.cancel();
     _repeat = null;
     _held = null;
+    _repeatCount = 0;
   }
+
+  /// 游标快照：长按步进无变化（到边缘）时停定时器空转。
+  Object get _cursorSnapshot =>
+      (_column, _actionId, _rightRow, _season, _line, _range, _cell, _top);
 
   KeyEventResult _onKey(KeyEvent event) {
     final key = event.logicalKey;
+    // KeyUp 先处理：被弹窗遮盖/焦点已移走时松手也要清长按，
+    // 否则 _held 残留、定时器在遮盖下空转（287 审计 P1）。
+    if (event is KeyUpEvent) {
+      if (key == _held) _stopRepeat();
+      return KeyEventResult.ignored;
+    }
     if (!_arrows.contains(key) ||
         !_focus.hasPrimaryFocus ||
         pageRouteCovered(context)) {
-      return KeyEventResult.ignored;
-    }
-    if (event is KeyUpEvent) {
-      if (key == _held) _stopRepeat();
+      if (pageRouteCovered(context)) _stopRepeat();
       return KeyEventResult.ignored;
     }
     if (event is KeyRepeatEvent) {
       return key == _held ? KeyEventResult.handled : KeyEventResult.ignored;
     }
     _stopRepeat();
+    _navigated = true;
+    final before = _cursorSnapshot;
     final (handled, refocus) = _step(key);
     if (!handled) return KeyEventResult.ignored;
     if (!refocus) {
@@ -359,6 +450,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       return KeyEventResult.handled;
     }
     _move(() {});
+    if (_cursorSnapshot == before) return KeyEventResult.handled;
     _held = key;
     _repeat = Timer(
       const Duration(milliseconds: 400),
@@ -368,10 +460,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _accelerate(LogicalKeyboardKey key, int count) {
-    if (!mounted || !_focus.hasPrimaryFocus) {
+    if (!mounted ||
+        !_focus.hasPrimaryFocus ||
+        pageRouteCovered(context) ||
+        _held != key) {
       _stopRepeat();
       return;
     }
+    _repeatCount = count + 1;
+    final before = _cursorSnapshot;
     final (handled, refocus) = _step(key);
     if (!handled) {
       _stopRepeat();
@@ -381,6 +478,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       _move(() {});
     } else {
       setState(() {});
+      _stopRepeat();
+      return;
+    }
+    if (_cursorSnapshot == before) {
       _stopRepeat();
       return;
     }
@@ -396,9 +497,10 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (_column == _Column.left) {
       switch (key) {
         case LogicalKeyboardKey.arrowUp:
-          _action = math.max(0, _action - 1);
+          _actionId = _actionItems[math.max(0, _actionIndex - 1)].$1;
         case LogicalKeyboardKey.arrowDown:
-          _action = math.min(_actionCount - 1, _action + 1);
+          _actionId =
+              _actionItems[math.min(_actionCount - 1, _actionIndex + 1)].$1;
         case LogicalKeyboardKey.arrowRight:
           return _crossRight();
         default: // 左键在左栏停住
@@ -473,7 +575,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     }
     switch (_rightRow) {
       case _Row.order:
-        break; // 排序开关左右停住，靠上下离开
+        // 排序行左键回左栏（与季/线路/分组左边缘同义），
+        // 右键停住靠上下离开（287 审计 P1）。
+        if (delta < 0) _column = _Column.left;
       case _Row.seasons:
         if (delta < 0 && _seasonIndex == 0) {
           _column = _Column.left;
@@ -543,7 +647,20 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final row = offset ~/ _columns;
     final size = _end - _start;
     if (delta < 0) {
-      if (row == 0) return false;
+      if (row == 0) {
+        // 与下键组末跨下一组对称：组首行上键跨上一展示组
+        // 末行同列；已是展示首组才交回上一行（分组/线路等）。
+        final previous = _range + (_reversed ? 1 : -1);
+        if (previous < 0 || previous >= _rangeCount) return false;
+        final column = offset % _columns;
+        _range = previous;
+        _top = _maxTop;
+        _cell = _indexAt(
+          math.min((_rows - 1) * _columns + column, _end - _start - 1),
+        );
+        _keep(_cell!);
+        return true;
+      }
       _cell = _indexAt(offset + delta);
     } else if (row + 1 < _rows) {
       _cell = _indexAt(math.min(offset + delta, size - 1));
@@ -566,8 +683,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _enterGrid() {
-    final current = _details.currentIndex;
-    _cell = [_cell, current].firstWhere(
+    // 首落点认续播集（与播放钮同一集），不是已看完的当前集；
+    // 无记录时 resumeIndex 为展示组首集方向的第 0 集。
+    _cell = [_cell, _details.resumeIndex].firstWhere(
       (cell) => cell != null && _visible(cell),
       orElse: () => _indexAt(math.min(_top * _columns, _end - _start - 1)),
     );
@@ -590,7 +708,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
 
   void _activate() {
     if (_column == _Column.left) {
-      _actionItems[_action].$5();
+      _actionItems[_actionIndex].$6();
       return;
     }
     switch (_rightRow) {
@@ -610,14 +728,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   }
 
   void _tapAction(int index) {
+    _navigated = true;
     _move(() {
       _column = _Column.left;
-      _action = index;
+      _actionId = _actionItems[index].$1;
     });
     _activate();
   }
 
   void _tap(_Row row, int index) {
+    _navigated = true;
     _move(() {
       _column = _Column.right;
       _rightRow = row;
@@ -660,7 +780,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       revealChipMinimally(
         key.currentContext,
         margin: 16,
-        duration: _focusDuration,
+        duration: _motionDuration,
       );
     }
   });
@@ -675,8 +795,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
   bool _focused(_Row row) =>
       _focus.hasPrimaryFocus && _column == _Column.right && _rightRow == row;
 
-  bool _actionFocused(int index) =>
-      _focus.hasPrimaryFocus && _column == _Column.left && _action == index;
+  bool _actionFocused(_ActionId id) =>
+      _focus.hasPrimaryFocus && _column == _Column.left && _actionId == id;
 
   @override
   Widget build(BuildContext context) {
@@ -692,13 +812,16 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     if (_episodes.isNotEmpty && !_availableRight.contains(_rightRow)) {
       _rightRow = _Row.grid;
     }
-    _action = _action.clamp(0, _actionCount - 1);
+    _reconcileAction();
     _ensureCellValid();
     return PopScope(
-      // 两段式返回：在右栏或左栏非首项先回左栏播放钮，再按退出。
+      // 两段式返回：在右栏或左栏非首项先回左栏播放钮，再按
+      // 退出。未 ready（onResume 为空）同样两段，不直接退出
+      // （287 审计 P1）。
       canPop:
-          widget.onResume == null ||
-          (_column == _Column.left && _action == 0 && !_statusFocus.hasFocus),
+          _column == _Column.left &&
+          _actionId == _ActionId.play &&
+          !_statusFocus.hasFocus,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) focusPlay();
       },
@@ -1196,7 +1319,8 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     ),
   );
 
-  List<(IconData, String, FontWeight, bool, VoidCallback)> get _actionItems {
+  List<(_ActionId, IconData, String, FontWeight, bool, VoidCallback)>
+  get _actionItems {
     final watch = _details.watch;
     final episode = _episodes.isEmpty
         ? null
@@ -1209,13 +1333,24 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final followed = widget.store.isFavorite(_details.drama.id);
     return [
       (
+        _ActionId.play,
         Icons.play_arrow_rounded,
         play,
         FontWeight.w700,
         true,
-        () => widget.onResume?.call(),
+        () {
+          final onResume = widget.onResume;
+          if (onResume != null) {
+            onResume();
+          } else if (_focusStatus()) {
+            // 未 ready 时播放钮不是死钮：有重试钮就把焦点
+            // 交过去，无重试（下架）停在左栏可见焦点环。
+            setState(() => _column = _Column.right);
+          }
+        },
       ),
       (
+        _ActionId.follow,
         followed ? Icons.check_rounded : Icons.add_rounded,
         followed ? tr('已追剧') : tr('加入追剧'),
         FontWeight.w500,
@@ -1224,6 +1359,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       ),
       if (_updateInfo.hasUpdates)
         (
+          _ActionId.update,
           Icons.done_all_rounded,
           _updateInfo.label,
           FontWeight.w500,
@@ -1236,6 +1372,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         ),
       if (widget.onOtherFollows case final onOtherFollows?)
         (
+          _ActionId.other,
           Icons.group_add_outlined,
           tr('为其他用户追剧'),
           FontWeight.w500,
@@ -1244,6 +1381,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         ),
       if (widget.onReviews case final onReviews?)
         (
+          _ActionId.reviews,
           Icons.mode_comment_outlined,
           tr('剧评'),
           FontWeight.w500,
@@ -1252,6 +1390,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         ),
       if (_details.drama.description.isNotEmpty)
         (
+          _ActionId.description,
           Icons.notes_rounded,
           tr('简介'),
           FontWeight.w500,
@@ -1279,11 +1418,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       spacing: metrics.buttonGap,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final (index, (icon, label, weight, primary, _))
+        for (final (index, (id, icon, label, weight, primary, _))
             in buttons.indexed)
           Builder(
             builder: (context) {
-              final focused = _actionFocused(index);
+              final focused = _actionFocused(id);
               final color = primary ? V3.onPillWhite : V3.textPrimary;
               return _Surface(
                 focused: focused,
@@ -1346,6 +1485,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       focusNode: _statusFocus,
       onKeyEvent: (_, event) {
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
+        _navigated = true;
         switch (event.logicalKey) {
           case LogicalKeyboardKey.arrowLeft:
             _move(() => _column = _Column.left);
@@ -1363,7 +1503,21 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         }
         return KeyEventResult.handled;
       },
-      child: widget.status,
+      // 空集且游标在右栏（换季瞬态/记忆行）时给 status 区
+      // 可见落点环，不丢记忆也不出现无环状态；焦点真在
+      // 重试钮上时重试钮自带环，这里不叠。
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border:
+              _column == _Column.right &&
+                  _focus.hasPrimaryFocus &&
+                  !_statusFocus.hasFocus
+              ? Border.all(color: Colors.white, width: 2)
+              : null,
+        ),
+        child: widget.status,
+      ),
     ),
   );
 
@@ -1621,7 +1775,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
       child: TweenAnimationBuilder<double>(
         key: ValueKey((_details.drama.id, _range)),
         tween: Tween(end: _top.toDouble()),
-        duration: _focusDuration,
+        duration: _motionDuration,
         curve: Curves.easeOut,
         builder: (context, offset, _) => Stack(
           clipBehavior: Clip.none,

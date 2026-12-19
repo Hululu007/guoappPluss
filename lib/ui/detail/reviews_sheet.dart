@@ -138,13 +138,31 @@ class _ReviewsSheetState extends State<ReviewsSheet> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: 10,
             children: [
-              Text(
-                tr('剧评'),
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
-                  color: V3.textPrimary,
-                ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      tr('剧评'),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w800,
+                        color: V3.textPrimary,
+                      ),
+                    ),
+                  ),
+                  // TV 加载/空态/失败时关闭钮是初始落点，
+                  // 不出现弹层无焦点；有评论后方向键下到首行。
+                  if (AppScope.televisionOf(context))
+                    FocusRing(
+                      radius: 999,
+                      child: IconButton(
+                        autofocus: true,
+                        icon: const Icon(Icons.close_rounded),
+                        tooltip: tr('关闭'),
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                ],
               ),
               Text(
                 widget.drama.title,
@@ -281,23 +299,23 @@ class _ReviewsSheetState extends State<ReviewsSheet> {
   Widget _actionButton(String label, VoidCallback onTap) => FocusRing(
     radius: 999,
     child: Material(
-    color: V3.glassCard,
-    borderRadius: BorderRadius.circular(999),
-    clipBehavior: Clip.antiAlias,
-    child: InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
-        child: Text(
-          label,
-          style: const TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w600,
-            color: V3.textPrimary,
+      color: V3.glassCard,
+      borderRadius: BorderRadius.circular(999),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 9),
+          child: Text(
+            label,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              color: V3.textPrimary,
+            ),
           ),
         ),
       ),
-    ),
     ),
   );
 }

@@ -24,6 +24,73 @@ Future<void> saveSetting(
   }
 });
 
+/// 忙碌按钮：busy 时拦动作但保持可聚焦。onPressed 变 null
+/// 会让正停在按钮上的遥控焦点掉回 scope，下一键被焦点
+/// 自救送到页面首个控件（如设置搜索框）——全域同病统一
+/// 走这里（287 设置审计 P0）。真禁用（无权限等）仍传
+/// enabled:false 走 onPressed:null 跳过遍历。
+class BusyButton extends StatelessWidget {
+  const BusyButton({
+    super.key,
+    required this.child,
+    required this.onPressed,
+    this.busy = false,
+    this.enabled = true,
+    this.filled = true,
+    this.outlined = false,
+    this.style,
+    this.autofocus = false,
+    this.focusNode,
+    this.radius = 20,
+  });
+  final Widget child;
+  final VoidCallback? onPressed;
+  final bool busy;
+  final bool enabled;
+  final bool filled;
+  final bool outlined;
+  final ButtonStyle? style;
+  final bool autofocus;
+  final FocusNode? focusNode;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final effective = !enabled
+        ? null
+        : busy
+        ? () {}
+        : onPressed;
+    final button = outlined
+        ? OutlinedButton(
+            style: style,
+            autofocus: autofocus,
+            focusNode: focusNode,
+            onPressed: effective,
+            child: child,
+          )
+        : filled
+        ? FilledButton(
+            style: style,
+            autofocus: autofocus,
+            focusNode: focusNode,
+            onPressed: effective,
+            child: child,
+          )
+        : TextButton(
+            style: style,
+            autofocus: autofocus,
+            focusNode: focusNode,
+            onPressed: effective,
+            child: child,
+          );
+    return FocusRing(
+      radius: radius,
+      child: busy && enabled ? Opacity(opacity: 0.55, child: button) : button,
+    );
+  }
+}
+
 Future<T?> showOptionDialog<T>(
   BuildContext context, {
   required String title,
@@ -88,6 +155,7 @@ class SwitchTile extends StatelessWidget {
     this.subtitleWidget,
     required this.value,
     required this.onChanged,
+    this.busy = false,
   });
   final String title;
   final String? subtitle;
@@ -96,6 +164,11 @@ class SwitchTile extends StatelessWidget {
   final Widget? subtitleWidget;
   final bool value;
   final ValueChanged<bool>? onChanged;
+
+  /// 忙碌轴（保存中）：拦切换但保持可聚焦，与真禁用分开。
+  /// 此前保存中 onChanged:null 把正聚焦的开关禁用，焦点
+  /// 掉 scope、下一键被自救送搜索框（287 设置审计 P0）。
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +207,7 @@ class SwitchTile extends StatelessWidget {
                       ),
                     )),
           value: value,
-          onChanged: onChanged,
+          onChanged: busy && onChanged != null ? (_) {} : onChanged,
           // 开关绿（短剧之家）；不依赖外层主题，单独使用也一致。
           activeThumbColor: Colors.white,
           activeTrackColor: V3.switchOn,
@@ -159,6 +232,7 @@ class ValueTile<T> extends StatelessWidget {
     required this.onChanged,
     this.icon,
     this.iconColor,
+    this.busy = false,
   });
   final String title;
   final String? subtitle;
@@ -167,6 +241,9 @@ class ValueTile<T> extends StatelessWidget {
   final Map<T, String> options;
   final T? value;
   final ValueChanged<T>? onChanged;
+
+  /// 忙碌轴（保存中）：拦打开选项但保持可聚焦，见 SwitchTile。
+  final bool busy;
 
   Future<void> _choose(BuildContext context) async {
     final selection = await showOptionDialog<T>(
@@ -191,6 +268,7 @@ class ValueTile<T> extends StatelessWidget {
         iconColor: iconColor,
         value: label,
         enabled: enabled,
+        busy: busy,
         onTap: onTap,
       );
     }
@@ -202,6 +280,7 @@ class ValueTile<T> extends StatelessWidget {
       icon: icon,
       iconColor: iconColor,
       enabled: enabled,
+      busy: busy,
       onTap: onTap,
       trailing: label == null
           ? null
@@ -251,6 +330,7 @@ class SiteCapsule extends StatelessWidget {
     this.detail,
     required this.selected,
     required this.onTap,
+    this.busy = false,
   });
   final String label;
 
@@ -259,11 +339,14 @@ class SiteCapsule extends StatelessWidget {
   final bool selected;
   final VoidCallback? onTap;
 
+  /// 忙碌轴（保存中）：拦点按但保持可聚焦，见 SwitchTile。
+  final bool busy;
+
   @override
   Widget build(BuildContext context) {
     final dark = glassDarkOf(context);
     final skin = appSkinOf(context);
-    final enabled = onTap != null;
+    final enabled = onTap != null && !busy;
     final foreground = selected
         ? V3.onPillWhite
         : dark
@@ -289,7 +372,7 @@ class SiteCapsule extends StatelessWidget {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: onTap,
+          onTap: busy && onTap != null ? () {} : onTap,
           child: Container(
             height: V3.chipHeight,
             padding: const EdgeInsets.symmetric(horizontal: V3.chipPaddingH),

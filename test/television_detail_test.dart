@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:duanju_app/content_translation.dart';
+import 'package:duanju_app/core_bridge.dart';
 import 'package:duanju_app/drama_details.dart';
 import 'package:duanju_app/local_store.dart';
 import 'package:duanju_app/models.dart';
@@ -34,8 +35,34 @@ List<Episode> _episodes(int count) => [
     Episode({'currentEpisode': number}, number),
 ];
 
+/// 详情加载门控：complete 前集数一直为空，验证加载期导航
+/// 不被数据到达重置（287 审计 P0 时序）。
+class _GatedRepository extends FakeRepository {
+  final gate = Completer<void>();
+
+  @override
+  Future<DramaDetail> detail(Drama drama) async {
+    await gate.future;
+    return super.detail(drama);
+  }
+
+  // 封面保持加载中：假仓储 cover 抛错会在数据到达触发
+  // 海报重试时变成未处理异步错误，与焦点时序无关。
+  @override
+  Future<CoverAsset> cover(Drama drama, {bool force = false}) =>
+      Completer<CoverAsset>().future;
+}
+
 class _Harness {
-  _Harness(this.key, this.details, this.store, this.events, this.navigatorKey);
+  _Harness(
+    this.key,
+    this.details,
+    this.store,
+    this.events,
+    this.navigatorKey, {
+    this.gate,
+  });
+  final Completer<void>? gate;
   final GlobalKey<TelevisionDetailState> key;
   final DramaDetails details;
   final LocalStore store;
@@ -67,6 +94,9 @@ Future<_Harness> _open(
   bool withLines = false,
   bool fullActions = false,
   bool navigator = false,
+  bool gated = false,
+  bool unavailable = false,
+  ValueNotifier<bool>? reviewsToggle,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -76,7 +106,7 @@ Future<_Harness> _open(
   if (watchEpisode != null) {
     await store.saveWatch(watching(drama, episode: watchEpisode));
   }
-  final repository = FakeRepository();
+  final repository = gated ? _GatedRepository() : FakeRepository();
   final episodes = _episodes(count);
   repository.details[drama.id] = DramaDetail(
     drama,
@@ -107,29 +137,39 @@ Future<_Harness> _open(
 
   Widget detailPage() => Scaffold(
     body: ListenableBuilder(
-      listenable: Listenable.merge([details, store, EpisodeOrder.reversed]),
+      listenable: Listenable.merge([
+        details,
+        store,
+        EpisodeOrder.reversed,
+        ?reviewsToggle,
+      ]),
       builder: (context, _) => TelevisionDetail(
         key: key,
         details: details,
         store: store,
+        // 与 detail_page 一致：TV status 不 autofocus 抢焦，
+        // 下架无重试时无 action。
         status: details.loading
             ? StatusView.loading(key: const ValueKey('loading'))
             : StatusView(
                 key: const ValueKey('error'),
-                title: '剧集信息暂时不可用',
+                title: unavailable ? '剧集已下架或不存在' : '剧集信息暂时不可用',
                 message: details.error,
                 icon: Icons.error_outline_rounded,
-                action: '重试',
-                onAction: details.load,
-                autofocus: true,
+                action: unavailable ? null : '重试',
+                onAction: unavailable ? null : details.load,
               ),
-        onResume: () => events.add('resume'),
+        onResume: details.episodes.isEmpty ? null : () => events.add('resume'),
         onEpisode: (index) => events.add('episode:$index'),
         onSeason: (season) => unawaited(details.selectSeason(season)),
         onLine: details.selectLine,
         onDescription: () => events.add('description'),
         onOtherFollows: fullActions ? () => events.add('other') : null,
-        onReviews: fullActions ? () => events.add('reviews') : null,
+        onReviews: reviewsToggle != null
+            ? (reviewsToggle.value ? () => events.add('reviews') : null)
+            : fullActions
+            ? () => events.add('reviews')
+            : null,
       ),
     ),
   );
@@ -163,7 +203,14 @@ Future<_Harness> _open(
   }
   await _pump(tester);
   await _pump(tester);
-  return _Harness(key, details, store, events, navigatorKey);
+  return _Harness(
+    key,
+    details,
+    store,
+    events,
+    navigatorKey,
+    gate: repository is _GatedRepository ? repository.gate : null,
+  );
 }
 
 void main() {
@@ -248,21 +295,25 @@ void main() {
     expect(harness.state.debugActionIndex, 2, reason: '回左栏记忆钮');
   });
 
-  testWidgets('右栏行序 order→ranges→grid，记忆行跨栏恢复，排序左右停住', (tester) async {
+  testWidgets('右栏行序 order→ranges→grid，记忆行跨栏恢复，排序左键回左栏', (tester) async {
     final harness = await _open(tester, watchEpisode: 35);
     await _key(tester, LogicalKeyboardKey.arrowRight);
     expect(harness.state.debugCellIndex, 34);
     await _key(tester, LogicalKeyboardKey.arrowUp); // 网格行内上移
     expect(harness.state.debugCellIndex, 24);
-    await _key(tester, LogicalKeyboardKey.arrowUp); // 首行上回分组
+    await _key(tester, LogicalKeyboardKey.arrowUp); // 组首行上跨上一组末行同列
+    expect(harness.state.debugRightRow, 'grid');
+    expect(harness.state.debugCellIndex, 14, reason: '跨组上键与下键对称');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(harness.state.debugCellIndex, 4);
+    await _key(tester, LogicalKeyboardKey.arrowUp); // 首组首行上回分组
     expect(harness.state.debugRightRow, 'ranges');
     await _key(tester, LogicalKeyboardKey.arrowUp); // 分组上回排序
     expect(harness.state.debugRightRow, 'order');
     await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(harness.state.debugRightRow, 'order', reason: '排序开关左右停住');
-    expect(harness.state.debugOnLeftColumn, isFalse);
+    expect(harness.state.debugOnLeftColumn, isTrue, reason: '排序行左键回左栏');
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    expect(harness.state.debugRightRow, 'order');
+    expect(harness.state.debugRightRow, 'order', reason: '右键恢复记忆行');
     await _key(tester, LogicalKeyboardKey.enter);
     expect(EpisodeOrder.reversed.value, isTrue, reason: 'OK 切换倒序');
     await _key(tester, LogicalKeyboardKey.enter);
@@ -308,10 +359,10 @@ void main() {
     expect(find.text('重试'), findsOneWidget);
     expect(harness.details.episodes, isEmpty);
 
-    // 初始重试钮 autofocus，左键回左栏播放钮。
-    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    // 初始落左栏播放钮（重试不 autofocus 抢焦），有可见焦点。
     expect(harness.state.debugOnLeftColumn, isTrue);
     expect(harness.state.debugActionIndex, 0);
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
 
     // 左栏上下可用（播放/追剧/简介）。
     await _key(tester, LogicalKeyboardKey.arrowDown);
@@ -349,8 +400,9 @@ void main() {
     final harness = await _open(tester, watchEpisode: 35, withSeasons: true);
     await _key(tester, LogicalKeyboardKey.arrowRight);
     expect(harness.state.debugRightRow, 'grid');
-    await _key(tester, LogicalKeyboardKey.arrowUp);
-    await _key(tester, LogicalKeyboardKey.arrowUp);
+    for (var i = 0; i < 4; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+    }
     expect(harness.state.debugRightRow, 'ranges');
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(harness.state.debugRightRow, 'seasons');
@@ -401,8 +453,9 @@ void main() {
   testWidgets('线路行左右逐格、左边缘回左栏，OK 切线保留行记忆', (tester) async {
     final harness = await _open(tester, watchEpisode: 35, withLines: true);
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    await _key(tester, LogicalKeyboardKey.arrowUp);
-    await _key(tester, LogicalKeyboardKey.arrowUp);
+    for (var i = 0; i < 4; i++) {
+      await _key(tester, LogicalKeyboardKey.arrowUp);
+    }
     expect(harness.state.debugRightRow, 'ranges');
     await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(harness.state.debugRightRow, 'lines');
@@ -481,5 +534,111 @@ void main() {
     expect(harness.state.debugColumns, 10);
     expect(harness.state.debugCellIndex, 34, reason: '缩放后当前集不丢');
     expect(harness.state.debugOnLeftColumn, isFalse);
+  });
+
+  testWidgets('加载期已导航：集数到达保留游标，就绪落焦不抢', (tester) async {
+    final harness = await _open(tester, gated: true, watchEpisode: 35);
+    expect(harness.details.episodes, isEmpty, reason: '加载中');
+    expect(harness.state.debugOnLeftColumn, isTrue, reason: '加载期左栏有焦点');
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugActionId, 'description');
+    harness.gate!.complete();
+    await tester.pump();
+    await tester.pump();
+    expect(harness.details.episodes, hasLength(80));
+    expect(harness.state.debugActionId, 'description', reason: '数据到达不重置游标');
+    harness.state.focusPlayIfIdle();
+    await _pump(tester);
+    expect(
+      harness.state.debugActionId,
+      'description',
+      reason: '_entered 不抢已导航游标',
+    );
+  });
+
+  testWidgets('下架无重试：左栏有焦点，返回两段式不直接退出', (tester) async {
+    final harness = await _open(
+      tester,
+      fail: true,
+      unavailable: true,
+      navigator: true,
+    );
+    expect(find.text('剧集已下架或不存在'), findsOneWidget);
+    expect(find.text('重试'), findsNothing);
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugActionIndex, 1);
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(harness.state.debugOnLeftColumn, isTrue, reason: '无重试右键停左栏');
+    await harness.navigatorKey.currentState!.maybePop();
+    await _pump(tester);
+    expect(find.text('选集'), findsOneWidget, reason: '非 ready 返回先回播放钮');
+    expect(harness.state.debugActionIndex, 0);
+    await harness.navigatorKey.currentState!.maybePop();
+    await _pump(tester);
+    expect(find.text('打开详情'), findsOneWidget, reason: '第二段退出');
+  });
+
+  testWidgets('剧评异步插入/消失：焦点认 id 不变身，消失落最近存活项', (tester) async {
+    final reviews = ValueNotifier(false);
+    addTearDown(reviews.dispose);
+    final harness = await _open(tester, reviewsToggle: reviews);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugActionId, 'description');
+    reviews.value = true;
+    await _pump(tester);
+    expect(harness.state.debugActionId, 'description', reason: '插入不换焦点标签');
+    expect(harness.state.debugActionIndex, 3);
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(harness.state.debugActionId, 'reviews');
+    reviews.value = false;
+    await _pump(tester);
+    expect(harness.state.debugActionId, 'description', reason: '消失落最近存活项');
+  });
+
+  testWidgets('网格跨组上下对称：组末下跨组首行，组首上跨组末行', (tester) async {
+    final harness = await _open(tester, watchEpisode: 35);
+    harness.state.focusEpisode(14);
+    await _pump(tester);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugCellIndex, 24, reason: '下跨下一组同列');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(harness.state.debugCellIndex, 14, reason: '上跨回上一组末行同列');
+  });
+
+  testWidgets('长按被弹窗遮盖后松手：定时器停，关弹窗不继续步进', (tester) async {
+    final harness = await _open(tester, watchEpisode: 35, navigator: true);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 650));
+    final context = tester.element(find.byType(TelevisionDetail));
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (_) => const AlertDialog(content: Text('遮盖弹窗')),
+      ),
+    );
+    await _pump(tester);
+    final atCover = harness.state.debugCellIndex;
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 900));
+    expect(harness.state.debugCellIndex, atCover, reason: '遮盖期不空转步进');
+    harness.navigatorKey.currentState!.pop();
+    await _pump(tester);
+    await tester.pump(const Duration(milliseconds: 600));
+    expect(harness.state.debugCellIndex, atCover, reason: '松手已清长按');
+  });
+
+  testWidgets('同集数外部换线：游标清掉跟随已选线路续播集', (tester) async {
+    final harness = await _open(tester, watchEpisode: 35, withLines: true);
+    harness.state.focusEpisode(50);
+    await _pump(tester);
+    expect(harness.state.debugCellIndex, 50);
+    harness.details.selectLine('l2');
+    await _pump(tester);
+    expect(harness.details.lineId, 'l2');
+    expect(harness.state.debugCellIndex, 34, reason: '换线不留陈旧格游标');
   });
 }

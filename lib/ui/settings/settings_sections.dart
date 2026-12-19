@@ -495,7 +495,8 @@ class SettingsSection extends StatelessWidget {
     final television = AppScope.of(context).television;
     final admin = store.profile.admin;
     final resource = editor.settings;
-    final editable = resource != null && !editor.saving;
+    // 可用与保存中分开：保存中走 busy 保焦，不禁用正聚焦控件。
+    final editable = resource != null;
     // updater 形式：队列内读当前值 copyWith，连拨开关不互相冲掉。
     void savePreferences(
       PlaybackPreferences Function(PlaybackPreferences current) update,
@@ -686,6 +687,7 @@ class SettingsSection extends StatelessWidget {
                 ? tr('播放和下载时跳过 m3u8 中的插播广告切片；如个别视频缺段可关闭，下次打开或新建下载时生效')
                 : adminOnly,
             value: resource?.filterHlsAds ?? true,
+            busy: editor.saving,
             onChanged: editable
                 ? (value) => _saveResource(
                     context,
@@ -1028,7 +1030,7 @@ class SettingsSection extends StatelessWidget {
     final admin = store.profile.admin;
     final preferences = store.downloadPreferences;
     final settings = editor.settings;
-    final editable = settings != null && !editor.saving;
+    final editable = settings != null; // 保存中走 busy 保焦
     void savePreferences(
       DownloadPreferences Function(DownloadPreferences current) update,
     ) => saveSetting(context, () => store.updateDownloadPreferences(update));
@@ -1080,6 +1082,7 @@ class SettingsSection extends StatelessWidget {
             subtitle: admin ? null : adminOnly,
             options: _counts,
             value: settings?.downloadConcurrency,
+            busy: editor.saving,
             onChanged: editable
                 ? (value) => _saveResource(
                     context,
@@ -1091,6 +1094,7 @@ class SettingsSection extends StatelessWidget {
             title: tr('按站源分类保存'),
             subtitle: admin ? tr('新任务放入各站源的子目录，已有下载继续使用原位置') : adminOnly,
             value: settings?.downloadBySource ?? false,
+            busy: editor.saving,
             onChanged: editable
                 ? (value) => _saveResource(
                     context,
@@ -1166,7 +1170,7 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _proxy(BuildContext context) {
     final admin = store.profile.admin;
     final settings = editor.settings;
-    final editable = settings != null && !editor.saving;
+    final editable = settings != null; // 保存中走 busy 保焦
     final mode = settings?.proxyMode;
     return [
       if (settings != null && settings.warning.isNotEmpty)
@@ -1187,6 +1191,7 @@ class SettingsSection extends StatelessWidget {
                   },
             options: _proxyModes,
             value: mode,
+            busy: editor.saving,
             onChanged: editable
                 ? (value) => value == 'manual'
                       ? _editProxy(context, settings)
@@ -1202,6 +1207,7 @@ class SettingsSection extends StatelessWidget {
               subtitle: tr('支持 HTTP、HTTPS、SOCKS5；仅保存在本机，不进入配置备份'),
               value: settings!.proxyUrl.isEmpty ? tr('未设置') : tr('已设置'),
               enabled: editable,
+              busy: editor.saving,
               onTap: () => _editProxy(context, settings),
             ),
         ],
@@ -1219,7 +1225,8 @@ class SettingsSection extends StatelessWidget {
           ),
         ],
       ),
-      if (settings != null) ..._sourceProxies(context, settings, editable),
+      if (settings != null)
+        ..._sourceProxies(context, settings, editable, editor.saving),
     ];
   }
 
@@ -1227,6 +1234,7 @@ class SettingsSection extends StatelessWidget {
     BuildContext context,
     ResourceSettings settings,
     bool editable,
+    bool saving,
   ) {
     final groups = <String, String>{
       for (final site in store.gatedSources(includeUnavailable: true))
@@ -1253,6 +1261,7 @@ class SettingsSection extends StatelessWidget {
               selected:
                   settings.sourceProxies[group] != null &&
                   settings.sourceProxies[group]?.mode != 'follow',
+              busy: saving,
               onTap: editable
                   ? () => _chooseSourceProxy(context, settings, group, name)
                   : null,
@@ -1866,7 +1875,8 @@ class _RenderingTileState extends State<_RenderingTile> {
     title: tr('兼容渲染模式'),
     subtitle: tr('改用 Skia 渲染（关闭 Impeller），用于换了解码方式仍没有画面的设备'),
     value: _compatible ?? false,
-    onChanged: _compatible == null ? null : _switch,
+    busy: _compatible == null,
+    onChanged: _switch,
   );
 }
 
