@@ -1485,21 +1485,22 @@ class _FocusRingState extends State<FocusRing> {
 
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.televisionOf(context);
     final visible = focusVisible(_focused);
-    Widget child = FocusOutline(
-      visible: visible,
-      radius: widget.radius,
-      offset: widget.offset,
-      child: widget.child,
+    // AnimatedScale 必须常驻：pad/模拟器非 TV 形态下按 visible
+    // 条件插入包装层会让子树 element 换父重挂，裸 InkWell 的
+    // 焦点节点被销毁、焦点掉回 scope，胶囊上方向键全死
+    // （设置默认倍速 0.75× 卡死实证）。TV 因 television 恒真
+    // 一直有包装层所以没暴露。
+    final child = AnimatedScale(
+      scale: visible ? widget.scale : 1,
+      duration: const Duration(milliseconds: 120),
+      child: FocusOutline(
+        visible: visible,
+        radius: widget.radius,
+        offset: widget.offset,
+        child: widget.child,
+      ),
     );
-    if (television || visible) {
-      child = AnimatedScale(
-        scale: visible ? widget.scale : 1,
-        duration: const Duration(milliseconds: 120),
-        child: child,
-      );
-    }
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,

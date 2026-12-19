@@ -285,14 +285,17 @@ void main() {
     expect(harness.state.debugRightRow, 'grid');
     expect(harness.state.debugCellIndex, 34);
 
-    // 网格内左键线性逐集；到第 0 列再左键回左栏记忆钮（简介钮）。
+    // 网格内左右线性逐集跨行往返；行首左键回上一行末集，
+    // 不踢回左栏（288 分组选集口径，与播放面板一致）。
     for (var i = 0; i < 4; i++) {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
     expect(harness.state.debugCellIndex, 30);
     await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(harness.state.debugOnLeftColumn, isTrue);
-    expect(harness.state.debugActionIndex, 2, reason: '回左栏记忆钮');
+    expect(harness.state.debugOnLeftColumn, isFalse);
+    expect(harness.state.debugCellIndex, 29, reason: '行首左键回上一行末集');
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(harness.state.debugCellIndex, 30, reason: '左右往返对称');
   });
 
   testWidgets('右栏行序 order→ranges→grid，记忆行跨栏恢复，排序左键回左栏', (tester) async {
@@ -301,13 +304,8 @@ void main() {
     expect(harness.state.debugCellIndex, 34);
     await _key(tester, LogicalKeyboardKey.arrowUp); // 网格行内上移
     expect(harness.state.debugCellIndex, 24);
-    await _key(tester, LogicalKeyboardKey.arrowUp); // 组首行上跨上一组末行同列
-    expect(harness.state.debugRightRow, 'grid');
-    expect(harness.state.debugCellIndex, 14, reason: '跨组上键与下键对称');
-    await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(harness.state.debugCellIndex, 4);
-    await _key(tester, LogicalKeyboardKey.arrowUp); // 首组首行上回分组
-    expect(harness.state.debugRightRow, 'ranges');
+    await _key(tester, LogicalKeyboardKey.arrowUp); // 组首行上回分组行
+    expect(harness.state.debugRightRow, 'ranges', reason: '分组行一键可达');
     await _key(tester, LogicalKeyboardKey.arrowUp); // 分组上回排序
     expect(harness.state.debugRightRow, 'order');
     await _key(tester, LogicalKeyboardKey.arrowLeft);
@@ -379,7 +377,7 @@ void main() {
     expect(harness.state.debugActionIndex, 1, reason: '回左栏记忆钮');
   });
 
-  testWidgets('倒序跨栏落当前集，左键按展示方向走，第 0 列回左栏', (tester) async {
+  testWidgets('倒序跨栏落当前集，左键按展示方向线性走', (tester) async {
     EpisodeOrder.reversed.value = true;
     final harness = await _open(tester, watchEpisode: 35);
     expect(find.text('40-21'), findsWidgets, reason: '倒序分组胶囊+范围提示');
@@ -391,16 +389,17 @@ void main() {
     for (var i = 0; i < 4; i++) {
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
-    expect(harness.state.debugCellIndex, 39, reason: '展示第 0 列');
+    expect(harness.state.debugCellIndex, 39, reason: '展示行首');
     await _key(tester, LogicalKeyboardKey.arrowLeft);
-    expect(harness.state.debugOnLeftColumn, isTrue);
+    expect(harness.state.debugOnLeftColumn, isFalse);
+    expect(harness.state.debugCellIndex, 40, reason: '行首左键回上一展示行末集');
   });
 
   testWidgets('换季瞬态集数为空保留右栏记忆行，集数回来恢复', (tester) async {
     final harness = await _open(tester, watchEpisode: 35, withSeasons: true);
     await _key(tester, LogicalKeyboardKey.arrowRight);
     expect(harness.state.debugRightRow, 'grid');
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 2; i++) {
       await _key(tester, LogicalKeyboardKey.arrowUp);
     }
     expect(harness.state.debugRightRow, 'ranges');
@@ -453,7 +452,7 @@ void main() {
   testWidgets('线路行左右逐格、左边缘回左栏，OK 切线保留行记忆', (tester) async {
     final harness = await _open(tester, watchEpisode: 35, withLines: true);
     await _key(tester, LogicalKeyboardKey.arrowRight);
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 2; i++) {
       await _key(tester, LogicalKeyboardKey.arrowUp);
     }
     expect(harness.state.debugRightRow, 'ranges');
@@ -599,14 +598,32 @@ void main() {
     expect(harness.state.debugActionId, 'description', reason: '消失落最近存活项');
   });
 
-  testWidgets('网格跨组上下对称：组末下跨组首行，组首上跨组末行', (tester) async {
+  testWidgets('网格组末下跨组，组首上回分组行，换组落点一致', (tester) async {
     final harness = await _open(tester, watchEpisode: 35);
     harness.state.focusEpisode(14);
     await _pump(tester);
     await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(harness.state.debugCellIndex, 24, reason: '下跨下一组同列');
     await _key(tester, LogicalKeyboardKey.arrowUp);
-    expect(harness.state.debugCellIndex, 14, reason: '上跨回上一组末行同列');
+    expect(harness.state.debugRightRow, 'ranges', reason: '组首上回分组行');
+    // 分组行右移换到 41-60，下进网格落组首集；
+    // 左移回续播组 21-40，下进网格落续播集。
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugCellIndex, 40, reason: '非续播组落组首');
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    await _key(tester, LogicalKeyboardKey.arrowUp);
+    expect(harness.state.debugRightRow, 'ranges');
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(harness.state.debugCellIndex, 34, reason: '续播组落续播集');
+    // ep20/ep21 左右往返（组界线性）。
+    harness.state.focusEpisode(19);
+    await _pump(tester);
+    await _key(tester, LogicalKeyboardKey.arrowRight);
+    expect(harness.state.debugCellIndex, 20);
+    await _key(tester, LogicalKeyboardKey.arrowLeft);
+    expect(harness.state.debugCellIndex, 19, reason: '组首左键回上一组末集');
   });
 
   testWidgets('长按被弹窗遮盖后松手：定时器停，关弹窗不继续步进', (tester) async {

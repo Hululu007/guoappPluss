@@ -612,6 +612,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         if (range != _range) {
           _range = range;
           _top = 0;
+          _syncCellToRange();
         }
       case _Row.grid:
         if (_episodes.isEmpty) {
@@ -619,9 +620,14 @@ class TelevisionDetailState extends State<TelevisionDetail> {
           break;
         }
         _enterGridIfStale();
-        // 网格第 0 列左键回左栏，不绕到上一行末集；右键线性逐集
-        // 跨行跨组保留。
-        if (delta < 0 && _offsetOf(_cell!) % _columns == 0) {
+        // 左右线性逐集跨行跨组往返对称（与播放器选集面板同
+        // 口径）：行首左键回上一行末集、组首回上一组末集，
+        // 只有展示首集左键回左栏。旧口径第 0 列一律踢回左栏，
+        // ep21 左键到不了 ep20（Jordan 分组选集反馈）。
+        final atDisplayFirst = _reversed
+            ? _cell == _episodes.length - 1
+            : _cell == 0;
+        if (delta < 0 && atDisplayFirst) {
           _column = _Column.left;
           break;
         }
@@ -647,20 +653,11 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     final row = offset ~/ _columns;
     final size = _end - _start;
     if (delta < 0) {
-      if (row == 0) {
-        // 与下键组末跨下一组对称：组首行上键跨上一展示组
-        // 末行同列；已是展示首组才交回上一行（分组/线路等）。
-        final previous = _range + (_reversed ? 1 : -1);
-        if (previous < 0 || previous >= _rangeCount) return false;
-        final column = offset % _columns;
-        _range = previous;
-        _top = _maxTop;
-        _cell = _indexAt(
-          math.min((_rows - 1) * _columns + column, _end - _start - 1),
-        );
-        _keep(_cell!);
-        return true;
-      }
+      // 组首行上键交回上一行（分组行）：287 跨上一组末行让
+      // 分组行够不着（续播远组要连按穿过所有前组），且与
+      // 播放器选集面板口径相反。下键组末跨组保留（网格
+      // 下方无行），上键随时可逃回分组行选组。
+      if (row == 0) return false;
       _cell = _indexAt(offset + delta);
     } else if (row + 1 < _rows) {
       _cell = _indexAt(math.min(offset + delta, size - 1));
@@ -692,6 +689,15 @@ class TelevisionDetailState extends State<TelevisionDetail> {
     _keep(_cell!);
   }
 
+  /// 分组行换组后同步选集游标：续播集在本组停续播集，
+  /// 否则落组内展示首集（与播放器选集面板一致）。旧口径
+  /// 不动 _cell，进网格落点随组而变无法预期。
+  void _syncCellToRange() {
+    final resume = _details.resumeIndex;
+    _cell = resume >= _start && resume < _end ? resume : _indexAt(0);
+    _keep(_cell!);
+  }
+
   void _enterGridIfStale() {
     final cell = _cell;
     if (cell == null || cell < _start || cell >= _end) _enterGrid();
@@ -718,6 +724,9 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         widget.onLine(_details.playLines[_lineIndex].id);
       case _Row.order:
         EpisodeOrder.toggle();
+        // 展示顺序翻转后选中分组胶囊位置互换，滚回可见区；
+        // 点按路径经 _move 已 reveal，遥控 OK 原先漏了。
+        _reveal();
       case _Row.ranges:
         _move(() => _enter(_Row.grid));
       case _Row.grid:
@@ -751,6 +760,7 @@ class TelevisionDetailState extends State<TelevisionDetail> {
         case _Row.ranges:
           _range = index;
           _top = 0;
+          _syncCellToRange();
         case _Row.grid:
           _cell = index;
       }

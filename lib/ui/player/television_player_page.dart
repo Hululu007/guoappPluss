@@ -217,6 +217,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _session.addListener(_changed);
     _session.skipNotice.addListener(_onSkipNotice);
     EpisodeOrder.reversed.addListener(_orderChanged);
+    FocusManager.instance.addListener(_onFocusLost);
     _changed();
     _scheduleHide();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -239,6 +240,24 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     }
   }
 
+  /// 焦点掉回 scope 时收回：菜单显着落播放钮，藏着落画面
+  /// 主体——否则 _key 根本收不到菜单键/方向键，遥控失联。
+  /// 弹窗/换线路钮等真实焦点变化不触发（primary 非 scope）。
+  void _onFocusLost() {
+    final node = FocusManager.instance.primaryFocus;
+    if (node != null && node is! FocusScopeNode) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
+      final primary = FocusManager.instance.primaryFocus;
+      if (primary != null && primary is! FocusScopeNode) return;
+      if (_visible && _menu == null && !_settings && !_panel) {
+        _repairRowFocus();
+      } else if (!_visible && _session.error == null) {
+        _surface.requestFocus();
+      }
+    });
+  }
+
   void _onSkipNotice() {
     if (!mounted) return;
     final message = _session.takePendingSkipNotice();
@@ -259,6 +278,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     _session.removeListener(_changed);
     _session.skipNotice.removeListener(_onSkipNotice);
     EpisodeOrder.reversed.removeListener(_orderChanged);
+    FocusManager.instance.removeListener(_onFocusLost);
     unawaited(_playing?.cancel());
     _hideTimer?.cancel();
     _seekCommit?.cancel();
@@ -361,7 +381,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   }
 
   void _reveal({bool force = false}) {
-    if (_visible && !force) return _scheduleHide();
+    if (_visible && !force) {
+      // 菜单已显但焦点丢失（掉 scope/停画面）时菜单键/下键
+      // 必须补落点：旧口径只续计时，方向键无处落、焦点
+      // 不能动（Jordan 播放菜单键反馈）。
+      _repairRowFocus();
+      return _scheduleHide();
+    }
     setState(() => _visible = true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _visible && _menu == null && !_settings && !_panel) {
@@ -369,6 +395,25 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       }
     });
     _scheduleHide();
+  }
+
+  /// 主行焦点修复：菜单显着但焦点掉回 scope/画面时落播放
+  /// 钮。换线路钮、弹窗等真实焦点不抢；设置卡/子菜单/
+  /// 选集面板开着时各有自己的落点修复，不介入。
+  void _repairRowFocus() {
+    if (!mounted ||
+        !_visible ||
+        _menu != null ||
+        _settings ||
+        _panel ||
+        _danmakuDialog ||
+        _session.error != null) {
+      return;
+    }
+    final node = FocusManager.instance.primaryFocus;
+    if (node == null || node is FocusScopeNode || node == _surface) {
+      _play.requestFocus();
+    }
   }
 
   /// TV 暂停/继续统一入口（OK/媒体键/播放钮/双击）：暂停时
@@ -1456,6 +1501,11 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     if (_settings && menu == null && !_danmakuDialog) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _repairSettingsFocus(),
+      );
+    }
+    if (_visible && !_settings && menu == null && !_panel) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => _repairRowFocus(),
       );
     }
     final preferences = _session.preferences;

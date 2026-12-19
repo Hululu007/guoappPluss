@@ -53,6 +53,7 @@ bool _groupFocused(WidgetTester tester, String name) {
 Future<FakeRepository> _openSettings(
   WidgetTester tester, {
   FakeRepository? repository,
+  FormFactor formFactor = FormFactor.television,
 }) async {
   tester.view.physicalSize = const Size(1280, 720);
   tester.view.devicePixelRatio = 1;
@@ -62,7 +63,7 @@ Future<FakeRepository> _openSettings(
   await tester.pumpWidget(
     AppScope(
       repository: repo,
-      formFactor: FormFactor.television,
+      formFactor: formFactor,
       child: MaterialApp(
         theme: ThemeData.dark(),
         home: SettingsPage(store: store),
@@ -219,6 +220,29 @@ void main() {
       isNotNull,
       reason: '上键回滑杆',
     );
+  }, timeout: const Timeout(Duration(seconds: 90)));
+
+  testWidgets('pad 形态默认倍速胶囊方向键逐格走不卡死', (tester) async {
+    // 雷电模拟器实证：FocusRing 条件包装层在非 TV 形态聚焦
+    // 即重挂子树销毁胶囊焦点节点，0.75× 上方向键全死。
+    await _openSettings(tester, formFactor: FormFactor.pad);
+    await _key(tester, LogicalKeyboardKey.arrowRight); // 进详情
+    final seen = <FocusNode?>{};
+    for (var i = 0; i < 6; i++) {
+      final primary = FocusManager.instance.primaryFocus;
+      expect(primary, isNot(isA<FocusScopeNode>()), reason: '焦点不掉 scope');
+      seen.add(primary);
+      await _key(tester, LogicalKeyboardKey.arrowRight);
+    }
+    expect(seen.length, greaterThan(3), reason: '胶囊逐格移动');
+    final before = FocusManager.instance.primaryFocus;
+    await _key(tester, LogicalKeyboardKey.arrowDown);
+    expect(
+      FocusManager.instance.primaryFocus,
+      isNot(before),
+      reason: '下键离开倍速行',
+    );
+    expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
   }, timeout: const Timeout(Duration(seconds: 90)));
 
   testWidgets('SwitchTile/BusyButton busy 保焦：拦动作可离开', (tester) async {
