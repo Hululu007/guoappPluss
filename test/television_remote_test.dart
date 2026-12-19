@@ -265,8 +265,9 @@ void main() {
         // 正在打字按回车是提交，不切形态。
         expect(rescue(key, textField: true), isFalse);
       }
-      // 空格不是遥控 OK，无触摸大屏也不自救。
-      expect(rescue(LogicalKeyboardKey.space), isFalse);
+      // 空格型 OK 盒子同回车门槛自救（Jordan 六键口径）。
+      expect(rescue(LogicalKeyboardKey.space), isTrue);
+      expect(rescue(LogicalKeyboardKey.space, touchscreen: true), isFalse);
     });
 
     test('方向键只在无触摸横屏大屏算遥控，平板/手机键盘不误切', () {
