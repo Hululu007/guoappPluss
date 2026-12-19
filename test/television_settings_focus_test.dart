@@ -142,12 +142,14 @@ void main() {
     expect(searchFocused(), isFalse, reason: '无查询右键进详情');
     expect(FocusManager.instance.primaryFocus, isNot(isA<FocusScopeNode>()));
     // 详情里挪一格，左回分组、上回搜索框，右键应回恢复位。
+    // 首落点为当前倍速 chip，下键落自定义滑杆（左键调值不
+    // 逃逸），先上回 chips 再左出；恢复位是离开详情前最后
+    // 落点（左边缘 chip），逐格记录。
     await _key(tester, LogicalKeyboardKey.arrowDown);
-    final resume = FocusManager.instance.primaryFocus;
-    // 首落点为当前倍速 chip，下键可能落自定义滑杆（左键调值
-    // 不逃逸）；先上回 chips 再左出回分组。
     await _key(tester, LogicalKeyboardKey.arrowUp);
+    var resume = FocusManager.instance.primaryFocus;
     for (var i = 0; i < 12 && !_groupFocused(tester, 'playback'); i++) {
+      resume = FocusManager.instance.primaryFocus;
       await _key(tester, LogicalKeyboardKey.arrowLeft);
     }
     expect(_groupFocused(tester, 'playback'), isTrue, reason: '左边缘回分组');
