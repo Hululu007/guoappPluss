@@ -250,7 +250,13 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? true)) return;
       final primary = FocusManager.instance.primaryFocus;
       if (primary != null && primary is! FocusScopeNode) return;
-      if (_visible && _menu == null && !_settings && !_panel) {
+      if (_menu != null) {
+        _repairMenuFocus();
+      } else if (_panel) {
+        _panelFocus.requestFocus();
+      } else if (_settings) {
+        _repairSettingsFocus();
+      } else if (_visible) {
         _repairRowFocus();
       } else if (!_visible && _session.error == null) {
         _surface.requestFocus();
@@ -802,6 +808,24 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         _scheduleHide();
       }
     });
+  }
+
+  /// 子菜单焦点修复：聚焦档位卸载/列表缩短掉 scope 时落回
+  /// 当前档（与 _openMenu 落点同口径），方向键不失联。
+  void _repairMenuFocus() {
+    final menu = _menu;
+    if (!mounted || menu == null || _danmakuDialog) return;
+    final node = FocusManager.instance.primaryFocus;
+    if (node != null && node is! FocusScopeNode && node != _surface) return;
+    final values = _values(menu);
+    if (values.isEmpty || _options.isEmpty) return;
+    final selected = _selected(menu);
+    var index = selected == null ? 0 : values.indexOf(selected);
+    if (index < 0 && selected is num) {
+      index = nearestMenuIndex(values, selected);
+    }
+    _options[(index < 0 ? 0 : index).clamp(0, _options.length - 1)]
+        .requestFocus();
   }
 
   void _openMenu(_Menu menu) {
@@ -2129,7 +2153,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
               ? Semantics(
                   label: tr('播放进度'),
                   value: formatClock(position),
-                  child: Focus(focusNode: _bar, child: track),
+                  child: Focus(focusNode: _bar, skipTraversal: true, child: track),
                 )
               : track,
         ),

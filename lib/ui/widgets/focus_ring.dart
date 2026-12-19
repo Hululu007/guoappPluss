@@ -130,10 +130,11 @@ FocusNode? intendedFocusNode() =>
     focusNodeAttached(_intendedFocus) ? _intendedFocus : null;
 void _recordIntended(FocusNode node) {
   _intendedFocus = node;
+  // 下一帧无条件过期：落焦失败时意图若永久保留，会劫持后续
+  // 方向键（remotePageKey 优先认它，页外意图让每键 ignored，
+  // 焦点环停在原地四方向全死）。连按在同一帧内仍认意图。
   _nextFrame((_) {
-    if (_intendedFocus == node && FocusManager.instance.primaryFocus == node) {
-      _intendedFocus = null;
-    }
+    if (_intendedFocus == node) _intendedFocus = null;
   });
 }
 
@@ -933,7 +934,7 @@ KeyEventResult remotePageKey(
     return KeyEventResult.ignored;
   }
   if (pageRouteCovered(pageContext)) return KeyEventResult.ignored;
-  final current = intendedFocusNode() ?? FocusManager.instance.primaryFocus;
+  var current = intendedFocusNode() ?? FocusManager.instance.primaryFocus;
   if (current == null || current is FocusScopeNode) {
     return KeyEventResult.ignored;
   }
@@ -951,7 +952,14 @@ KeyEventResult remotePageKey(
     return found;
   }
 
-  if (!inside(current)) return KeyEventResult.ignored;
+  if (!inside(current)) {
+    // 意图在页外但真实焦点在页内：认真实焦点，不被陈旧意图劫持。
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary == null || primary is FocusScopeNode || !inside(primary)) {
+      return KeyEventResult.ignored;
+    }
+    current = primary;
+  }
   final moved = focusNearestInDirection(
     current,
     direction,
@@ -1417,10 +1425,8 @@ class _FocusOutlineState extends State<FocusOutline> {
 
   @override
   Widget build(BuildContext context) {
-    final television = AppScope.televisionOf(context);
-    if (!television && !widget.visible && _outline == null) {
-      return widget.child;
-    }
+    // 结构常驻：非 TV 不可见时裸返回、可见才包 KeyedSubtree
+    // 会让子树换父重挂销毁裸 InkWell 焦点节点（同 FocusRing）。
     _ensureTracking(context);
     _color = Colors.white;
     final _Outline? outline = widget.visible
@@ -1436,12 +1442,10 @@ class _FocusOutlineState extends State<FocusOutline> {
       _publish();
     }
     final child = KeyedSubtree(key: _child!, child: widget.child);
-    return widget.visible
-        ? CompositedTransformTarget(
-            link: _link!,
-            child: _LayoutProbe(child: child),
-          )
-        : child;
+    return CompositedTransformTarget(
+      link: _link!,
+      child: _LayoutProbe(child: child),
+    );
   }
 }
 
@@ -1618,10 +1622,7 @@ class _TileFocusState extends State<TileFocus> {
   @override
   Widget build(BuildContext context) {
     final tile = widget.builder(_focusNode);
-    if (!AppScope.televisionOf(context) &&
-        !focusVisible(_focusNode.hasPrimaryFocus)) {
-      return tile;
-    }
+    // 恒包 Theme+FocusOutline：条件包装同 FocusRing 病。
     return Theme(
       data: Theme.of(context).copyWith(focusColor: Colors.transparent),
       child: FocusOutline(
