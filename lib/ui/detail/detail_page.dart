@@ -2377,19 +2377,27 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
     ),
   );
 
-  /// 底部面板共用外壳：深色圆角 28 + 拖拽柄。
-  Future<T?> _sheet<T>(Widget Function(BuildContext) builder) => _coveredByPage(
-    () => showModalBottomSheet<T>(
-      context: context,
-      backgroundColor: V3.bgCard,
-      showDragHandle: true,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+  /// 底部面板共用外壳：深色圆角 28 + 拖拽柄。非手机形态
+  /// （平板/PC/模拟器键盘）面板必须有初始焦点：此前查全季
+  /// 面板无 autofocus，焦点留在面板后面的详情/侧栏上，
+  /// 方向键跑到首页、相关季选不了（Jordan 实测）。
+  Future<T?> _sheet<T>(Widget Function(BuildContext) builder) {
+    final keyboard = AppScope.formFactorOf(context) != FormFactor.phone;
+    return _coveredByPage(
+      () => showModalBottomSheet<T>(
+        context: context,
+        backgroundColor: V3.bgCard,
+        showDragHandle: true,
+        isScrollControlled: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        builder: (sheetContext) => keyboard
+            ? _TvInitialFocus(child: builder(sheetContext))
+            : builder(sheetContext),
       ),
-      builder: builder,
-    ),
-  );
+    );
+  }
 
   /// 追剧一点切换：底层只有收藏与否（想看/在看/已看由观看历史
   /// 派生展示），不再弹三卡假选择；切换后用提示说明结果。
@@ -2920,18 +2928,20 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                         : watched != null && !watched.finished
                         ? tr('看至第{0}集', [watched.episode])
                         : '';
-                    return Material(
-                      color: V3.glassCard,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: const BorderSide(color: V3.glassCardBorder),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: current || season.upcoming
-                            ? null
-                            : () => Navigator.pop(sheet, season),
-                        child: Padding(
+                    return FocusRing(
+                      radius: 16,
+                      child: Material(
+                        color: V3.glassCard,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: const BorderSide(color: V3.glassCardBorder),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: current || season.upcoming
+                              ? null
+                              : () => Navigator.pop(sheet, season),
+                          child: Padding(
                           padding: const EdgeInsets.fromLTRB(12, 12, 14, 12),
                           child: Row(
                             spacing: 12,
@@ -3027,6 +3037,7 @@ class _DetailPageState extends State<DetailPage> with WidgetsBindingObserver {
                                 ),
                             ],
                           ),
+                        ),
                         ),
                       ),
                     );

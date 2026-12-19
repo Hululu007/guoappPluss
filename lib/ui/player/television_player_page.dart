@@ -197,10 +197,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   int _settingsIndex = 0;
   TvPlaybackSetting? _settingsMemory;
   bool _danmakuDialog = false;
-  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 正倒序 / 3 选集分组（清晰度只在播放设置卡）
+  int _panelZone = 0; // 0 选集网格 / 1 片源线路 / 2 正倒序 / 3 选集分组 / 4 其他季（清晰度只在播放设置卡）
   int _groupIndex = 0;
   final _groupKeys = <GlobalKey>[];
   int _groupChipRevealed = -1;
+  int _seasonIndex = 0;
+  final _seasonKeys = <GlobalKey>[];
+  int _seasonChipRevealed = -1;
+  bool _switchingSeason = false;
   int _lineIndex = 0;
   int _panelIndex = 0;
   int _panelTop = 0;
@@ -909,6 +913,14 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
   // session.switchLine），单线路只展示片源名。清晰度已在播放设置卡有带
   // 当前值的入口，面板内不重复。
 
+  bool get _hasSeasons => _session.detail.seasons.length > 1;
+  int get _currentSeasonIndex => math.max(
+    0,
+    _session.detail.seasons.indexWhere(
+      (season) => season.drama.id == _session.detail.drama.id,
+    ),
+  );
+
   bool get _grouped => _session.detail.episodes.length > episodeGroupSize;
   int get _groupCount => episodeGroupCount(_session.detail.episodes.length);
   int get _groupStart => _grouped ? _groupIndex * episodeGroupSize : 0;
@@ -953,6 +965,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     );
     // 面板重开胶囊行滚动位置已重置，当前组重新滚入可见。
     _groupChipRevealed = -1;
+    _seasonChipRevealed = -1;
+    _seasonIndex = _currentSeasonIndex;
     final row = _offsetOf(_session.index) ~/ 2;
     final maxTop = math.max(
       0,
@@ -1010,6 +1024,38 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     });
   }
 
+  /// 选集面板里切其他季：与手机/平板播放页同口径走
+  /// session.playSeason（续播该季进度）。当前季确认回网格，
+  /// 待上线季只提示不切；切换成功关面板回播放键直接播，
+  /// 失败留面板提示，不把人扔回底栏。
+  void _pickSeason(int index) {
+    final seasons = _session.detail.seasons;
+    if (index < 0 || index >= seasons.length || _switchingSeason) return;
+    final season = seasons[index];
+    if (season.drama.id == _session.detail.drama.id) {
+      setState(() => _panelZone = 0);
+      return;
+    }
+    if (season.upcoming) {
+      _sayNotice(tr('{0} · 待上线', [season.label]));
+      return;
+    }
+    _switchingSeason = true;
+    unawaited(
+      _session.playSeason(season).then((ok) {
+        _switchingSeason = false;
+        if (!mounted) return;
+        if (ok) {
+          _seasonIndex = _currentSeasonIndex;
+          _closePanel(target: _play);
+        } else if (_panel) {
+          _sayNotice(tr('{0}切换失败，请稍后重试', [season.label]));
+          _panelFocus.requestFocus();
+        }
+      }),
+    );
+  }
+
   void _selectGroup(int group) {
     final next = group.clamp(0, math.max(0, _groupCount - 1)).toInt();
     if (next == _groupIndex) return;
@@ -1039,6 +1085,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             }
           case 3:
             setState(() => _panelZone = 0);
+          case 4:
+            _pickSeason(_seasonIndex);
           case 1:
             _pickLine(_lineIndex);
           default:
@@ -1053,12 +1101,32 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       // 不存在的区（单集的正倒序、未分组的分组行）不许停留：
       // 焦点会落在没渲染的控件上看不见。先归位到选集网格，
       // 再按本次方向键正常移动。
-      if ((_panelZone == 2 && count <= 1) || (_panelZone == 3 && !_grouped)) {
+      if ((_panelZone == 2 && count <= 1) ||
+          (_panelZone == 3 && !_grouped) ||
+          (_panelZone == 4 && !_hasSeasons)) {
         _panelZone = 0;
       }
       if (_panelZone == 2) {
         if (key == LogicalKeyboardKey.arrowDown) {
-          _panelZone = _grouped ? 3 : 0;
+          _panelZone = _hasSeasons ? 4 : (_grouped ? 3 : 0);
+        }
+        return;
+      }
+      if (_panelZone == 4) {
+        switch (key) {
+          case LogicalKeyboardKey.arrowLeft:
+            _seasonIndex = math.max(0, _seasonIndex - 1);
+          case LogicalKeyboardKey.arrowRight:
+            _seasonIndex = math.min(
+              _session.detail.seasons.length - 1,
+              _seasonIndex + 1,
+            );
+          case LogicalKeyboardKey.arrowUp:
+            if (count > 1) _panelZone = 2;
+          case LogicalKeyboardKey.arrowDown:
+            _panelZone = _grouped ? 3 : 0;
+          default:
+            break;
         }
         return;
       }
@@ -1069,7 +1137,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
           case LogicalKeyboardKey.arrowRight:
             _selectGroup(_groupIndex + (_reversed ? -1 : 1));
           case LogicalKeyboardKey.arrowUp:
-            _panelZone = 2;
+            _panelZone = _hasSeasons ? 4 : 2;
           case LogicalKeyboardKey.arrowDown:
             _panelZone = 0;
           default:
@@ -1111,6 +1179,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
             _panelIndex = _indexAt(offset - 2);
           } else if (_grouped) {
             _panelZone = 3;
+          } else if (_hasSeasons) {
+            _panelZone = 4;
           } else if (count > 1) {
             _panelZone = 2;
           }
@@ -2523,6 +2593,10 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
                       ),
                   ],
                 ),
+                if (_hasSeasons) ...[
+                  const SizedBox(height: 12),
+                  _seasonChips(),
+                ],
                 if (_grouped) ...[
                   const SizedBox(height: 12),
                   _groupChips(episodes),
@@ -2639,6 +2713,59 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+
+  GlobalKey _seasonKey(int index) {
+    while (_seasonKeys.length <= index) {
+      _seasonKeys.add(GlobalKey());
+    }
+    return _seasonKeys[index];
+  }
+
+  /// 其他季胶囊行：TV 播放页此前没有选季入口（手机/平板
+  /// 播放页都有季条），多季剧在 TV 上只能等自动连播跨季。
+  /// 遥控上到此行左右选季、OK 切换直接播，下回分组/网格；
+  /// 点按同样切换。选中季自动滚入可见区。
+  Widget _seasonChips() {
+    final seasons = _session.detail.seasons;
+    if (_seasonChipRevealed != _seasonIndex) {
+      _seasonChipRevealed = _seasonIndex;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          revealChipMinimally(_seasonKey(_seasonIndex).currentContext);
+        }
+      });
+    }
+    return SizedBox(
+      height: V3.chipRowHeightTv,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          spacing: V3.chipGapTv,
+          children: [
+            for (final (index, season) in seasons.indexed)
+              KeyedSubtree(
+                key: _seasonKey(index),
+                child: _panelChip(
+                  season.upcoming
+                      ? tr('{0} · 待上线', [season.label])
+                      : season.label,
+                  selected: season.drama.id == _session.detail.drama.id,
+                  focused: _panelZone == 4 && _seasonIndex == index,
+                  onTap: () {
+                    setState(() {
+                      _panelZone = 4;
+                      _seasonIndex = index;
+                    });
+                    _panelFocus.requestFocus();
+                    _pickSeason(index);
+                  },
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -2766,7 +2893,8 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
     // 不能出现面板开着却哪儿都没焦点的状态。
     final zone =
         (_panelZone == 2 && _session.detail.episodes.length <= 1) ||
-            (_panelZone == 3 && !_grouped)
+            (_panelZone == 3 && !_grouped) ||
+            (_panelZone == 4 && !_hasSeasons)
         ? 0
         : _panelZone;
     final focused = zone == 0 && _panelIndex == index;
