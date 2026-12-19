@@ -66,32 +66,30 @@ class _PosterButtonState extends State<_PosterButton> {
     final television = AppScope.of(context).television;
     final visible = focusVisible(_focused);
     final layer = _pressed ? 0.12 : (_hovered ? 0.08 : 0.0);
-    Widget poster = widget.cover;
-    if (layer > 0) {
-      poster = Stack(
-        fit: StackFit.expand,
-        children: [
-          poster,
-          IgnorePointer(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(_coverRadius),
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: layer),
-              ),
+    // Stack 常驻：hover/pressed 条件插入会让封面换父重挂闪烁。
+    Widget poster = Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.cover,
+        IgnorePointer(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(_coverRadius),
+              color: Theme.of(
+                context,
+              ).colorScheme.onSurface.withValues(alpha: layer),
             ),
           ),
-        ],
-      );
-    }
-    if (television || visible) {
-      poster = FocusOutline(
-        visible: visible,
-        radius: _coverRadius,
-        child: poster,
-      );
-    }
+        ),
+      ],
+    );
+    // 包装层常驻（同 FocusRing）：条件插入会让子树换父重挂，
+    // pad/模拟器聚焦即销毁焦点节点、方向键卡死。
+    poster = FocusOutline(
+      visible: visible,
+      radius: _coverRadius,
+      child: poster,
+    );
     final button = InkWell(
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
@@ -117,18 +115,17 @@ class _PosterButtonState extends State<_PosterButton> {
         ],
       ),
     );
-    Widget content = button;
-    if (television || visible) {
-      content = AnimatedScale(
-        scale: visible ? 1.08 : 1,
-        duration: const Duration(milliseconds: 120),
-        child: content,
-      );
-    }
-    if (widget.onMore != null && (television || desktopPlatform)) {
+    Widget content = AnimatedScale(
+      scale: visible ? 1.08 : 1,
+      duration: const Duration(milliseconds: 120),
+      child: button,
+    );
+    if (television || desktopPlatform) {
       content = CallbackShortcuts(
         bindings: {
-          const SingleActivator(LogicalKeyboardKey.contextMenu): widget.onMore!,
+          if (widget.onMore != null)
+            const SingleActivator(LogicalKeyboardKey.contextMenu):
+                widget.onMore!,
         },
         child: content,
       );
