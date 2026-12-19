@@ -707,12 +707,20 @@ void main() {
       await tester.pump();
       expect(label(), startsWith('grid-tile-'));
       final secondTile = label();
+      // 卡片下键先进追剧钮（六键快速追剧），再下键走同列下一行。
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      expect(
+        find.textContaining('追剧'),
+        findsWidgets,
+        reason: '卡片下键进追剧钮',
+      );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
       await pumpUntil(
         tester,
         () => (label() ?? '').startsWith('grid-tile-') && label() != secondTile,
         maxFrames: 60,
-        reason: '栅格下键走同列下一行',
+        reason: '追剧钮下键走同列下一行',
       );
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await pumpUntil(

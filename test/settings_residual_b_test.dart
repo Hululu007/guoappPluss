@@ -289,8 +289,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     await _pump(tester);
     // 脏：输入地址后返回弹确认，初始落取消。
-    await tester.tap(find.text('WebDAV 云同步').first);
-    await _pump(tester);
+    // CI 负载下转场/异步构建可能晚于固定 pump：等 tile 可点、子页输入框出现。
+    for (var i = 0; i < 40 && find.byType(EditableText).evaluate().isEmpty; i++) {
+      final tile = find.text('WebDAV 云同步');
+      if (tile.evaluate().isNotEmpty) {
+        await tester.ensureVisible(tile.first);
+        await tester.pump();
+        await tester.tap(tile.first, warnIfMissed: false);
+      }
+      await tester.pump(const Duration(milliseconds: 250));
+    }
+    expect(find.byType(EditableText), findsWidgets, reason: '子页输入框出现');
     await tester.enterText(
       find.byType(EditableText).last,
       'https://example.com/dav',
