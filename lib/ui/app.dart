@@ -380,7 +380,12 @@ class _DuanjuAppState extends State<DuanjuApp> with WidgetsBindingObserver {
   /// 遥控全通；其余键一律放行不影响现有处理。
   bool _rescueRemoteHardwareKey(KeyEvent event) {
     if (_television || event is! KeyDownEvent) return false;
-    return _rescueRemote(event.logicalKey);
+    if (!_rescueRemote(event.logicalKey)) return false;
+    // 硬件键分发会调全部 handler：不 claim 的话后注册的
+    // 平板播放页还会处理同一键（方向键调音量/快进、空格
+    // 暂停、回车翻全屏），与切形态双重动作。
+    PlayerKeyClaim.claim(event);
+    return true;
   }
 
   bool _rescueRemote(LogicalKeyboardKey key) {
