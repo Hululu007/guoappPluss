@@ -139,11 +139,15 @@ final _arrows = {
   LogicalKeyboardKey.arrowRight,
 };
 
+// TV 遥控只有确认/返回/上下左右：空格按确认键处理（部分
+// 盒子 OK 发空格），不再无条件暂停——焦点在选集/设置钮或
+// 菜单档位上按空格应激活该项，不是暂停（Jordan 定版）。
 final _confirms = {
   LogicalKeyboardKey.enter,
   LogicalKeyboardKey.numpadEnter,
   LogicalKeyboardKey.select,
   LogicalKeyboardKey.gameButtonA,
+  LogicalKeyboardKey.space,
 };
 
 class TelevisionPlayerPage extends StatefulWidget {
@@ -1210,7 +1214,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
         !_settings &&
         FocusManager.instance.primaryFocus?.debugLabel ==
             switchLineFocusLabel) {
-      if (_confirms.contains(key) || key == LogicalKeyboardKey.space) {
+      if (_confirms.contains(key)) {
         return KeyEventResult.ignored;
       }
       if (_arrows.contains(key)) {
@@ -1226,7 +1230,7 @@ class _TelevisionPlayerPageState extends State<TelevisionPlayerPage>
       }
     }
     switch (key) {
-      case LogicalKeyboardKey.mediaPlayPause || LogicalKeyboardKey.space:
+      case LogicalKeyboardKey.mediaPlayPause:
         if (down) _togglePause();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.mediaPlay || LogicalKeyboardKey.mediaPause:
