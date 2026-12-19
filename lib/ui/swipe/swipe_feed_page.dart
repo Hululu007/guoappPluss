@@ -126,6 +126,9 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
   SwipePoolKind _tab = SwipePoolKind.recommend;
   PageController _pager = PageController();
   final _feedFocus = FocusNode();
+  // 六键可达动作区：看全集/追剧（旧版只有触摸，TV 够不着）。
+  final _fullFocus = FocusNode();
+  final _favoriteFocus = FocusNode();
   final _tabFocus = {for (final tab in SwipePoolKind.values) tab: FocusNode()};
   Future<List<CatalogCategory>>? _categoriesFuture;
   bool _categoriesFailed = false;
@@ -264,6 +267,8 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     _handle?.dispose();
     _pager.dispose();
     _feedFocus.dispose();
+    _fullFocus.dispose();
+    _favoriteFocus.dispose();
     for (final node in _tabFocus.values) {
       node.dispose();
     }
@@ -775,6 +780,31 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     // 遥控操作先呼出菜单（与 TV 播放页方向键呼出同口径），
     // 焦点与入口不能在藏起的菜单里盲操。
     _revealChrome();
+    // 焦点在动作区（看全集/追剧）：左右互移、左边缘回喂流、
+    // 上键去分类胶囊、下键下一条、确认激活该钮（放行按钮）。
+    if (_fullFocus.hasPrimaryFocus || _favoriteFocus.hasPrimaryFocus) {
+      switch (key) {
+        case LogicalKeyboardKey.arrowRight:
+          if (_fullFocus.hasPrimaryFocus) _favoriteFocus.requestFocus();
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowLeft:
+          if (_favoriteFocus.hasPrimaryFocus) {
+            _fullFocus.requestFocus();
+          } else {
+            _feedFocus.requestFocus();
+          }
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowUp:
+          _tabFocus[_tab]!.requestFocus();
+          return KeyEventResult.handled;
+        case LogicalKeyboardKey.arrowDown:
+          _feedFocus.requestFocus();
+          unawaited(_advance());
+          return KeyEventResult.handled;
+        default:
+          return KeyEventResult.ignored;
+      }
+    }
     // 焦点停在分类胶囊上：左右选分类、确认切换、下键回喂流区。
     final focusedTab = SwipePoolKind.values
         .where((tab) => _tabFocus[tab]!.hasPrimaryFocus)
@@ -823,13 +853,14 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
           _tabFocus[_tab]!.requestFocus();
         }
         return KeyEventResult.handled;
-      case LogicalKeyboardKey.arrowLeft:
       case LogicalKeyboardKey.arrowRight:
-        final next =
-            _tab.index + (key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
-        if (next >= 0 && next < SwipePoolKind.values.length) {
-          _switchTab(SwipePoolKind.values[next]);
-        }
+        // 六键闭环：右键进动作区（看全集→追剧），分类切换
+        // 走上键到胶囊后左右+确认，不再左右直切分类。
+        if (_current != null) _fullFocus.requestFocus();
+        return KeyEventResult.handled;
+      case LogicalKeyboardKey.arrowLeft:
+        final next = _tab.index - 1;
+        if (next >= 0) _switchTab(SwipePoolKind.values[next]);
         return KeyEventResult.handled;
       case LogicalKeyboardKey.space:
       case LogicalKeyboardKey.enter:
@@ -1170,6 +1201,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
               ],
               const SizedBox(height: 14),
               FilledButton.icon(
+                focusNode: _fullFocus,
                 onPressed: () => unawaited(_openFull()),
                 icon: const Icon(Icons.play_arrow_rounded),
                 label: Text(tr('看全集')),
@@ -1201,6 +1233,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         mainAxisSize: MainAxisSize.min,
         children: [
           _railButton(
+            focusNode: _favoriteFocus,
             icon: favorite
                 ? Icons.favorite_rounded
                 : Icons.favorite_border_rounded,
@@ -1225,11 +1258,12 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     required String label,
     required VoidCallback onTap,
     Color color = Colors.white,
+    FocusNode? focusNode,
   }) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _circleButton(icon: icon, tooltip: label, onTap: onTap, color: color),
+        _circleButton(icon: icon, tooltip: label, onTap: onTap, color: color, focusNode: focusNode),
         const SizedBox(height: 4),
         Text(
           label,
@@ -1248,6 +1282,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
     required String tooltip,
     required VoidCallback onTap,
     Color color = Colors.white,
+    FocusNode? focusNode,
   }) {
     return Tooltip(
       message: tooltip,
@@ -1255,6 +1290,7 @@ class _SwipeFeedPageState extends State<SwipeFeedPage>
         color: Colors.black38,
         shape: const CircleBorder(),
         child: InkWell(
+          focusNode: focusNode,
           customBorder: const CircleBorder(),
           onTap: onTap,
           child: SizedBox(
