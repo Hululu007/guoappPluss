@@ -612,7 +612,6 @@ void main() {
     await _key(tester, LogicalKeyboardKey.arrowDown);
     expect(harness.state.debugCellIndex, 40, reason: '非续播组落组首');
     await _key(tester, LogicalKeyboardKey.arrowUp);
-    await _key(tester, LogicalKeyboardKey.arrowUp);
     expect(harness.state.debugRightRow, 'ranges');
     await _key(tester, LogicalKeyboardKey.arrowLeft);
     await _key(tester, LogicalKeyboardKey.arrowDown);
